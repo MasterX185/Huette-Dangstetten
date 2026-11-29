@@ -1385,7 +1385,10 @@ function replaceBlogTokens(value) {
 function formatBlogInline(value) {
     return escapeHtml(value)
         .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi, '<img src="$2" alt="$1" loading="lazy">')
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+        .replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/gi, (_, text, url) => {
+            if (url.toLowerCase().startsWith('mailto:')) return `<a href="${url}">${text}</a>`;
+            return `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
+        })
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/__(.+?)__/g, '<strong>$1</strong>')
         .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
