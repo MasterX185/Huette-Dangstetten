@@ -1649,7 +1649,7 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
     const titleInput = document.getElementById('blog-title-input');
     const contentInput = document.getElementById('blog-content-input');
     const title = titleInput.value.trim();
-    const content = contentInput.value.trim();
+    const content = replaceBlogTokens(contentInput.value.trim());
 
     if (!title || !content) {
         alert('Bitte Titel und Inhalt für den Blogbeitrag eingeben.');
