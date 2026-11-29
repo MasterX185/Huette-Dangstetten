@@ -94,7 +94,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 ### Blogbeiträge verfassen
 * Gehe zu **Blog** → **Neuen Blogbeitrag erstellen**.
 * Der Editor unterstützt **Markdown** (Fett, Kursiv, Überschriften, Listen, Zitate, Links).
-* **Platzhalter nutzen:** Mit `{{date}}`, `{{time}}` oder `{{datetime}}` fügst du dynamisch das aktuelle Datum/Uhrzeit ein.
+* **Platzhalter nutzen:** Mit `{{date}}`, `{{time}}` oder `{{datetime}}` fügst du das aktuelle Datum bzw. die Uhrzeit ein. Beim Speichern des Beitrags werden die Platzhalter durch feste Werte ersetzt.
 * **Bilder einbetten:** Nutze eine externe Bild-URL oder die Upload-Funktion direkt im Editor.
 * **E-Mail-Vorschau:** Beim Versenden von Blogbenachrichtigungen werden standortbezogene Buttons automatisch ausgeblendet, damit die E-Mail übersichtlich bleibt[cite: 6].
 
