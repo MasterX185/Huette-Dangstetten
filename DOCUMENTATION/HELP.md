@@ -110,5 +110,5 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
 Solltest du Fragen haben, dein Konto löschen wollen oder Hilfe benötigen, wende dich bitte an das Admin-Team:
 * **Chat:** Sende einen Chat an einen der Admins im **Chat-Tab**
-* **E-Mail:** <a href="mailto:huette-dangstetten@gmx.de">huette-dangstetten@gmx.de</a>
+* **E-Mail:** [huette-dangstetten@gmx.de](mailto:huette-dangstetten@gmx.de)
 * **GitHub Repository:** [MasterX185/Huette-Dangstetten](https://github.com/MasterX185/Huette-Dangstetten)
