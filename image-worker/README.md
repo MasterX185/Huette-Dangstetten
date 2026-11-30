@@ -1,6 +1,6 @@
 # HüttenPortal Worker
 
-Der Worker lädt Blog-, Profil- und Chatbilder zu ImgBB hoch und versendet E-Mail-Benachrichtigungen, ohne sensible Schlüssel an den Browser auszuliefern.
+Der Worker lädt Blog-, Profil- und Chatbilder zu ImgBB hoch und archiviert E-Mail-Aufträge im privaten Repository `MasterX185/huette-dangstetten-email`. GitHub Actions versendet sie dort per SMTP. Zugangsdaten bleiben serverseitig im Worker bzw. in GitHub Actions.
 
 ## Einrichtung
 
@@ -10,11 +10,16 @@ npm install
 npx wrangler login
 npx wrangler secret put IMGBB_API_KEY
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GITHUB_TOKEN
 npx wrangler deploy
 ```
 
-`FIREBASE_SERVICE_ACCOUNT_JSON` ist der komplette JSON-Inhalt eines Firebase-Service-Accounts. Niemals committen oder in `wrangler.toml` eintragen. Der Worker verwendet das vorhandene EmailJS-Template `template_rl8z3ur` mit den Parametern `to_email`, `subject`, `message`, `from_name` und `reply_to`.
+`FIREBASE_SERVICE_ACCOUNT_JSON` ist der komplette JSON-Inhalt eines Firebase-Service-Accounts. `GITHUB_TOKEN` muss ein Fine-grained Personal Access Token sein, das ausschließlich Zugriff auf `MasterX185/huette-dangstetten-email` und dort `Contents: Read and write` sowie `Variables: Read and write` hat. Niemals Secrets committen oder in `wrangler.toml` eintragen.
 
-Der produktive Worker ist unter `https://huettenportal-image-worker.j-s-schulze.workers.dev` erreichbar. Die App verwendet `/upload` für Bilder und `/notify` für E-Mail-Benachrichtigungen. Für weitere Origins `ALLOWED_ORIGIN` in `wrangler.toml` anpassen und erneut deployen.
+Der produktive Worker ist unter `https://huettenportal-image-worker.j-s-schulze.workers.dev` erreichbar. Die App verwendet `/upload` für Bilder, `/notify` zum Erstellen archivierter E-Mail-Aufträge und `/email-settings` für den nur Admins zugänglichen globalen Versand-Schalter. Der Schalter steuert die GitHub Actions Repository Variable `EMAIL_ENABLED`; fehlt sie, bleibt der Versand aus Sicherheitsgründen deaktiviert.
 
-Der Worker akzeptiert Firebase-ID-Tokens. Für Bloguploads liest er mit dem authentifizierten Token das eigene Firestore-Dokument `users/{uid}` und prüft `role == "admin"`; Profiluploads sind für alle angemeldeten Nutzer erlaubt.
+Empfängeradressen und Namen stehen im Frontmatter der archivierten Markdown-Datei. Das Mail-Repository muss deshalb privat bleiben. Bei Einladungen werden nur ausgewählte Empfänger archiviert und angeschrieben; dieselben Adressen bestimmen weiterhin den Zugriff auf die Einladung im Portal.
+
+Der Worker akzeptiert Firebase-ID-Tokens. Für Bloguploads und globale E-Mail-Einstellungen prüft er `role == "admin"`; Profiluploads sind für alle angemeldeten Nutzer erlaubt. Der globale Schalter pausiert neue E-Mail-Aufträge, bricht aber keine bereits laufenden E-Mail-Versände ab und verändert keine In-App-Inhalte.
+
+Für den Versand müssen im Mail-Repository die GitHub Actions Secrets `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USER` und `SMTP_PASSWORD` gesetzt sein. `RECIPIENTS` wird nur als Fallback für Archivdateien ohne eigene Empfängerliste benötigt.
