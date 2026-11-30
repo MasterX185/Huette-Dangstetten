@@ -121,6 +121,7 @@ async function githubApi(path, options, env) {
         ...options,
         headers: {
             Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+            "User-Agent": "HuetteDangstetten-Cloudflare-Worker",
             Accept: "application/vnd.github+json",
             "X-GitHub-Api-Version": "2026-03-10",
             "Content-Type": "application/json",
