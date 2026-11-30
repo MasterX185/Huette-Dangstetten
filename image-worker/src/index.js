@@ -216,7 +216,7 @@ async function archiveEmail(category, recipients, title, body, context, env) {
             content: base64Utf8(markdownContent),
             branch: "main"
         })
-    });
+    }, env);
     if (!response.ok) {
         console.error("Email-Archiv konnte nicht geschrieben werden:", response.status, error?.message);
         throw new Error("E-Mail-Auftrag konnte nicht im Archiv gespeichert werden.");
