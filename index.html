@@ -612,6 +612,7 @@
             <button id="auth-submit-btn" class="btn-primary" style="margin-bottom: 10px;">Anmelden</button>
             <div class="auth-divider">oder anmelden mit</div>
             <button id="google-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit Google anmelden</button>
+            <button id="github-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit GitHub anmelden</button>
             <button id="open-event-request-btn" class="btn-secondary auth-provider-btn" type="button">Event anfragen</button>
             <div style="display:flex; gap:8px; margin-top:10px;">
                 <input id="event-access-key-input" type="text" placeholder="Anfrage-Schlüssel eingeben" aria-label="Anfrage-Schlüssel">
@@ -756,7 +757,8 @@
                 </h3>
 
                 <div class="form-group">
-                    <label>Empfänger auswählen</label>
+                    <label>Empfänger auswählen (erhalten die E-Mail und Portal-Zugriff)</label>
+                    <p class="settings-hint">Nur ausgewählte Personen erhalten die Einladung und können sie im Portal öffnen.</p>
                     <div style="display: flex; gap: 8px; margin-bottom: 6px;">
                         <button type="button" class="small-btn btn-secondary" id="select-all-btn" style="flex:1;">Alle auswählen</button>
                         <button type="button" class="small-btn btn-secondary" id="deselect-all-btn" style="flex:1;">Auswahl aufheben</button>
@@ -965,6 +967,16 @@
                         <label class="notification-option"><input type="checkbox" id="notify-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
                     </div>
                     <span id="notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
+                </div>
+
+                <div id="admin-email-control" class="settings-section hidden">
+                    <h4 class="settings-title">Globaler E-Mail-Versand</h4>
+                    <p class="settings-hint">Pausiert neue E-Mail-Aufträge, zum Beispiel beim Debuggen von Blogbeiträgen. In-App-Inhalte und Einladungszugriffe bleiben erhalten; bereits laufende E-Mail-Versände werden nicht abgebrochen.</p>
+                    <label class="notification-option">
+                        <input type="checkbox" id="admin-email-enabled">
+                        <span>E-Mail-Versand aktiviert</span>
+                    </label>
+                    <span id="admin-email-status" role="status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
                 </div>
 
                 <div class="settings-section">

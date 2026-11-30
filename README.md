@@ -1,6 +1,6 @@
 # Hütten-Manager (Firebase Chat & Event Platform)
 
-A full-featured, mobile-first web application designed for group coordination, real-time communication, and invitation management. Built with **vanilla JavaScript**, **Firebase** (Authentication, Cloud Firestore), **Leaflet maps**, and **EmailJS**.
+A full-featured, mobile-first web application designed for group coordination, real-time communication, and invitation management. Built with **vanilla JavaScript**, **Firebase** (Authentication, Cloud Firestore), and **Leaflet maps**. The Cloudflare Worker archives email jobs in a private GitHub repository, where GitHub Actions sends them through SMTP.
 
 ---
 
@@ -22,7 +22,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Group Settings Panel:** In-chat admin panel for quick tag management, participant lookup, and channel deletion.
 
 ### Event Invitations & RSVP
-* **Personalized Email Invitations:** Send customizable HTML email invitations powered by EmailJS using template placeholders like `{{name}}`.
+* **Targeted Email Invitations:** Send customizable email invitations only to selected members; those same members are the only ones who can open the invitation in the portal.
 * **Interactive Maps:** Integrated Leaflet / OpenStreetMap controls to set precise location pins or select from pre-saved locations.
 * **URL & In-App RSVP:** Invited users can confirm (`Yes`) or decline (`No`) directly from email links or within the dashboard.
 * **Live Guest List:** Real-time visibility into current responses and guest attendance counts.
@@ -52,7 +52,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 | :--- | :--- |
 | **Frontend** | HTML5, Modern CSS (Custom Properties / Flexbox / Grid), JavaScript ES6+ (Modules) |
 | **Database & Auth** | Firebase Web SDK v10 (Cloud Firestore, Authentication with Redirect/Popup handling) |
-| **Email Service** | EmailJS Browser SDK |
+| **Email Service** | GitHub REST API, GitHub Actions, SMTP |
 | **Maps & Routing** | Leaflet.js / OpenStreetMap |
 | **Date Pickers** | Flatpickr (German Localization) |
 
@@ -74,7 +74,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 
 ### 1. Prerequisites
 * A [Firebase Project](https://console.firebase.google.com/) with **Authentication** (Email/Password and the desired Google, Apple, and/or Microsoft sign-in providers) and **Cloud Firestore** enabled.
-* An active [EmailJS Account](https://www.emailjs.com/) for dispatching invitations.
+* A private `MasterX185/huette-dangstetten-email` repository with the SMTP GitHub Actions secrets configured.
 
 ### 2. Firebase Configuration
 Update `app.js` with your project's configuration credentials:
@@ -91,16 +91,19 @@ const firebaseConfig = {
 
 ```
 
-Der Einladungs- und Benachrichtigungsversand läuft über den Cloudflare Worker. Dafür wird das vorhandene EmailJS-Template `template_rl8z3ur` mit `to_email`, `subject`, `message`, `from_name` und `reply_to` verwendet.
+Einladungen, Blog-, Chat- und Event-Benachrichtigungen werden über den Cloudflare Worker als Markdown-Dateien im privaten E-Mail-Archiv abgelegt. GitHub Actions übernimmt den SMTP-Versand; Empfängeradressen werden nicht in den E-Mail-Headern veröffentlicht und pro Empfänger personalisiert. Bei Einladungen entspricht die E-Mail-Empfängerauswahl dem Zugriff auf die Einladung im Portal.
 
 ### 3. Cloudflare Worker konfigurieren
 Der Worker ist unter `https://huettenportal-image-worker.j-s-schulze.workers.dev` deployed. Für den Versand müssen einmalig im Verzeichnis `image-worker/` folgende Werte gesetzt werden:
 
 ```bash
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GITHUB_TOKEN
 ```
 
-Als Wert wird der komplette JSON-Inhalt eines Firebase-Service-Accounts eingegeben. Das JSON niemals committen oder in `wrangler.toml` eintragen. Der Worker verwendet zusätzlich die Variablen `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID` und `EMAILJS_PUBLIC_KEY` aus `wrangler.toml`.
+`FIREBASE_SERVICE_ACCOUNT_JSON` ist der komplette JSON-Inhalt eines Firebase-Service-Accounts. `GITHUB_TOKEN` ist ein Fine-grained Personal Access Token mit Zugriff nur auf das Mail-Repository und den Berechtigungen `Contents: Read and write` sowie `Variables: Read and write`. Secrets niemals committen oder in `wrangler.toml` eintragen. Die Werte `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USER` und `SMTP_PASSWORD` müssen als Actions Secrets im Mail-Repository hinterlegt werden.
+
+Im Admin-Profil kann der globale E-Mail-Versand vorübergehend pausiert werden. Die Einstellung steuert die GitHub Actions Repository Variable `EMAIL_ENABLED` und wird vor dem SMTP-Versand im Workflow geprüft. Fehlt die Variable, bleibt der Versand aus Sicherheitsgründen deaktiviert. In-App-Inhalte bleiben während einer Pause verfügbar; bereits laufende SMTP-Versände werden nicht abgebrochen. Empfängeradressen werden im privaten E-Mail-Archiv gespeichert; halte dieses Repository privat.
 
 Der Worker stellt außerdem `/event-request` bereit. Er speichert Event-Anfragen und die zugehörigen Gastnachrichten serverseitig mit dem vorhandenen Service-Account; hierfür sind keine öffentlichen Firestore-Regeln erforderlich. Nach Änderungen im Ordner `image-worker` neu deployen, z. B. mit `npx wrangler@3 deploy`.
 

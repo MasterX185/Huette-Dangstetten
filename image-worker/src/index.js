@@ -115,87 +115,112 @@ async function getUserDocument(uid, accessToken, env) {
     return firestoreDocument(await response.json());
 }
 
+async function githubApi(path, options, env) {
+    if (!env.GITHUB_TOKEN) throw new Error("GITHUB_TOKEN ist im Worker nicht konfiguriert");
+    const response = await fetch(`https://api.github.com/repos/MasterX185/huette-dangstetten-email${path}`, {
+        ...options,
+        headers: {
+            Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2026-03-10",
+            "Content-Type": "application/json",
+            ...(options.headers || {})
+        }
+    });
+    const text = await response.text();
+    let data = null;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            data = { message: text };
+        }
+    }
+    return { response, data };
+}
+
+async function getEmailEnabled(env) {
+    const { response, data } = await githubApi("/actions/variables/EMAIL_ENABLED", { method: "GET" }, env);
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error(data?.message || "E-Mail-Einstellung konnte nicht geladen werden");
+    return String(data?.value).trim().toLowerCase() === "true";
+}
+
+async function setEmailEnabled(enabled, env) {
+    const value = String(enabled);
+    let { response, data } = await githubApi("/actions/variables/EMAIL_ENABLED", {
+        method: "PATCH",
+        body: JSON.stringify({ name: "EMAIL_ENABLED", value })
+    }, env);
+    if (response.status === 404) {
+        ({ response, data } = await githubApi("/actions/variables", {
+            method: "POST",
+            body: JSON.stringify({ name: "EMAIL_ENABLED", value })
+        }, env));
+    }
+    if (!response.ok) throw new Error(data?.message || "E-Mail-Einstellung konnte nicht gespeichert werden");
+    return enabled;
+}
+
 function notificationPreference(user, type) {
     const preferences = user.notificationPreferences || {};
     return preferences[type] !== false && preferences.emailEnabled !== false;
 }
 
-function replacePlaceholders(text, params) {
-    if (typeof text !== "string") return text;
-    let result = text;
-    for (const [key, val] of Object.entries(params)) {
-        if (val !== undefined && val !== null) {
-            result = result.replaceAll(`{{${key}}}`, String(val));
-        }
-    }
-    return result;
+function base64Utf8(value) {
+    const bytes = new TextEncoder().encode(value);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
 }
 
-async function sendEmail(user, title, body, env, extraParams = {}) {
-    if (!env.EMAILJS_SERVICE_ID || !env.EMAILJS_TEMPLATE_ID || !env.EMAILJS_PUBLIC_KEY || !user.email) {
-        console.warn("EmailJS Konfiguration oder Empfänger-E-Mail fehlt:", {
-            serviceId: Boolean(env.EMAILJS_SERVICE_ID),
-            templateId: Boolean(env.EMAILJS_TEMPLATE_ID),
-            publicKey: Boolean(env.EMAILJS_PUBLIC_KEY),
-            userEmail: user?.email
-        });
-        return false;
-    }
+function slugify(value) {
+    return value.normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 48) || "nachricht";
+}
 
-    const mapsUrl = extraParams.mapsUrl || extraParams.maps_url || "";
-    const statusUrl = extraParams.status_url || extraParams.statusUrl || "";
-    const recipientName = user.name || user.email?.split('@')[0] || "Nutzer";
-    const placeholderMap = {
-    name: recipientName,
-    to_name: recipientName,
-    to_email: user.email,
-    datetime: extraParams.datetime || "",
-    maps_url: mapsUrl,
-    status_url: statusUrl,
-    // Dynamische Sichtbarkeit steuern:
-    maps_display: mapsUrl ? "inline-block" : "none",
-    status_display: statusUrl ? "inline-block" : "none",
-    sender: extraParams.sender || env.NOTIFICATION_FROM_NAME || "HüttenPortal",
-    from_name: env.NOTIFICATION_FROM_NAME || "HüttenPortal",
-    reply_to: env.NOTIFICATION_REPLY_TO || env.NOTIFICATION_FROM_EMAIL || user.email,
-    ...extraParams
-};
+async function archiveEmail(category, recipients, title, body, context, env) {
+    if (!(await getEmailEnabled(env))) return false;
+    const validRecipients = recipients.filter(recipient =>
+        recipient?.email && /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(recipient.email)
+    );
+    if (validRecipients.length !== recipients.length) throw new Error("Mindestens eine Empfänger-E-Mail-Adresse ist ungültig");
+    if (!validRecipients.length) return false;
 
-    const personalizedSubject = replacePlaceholders(title, placeholderMap);
-    const personalizedBody = replacePlaceholders(body, placeholderMap);
-
-    const payload = {
-    service_id: env.EMAILJS_SERVICE_ID,
-    template_id: env.EMAILJS_TEMPLATE_ID,
-    user_id: env.EMAILJS_PUBLIC_KEY,
-    ...(env.EMAILJS_PRIVATE_KEY ? { accessToken: env.EMAILJS_PRIVATE_KEY } : {}),
-    template_params: {
-        to_email: user.email,
-        to_name: recipientName,
-        name: recipientName,
-        subject: personalizedSubject,
-        message: personalizedBody,
-        datetime: extraParams.datetime || "",
-        maps_url: mapsUrl,
-        status_url: statusUrl,
-        maps_display: mapsUrl ? "inline-block" : "none",
-        status_display: statusUrl ? "inline-block" : "none",
-        sender: extraParams.sender || env.NOTIFICATION_FROM_NAME || "HüttenPortal",
-        from_name: env.NOTIFICATION_FROM_NAME || "HüttenPortal",
-        reply_to: env.NOTIFICATION_REPLY_TO || env.NOTIFICATION_FROM_EMAIL || user.email,
-        ...extraParams
-    }
-};
-    const response = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+    const safeTitle = String(title || "Neuigkeiten aus der Hütte Dangstetten")
+        .replace(/[\r\n]+/g, " ")
+        .slice(0, 120);
+    const safeBody = String(body || "").slice(0, 5000);
+    const now = new Date();
+    const filename = `${now.toISOString().slice(0, 10)}-${slugify(category)}-${now.getTime()}-${crypto.randomUUID().slice(0, 8)}-${slugify(safeTitle)}.md`;
+    const markdownContent = [
+        "---",
+        `category: ${category}`,
+        `recipients: ${JSON.stringify(validRecipients.map(({ email, name }) => ({ email, name: name || "" })))}`,
+        `context: ${JSON.stringify(context || {})}`,
+        "---",
+        `# ${safeTitle}`,
+        "",
+        safeBody,
+        ""
+    ].join("\n");
+    const { response, data: error } = await githubApi(`/contents/issues/${encodeURIComponent(filename)}`, {
+        method: "PUT",
+        body: JSON.stringify({
+            message: `Archive ${category}: ${safeTitle}`,
+            content: base64Utf8(markdownContent),
+            branch: "main"
+        })
     });
     if (!response.ok) {
-        const errorText = await response.text();
-        console.error("EmailJS-Versand fehlgeschlagen:", response.status, errorText);
+        console.error("Email-Archiv konnte nicht geschrieben werden:", response.status, error?.message);
+        throw new Error("E-Mail-Auftrag konnte nicht im Archiv gespeichert werden.");
     }
-    return response.ok;
+    return true;
 }
 
 async function sendNotifications(request, env, user) {
@@ -212,6 +237,7 @@ async function sendNotifications(request, env, user) {
     if ((payload.type === "blog" || payload.type === "invitations") && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
+    if (!(await getEmailEnabled(env))) return { email: 0, emailEnabled: false };
 
     const { token: accessToken } = await getGoogleAccessToken(env);
     const senderUser = await getUserDocument(user.payload.sub, accessToken, env);
@@ -219,7 +245,6 @@ async function sendNotifications(request, env, user) {
 
     const title = String(payload.title || "HüttenPortal").slice(0, 120);
     const body = String(payload.body || "Es gibt neue Aktivitäten.").slice(0, 500);
-    const result = { email: 0 };
     const recipientUids = payload.type === "test"
         ? [user.payload.sub]
         : payload.type === "invitations"
@@ -233,15 +258,51 @@ async function sendNotifications(request, env, user) {
         ...(payload.data || {})
     };
 
+    const recipients = [];
     for (const uid of recipientUids) {
         const recipient = await getUserDocument(uid, accessToken, env);
         if (!recipient) continue;
         const shouldSend = (payload.type === "invitations" || payload.type === "test") ? true : notificationPreference(recipient, payload.type);
-        if (shouldSend && await sendEmail(recipient, title, body, env, extraParams)) {
-            result.email++;
-        }
+        if (shouldSend && recipient.email) recipients.push({ email: recipient.email, name: recipient.name || "" });
     }
-    return result;
+    if (!recipients.length) return { email: 0, emailEnabled: true };
+
+    const category = {
+        blog: "Blogpost",
+        invitations: "Einladung",
+        chat: "Benachrichtigung",
+        test: "Test"
+    }[payload.type];
+    const mapsUrl = extraParams.mapsUrl || extraParams.maps_url || "";
+    const context = {
+        ...extraParams,
+        maps_url: mapsUrl,
+        status_url: extraParams.status_url || extraParams.statusUrl || "",
+        maps_display: mapsUrl ? "inline-block" : "none",
+        status_display: extraParams.status_url || extraParams.statusUrl ? "inline-block" : "none"
+    };
+    const archived = await archiveEmail(category, recipients, title, body, context, env);
+    return {
+        email: archived ? recipients.length : 0,
+        emailEnabled: archived ? true : await getEmailEnabled(env)
+    };
+}
+
+async function handleEmailSettings(request, env, user) {
+    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        throw new Error("Nur Admins dürfen den E-Mail-Versand steuern");
+    }
+    let payload;
+    try {
+        payload = await request.json();
+    } catch {
+        throw new Error("Ungültige E-Mail-Einstellung");
+    }
+    if (payload.action === "get") return { enabled: await getEmailEnabled(env) };
+    if (payload.action !== "set" || typeof payload.enabled !== "boolean") {
+        throw new Error("Ungültige E-Mail-Einstellung");
+    }
+    return { enabled: await setEmailEnabled(payload.enabled, env) };
 }
 
 function firestoreField(value) {
@@ -323,13 +384,12 @@ async function notifyEventAdmins(eventRequest, accessToken, env) {
             sender: eventRequest.name || "Gast",
             name: eventRequest.name || "Gast"
         };
-        for (const admin of admins) {
-            if (admin.email && admin.notificationPreferences?.eventRequests !== false) {
-                await sendEmail(admin, subject, body, env, extraParams);
-            }
-        }
+        const recipients = admins
+            .filter(admin => admin.email && admin.notificationPreferences?.eventRequests !== false)
+            .map(admin => ({ email: admin.email, name: admin.name || "" }));
+        await archiveEmail("Event-Anfrage", recipients, subject, body, extraParams, env);
     } catch (error) {
-        console.warn("Admin-Benachrichtigung für Event-Anfrage fehlgeschlagen:", error);
+        console.warn("E-Mail-Archiv für Event-Anfrage fehlgeschlagen:", error);
     }
 }
 
@@ -341,10 +401,10 @@ async function notifyEventRequester(eventRequest, subject, body, env) {
                 name: eventRequest.name || "Anfrager",
                 sender: "Dein Hütten-Team"
             };
-            await sendEmail({ email: eventRequest.email, name: eventRequest.name }, subject, body, env, extraParams);
+            await archiveEmail("Event-Anfrage", [{ email: eventRequest.email, name: eventRequest.name || "" }], subject, body, extraParams, env);
         }
     } catch (error) {
-        console.warn("E-Mail an Anfrager fehlgeschlagen:", error);
+        console.warn("E-Mail-Archiv für Anfrager fehlgeschlagen:", error);
     }
 }
 
@@ -457,9 +517,9 @@ export default {
 
         const url = new URL(request.url);
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", notify: "/notify", eventRequest: "/event-request" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", notify: "/notify", emailSettings: "/email-settings", eventRequest: "/event-request" }, 200, request, env);
         }
-        if (!["/upload", "/notify", "/event-request"].includes(url.pathname) || request.method !== "POST") {
+        if (!["/upload", "/notify", "/email-settings", "/event-request"].includes(url.pathname) || request.method !== "POST") {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -483,6 +543,14 @@ export default {
                 return json(await sendNotifications(request, env, user), 200, request, env);
             } catch (error) {
                 return json({ error: error.message || "Benachrichtigungen konnten nicht versendet werden" }, 400, request, env);
+            }
+        }
+
+        if (url.pathname === "/email-settings") {
+            try {
+                return json(await handleEmailSettings(request, env, user), 200, request, env);
+            } catch (error) {
+                return json({ error: error.message || "E-Mail-Einstellung konnte nicht verarbeitet werden" }, 400, request, env);
             }
         }
 
