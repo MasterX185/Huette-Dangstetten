@@ -41,6 +41,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
 * **Dark Mode:** Toggleable dark theme with system preference fallback and local persistence.
+* **Personal Designs:** Five themes, including a dashboard layout and an 8-bit arcade layout, each with light and dark modes. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
 * **Performance:** Static lightweight backgrounds, reduced blur cost, deferred third-party scripts, and guarded Firebase listener initialization.
 * **Notifications:** Per-user settings for email notification preferences.
 
@@ -63,6 +64,8 @@ A full-featured, mobile-first web application designed for group coordination, r
 ```text
 ├── index.html        # Main HTML structure, modal views, and CSS variables/styles
 ├── app.js            # Main application logic, Firebase SDK setup, and real-time listeners
+├── firestore.rules  # Firestore access rules
+├── firebase.json    # Firebase CLI rules configuration
 ├── image-worker/     # Cloudflare Worker for authenticated external image uploads
 ├── CHANGELOG.md      # Chronological project changes
 └── README.md         # Technical documentation and user guide
@@ -124,89 +127,15 @@ By default, newly registered users receive the `user` role. To elevate an accoun
 
 ## Cloud Firestore Security Rules
 
-Apply these rules in your **Firebase Console** under **Firestore Database > Rules**:
+The canonical rules are in [firestore.rules](firestore.rules). Users may update their own email, notification preferences, profile photo, and one of the approved design IDs; roles and group assignments remain admin-only. New accounts start with the recommended `forest` design; existing accounts without a preference also use it until they choose another.
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    
-    // --- Helper Functions ---
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-    
-    function isAdmin() {
-      return isAuthenticated() && 
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-    }
+Deploy with Firebase CLI after selecting the correct project:
 
-    function hasTag(tagName) {
-      return isAuthenticated() && 
-        tagName in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tags;
-    }
-
-    // --- User Profiles ---
-    match /users/{userId} {
-      allow read: if isAuthenticated();
-      // Admins can update any user; users can edit their own profile
-      allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-    }
-
-    // --- Saved Locations ---
-    match /locations/{locationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // --- Invitations & Responses ---
-    match /invitations/{invitationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-
-      // RSVP Subcollection
-      match /responses/{userId} {
-        allow read: if isAuthenticated();
-        allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-      }
-    }
-
-    // --- Tags / Group Channels Metadata ---
-    match /tags/{tagId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // --- Email Templates ---
-    match /templates/{templateId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // --- Chat Room Metadata ---
-    match /chat_groups/{groupId} {
-      allow read: if isAuthenticated();
-      allow create, delete, update: if isAdmin();
-    }
-
-    // --- Chat Messages Subcollection ---
-    match /chats/{roomId}/messages/{messageId} {
-      allow read: if isAuthenticated();
-      
-      // Write permission logic:
-      // 1. 'global' room (all authenticated users)
-      // 2. Direct Messages (room ID contains the sender's UID or Email)
-      // 3. Tag channels (admin OR user possessing the corresponding tag)
-      allow create: if isAuthenticated() && (
-        roomId == 'global' ||
-        roomId.matches('.*' + request.auth.uid + '.*') ||
-        roomId.matches('.*' + request.auth.token.email + '.*') ||
-        (roomId.matches('^tag_.*') && (isAdmin() || hasTag(roomId.replace('tag_', ''))))
-      );
-    }
-  }
-}
+```sh
+firebase deploy --only firestore:rules --project <project-id>
 ```
+
+Alternatively, copy [firestore.rules](firestore.rules) into **Firebase Console > Firestore Database > Rules**.
 
 ---
 

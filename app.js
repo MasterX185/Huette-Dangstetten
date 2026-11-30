@@ -51,6 +51,8 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     invitations: true,
     eventRequests: true
 };
+const DEFAULT_DESIGN = 'forest';
+const AVAILABLE_DESIGNS = ['forest', 'slate', 'terracotta', 'dashboard', 'pixel'];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
 function escapeHtml(value) {
@@ -133,6 +135,7 @@ async function ensureUserDocument(user) {
             email: user.email || '',
             role: 'user',
             tags: [],
+            design: DEFAULT_DESIGN,
             notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
         };
         await setDoc(userRef, newUserData);
@@ -150,6 +153,11 @@ async function ensureUserDocument(user) {
     if (!data.notificationPreferences) {
         await updateDoc(userRef, { notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES } });
         data.notificationPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES };
+    }
+
+    if (!AVAILABLE_DESIGNS.includes(data.design)) {
+        await updateDoc(userRef, { design: DEFAULT_DESIGN });
+        data.design = DEFAULT_DESIGN;
     }
     return data;
 }
@@ -553,6 +561,8 @@ const openAppMenuBtn = document.getElementById('open-app-menu-btn');
 const closeAppMenuBtn = document.getElementById('close-app-menu-btn');
 const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const themeToggleState = document.getElementById('theme-toggle-state');
+const designSelect = document.getElementById('design-select');
+const designSaveStatus = document.getElementById('design-save-status');
 
 function applyTheme(theme) {
     const isDark = theme === 'dark';
@@ -562,10 +572,43 @@ function applyTheme(theme) {
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
 }
 
+function applyDesign(design) {
+    const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
+    document.documentElement.dataset.design = selectedDesign;
+    if (designSelect) designSelect.value = selectedDesign;
+    return selectedDesign;
+}
+
+async function saveDesignPreference() {
+    if (!designSelect) return;
+
+    const selectedDesign = applyDesign(designSelect.value);
+    if (!auth.currentUser || !currentUserData) {
+        applyDesign(currentUserData?.design || DEFAULT_DESIGN);
+        if (designSaveStatus) designSaveStatus.innerText = 'Bitte erneut anmelden, um das Design zu speichern.';
+        return;
+    }
+
+    designSelect.disabled = true;
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { design: selectedDesign });
+        currentUserData.design = selectedDesign;
+        if (designSaveStatus) designSaveStatus.innerText = 'Design gespeichert.';
+    } catch (error) {
+        applyDesign(currentUserData.design || DEFAULT_DESIGN);
+        if (designSaveStatus) designSaveStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+        console.error('Design konnte nicht gespeichert werden:', error);
+    } finally {
+        designSelect.disabled = false;
+    }
+}
+
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+applyDesign(DEFAULT_DESIGN);
 themeToggleBtn?.addEventListener('click', () => {
     applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 });
+designSelect?.addEventListener('change', saveDesignPreference);
 
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
@@ -749,8 +792,13 @@ authSubmitBtn?.addEventListener('click', async () => {
                 return; 
             }
             const cred = await createUserWithEmailAndPassword(auth, email, password);
-            await setDoc(doc(db, "users", cred.user.uid), { name, email, role: 'user', tags: [] });
-            
+            await setDoc(doc(db, "users", cred.user.uid), {
+                name,
+                email,
+                role: 'user',
+                tags: [],
+                design: DEFAULT_DESIGN
+            }, { merge: true });
             await sendEmailVerification(cred.user);
             authMessage.style.color = 'var(--success)';
             authMessage.innerText = 'Account erstellt! Bitte prüfe deinen Posteingang und bestätige deine E-Mail-Adresse.';
@@ -1033,6 +1081,7 @@ onAuthStateChanged(auth, async (user) => {
     if (user) {
         guestRequestSection.classList.add('hidden');
         currentUserData = await ensureUserDocument(user);
+        applyDesign(currentUserData.design || DEFAULT_DESIGN);
         authSection.classList.add('hidden');
         appSection.classList.remove('hidden');
         updateUIForCurrentUser();
