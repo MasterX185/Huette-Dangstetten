@@ -41,7 +41,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
 * **Dark Mode:** Toggleable dark theme with system preference fallback and local persistence.
-* **Personal Designs:** Five themes, including a dashboard layout and an 8-bit arcade layout, each with light and dark modes. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
+* **Personal Designs:** Fifteen themes with light and dark modes, including dashboard, newspaper, terminal, and 8-bit arcade layouts. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
 * **Performance:** Static lightweight backgrounds, reduced blur cost, deferred third-party scripts, and guarded Firebase listener initialization.
 * **Notifications:** Per-user settings for email notification preferences.
 

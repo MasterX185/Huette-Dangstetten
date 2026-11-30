@@ -52,7 +52,11 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     eventRequests: true
 };
 const DEFAULT_DESIGN = 'forest';
-const AVAILABLE_DESIGNS = ['forest', 'slate', 'terracotta', 'dashboard', 'pixel'];
+const AVAILABLE_DESIGNS = [
+    'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+    'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+    'sunset', 'monochrome', 'postcard', 'copper', 'minimal'
+];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
 function escapeHtml(value) {

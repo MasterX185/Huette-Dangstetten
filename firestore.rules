@@ -22,7 +22,11 @@ service cloud.firestore {
         changedFields.hasOnly(['name', 'email', 'notificationPreferences', 'photoURL', 'design']) &&
         (!changedFields.hasAny(['design']) ||
           (request.resource.data.keys().hasAny(['design']) &&
-            request.resource.data.design in ['forest', 'slate', 'terracotta', 'dashboard', 'pixel']));
+            request.resource.data.design in [
+              'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+              'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+              'sunset', 'monochrome', 'postcard', 'copper', 'minimal'
+            ]));
     }
 
     match /users/{userId} {
@@ -36,7 +40,11 @@ service cloud.firestore {
           'name', 'email', 'role', 'tags', 'design', 'notificationPreferences'
         ]) &&
         (!request.resource.data.keys().hasAny(['design']) ||
-          request.resource.data.design in ['forest', 'slate', 'terracotta', 'dashboard', 'pixel']);
+          request.resource.data.design in [
+            'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+            'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+            'sunset', 'monochrome', 'postcard', 'copper', 'minimal'
+          ]);
       allow update: if isAdmin() || canUpdateOwnProfile(userId);
       allow delete: if isAdmin();
     }
