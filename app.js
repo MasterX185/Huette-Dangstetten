@@ -55,7 +55,9 @@ const DEFAULT_DESIGN = 'forest';
 const AVAILABLE_DESIGNS = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
     'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
-    'sunset', 'monochrome', 'postcard', 'copper', 'minimal'
+    'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+    'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+    'aurora', 'zen', 'retro', 'highcontrast', 'compact'
 ];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---

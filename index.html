@@ -1841,6 +1841,707 @@
             :root[data-design="terminal"] .menu-design-setting select { width: 152px; }
             :root[data-design="terminal"] #design-save-status { display: none; }
         }
+
+        :root[data-design="liquid"] {
+            --primary: #4169b2;
+            --primary-dark: #31518f;
+            --primary-light: #e4ecfc;
+            --on-primary: #ffffff;
+            --secondary: #687eb8;
+            --accent: #bd68a1;
+            --background: #e9effb;
+            --surface: rgba(255, 255, 255, 0.66);
+            --surface-container: rgba(255, 255, 255, 0.48);
+            --surface-container-high: rgba(255, 255, 255, 0.78);
+            --text: #202c46;
+            --text-muted: #64728e;
+            --border: rgba(255, 255, 255, 0.68);
+            --border-strong: rgba(116, 140, 191, 0.35);
+            --danger: #b94d69;
+            --success: #318069;
+            --radius-sm: 14px;
+            --radius-md: 24px;
+            --radius-lg: 34px;
+            --shadow: 0 16px 38px rgba(67, 91, 145, 0.13);
+            --focus-ring: rgba(65, 105, 178, 0.25);
+        }
+        :root[data-design="liquid"][data-theme="dark"] {
+            --primary: #a9c2ff;
+            --primary-dark: #c8d7ff;
+            --primary-light: rgba(107, 136, 204, 0.23);
+            --on-primary: #1c2a48;
+            --secondary: #b7b9f4;
+            --accent: #e4a5d0;
+            --background: #11182a;
+            --surface: rgba(36, 48, 77, 0.62);
+            --surface-container: rgba(44, 58, 91, 0.48);
+            --surface-container-high: rgba(56, 71, 108, 0.72);
+            --text: #eff3ff;
+            --text-muted: #b0bad5;
+            --border: rgba(206, 219, 255, 0.16);
+            --border-strong: rgba(206, 219, 255, 0.3);
+            --danger: #ff9aaf;
+            --success: #92dec0;
+            --shadow: 0 18px 42px rgba(0, 0, 0, 0.3);
+            --focus-ring: rgba(169, 194, 255, 0.32);
+        }
+
+        :root[data-design="frosted"] {
+            --primary: #496d7c;
+            --primary-dark: #355663;
+            --primary-light: rgba(224, 240, 244, 0.8);
+            --on-primary: #ffffff;
+            --secondary: #688993;
+            --accent: #bf8962;
+            --background: #dcebef;
+            --surface: rgba(255, 255, 255, 0.56);
+            --surface-container: rgba(244, 251, 252, 0.42);
+            --surface-container-high: rgba(255, 255, 255, 0.72);
+            --text: #243b42;
+            --text-muted: #60777c;
+            --border: rgba(255, 255, 255, 0.72);
+            --border-strong: rgba(82, 124, 135, 0.3);
+            --danger: #b84d4d;
+            --success: #397b61;
+            --radius-sm: 10px;
+            --radius-md: 16px;
+            --radius-lg: 24px;
+            --shadow: 0 10px 32px rgba(44, 82, 92, 0.12);
+            --focus-ring: rgba(73, 109, 124, 0.24);
+        }
+        :root[data-design="frosted"][data-theme="dark"] {
+            --primary: #9dcbd2;
+            --primary-dark: #bddde0;
+            --primary-light: rgba(66, 104, 111, 0.42);
+            --on-primary: #172e32;
+            --secondary: #abc9cb;
+            --accent: #e0ad87;
+            --background: #122126;
+            --surface: rgba(34, 57, 64, 0.6);
+            --surface-container: rgba(40, 67, 74, 0.45);
+            --surface-container-high: rgba(53, 81, 87, 0.72);
+            --text: #e8f3f2;
+            --text-muted: #aabfc0;
+            --border: rgba(219, 245, 242, 0.15);
+            --border-strong: rgba(219, 245, 242, 0.29);
+            --danger: #ef9690;
+            --success: #8dd0b0;
+            --shadow: 0 12px 34px rgba(0, 0, 0, 0.28);
+            --focus-ring: rgba(157, 203, 210, 0.3);
+        }
+
+        :root[data-design="material3"] {
+            --primary: #6750a4;
+            --primary-dark: #513c91;
+            --primary-light: #e9ddff;
+            --on-primary: #ffffff;
+            --secondary: #625b71;
+            --accent: #9a477d;
+            --background: #f7f2fa;
+            --surface: #fffbff;
+            --surface-container: #f1ecf4;
+            --surface-container-high: #e9e2ee;
+            --text: #1d1b20;
+            --text-muted: #68636d;
+            --border: #e9e2ec;
+            --border-strong: #d5ceda;
+            --danger: #b3261e;
+            --success: #386a45;
+            --radius-sm: 12px;
+            --radius-md: 24px;
+            --radius-lg: 32px;
+            --shadow: 0 2px 6px rgba(29, 27, 32, 0.08);
+            --focus-ring: rgba(103, 80, 164, 0.25);
+        }
+        :root[data-design="material3"][data-theme="dark"] {
+            --primary: #d0bcff;
+            --primary-dark: #e4d8ff;
+            --primary-light: #4f378b;
+            --on-primary: #381e72;
+            --secondary: #ccc2dc;
+            --accent: #efb8dc;
+            --background: #141218;
+            --surface: #211f26;
+            --surface-container: #29262f;
+            --surface-container-high: #332f3b;
+            --text: #e6e1e9;
+            --text-muted: #c1bbc5;
+            --border: #38343e;
+            --border-strong: #494450;
+            --danger: #f2b8b5;
+            --success: #a8d5b0;
+            --shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+            --focus-ring: rgba(208, 188, 255, 0.32);
+        }
+
+        :root[data-design="brutalist"] {
+            --primary: #111111;
+            --primary-dark: #000000;
+            --primary-light: #e8e5de;
+            --on-primary: #ffffff;
+            --secondary: #44413b;
+            --accent: #e54b2f;
+            --background: #f2f0e9;
+            --surface: #fffef9;
+            --surface-container: #e8e5dc;
+            --surface-container-high: #dcd8ce;
+            --text: #111111;
+            --text-muted: #4d4b46;
+            --border: #111111;
+            --border-strong: #111111;
+            --danger: #c52e22;
+            --success: #24733b;
+            --radius-sm: 0px;
+            --radius-md: 0px;
+            --radius-lg: 0px;
+            --shadow: 6px 6px 0 #111111;
+            --focus-ring: rgba(229, 75, 47, 0.28);
+        }
+        :root[data-design="brutalist"][data-theme="dark"] {
+            --primary: #f2eee5;
+            --primary-dark: #ffffff;
+            --primary-light: #383630;
+            --on-primary: #111111;
+            --secondary: #c5c0b5;
+            --accent: #ff6848;
+            --background: #171715;
+            --surface: #24231f;
+            --surface-container: #302f2a;
+            --surface-container-high: #3c3a34;
+            --text: #f2eee5;
+            --text-muted: #c1bdb3;
+            --border: #f2eee5;
+            --border-strong: #f2eee5;
+            --danger: #ff8673;
+            --success: #87d79a;
+            --shadow: 6px 6px 0 #050505;
+            --focus-ring: rgba(255, 104, 72, 0.35);
+        }
+
+        :root[data-design="bauhaus"] {
+            --primary: #164c9b;
+            --primary-dark: #103973;
+            --primary-light: #dce8f8;
+            --on-primary: #ffffff;
+            --secondary: #252525;
+            --accent: #e33d2f;
+            --background: #f6f1e4;
+            --surface: #fffdf6;
+            --surface-container: #eee7d6;
+            --surface-container-high: #e2d8c2;
+            --text: #211f1b;
+            --text-muted: #5e594f;
+            --border: #d8cdb5;
+            --border-strong: #292621;
+            --danger: #c12e27;
+            --success: #28714b;
+            --radius-sm: 0px;
+            --radius-md: 2px;
+            --radius-lg: 4px;
+            --shadow: 4px 4px 0 #292621;
+            --focus-ring: rgba(22, 76, 155, 0.27);
+        }
+        :root[data-design="bauhaus"][data-theme="dark"] {
+            --primary: #83b3ff;
+            --primary-dark: #b0ceff;
+            --primary-light: #263d60;
+            --on-primary: #15243b;
+            --secondary: #e5dfd0;
+            --accent: #ff7866;
+            --background: #1d1b18;
+            --surface: #292722;
+            --surface-container: #35322c;
+            --surface-container-high: #423e36;
+            --text: #f3eddf;
+            --text-muted: #c3bcad;
+            --border: #514c40;
+            --border-strong: #e5dfd0;
+            --danger: #ff9186;
+            --success: #8bd19f;
+            --shadow: 4px 4px 0 #090909;
+            --focus-ring: rgba(131, 179, 255, 0.35);
+        }
+
+        :root[data-design="aurora"] {
+            --primary: #5750a8;
+            --primary-dark: #413b88;
+            --primary-light: #e9e7ff;
+            --on-primary: #ffffff;
+            --secondary: #3b8c8a;
+            --accent: #c05a9b;
+            --background: #f2f0fa;
+            --surface: #fffefe;
+            --surface-container: #eeedf6;
+            --surface-container-high: #e3e1ef;
+            --text: #28243d;
+            --text-muted: #716b89;
+            --border: #e2dfef;
+            --border-strong: #cbc6df;
+            --danger: #b54161;
+            --success: #347b70;
+            --radius-sm: 10px;
+            --radius-md: 18px;
+            --radius-lg: 26px;
+            --shadow: 0 8px 26px rgba(75, 66, 140, 0.1);
+            --focus-ring: rgba(87, 80, 168, 0.26);
+        }
+        :root[data-design="aurora"][data-theme="dark"] {
+            --primary: #b7aaff;
+            --primary-dark: #d4cbff;
+            --primary-light: #373052;
+            --on-primary: #251e43;
+            --secondary: #77ded0;
+            --accent: #f29bd0;
+            --background: #121323;
+            --surface: #1c1d33;
+            --surface-container: #242541;
+            --surface-container-high: #2f3051;
+            --text: #f0efff;
+            --text-muted: #b3b3d2;
+            --border: #343553;
+            --border-strong: #4d4e73;
+            --danger: #ff9daa;
+            --success: #83e0bd;
+            --shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
+            --focus-ring: rgba(183, 170, 255, 0.35);
+        }
+
+        :root[data-design="zen"] {
+            --primary: #536e65;
+            --primary-dark: #40574f;
+            --primary-light: #e9efeb;
+            --on-primary: #ffffff;
+            --secondary: #78847b;
+            --accent: #9c8060;
+            --background: #faf9f5;
+            --surface: #fffefa;
+            --surface-container: #f5f4ee;
+            --surface-container-high: #eeece4;
+            --text: #303632;
+            --text-muted: #777e77;
+            --border: #e9e8e0;
+            --border-strong: #d8d8ce;
+            --danger: #aa5a52;
+            --success: #52775d;
+            --radius-sm: 8px;
+            --radius-md: 14px;
+            --radius-lg: 20px;
+            --shadow: none;
+            --focus-ring: rgba(83, 110, 101, 0.2);
+        }
+        :root[data-design="zen"][data-theme="dark"] {
+            --primary: #a9c8b7;
+            --primary-dark: #c3d9cd;
+            --primary-light: #2a3931;
+            --on-primary: #1a2821;
+            --secondary: #b5c0b5;
+            --accent: #d1b28e;
+            --background: #191d1a;
+            --surface: #222824;
+            --surface-container: #292f2a;
+            --surface-container-high: #333a34;
+            --text: #e9ede8;
+            --text-muted: #aab2aa;
+            --border: #343b35;
+            --border-strong: #465047;
+            --danger: #e69b8e;
+            --success: #9bc9a6;
+            --shadow: none;
+            --focus-ring: rgba(169, 200, 183, 0.3);
+        }
+
+        :root[data-design="retro"] {
+            --primary: #9b5539;
+            --primary-dark: #773f2c;
+            --primary-light: #f1e5d5;
+            --on-primary: #ffffff;
+            --secondary: #52684f;
+            --accent: #c08a36;
+            --background: #eee5d3;
+            --surface: #f9f2e3;
+            --surface-container: #e7dcc6;
+            --surface-container-high: #d9cbb1;
+            --text: #362d24;
+            --text-muted: #756755;
+            --border: #d1c1a6;
+            --border-strong: #9d8764;
+            --danger: #a33e33;
+            --success: #427046;
+            --radius-sm: 5px;
+            --radius-md: 9px;
+            --radius-lg: 14px;
+            --shadow: 0 4px 0 rgba(68, 51, 34, 0.16);
+            --focus-ring: rgba(155, 85, 57, 0.25);
+        }
+        :root[data-design="retro"][data-theme="dark"] {
+            --primary: #e5ad82;
+            --primary-dark: #f0c6a5;
+            --primary-light: #493328;
+            --on-primary: #2a1c13;
+            --secondary: #b6c38d;
+            --accent: #f0ca78;
+            --background: #221e1a;
+            --surface: #2d2721;
+            --surface-container: #383027;
+            --surface-container-high: #453a2e;
+            --text: #f1e8d8;
+            --text-muted: #c0b19a;
+            --border: #4e4234;
+            --border-strong: #695742;
+            --danger: #ee9484;
+            --success: #a1c98b;
+            --shadow: 0 4px 0 rgba(0, 0, 0, 0.3);
+            --focus-ring: rgba(229, 173, 130, 0.32);
+        }
+
+        :root[data-design="highcontrast"] {
+            --primary: #151515;
+            --primary-dark: #000000;
+            --primary-light: #ffeb3b;
+            --on-primary: #ffffff;
+            --secondary: #343434;
+            --accent: #f0c900;
+            --background: #fffef7;
+            --surface: #ffffff;
+            --surface-container: #fff9d6;
+            --surface-container-high: #fff0a3;
+            --text: #101010;
+            --text-muted: #383838;
+            --border: #171717;
+            --border-strong: #101010;
+            --danger: #b00020;
+            --success: #006b36;
+            --radius-sm: 2px;
+            --radius-md: 4px;
+            --radius-lg: 6px;
+            --shadow: 3px 3px 0 #111111;
+            --focus-ring: rgba(0, 0, 0, 0.55);
+        }
+        :root[data-design="highcontrast"][data-theme="dark"] {
+            --primary: #ffeb3b;
+            --primary-dark: #fff48a;
+            --primary-light: #3c3610;
+            --on-primary: #111111;
+            --secondary: #ffffff;
+            --accent: #ff9e00;
+            --background: #080808;
+            --surface: #151515;
+            --surface-container: #202020;
+            --surface-container-high: #2b2b2b;
+            --text: #ffffff;
+            --text-muted: #e4e4e4;
+            --border: #ffffff;
+            --border-strong: #ffffff;
+            --danger: #ff7979;
+            --success: #6aff9a;
+            --shadow: 3px 3px 0 #ffeb3b;
+            --focus-ring: rgba(255, 235, 59, 0.68);
+        }
+
+        :root[data-design="compact"] {
+            --primary: #355d74;
+            --primary-dark: #29485a;
+            --primary-light: #e4edf2;
+            --on-primary: #ffffff;
+            --secondary: #5d7380;
+            --accent: #bd783d;
+            --background: #eef1f3;
+            --surface: #ffffff;
+            --surface-container: #f4f6f7;
+            --surface-container-high: #e7ebed;
+            --text: #222c32;
+            --text-muted: #64717a;
+            --border: #e0e5e8;
+            --border-strong: #c8d1d6;
+            --danger: #ad4242;
+            --success: #32734e;
+            --radius-sm: 4px;
+            --radius-md: 6px;
+            --radius-lg: 8px;
+            --shadow: 0 1px 3px rgba(20, 36, 45, 0.06);
+            --focus-ring: rgba(53, 93, 116, 0.2);
+        }
+        :root[data-design="compact"][data-theme="dark"] {
+            --primary: #9bc2d6;
+            --primary-dark: #bed6e2;
+            --primary-light: #293943;
+            --on-primary: #18262d;
+            --secondary: #b2c2ca;
+            --accent: #e3aa70;
+            --background: #171c20;
+            --surface: #20272b;
+            --surface-container: #262f34;
+            --surface-container-high: #303a40;
+            --text: #e8edef;
+            --text-muted: #a6b1b6;
+            --border: #303a3f;
+            --border-strong: #46535a;
+            --danger: #ed9292;
+            --success: #8bc69e;
+            --shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+            --focus-ring: rgba(155, 194, 214, 0.3);
+        }
+
+        :root[data-design="liquid"] body {
+            background:
+                radial-gradient(ellipse at 12% 18%, rgba(119, 170, 255, 0.42), transparent 34%),
+                radial-gradient(ellipse at 82% 10%, rgba(240, 161, 219, 0.34), transparent 32%),
+                radial-gradient(ellipse at 78% 88%, rgba(121, 218, 210, 0.3), transparent 38%),
+                var(--background);
+        }
+        :root[data-design="liquid"][data-theme="dark"] body {
+            background:
+                radial-gradient(ellipse at 12% 18%, rgba(87, 123, 216, 0.25), transparent 34%),
+                radial-gradient(ellipse at 82% 10%, rgba(183, 94, 171, 0.2), transparent 32%),
+                radial-gradient(ellipse at 78% 88%, rgba(62, 165, 160, 0.18), transparent 38%),
+                var(--background);
+        }
+        :root[data-design="liquid"] .card,
+        :root[data-design="liquid"] .app-bar,
+        :root[data-design="liquid"] .app-menu,
+        :root[data-design="liquid"] .chat-container,
+        :root[data-design="liquid"] .modal-box {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow), inset 0 1px rgba(255, 255, 255, 0.65);
+            backdrop-filter: blur(28px) saturate(170%);
+            -webkit-backdrop-filter: blur(28px) saturate(170%);
+        }
+        :root[data-design="liquid"] .app-menu {
+            border-radius: 0 30px 30px 0;
+            background: color-mix(in srgb, var(--surface) 78%, transparent);
+        }
+        :root[data-design="liquid"] .card { border-radius: 28px; }
+        :root[data-design="liquid"] .app-bar { border-radius: 0 0 24px 24px; }
+
+        :root[data-design="frosted"] body {
+            background:
+                radial-gradient(circle at 18% 22%, rgba(127, 188, 197, 0.42), transparent 28%),
+                radial-gradient(circle at 80% 75%, rgba(203, 177, 152, 0.34), transparent 30%),
+                linear-gradient(135deg, #dcebef, #edf2eb 50%, #e8e6e0);
+        }
+        :root[data-design="frosted"][data-theme="dark"] body {
+            background:
+                radial-gradient(circle at 18% 22%, rgba(52, 121, 133, 0.35), transparent 28%),
+                radial-gradient(circle at 80% 75%, rgba(118, 86, 64, 0.3), transparent 30%),
+                linear-gradient(135deg, #122126, #192723 50%, #1d2020);
+        }
+        :root[data-design="frosted"] .card,
+        :root[data-design="frosted"] .app-menu,
+        :root[data-design="frosted"] .app-bar,
+        :root[data-design="frosted"] .chat-container,
+        :root[data-design="frosted"] .modal-box,
+        :root[data-design="frosted"] .blog-preview {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow), inset 0 1px rgba(255, 255, 255, 0.72);
+            backdrop-filter: blur(22px) saturate(145%);
+            -webkit-backdrop-filter: blur(22px) saturate(145%);
+        }
+        :root[data-design="frosted"] .app-menu {
+            border-radius: 0 20px 20px 0;
+            background: color-mix(in srgb, var(--surface) 82%, transparent);
+        }
+        :root[data-design="frosted"] .card { border-radius: 18px; }
+
+        :root[data-design="material3"] .app-bar {
+            min-height: 76px;
+            border: 0;
+            background: var(--surface-container);
+        }
+        :root[data-design="material3"] .app-bar-menu {
+            width: 52px;
+            height: 52px;
+            border-radius: 18px;
+        }
+        :root[data-design="material3"] .card {
+            border: 0;
+            border-radius: 28px;
+            box-shadow: var(--shadow);
+            padding: clamp(24px, 3vw, 34px);
+        }
+        :root[data-design="material3"] button,
+        :root[data-design="material3"] .btn { border-radius: 999px; }
+        :root[data-design="material3"] .menu-item { border-radius: 18px; }
+        :root[data-design="material3"] .menu-item.active {
+            background: var(--primary-light);
+            color: var(--primary-dark);
+            box-shadow: none;
+        }
+        :root[data-design="material3"] .app-menu-mark {
+            border-radius: 16px 16px 16px 4px;
+            background: var(--primary);
+            color: var(--on-primary);
+        }
+        :root[data-design="material3"] .settings-section { border-color: var(--border); }
+
+        :root[data-design="brutalist"] body,
+        :root[data-design="brutalist"] body * {
+            font-family: Arial, Helvetica, sans-serif;
+        }
+        :root[data-design="brutalist"] h2,
+        :root[data-design="brutalist"] h3 {
+            font-weight: 900;
+            letter-spacing: -0.07em;
+            text-transform: uppercase;
+        }
+        :root[data-design="brutalist"] .app-bar { border-bottom: 4px solid var(--text); }
+        :root[data-design="brutalist"] .card,
+        :root[data-design="brutalist"] .chat-container,
+        :root[data-design="brutalist"] .blog-preview {
+            border: 2px solid var(--text);
+            box-shadow: var(--shadow);
+        }
+        :root[data-design="brutalist"] .menu-item.active {
+            background: var(--accent);
+            color: #ffffff;
+            box-shadow: 4px 4px 0 var(--text);
+        }
+        :root[data-design="brutalist"] button,
+        :root[data-design="brutalist"] .btn { border: 2px solid var(--text); }
+        :root[data-design="brutalist"] .app-menu-mark {
+            border: 2px solid var(--text);
+            background: var(--accent);
+            color: #ffffff;
+            transform: rotate(-4deg);
+        }
+        :root[data-design="brutalist"] .container { max-width: 1200px; }
+
+        :root[data-design="bauhaus"] body {
+            background:
+                radial-gradient(circle at 93% 11%, var(--accent) 0 44px, transparent 45px),
+                linear-gradient(90deg, transparent 0 84%, color-mix(in srgb, var(--primary) 12%, transparent) 84% 85%, transparent 85%),
+                var(--background);
+        }
+        :root[data-design="bauhaus"] .app-bar { border-bottom: 3px solid var(--text); }
+        :root[data-design="bauhaus"] .app-menu-mark {
+            border-radius: 50%;
+            background: var(--accent);
+            color: #ffffff;
+        }
+        :root[data-design="bauhaus"] .card {
+            border: 2px solid var(--text);
+            border-radius: 0;
+            box-shadow: var(--shadow);
+        }
+        :root[data-design="bauhaus"] .menu-item.active {
+            background: var(--primary);
+            color: #ffffff;
+            box-shadow: 4px 4px 0 var(--accent);
+        }
+        :root[data-design="bauhaus"] button,
+        :root[data-design="bauhaus"] .btn { border-radius: 0; }
+        :root[data-design="bauhaus"] #tab-invite-content {
+            display: grid;
+            grid-template-columns: repeat(12, minmax(0, 1fr));
+            align-content: start;
+            gap: 16px;
+        }
+        :root[data-design="bauhaus"] #tab-invite-content > header { grid-column: 1 / -1; }
+        :root[data-design="bauhaus"] #admin-invite-creator-card { grid-column: span 7; }
+        :root[data-design="bauhaus"] #tab-invite-content > h3,
+        :root[data-design="bauhaus"] #invitations-list { grid-column: span 5; }
+        :root[data-design="bauhaus"] #tab-invite-content:not(:has(#admin-invite-creator-card:not(.hidden))) > h3,
+        :root[data-design="bauhaus"] #tab-invite-content:not(:has(#admin-invite-creator-card:not(.hidden))) #invitations-list {
+            grid-column: 1 / -1;
+        }
+
+        :root[data-design="aurora"] body {
+            background:
+                radial-gradient(ellipse at 12% 4%, color-mix(in srgb, var(--primary) 16%, transparent), transparent 42%),
+                radial-gradient(ellipse at 92% 38%, color-mix(in srgb, var(--secondary) 15%, transparent), transparent 38%),
+                radial-gradient(ellipse at 52% 100%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 44%),
+                var(--background);
+        }
+        :root[data-design="aurora"] .app-bar { background: transparent; }
+        :root[data-design="aurora"] .app-menu { border-radius: 0 24px 24px 0; }
+        :root[data-design="aurora"] .card {
+            border: 1px solid color-mix(in srgb, var(--primary) 15%, var(--border));
+            box-shadow: 0 10px 34px color-mix(in srgb, var(--primary) 10%, transparent);
+        }
+        :root[data-design="aurora"] .app-bar-menu { border-radius: 16px 16px 16px 4px; }
+
+        :root[data-design="zen"] .container { max-width: 900px; }
+        :root[data-design="zen"] .app-bar {
+            justify-content: center;
+            min-height: 82px;
+            background: transparent;
+            border: 0;
+        }
+        :root[data-design="zen"] .app-bar-title { flex: 0 1 auto; }
+        :root[data-design="zen"] .app-bar-link { position: absolute; right: 24px; }
+        :root[data-design="zen"] .card {
+            border: 0;
+            border-bottom: 1px solid var(--border-strong);
+            border-radius: 0;
+            box-shadow: none;
+            padding: clamp(24px, 4vw, 40px);
+        }
+        :root[data-design="zen"] #tab-invite-content > header { margin-bottom: 38px !important; }
+        :root[data-design="zen"] .menu-item.active {
+            background: transparent;
+            color: var(--primary);
+            box-shadow: inset 0 -2px var(--primary);
+        }
+
+        :root[data-design="retro"] body,
+        :root[data-design="retro"] body * {
+            font-family: Georgia, "Times New Roman", serif;
+        }
+        :root[data-design="retro"] body {
+            background-image: repeating-linear-gradient(0deg, transparent 0 31px, rgba(125, 92, 53, 0.07) 32px);
+        }
+        :root[data-design="retro"] .app-bar { border-bottom: 2px solid var(--border-strong); }
+        :root[data-design="retro"] .card {
+            border: 1px solid var(--border-strong);
+            box-shadow: var(--shadow);
+        }
+        :root[data-design="retro"] button,
+        :root[data-design="retro"] .btn {
+            border-color: var(--border-strong);
+            box-shadow: 0 3px 0 var(--border-strong);
+        }
+        :root[data-design="retro"] .app-menu-mark {
+            border: 1px solid var(--border-strong);
+            background: var(--surface-container);
+        }
+
+        :root[data-design="highcontrast"] body,
+        :root[data-design="highcontrast"] body * {
+            font-weight: 650;
+        }
+        :root[data-design="highcontrast"] .card,
+        :root[data-design="highcontrast"] .chat-container,
+        :root[data-design="highcontrast"] .modal-box {
+            border: 2px solid var(--text);
+            box-shadow: var(--shadow);
+        }
+        :root[data-design="highcontrast"] .menu-item.active {
+            background: var(--primary-light);
+            color: var(--text);
+            box-shadow: inset 5px 0 var(--accent);
+        }
+        :root[data-design="highcontrast"] button:focus-visible,
+        :root[data-design="highcontrast"] a:focus-visible,
+        :root[data-design="highcontrast"] input:focus-visible,
+        :root[data-design="highcontrast"] select:focus-visible {
+            outline: 4px solid var(--accent);
+            outline-offset: 3px;
+        }
+
+        :root[data-design="compact"] .container { max-width: 1240px; padding: 14px 20px; }
+        :root[data-design="compact"] .card { padding: 14px 16px; margin-bottom: 10px; }
+        :root[data-design="compact"] .app-bar { min-height: 56px; padding: 6px 16px; }
+        :root[data-design="compact"] .app-bar-menu { width: 36px; height: 36px; }
+        :root[data-design="compact"] .menu-item { padding: 8px 10px; margin: 1px 0; }
+        :root[data-design="compact"] .settings-section { padding: 12px 0; }
+        :root[data-design="compact"] .form-group { margin-bottom: 9px; }
+
+        @media (max-width: 760px) {
+            :root[data-design="bauhaus"] #tab-invite-content { display: block; }
+            :root[data-design="zen"] .app-bar { justify-content: flex-start; }
+            :root[data-design="zen"] .app-bar-link { position: static; }
+        }
     </style>
 </head>
 <body>
@@ -1997,6 +2698,16 @@
                     <option value="postcard">Postkarte</option>
                     <option value="copper">Kupferwerkstatt</option>
                     <option value="minimal">Minimal</option>
+                    <option value="liquid">Liquid Glass</option>
+                    <option value="frosted">Frosted Glass</option>
+                    <option value="material3">Material 3 Expressive</option>
+                    <option value="brutalist">Neo-Brutalismus</option>
+                    <option value="bauhaus">Bauhaus</option>
+                    <option value="aurora">Aurora</option>
+                    <option value="zen">Zen</option>
+                    <option value="retro">Retro Print</option>
+                    <option value="highcontrast">High Contrast</option>
+                    <option value="compact">Compact</option>
                 </select>
                 <span id="design-save-status" aria-live="polite"></span>
             </div>

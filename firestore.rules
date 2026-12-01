@@ -25,7 +25,9 @@ service cloud.firestore {
             request.resource.data.design in [
               'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
               'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
-              'sunset', 'monochrome', 'postcard', 'copper', 'minimal'
+              'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+              'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+              'aurora', 'zen', 'retro', 'highcontrast', 'compact'
             ]));
     }
 
@@ -43,7 +45,9 @@ service cloud.firestore {
           request.resource.data.design in [
             'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
             'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
-            'sunset', 'monochrome', 'postcard', 'copper', 'minimal'
+            'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+            'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+            'aurora', 'zen', 'retro', 'highcontrast', 'compact'
           ]);
       allow update: if isAdmin() || canUpdateOwnProfile(userId);
       allow delete: if isAdmin();
