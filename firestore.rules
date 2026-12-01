@@ -298,29 +298,48 @@ service cloud.firestore {
     match /chats/{roomId}/polls/{pollId} {
       allow read: if canAccessChatRoom(roomId);
       allow create: if canAccessChatRoom(roomId) &&
-        request.resource.data.keys().hasOnly(['question', 'options', 'createdBy', 'createdByName', 'createdAt']) &&
+        request.resource.data.keys().hasOnly([
+          'question', 'options', 'createdBy', 'createdByName', 'createdAt',
+          'anonymous', 'allowMultiple', 'imageUrl'
+        ]) &&
         request.resource.data.question is string &&
+        request.resource.data.question.size() > 0 &&
         request.resource.data.options is list &&
         request.resource.data.options.size() >= 2 &&
         request.resource.data.options.size() <= 6 &&
         request.resource.data.createdBy == request.auth.uid &&
         request.resource.data.createdByName is string &&
-        request.resource.data.createdAt is timestamp;
+        request.resource.data.createdAt is timestamp &&
+        (!request.resource.data.keys().hasAny(['anonymous']) || request.resource.data.anonymous is bool) &&
+        (!request.resource.data.keys().hasAny(['allowMultiple']) || request.resource.data.allowMultiple is bool) &&
+        (!request.resource.data.keys().hasAny(['imageUrl']) || request.resource.data.imageUrl is string);
       allow update, delete: if false;
 
       match /pollVotes/{voterId} {
         allow read: if canAccessChatRoom(roomId);
         allow create, update: if canAccessChatRoom(roomId) &&
           request.auth.uid == voterId &&
-          request.resource.data.keys().hasOnly(['roomId', 'optionIndex', 'voterName', 'votedAt']) &&
+          request.resource.data.keys().hasOnly(['roomId', 'optionIndex', 'optionIndices', 'voterName', 'votedAt']) &&
           request.resource.data.roomId == roomId &&
-          request.resource.data.optionIndex is int &&
-          request.resource.data.optionIndex >= 0 &&
-          request.resource.data.optionIndex <
-            get(/databases/$(database)/documents/chats/$(roomId)/polls/$(pollId)).data.options.size() &&
           request.resource.data.voterName is string &&
-          request.resource.data.votedAt is timestamp;
-        allow delete: if false;
+          request.resource.data.votedAt is timestamp &&
+          (
+            (
+              request.resource.data.keys().hasAny(['optionIndex']) &&
+              request.resource.data.optionIndex is int &&
+              request.resource.data.optionIndex >= 0 &&
+              request.resource.data.optionIndex <
+                get(/databases/$(database)/documents/chats/$(roomId)/polls/$(pollId)).data.options.size()
+            ) ||
+            (
+              request.resource.data.keys().hasAny(['optionIndices']) &&
+              request.resource.data.optionIndices is list &&
+              request.resource.data.optionIndices.size() > 0 &&
+              request.resource.data.optionIndices.size() <=
+                get(/databases/$(database)/documents/chats/$(roomId)/polls/$(pollId)).data.options.size()
+            )
+          );
+        allow delete: if canAccessChatRoom(roomId) && request.auth.uid == voterId;
       }
     }
   }

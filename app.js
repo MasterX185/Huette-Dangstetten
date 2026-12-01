@@ -68,11 +68,16 @@ let homeInvitationError = '';
 let activeChatMessages = [];
 let activeChatPolls = [];
 let roomReadReceiptsByUid = new Map();
+let messageReadByReaders = new Map();
+let activeMessageReadByUnsubscribes = new Map();
 let pollVotesById = new Map();
 let presenceByUid = new Map();
 let typingUserIds = new Set();
 let activePollVoteUnsubscribes = new Map();
 let lastAcknowledgedReadKeyByRoom = new Map();
+let acknowledgedLegacyReadByKeys = new Set();
+let pendingLegacyReadByKeys = new Set();
+let readReceiptsPermissionDenied = false;
 let presenceUnsubscribes = [];
 let presenceRef = null;
 let currentTypingRef = null;
@@ -326,14 +331,19 @@ function stopAllListeners() {
     clearTimeout(typingTimeout);
     activePollVoteUnsubscribes.forEach(unsubscribe => unsubscribe());
     activePollVoteUnsubscribes.clear();
+    activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
+    activeMessageReadByUnsubscribes.clear();
     stopPresenceTracking();
     currentChatRoom = 'global';
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
     activeChatPolls = [];
     roomReadReceiptsByUid.clear();
+    messageReadByReaders.clear();
     pollVotesById.clear();
     lastAcknowledgedReadKeyByRoom.clear();
+    acknowledgedLegacyReadByKeys.clear();
+    pendingLegacyReadByKeys.clear();
     typingUserIds.clear();
     hasLoadedActiveChatMessages = false;
     homeUnreadUnsubscribes.forEach(unsubscribe => unsubscribe());
@@ -1148,12 +1158,15 @@ function markVisibleChatRoomRead() {
     markChatRoomRead(currentChatRoom, latestChatMessageTimestamp);
 }
 
-document.addEventListener('visibilitychange', () => {
+function handleChatVisibilityOrFocus() {
     if (isChatRoomVisible()) {
         markVisibleChatRoomRead();
         markActiveMessagesAsRead(currentChatRoom);
     }
-});
+}
+
+document.addEventListener('visibilitychange', handleChatVisibilityOrFocus);
+window.addEventListener('focus', handleChatVisibilityOrFocus);
 
 // Hilfeseite-Modal auf dem Login-Bildschirm steuern
 document.getElementById('open-help-modal-btn')?.addEventListener('click', () => {
@@ -4123,15 +4136,75 @@ function updateChatRoomsList() {
     });
 }
 
+function clearMessageReadByListeners() {
+    activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
+    activeMessageReadByUnsubscribes.clear();
+    messageReadByReaders.clear();
+}
+
+function isMyChatMessage(msg) {
+    if (!auth.currentUser || !msg) return false;
+    const myUid = auth.currentUser.uid;
+    const myEmail = (auth.currentUser.email || '').toLowerCase();
+    return Boolean(
+        (msg.senderUid && msg.senderUid === myUid) ||
+        (msg.senderEmail && msg.senderEmail.toLowerCase() === myEmail)
+    );
+}
+
+function syncPerMessageReadByListeners(roomId) {
+    if (currentChatRoom !== roomId || !auth.currentUser) return;
+    const mySentMessages = activeChatMessages
+        .filter(message => !message.hasPendingWrites && isMyChatMessage(message.data))
+        .slice(-30);
+    const targetIds = new Set(mySentMessages.map(message => message.id));
+
+    activeMessageReadByUnsubscribes.forEach((unsubscribe, messageId) => {
+        if (!targetIds.has(messageId)) {
+            unsubscribe();
+            activeMessageReadByUnsubscribes.delete(messageId);
+            messageReadByReaders.delete(messageId);
+        }
+    });
+
+    mySentMessages.forEach(message => {
+        if (activeMessageReadByUnsubscribes.has(message.id)) return;
+        const unsubscribe = onSnapshot(
+            collection(db, `chats/${roomId}/messages/${message.id}/readBy`),
+            snapshot => {
+                if (currentChatRoom !== roomId) return;
+                const readers = new Map();
+                snapshot.forEach(docSnap => {
+                    readers.set(docSnap.id, docSnap.data());
+                });
+                messageReadByReaders.set(message.id, readers);
+                renderActiveChatTimeline();
+            },
+            error => {
+                console.error(`Lesebestätigung für Nachricht ${message.id} konnte nicht geladen werden:`, error);
+            }
+        );
+        activeMessageReadByUnsubscribes.set(message.id, unsubscribe);
+    });
+}
+
 function subscribeToChatReadReceipts(roomId) {
     activeReadReceiptsUnsubscribe?.();
     activeReadReceiptsUnsubscribe = null;
+    clearMessageReadByListeners();
     roomReadReceiptsByUid = new Map();
+
+    if (readReceiptsPermissionDenied) {
+        syncPerMessageReadByListeners(roomId);
+        return;
+    }
+
     try {
         activeReadReceiptsUnsubscribe = onSnapshot(
             collection(db, `chats/${roomId}/readReceipts`),
             snapshot => {
                 if (currentChatRoom !== roomId) return;
+                readReceiptsPermissionDenied = false;
                 const receipts = new Map();
                 snapshot.forEach(receiptDoc => {
                     receipts.set(receiptDoc.id, receiptDoc.data());
@@ -4140,11 +4213,20 @@ function subscribeToChatReadReceipts(roomId) {
                 renderActiveChatTimeline();
             },
             error => {
+                if (currentChatRoom !== roomId) return;
                 console.error('Lesebestätigungen konnten nicht geladen werden:', error);
+                if (error?.code === 'permission-denied') {
+                    readReceiptsPermissionDenied = true;
+                    activeReadReceiptsUnsubscribe?.();
+                    activeReadReceiptsUnsubscribe = null;
+                    syncPerMessageReadByListeners(roomId);
+                    markActiveMessagesAsRead(roomId);
+                }
             }
         );
     } catch (error) {
         console.error('Lesebestätigungen-Listener konnte nicht gestartet werden:', error);
+        syncPerMessageReadByListeners(roomId);
     }
 }
 
@@ -4164,6 +4246,35 @@ function getSortableItemTime(data, hasPendingWrites = false) {
     return hasPendingWrites ? Date.now() : 0;
 }
 
+function markMessagesViaLegacyReadBy(roomId) {
+    const uid = auth.currentUser?.uid;
+    if (!uid || currentChatRoom !== roomId || !isChatRoomVisible()) return;
+
+    const otherMessages = activeChatMessages
+        .filter(message => !message.hasPendingWrites && !isMyChatMessage(message.data))
+        .slice(-25);
+
+    otherMessages.forEach(message => {
+        const key = `${roomId}/${message.id}/${uid}`;
+        if (acknowledgedLegacyReadByKeys.has(key) || pendingLegacyReadByKeys.has(key)) return;
+        if (messageReadByReaders.get(message.id)?.has(uid)) {
+            acknowledgedLegacyReadByKeys.add(key);
+            return;
+        }
+        pendingLegacyReadByKeys.add(key);
+        setDoc(doc(db, `chats/${roomId}/messages/${message.id}/readBy`, uid), {
+            roomId,
+            readAt: serverTimestamp()
+        }, { merge: true }).then(() => {
+            pendingLegacyReadByKeys.delete(key);
+            acknowledgedLegacyReadByKeys.add(key);
+        }).catch(error => {
+            pendingLegacyReadByKeys.delete(key);
+            console.error('Nachricht konnte nicht als gelesen markiert werden:', error);
+        });
+    });
+}
+
 function markActiveMessagesAsRead(roomId) {
     const uid = auth.currentUser?.uid;
     if (!uid || currentChatRoom !== roomId || !isChatRoomVisible()) return;
@@ -4172,14 +4283,17 @@ function markActiveMessagesAsRead(roomId) {
     let latestOtherMessage = null;
     for (let i = activeChatMessages.length - 1; i >= 0; i -= 1) {
         const candidate = activeChatMessages[i];
-        const senderUid = candidate.data?.senderUid;
-        const senderEmail = candidate.data?.senderEmail;
-        if (senderUid !== uid && senderEmail !== auth.currentUser?.email) {
+        if (!candidate.hasPendingWrites && !isMyChatMessage(candidate.data)) {
             latestOtherMessage = candidate;
             break;
         }
     }
     if (!latestOtherMessage) return;
+
+    if (readReceiptsPermissionDenied) {
+        markMessagesViaLegacyReadBy(roomId);
+        return;
+    }
 
     const existingReceipt = roomReadReceiptsByUid.get(uid);
     const ackKey = `${roomId}:${latestOtherMessage.id}`;
@@ -4201,6 +4315,12 @@ function markActiveMessagesAsRead(roomId) {
         if (lastAcknowledgedReadKeyByRoom.get(roomId) === ackKey) {
             lastAcknowledgedReadKeyByRoom.delete(roomId);
         }
+        if (error?.code === 'permission-denied') {
+            readReceiptsPermissionDenied = true;
+            syncPerMessageReadByListeners(roomId);
+            markMessagesViaLegacyReadBy(roomId);
+            return;
+        }
         console.error('Nachricht konnte nicht als gelesen markiert werden:', error);
     });
 }
@@ -4211,7 +4331,17 @@ function getMessageReadStateHtml(message, msg, messageIndex, messageIndexById) {
     }
     const myUid = auth.currentUser?.uid;
     const msgTimestamp = msg.createdAt ?? msg.timestamp ?? null;
-    const readers = [];
+    const readersByUid = new Map();
+
+    const addReader = (readerUid, readAt = null, fallbackName = '') => {
+        if (!readerUid || readerUid === myUid || readerUid === msg.senderUid) return;
+        const user = usersList.find(u => u.id === readerUid);
+        const name = user?.name || fallbackName || user?.email || 'Nutzer';
+        const existing = readersByUid.get(readerUid);
+        if (!existing || (readAt && (!existing.readAt || compareTimestamps(readAt, existing.readAt) > 0))) {
+            readersByUid.set(readerUid, { name, readAt });
+        }
+    };
 
     roomReadReceiptsByUid.forEach((receipt, readerUid) => {
         if (!readerUid || readerUid === myUid || readerUid === msg.senderUid) return;
@@ -4219,39 +4349,78 @@ function getMessageReadStateHtml(message, msg, messageIndex, messageIndexById) {
         const readMsgIdx = receipt.lastReadMessageId ? (messageIndexById.get(receipt.lastReadMessageId) ?? -1) : -1;
         const cmp = msgTimestamp && receipt.readAt ? compareTimestamps(receipt.readAt, msgTimestamp) : null;
         if (isLastRead || (readMsgIdx !== -1 && messageIndex <= readMsgIdx) || (cmp !== null && cmp >= 0)) {
-            const user = usersList.find(u => u.id === readerUid);
-            readers.push(user?.name || receipt.readerName || user?.email || 'Nutzer');
+            addReader(readerUid, receipt.readAt, receipt.readerName);
         }
     });
 
+    for (let i = messageIndex; i < activeChatMessages.length; i += 1) {
+        const laterMsg = activeChatMessages[i];
+        const perMsgReaders = messageReadByReaders.get(laterMsg.id);
+        if (!perMsgReaders) continue;
+        perMsgReaders.forEach((receipt, readerUid) => {
+            addReader(readerUid, receipt?.readAt || null, '');
+        });
+    }
+
+    const readers = Array.from(readersByUid.values());
     if (!readers.length) {
         return '<span class="msg-read-state" title="Gesendet">✓ Gesendet</span>';
     }
+
     if (currentChatRoom.startsWith('dm_')) {
-        return '<span class="msg-read-state read" title="Gelesen">✓✓ Gelesen</span>';
+        const readDate = readers[0]?.readAt ? getChatMessageDate({ createdAt: readers[0].readAt }) : null;
+        const readTimeStr = readDate ? ` · ${readDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+        return `<span class="msg-read-state read" title="Gelesen${readTimeStr}">✓✓ Gelesen${readTimeStr}</span>`;
     }
-    const fullList = readers.map(escapeHtml).join(', ');
+    const fullList = readers.map(reader => escapeHtml(reader.name)).join(', ');
     const summary = readers.length <= 2
         ? fullList
-        : `${readers.slice(0, 2).map(escapeHtml).join(', ')} +${readers.length - 2}`;
+        : `${readers.slice(0, 2).map(reader => escapeHtml(reader.name)).join(', ')} +${readers.length - 2}`;
     return `<span class="msg-read-state read" title="Gelesen von ${fullList}">✓✓ Gelesen von ${summary}</span>`;
+}
+
+function getVoteOptionIndices(poll, voteData) {
+    const maxLen = poll?.options?.length || 0;
+    if (!voteData) return [];
+    if (Array.isArray(voteData.optionIndices)) {
+        return Array.from(new Set(
+            voteData.optionIndices.filter(idx => Number.isInteger(idx) && idx >= 0 && idx < maxLen)
+        ));
+    }
+    if (Number.isInteger(voteData.optionIndex) && voteData.optionIndex >= 0 && voteData.optionIndex < maxLen) {
+        return [voteData.optionIndex];
+    }
+    return [];
 }
 
 function buildPollCardElement(poll) {
     const votes = pollVotesById.get(poll.id) || new Map();
-    const ownVote = votes.get(auth.currentUser?.uid)?.optionIndex;
-    const totalVotes = votes.size;
+    const ownVoteData = votes.get(auth.currentUser?.uid);
+    const ownIndices = getVoteOptionIndices(poll, ownVoteData);
+    const isAnonymous = Boolean(poll.anonymous);
+    const allowMultiple = Boolean(poll.allowMultiple);
+    const imageUrl = /^https:\/\//i.test(poll.imageUrl || '') ? poll.imageUrl : '';
+    const totalParticipants = votes.size;
+    let totalSelections = 0;
+    votes.forEach(voteData => {
+        totalSelections += getVoteOptionIndices(poll, voteData).length;
+    });
+
     const pollDate = getChatMessageDate(poll);
     const timeStr = pollDate ? pollDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+
+    const badges = [];
+    if (isAnonymous) badges.push('<span class="chat-poll-badge">Anonym</span>');
+    if (allowMultiple) badges.push('<span class="chat-poll-badge">Mehrfachauswahl</span>');
 
     const card = document.createElement('section');
     card.className = 'chat-poll-card';
     const optionsHtml = (poll.options || []).map((option, index) => {
-        const optionVotes = Array.from(votes.values()).filter(vote => vote.optionIndex === index);
-        const count = optionVotes.length;
-        const percent = totalVotes ? Math.round(count / totalVotes * 100) : 0;
-        const isSelected = ownVote === index;
-        const voterNames = optionVotes.map(v => v.voterName).filter(Boolean);
+        const optionVoterEntries = Array.from(votes.values()).filter(vote => getVoteOptionIndices(poll, vote).includes(index));
+        const count = optionVoterEntries.length;
+        const percent = totalParticipants ? Math.round(count / totalParticipants * 100) : 0;
+        const isSelected = ownIndices.includes(index);
+        const voterNames = isAnonymous ? [] : optionVoterEntries.map(v => v.voterName).filter(Boolean);
         return `<button class="chat-poll-option${isSelected ? ' selected' : ''}" type="button" data-option-index="${index}" aria-pressed="${isSelected}">
             <span style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
                 <span>${isSelected ? '✓ ' : ''}${escapeHtml(option)}</span>
@@ -4262,20 +4431,32 @@ function buildPollCardElement(poll) {
         </button>`;
     }).join('');
 
+    const countSummary = allowMultiple
+        ? `${totalParticipants} ${totalParticipants === 1 ? 'Person' : 'Personen'} · ${totalSelections} ${totalSelections === 1 ? 'Stimme' : 'Stimmen'}`
+        : `${totalParticipants} ${totalParticipants === 1 ? 'Stimme' : 'Stimmen'}`;
+
+    const hintText = ownIndices.length
+        ? (allowMultiple ? 'Klicke zum Hinzufügen oder Entfernen' : 'Klicke erneut auf deine Wahl zum Zurückziehen')
+        : 'Klicke auf eine Option zum Abstimmen';
+
     card.innerHTML = `
         <div class="chat-poll-header">
             <span>Umfrage von <strong>${escapeHtml(poll.createdByName || 'Nutzer')}</strong></span>
             <span>${timeStr}</span>
         </div>
+        ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
+        ${imageUrl ? `<a href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-poll-image" src="${escapeHtml(imageUrl)}" alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
         ${optionsHtml}
-        <div class="home-overview-empty" style="margin-top:8px; font-size:0.74rem;">
-            ${totalVotes} ${totalVotes === 1 ? 'Stimme' : 'Stimmen'}${ownVote !== undefined ? ' · Deine Stimme ist gespeichert (zum Ändern neu wählen)' : ' · Klicke auf eine Option zum Abstimmen'}
+        <div class="chat-poll-footer">
+            <span>${countSummary} · ${hintText}</span>
+            ${ownIndices.length ? '<button class="small-btn btn-secondary chat-poll-withdraw-btn" type="button">Stimme zurückziehen</button>' : ''}
         </div>
     `;
     card.querySelectorAll('[data-option-index]').forEach(button => {
         button.addEventListener('click', () => voteInChatPoll(poll, Number(button.dataset.optionIndex)));
     });
+    card.querySelector('.chat-poll-withdraw-btn')?.addEventListener('click', () => withdrawChatPollVote(poll));
     return card;
 }
 
@@ -4434,16 +4615,61 @@ function subscribeToChatPolls(roomId) {
     }
 }
 
+async function withdrawChatPollVote(poll) {
+    if (!auth.currentUser) return;
+    try {
+        await deleteDoc(doc(db, `chats/${currentChatRoom}/polls/${poll.id}/pollVotes`, auth.currentUser.uid));
+    } catch (error) {
+        if (error?.code === 'permission-denied') {
+            alert('Stimme konnte nicht zurückgezogen werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
+            return;
+        }
+        alert(`Stimme konnte nicht zurückgezogen werden: ${error.message}`);
+    }
+}
+
 async function voteInChatPoll(poll, optionIndex) {
     if (!auth.currentUser || optionIndex < 0 || optionIndex >= (poll.options?.length || 0)) return;
+    const uid = auth.currentUser.uid;
+    const votes = pollVotesById.get(poll.id) || new Map();
+    const currentIndices = getVoteOptionIndices(poll, votes.get(uid));
+    const voteDocRef = doc(db, `chats/${currentChatRoom}/polls/${poll.id}/pollVotes`, uid);
+    const voterName = poll.anonymous ? '' : (currentUserData?.name || auth.currentUser.email || 'Nutzer');
+
     try {
-        await setDoc(doc(db, `chats/${currentChatRoom}/polls/${poll.id}/pollVotes`, auth.currentUser.uid), {
+        if (poll.allowMultiple) {
+            const nextIndices = currentIndices.includes(optionIndex)
+                ? currentIndices.filter(idx => idx !== optionIndex)
+                : [...currentIndices, optionIndex].sort((a, b) => a - b);
+            if (!nextIndices.length) {
+                await deleteDoc(voteDocRef);
+            } else {
+                await setDoc(voteDocRef, {
+                    roomId: currentChatRoom,
+                    optionIndices: nextIndices,
+                    voterName,
+                    votedAt: serverTimestamp()
+                });
+            }
+            return;
+        }
+
+        if (currentIndices.includes(optionIndex)) {
+            await deleteDoc(voteDocRef);
+            return;
+        }
+
+        await setDoc(voteDocRef, {
             roomId: currentChatRoom,
             optionIndex,
-            voterName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
+            voterName,
             votedAt: serverTimestamp()
         });
     } catch (error) {
+        if (error?.code === 'permission-denied') {
+            alert('Stimme konnte nicht gespeichert oder geändert werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
+            return;
+        }
         alert(`Stimme konnte nicht gespeichert werden: ${error.message}`);
     }
 }
@@ -4508,6 +4734,9 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
                 }))
                 .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
             setChatInputStatus('');
+            if (readReceiptsPermissionDenied) {
+                syncPerMessageReadByListeners(roomId);
+            }
             renderActiveChatTimeline();
         },
         error => {
@@ -4656,22 +4885,69 @@ function resetChatPollOptions() {
     addChatPollOption();
 }
 
+let selectedPollImageFile = null;
+let selectedPollImagePreviewUrl = '';
+
+function clearChatPollImageSelection() {
+    selectedPollImageFile = null;
+    if (selectedPollImagePreviewUrl) {
+        URL.revokeObjectURL(selectedPollImagePreviewUrl);
+        selectedPollImagePreviewUrl = '';
+    }
+    const fileInput = document.getElementById('chat-poll-image-input');
+    const previewWrap = document.getElementById('chat-poll-image-preview-wrap');
+    const previewImg = document.getElementById('chat-poll-image-preview');
+    if (fileInput) fileInput.value = '';
+    if (previewImg) previewImg.removeAttribute('src');
+    previewWrap?.classList.add('hidden');
+}
+
+function closeChatPollModal() {
+    chatPollModal?.classList.add('hidden');
+    clearChatPollImageSelection();
+}
+
 const chatPollModal = document.getElementById('chat-poll-modal');
 resetChatPollOptions();
 document.getElementById('chat-create-poll-btn')?.addEventListener('click', () => {
     document.getElementById('chat-poll-question').value = '';
     document.getElementById('chat-poll-status').innerText = '';
+    const anonymousCheckbox = document.getElementById('chat-poll-anonymous');
+    const multipleCheckbox = document.getElementById('chat-poll-multiple');
+    if (anonymousCheckbox) anonymousCheckbox.checked = false;
+    if (multipleCheckbox) multipleCheckbox.checked = false;
+    clearChatPollImageSelection();
     resetChatPollOptions();
     chatPollModal?.classList.remove('hidden');
     document.getElementById('chat-poll-question')?.focus();
 });
-document.getElementById('close-chat-poll-modal-btn')?.addEventListener('click', () => chatPollModal?.classList.add('hidden'));
+document.getElementById('chat-poll-image-btn')?.addEventListener('click', () => {
+    document.getElementById('chat-poll-image-input')?.click();
+});
+document.getElementById('chat-poll-image-input')?.addEventListener('change', (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+        document.getElementById('chat-poll-status').innerText = 'Bitte wähle eine gültige Bilddatei aus.';
+        event.target.value = '';
+        return;
+    }
+    if (selectedPollImagePreviewUrl) URL.revokeObjectURL(selectedPollImagePreviewUrl);
+    selectedPollImageFile = file;
+    selectedPollImagePreviewUrl = URL.createObjectURL(file);
+    const previewImg = document.getElementById('chat-poll-image-preview');
+    if (previewImg) previewImg.src = selectedPollImagePreviewUrl;
+    document.getElementById('chat-poll-image-preview-wrap')?.classList.remove('hidden');
+    document.getElementById('chat-poll-status').innerText = '';
+});
+document.getElementById('chat-poll-image-remove-btn')?.addEventListener('click', clearChatPollImageSelection);
+document.getElementById('close-chat-poll-modal-btn')?.addEventListener('click', closeChatPollModal);
 chatPollModal?.addEventListener('click', (event) => {
-    if (event.target === chatPollModal) chatPollModal.classList.add('hidden');
+    if (event.target === chatPollModal) closeChatPollModal();
 });
 document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && chatPollModal && !chatPollModal.classList.contains('hidden')) {
-        chatPollModal.classList.add('hidden');
+        closeChatPollModal();
     }
 });
 document.getElementById('chat-poll-add-option-btn')?.addEventListener('click', () => addChatPollOption());
@@ -4681,6 +4957,8 @@ document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async
     const options = Array.from(document.querySelectorAll('#chat-poll-options input'))
         .map(input => input.value.trim())
         .filter(Boolean);
+    const anonymous = Boolean(document.getElementById('chat-poll-anonymous')?.checked);
+    const allowMultiple = Boolean(document.getElementById('chat-poll-multiple')?.checked);
     const status = document.getElementById('chat-poll-status');
     if (!question || options.length < 2 || options.length > 6) {
         status.innerText = 'Bitte gib eine Frage und mindestens zwei, höchstens sechs Antworten ein.';
@@ -4695,14 +4973,26 @@ document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async
     const submitButton = document.getElementById('chat-poll-submit-btn');
     submitButton.disabled = true;
     try {
-        await addDoc(collection(db, `chats/${roomId}/polls`), {
+        let imageUrl = '';
+        if (selectedPollImageFile) {
+            status.innerText = 'Bild wird hochgeladen …';
+            const uploadResult = await uploadImageToWorker(selectedPollImageFile, 'chat');
+            imageUrl = uploadResult.url;
+        }
+        status.innerText = 'Umfrage wird erstellt …';
+        const pollPayload = {
             question,
             options,
             createdBy: auth.currentUser.uid,
             createdByName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
             createdAt: serverTimestamp()
-        });
-        chatPollModal?.classList.add('hidden');
+        };
+        if (anonymous) pollPayload.anonymous = true;
+        if (allowMultiple) pollPayload.allowMultiple = true;
+        if (imageUrl) pollPayload.imageUrl = imageUrl;
+
+        await addDoc(collection(db, `chats/${roomId}/polls`), pollPayload);
+        closeChatPollModal();
         const recipients = getChatNotificationRecipients(roomId);
         try {
             await dispatchNotifications('chat', recipients, 'Neue Chat-Abstimmung', question, { roomId, poll: true });
@@ -4711,7 +5001,11 @@ document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async
             setChatInputStatus(`Abstimmung erstellt, E-Mail-Auftrag fehlgeschlagen: ${error.message}`);
         }
     } catch (error) {
-        status.innerText = `Abstimmung konnte nicht erstellt werden: ${error.message}`;
+        if (error?.code === 'permission-denied') {
+            status.innerText = 'Umfrage konnte nicht erstellt werden: Bitte deploye zuerst die aktualisierten Firestore-Regeln.';
+        } else {
+            status.innerText = `Abstimmung konnte nicht erstellt werden: ${error.message}`;
+        }
     } finally {
         submitButton.disabled = false;
     }
