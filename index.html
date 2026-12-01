@@ -324,24 +324,37 @@
         }
 
         /* Chat Layout (Mobile First Optimized) */
-        .chat-container { display: flex; height: calc(100vh - 130px); background: var(--surface); border-radius: var(--radius-md); border: 1px solid var(--border-strong); overflow: hidden; box-shadow: var(--shadow); position: relative; }
-        .chat-sidebar { width: 100%; width: 320px; border-right: 1px solid var(--border-strong); display: flex; flex-direction: column; background: var(--surface); z-index: 2; transition: transform 0.3s ease; }
-        .chat-main { flex: 1; display: flex; flex-direction: column; background: var(--background); height: 100%; }
+        .chat-container { display: flex; height: calc(100dvh - 150px); min-height: 360px; background: var(--surface); border-radius: var(--radius-md); border: 1px solid var(--border-strong); overflow: hidden; box-shadow: var(--shadow); position: relative; }
+        :root[data-navigation="bottom"] .chat-container { height: calc(100dvh - 190px); }
+        .chat-sidebar { width: 320px; flex-shrink: 0; border-right: 1px solid var(--border-strong); display: flex; flex-direction: column; background: var(--surface); z-index: 2; min-height: 0; }
+        .chat-main { flex: 1; display: flex; flex-direction: column; background: var(--background); height: 100%; min-width: 0; min-height: 0; }
+        @media (max-width: 767px) {
+            .chat-sidebar { width: 100%; border-right: 0; }
+            .chat-main { display: none; }
+            .chat-container.mobile-chat-open .chat-sidebar { display: none; }
+            .chat-container.mobile-chat-open .chat-main { display: flex; }
+        }
 
         .chat-sidebar-header { padding: 16px; border-bottom: 1px solid var(--border-strong); display: flex; justify-content: space-between; align-items: center; background: var(--surface); }
 
         .chat-room-item { padding: 12px 16px; border-bottom: 1px solid var(--border); cursor: pointer; display: flex; align-items: center; gap: 12px; transition: background 0.15s; }
         .chat-room-item:active { background: var(--background); }
         .chat-room-item.active { background: var(--primary-light); border-left: 4px solid var(--primary); }
+        .room-avatar-wrap { position: relative; flex-shrink: 0; }
         .room-avatar { width: 42px; height: 42px; border-radius: 50%; background: var(--border-strong); display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--text); flex-shrink: 0; overflow: hidden; }
+        .presence-dot { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--surface); background: var(--text-muted); }
+        .presence-dot.online { background: var(--success, #22c55e); }
+        .presence-dot.offline { background: var(--border-strong); }
         .room-meta { overflow: hidden; flex: 1; }
+        .room-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
         .room-name { font-size: 0.95rem; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--text); }
-        .room-sub { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
+        .chat-room-unread { flex-shrink: 0; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--primary); color: #fff; font-size: 0.7rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+        .room-sub { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 
         .chat-header-bar { padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border-strong); display: flex; justify-content: space-between; align-items: center; z-index: 5; }
 
-        .chat-messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-        .message-bubble { max-width: 80%; padding: 10px 14px; border-radius: var(--radius-md); font-size: 0.95rem; position: relative; line-height: 1.4; box-shadow: 0 1px 2px rgba(0,0,0,0.02); }
+        .chat-messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+        .message-bubble { max-width: 80%; padding: 10px 14px; border-radius: var(--radius-md); font-size: 0.95rem; position: relative; line-height: 1.4; box-shadow: 0 1px 2px rgba(0,0,0,0.02); word-break: break-word; }
         .chat-image { display: block; width: min(280px, 100%); max-height: 360px; margin-top: 8px; object-fit: cover; border-radius: 10px; background: var(--background); }
         .message-row { display: flex; align-items: flex-end; gap: 8px; }
         .message-row.mine { justify-content: flex-end; }
@@ -350,16 +363,31 @@
         .other-message { align-self: flex-start; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-bottom-left-radius: 4px; }
         .msg-sender { font-size: 0.75rem; font-weight: 600; color: var(--primary); margin-bottom: 3px; }
         .other-message .msg-sender { color: var(--text-muted); }
-        .msg-time { font-size: 0.65rem; opacity: 0.7; text-align: right; margin-top: 4px; }
-        .msg-read-state { font-size: 0.65rem; opacity: .8; text-align: right; margin-top: 2px; }
-        #chat-presence-status, #chat-typing-status { font-size: .68rem; color: var(--text-muted); }
-        #chat-typing-status { color: var(--primary); min-height: 1em; }
-        .chat-poll-card { margin: 8px 12px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
-        .chat-poll-option { width: 100%; margin-top: 6px; text-align: left; }
+        .msg-footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+        .msg-time { font-size: 0.65rem; opacity: 0.75; }
+        .msg-read-state { font-size: 0.65rem; opacity: 0.9; font-weight: 600; }
+        .msg-read-state.read { opacity: 1; }
+        #chat-presence-status, #chat-typing-status { font-size: .72rem; color: var(--text-muted); }
+        #chat-typing-status { color: var(--primary); font-weight: 600; min-height: 1em; }
+        .chat-typing-banner { padding: 6px 14px; font-size: 0.78rem; font-weight: 600; color: var(--primary); background: var(--surface); border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
+        .typing-dots { display: inline-flex; gap: 3px; align-items: center; }
+        .typing-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--primary); animation: typingBounce 1.2s infinite ease-in-out; }
+        .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+        .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+        @keyframes typingBounce { 0%, 80%, 100% { transform: scale(0.7); opacity: 0.45; } 40% { transform: scale(1); opacity: 1; } }
+        .chat-poll-card { align-self: center; width: min(100%, 460px); padding: 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+        .chat-poll-header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 0.74rem; color: var(--text-muted); }
+        .chat-poll-question { font-size: 0.98rem; font-weight: 700; color: var(--text); margin-bottom: 8px; display: block; }
+        .chat-poll-option { width: 100%; margin-top: 6px; padding: 8px 10px; text-align: left; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--background); color: var(--text); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+        .chat-poll-option:hover { border-color: var(--primary); }
+        .chat-poll-option.selected { border-color: var(--primary); background: var(--primary-light); font-weight: 600; }
+        .chat-poll-bar-track { display: block; height: 6px; margin-top: 6px; background: var(--border); border-radius: 99px; overflow: hidden; }
+        .chat-poll-bar-fill { display: block; height: 100%; background: var(--primary); border-radius: 99px; transition: width 0.25s ease; }
+        .chat-poll-voters { font-size: 0.7rem; color: var(--text-muted); margin-top: 4px; }
 
-        .chat-input-area { padding: 12px; background: var(--surface); border-top: 1px solid var(--border-strong); display: flex; gap: 8px; align-items: center; }
-        .chat-input-area input { min-width: 0; }
-        .chat-tool-btn { flex: 0 0 40px; width: 40px; height: 40px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: var(--text-muted); cursor: pointer; }
+        .chat-input-area { padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border-strong); display: flex; gap: 6px; align-items: center; }
+        .chat-input-area input { min-width: 0; flex: 1; }
+        .chat-tool-btn { flex: 0 0 38px; width: 38px; height: 38px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: var(--text-muted); cursor: pointer; }
         .chat-tool-btn:hover, .chat-tool-btn.recording { color: white; border-color: var(--primary); background: var(--primary); }
         .chat-input-status { padding: 0 14px 8px; min-height: 20px; background: var(--surface); color: var(--text-muted); font-size: 0.75rem; }
         .settings-section { padding: 18px 0; border-top: 1px solid var(--border-strong); }
@@ -3594,7 +3622,7 @@
 
         <!-- Tab 2: Chat -->
         <div id="tab-chat-content" class="container hidden" style="padding: 12px;">
-            <div class="chat-container">
+            <div id="chat-container" class="chat-container">
                 <!-- Chat Sidebar -->
                 <div id="chat-sidebar" class="chat-sidebar">
                     <div class="chat-sidebar-header">
@@ -3631,14 +3659,14 @@
                         <div id="group-settings-content"></div>
                     </div>
 
-                    <div id="chat-polls-list" role="region" aria-label="Chat-Abstimmungen"></div>
                     <div id="chat-messages" class="chat-messages"></div>
+                    <div id="chat-typing-banner" class="chat-typing-banner hidden" aria-live="polite"></div>
 
                     <div class="chat-input-area">
                         <input type="file" id="chat-image-file-input" accept="image/*" hidden>
                         <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild hochladen" aria-label="Bild hochladen"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
                         <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
-                        <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Abstimmung erstellen" aria-label="Abstimmung erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
+                        <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
                         <input type="text" id="chat-input" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
                         <button id="chat-send-btn" class="btn-primary" style="width: auto; border-radius: 20px; padding: 10px 18px;">
                             <svg class="icon icon-sm" style="stroke: white;" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
@@ -3976,23 +4004,6 @@
                 <button class="small-btn btn-secondary" onclick="document.getElementById('new-chat-modal').classList.add('hidden')" style="padding:2px 8px;">✕</button>
             </div>
 
-            <div id="chat-poll-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="chat-poll-title">
-                <div class="modal-box">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
-                        <h3 id="chat-poll-title" style="margin:0;">Abstimmung erstellen</h3>
-                        <button id="close-chat-poll-modal-btn" class="small-btn btn-secondary" type="button" aria-label="Schließen">×</button>
-                    </div>
-                    <div class="form-group" style="margin-top:14px;">
-                        <label for="chat-poll-question">Frage</label>
-                        <input id="chat-poll-question" maxlength="180" placeholder="Worüber möchtest du abstimmen?">
-                    </div>
-                    <div id="chat-poll-options"></div>
-                    <button id="chat-poll-add-option-btn" class="small-btn btn-secondary" type="button">Antwortmöglichkeit hinzufügen</button>
-                    <button id="chat-poll-submit-btn" class="btn-primary" type="button" style="margin-top:14px;">Abstimmung starten</button>
-                    <div id="chat-poll-status" role="status" style="margin-top:8px; font-size:.8rem;"></div>
-                </div>
-            </div>
-
             <div style="margin-top: 12px;">
                 <label style="font-size:0.8rem; font-weight:600; color:var(--text-muted); display:block; margin-bottom:6px;">DIREKTNACHRICHT (DM)</label>
                 <div id="new-chat-user-list" style="max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;"></div>
@@ -4005,6 +4016,24 @@
                     <button id="modal-create-tag-btn" class="small-btn" style="flex-shrink:0;">Erstellen</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Modal für Chat-Umfrage -->
+    <div id="chat-poll-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="chat-poll-title">
+        <div class="modal-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                <h3 id="chat-poll-title" style="margin:0;">Umfrage erstellen</h3>
+                <button id="close-chat-poll-modal-btn" class="small-btn btn-secondary" type="button" aria-label="Schließen">×</button>
+            </div>
+            <div class="form-group" style="margin-top:14px;">
+                <label for="chat-poll-question">Frage</label>
+                <input id="chat-poll-question" maxlength="180" placeholder="Worüber möchtest du abstimmen?">
+            </div>
+            <div id="chat-poll-options"></div>
+            <button id="chat-poll-add-option-btn" class="small-btn btn-secondary" type="button">Antwortmöglichkeit hinzufügen</button>
+            <button id="chat-poll-submit-btn" class="btn-primary" type="button" style="margin-top:14px;">Umfrage starten</button>
+            <div id="chat-poll-status" role="status" style="margin-top:8px; font-size:.8rem;"></div>
         </div>
     </div>
 

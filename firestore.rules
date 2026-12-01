@@ -133,9 +133,13 @@ service cloud.firestore {
       return isAuthenticated() && (
         roomId == 'global' ||
         roomId.matches('.*' + request.auth.uid + '.*') ||
-        roomId.matches('.*' + request.auth.token.email + '.*') ||
+        ('email' in request.auth.token &&
+          request.auth.token.email != null && (
+            request.auth.token.email.lower() in roomId.lower().split('_') ||
+            roomId.lower().matches('.*' + request.auth.token.email.lower() + '.*')
+          )) ||
         (roomId.matches('^tag_.*') &&
-          (isAdmin() || hasTag(roomId.replace('tag_', '')))
+          (isAdmin() || hasTag(roomId.replace('^tag_', '')))
         )
       );
     }
@@ -275,8 +279,16 @@ service cloud.firestore {
       }
     }
 
-    match /{path=**}/readBy/{readerId} {
+    match /chats/{roomId}/readReceipts/{readerId} {
       allow read: if isAuthenticated();
+      allow create, update: if canAccessChatRoom(roomId) &&
+        request.auth.uid == readerId &&
+        request.resource.data.keys().hasOnly(['roomId', 'readAt', 'lastReadMessageId', 'readerName']) &&
+        request.resource.data.roomId == roomId &&
+        request.resource.data.readAt is timestamp &&
+        (!request.resource.data.keys().hasAny(['lastReadMessageId']) || request.resource.data.lastReadMessageId is string) &&
+        (!request.resource.data.keys().hasAny(['readerName']) || request.resource.data.readerName is string);
+      allow delete: if false;
     }
 
     match /{path=**}/readBy/{readerId} {
