@@ -1,13 +1,13 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 import {
     getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-    signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider,
+    signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
-    query, orderBy, serverTimestamp, deleteDoc, updateDoc, getDocs
+    query, orderBy, where, serverTimestamp, deleteDoc, updateDoc, getDocs
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -20,6 +20,7 @@ const firebaseConfig = {
 
 const IMAGE_UPLOAD_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/upload";
 const NOTIFICATION_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/notify";
+const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 
 const app = initializeApp(firebaseConfig);
@@ -50,6 +51,15 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     invitations: true,
     eventRequests: true
 };
+const DEFAULT_DESIGN = 'forest';
+const AVAILABLE_DESIGNS = [
+    'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+    'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+    'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+    'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+    'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
+];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
 function escapeHtml(value) {
@@ -132,6 +142,7 @@ async function ensureUserDocument(user) {
             email: user.email || '',
             role: 'user',
             tags: [],
+            design: DEFAULT_DESIGN,
             notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
         };
         await setDoc(userRef, newUserData);
@@ -149,6 +160,11 @@ async function ensureUserDocument(user) {
     if (!data.notificationPreferences) {
         await updateDoc(userRef, { notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES } });
         data.notificationPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES };
+    }
+
+    if (!AVAILABLE_DESIGNS.includes(data.design)) {
+        await updateDoc(userRef, { design: DEFAULT_DESIGN });
+        data.design = DEFAULT_DESIGN;
     }
     return data;
 }
@@ -310,6 +326,8 @@ window.openInvitationModal = async (invId) => {
     const modal = document.getElementById('invitation-modal');
     const contentBox = document.getElementById('modal-content-box');
     const isAdmin = currentUserData && currentUserData.role === 'admin';
+    const isRecipient = auth.currentUser && inv.recipients?.includes(auth.currentUser.email);
+    if (!isAdmin && !isRecipient) return;
     const userUid = auth.currentUser ? auth.currentUser.uid : null;
 
     let yesList = [];
@@ -498,6 +516,7 @@ const authEmail = document.getElementById('auth-email');
 const authPassword = document.getElementById('auth-password');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
 const googleLoginBtn = document.getElementById('google-login-btn');
+const githubLoginBtn = document.getElementById('github-login-btn');
 const authToggleBtn = document.getElementById('auth-toggle-btn');
 const authToggleText = document.getElementById('auth-toggle-text');
 const authMessage = document.getElementById('auth-message');
@@ -549,6 +568,8 @@ const openAppMenuBtn = document.getElementById('open-app-menu-btn');
 const closeAppMenuBtn = document.getElementById('close-app-menu-btn');
 const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const themeToggleState = document.getElementById('theme-toggle-state');
+const designSelect = document.getElementById('design-select');
+const designSaveStatus = document.getElementById('design-save-status');
 
 function applyTheme(theme) {
     const isDark = theme === 'dark';
@@ -558,10 +579,43 @@ function applyTheme(theme) {
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
 }
 
+function applyDesign(design) {
+    const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
+    document.documentElement.dataset.design = selectedDesign;
+    if (designSelect) designSelect.value = selectedDesign;
+    return selectedDesign;
+}
+
+async function saveDesignPreference() {
+    if (!designSelect) return;
+
+    const selectedDesign = applyDesign(designSelect.value);
+    if (!auth.currentUser || !currentUserData) {
+        applyDesign(currentUserData?.design || DEFAULT_DESIGN);
+        if (designSaveStatus) designSaveStatus.innerText = 'Bitte erneut anmelden, um das Design zu speichern.';
+        return;
+    }
+
+    designSelect.disabled = true;
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { design: selectedDesign });
+        currentUserData.design = selectedDesign;
+        if (designSaveStatus) designSaveStatus.innerText = 'Design gespeichert.';
+    } catch (error) {
+        applyDesign(currentUserData.design || DEFAULT_DESIGN);
+        if (designSaveStatus) designSaveStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+        console.error('Design konnte nicht gespeichert werden:', error);
+    } finally {
+        designSelect.disabled = false;
+    }
+}
+
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+applyDesign(DEFAULT_DESIGN);
 themeToggleBtn?.addEventListener('click', () => {
     applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 });
+designSelect?.addEventListener('change', saveDesignPreference);
 
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
@@ -745,8 +799,13 @@ authSubmitBtn?.addEventListener('click', async () => {
                 return; 
             }
             const cred = await createUserWithEmailAndPassword(auth, email, password);
-            await setDoc(doc(db, "users", cred.user.uid), { name, email, role: 'user', tags: [] });
-            
+            await setDoc(doc(db, "users", cred.user.uid), {
+                name,
+                email,
+                role: 'user',
+                tags: [],
+                design: DEFAULT_DESIGN
+            }, { merge: true });
             await sendEmailVerification(cred.user);
             authMessage.style.color = 'var(--success)';
             authMessage.innerText = 'Account erstellt! Bitte prüfe deinen Posteingang und bestätige deine E-Mail-Adresse.';
@@ -813,6 +872,12 @@ googleLoginBtn?.addEventListener('click', () => {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     signInWithProvider(provider, 'Google');
+});
+
+githubLoginBtn?.addEventListener('click', () => {
+    const provider = new GithubAuthProvider();
+    provider.addScope('user:email');
+    signInWithProvider(provider, 'GitHub');
 });
 
 async function eventRequestApi(payload, requiresAuth = false) {
@@ -1023,6 +1088,7 @@ onAuthStateChanged(auth, async (user) => {
     if (user) {
         guestRequestSection.classList.add('hidden');
         currentUserData = await ensureUserDocument(user);
+        applyDesign(currentUserData.design || DEFAULT_DESIGN);
         authSection.classList.add('hidden');
         appSection.classList.remove('hidden');
         updateUIForCurrentUser();
@@ -1075,6 +1141,9 @@ function updateUIForCurrentUser() {
 
     renderProfileTags();
     renderNotificationSettings();
+    const adminEmailControl = document.getElementById('admin-email-control');
+    adminEmailControl?.classList.toggle('hidden', !isAdmin);
+    if (isAdmin) loadAdminEmailSetting();
     updateVerificationStatusUI();
 }
 
@@ -1120,16 +1189,44 @@ async function saveNotificationPreferences() {
 }
 
 async function dispatchNotifications(type, recipientUids, title, body, data = {}) {
-    if (!auth.currentUser || !recipientUids?.length) return;
+    if (!auth.currentUser || !recipientUids?.length) return null;
+    const token = await auth.currentUser.getIdToken();
+    const response = await fetch(NOTIFICATION_WORKER_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, recipientUids, title, body, data })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result?.error || 'E-Mail-Auftrag konnte nicht archiviert werden.');
+    return result;
+}
+
+async function emailSettingsApi(action, enabled) {
+    if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
+    const token = await auth.currentUser.getIdToken();
+    const response = await fetch(EMAIL_SETTINGS_WORKER_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...(typeof enabled === 'boolean' ? { enabled } : {}) })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result?.error || 'E-Mail-Einstellung konnte nicht gespeichert werden.');
+    return result;
+}
+
+async function loadAdminEmailSetting() {
+    const checkbox = document.getElementById('admin-email-enabled');
+    const status = document.getElementById('admin-email-status');
+    if (!checkbox || currentUserData?.role !== 'admin') return;
+    checkbox.disabled = true;
+    if (status) status.innerText = 'Einstellung wird geladen …';
     try {
-        const token = await auth.currentUser.getIdToken();
-        await fetch(NOTIFICATION_WORKER_URL, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type, recipientUids, title, body, data })
-        });
+        const result = await emailSettingsApi('get');
+        checkbox.checked = result.enabled;
+        checkbox.disabled = false;
+        if (status) status.innerText = result.enabled ? 'E-Mail-Versand ist aktiviert.' : 'E-Mail-Versand ist pausiert.';
     } catch (error) {
-        console.warn('Benachrichtigungen konnten nicht ausgelöst werden:', error);
+        if (status) status.innerText = `Einstellung konnte nicht geladen werden: ${error.message}`;
     }
 }
 
@@ -1139,6 +1236,27 @@ async function dispatchNotifications(type, recipientUids, title, body, data = {}
 document.getElementById('notify-email-enabled')?.addEventListener('change', (event) => {
     setEmailNotificationOptionsEnabled(event.target.checked);
     saveNotificationPreferences();
+});
+
+document.getElementById('admin-email-enabled')?.addEventListener('change', async (event) => {
+    const checkbox = event.currentTarget;
+    const status = document.getElementById('admin-email-status');
+    if (currentUserData?.role !== 'admin') {
+        checkbox.checked = !checkbox.checked;
+        return;
+    }
+    const enabled = checkbox.checked;
+    checkbox.disabled = true;
+    if (status) status.innerText = 'Einstellung wird gespeichert …';
+    try {
+        await emailSettingsApi('set', enabled);
+        if (status) status.innerText = enabled ? 'E-Mail-Versand ist aktiviert.' : 'E-Mail-Versand ist pausiert.';
+    } catch (error) {
+        checkbox.checked = !enabled;
+        if (status) status.innerText = `Einstellung konnte nicht gespeichert werden: ${error.message}`;
+    } finally {
+        checkbox.disabled = false;
+    }
 });
 
 document.getElementById('change-email-btn')?.addEventListener('click', async () => {
@@ -1649,7 +1767,7 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
     const titleInput = document.getElementById('blog-title-input');
     const contentInput = document.getElementById('blog-content-input');
     const title = titleInput.value.trim();
-    const content = contentInput.value.trim();
+    const content = replaceBlogTokens(contentInput.value.trim());
 
     if (!title || !content) {
         alert('Bitte Titel und Inhalt für den Blogbeitrag eingeben.');
@@ -1658,6 +1776,7 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
 
     const blogId = document.getElementById('create-blog-btn').dataset.blogId;
 
+    let blogSaved = false;
     try {
         if (blogId) {
             await updateDoc(doc(db, 'blogs', blogId), {
@@ -1666,8 +1785,13 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
                 author: currentUserData.name || auth.currentUser.email,
                 updatedAt: serverTimestamp()
             });
-            alert('Blogbeitrag erfolgreich aktualisiert!');
-            await dispatchNotifications('blog', usersList.map(user => user.id), 'Blogbeitrag aktualisiert', title, { blogId });
+            blogSaved = true;
+            const result = await dispatchNotifications('blog', usersList.map(user => user.id), 'Blogbeitrag aktualisiert', title, { blogId });
+            alert(result?.emailEnabled === false
+                ? 'Blogbeitrag aktualisiert. Der globale E-Mail-Versand ist pausiert.'
+                : result?.email
+                    ? `Blogbeitrag aktualisiert; E-Mail-Aufträge für ${result.email} Empfänger wurden vorgemerkt.`
+                    : 'Blogbeitrag aktualisiert; es gibt keine passenden E-Mail-Empfänger.');
         } else {
             const blogRef = await addDoc(collection(db, 'blogs'), {
                 title,
@@ -1675,13 +1799,20 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
                 author: currentUserData.name || auth.currentUser.email,
                 createdAt: serverTimestamp()
             });
-            alert('Blogbeitrag erfolgreich veröffentlicht!');
-            await dispatchNotifications('blog', usersList.map(user => user.id), 'Neuer Blogbeitrag', title, { blogId: blogRef.id });
+            blogSaved = true;
+            const result = await dispatchNotifications('blog', usersList.map(user => user.id), 'Neuer Blogbeitrag', title, { blogId: blogRef.id });
+            alert(result?.emailEnabled === false
+                ? 'Blogbeitrag veröffentlicht. Der globale E-Mail-Versand ist pausiert.'
+                : result?.email
+                    ? `Blogbeitrag veröffentlicht; E-Mail-Aufträge für ${result.email} Empfänger wurden vorgemerkt.`
+                    : 'Blogbeitrag veröffentlicht; es gibt keine passenden E-Mail-Empfänger.');
         }
 
         resetBlogForm();
     } catch (err) {
-        alert('Fehler beim Speichern des Blogbeitrags: ' + err.message);
+        alert(blogSaved
+            ? 'Blogbeitrag gespeichert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + err.message
+            : 'Fehler beim Speichern des Blogbeitrags: ' + err.message);
     }
 });
 
@@ -1837,6 +1968,7 @@ async function createNewInvitation() {
 
     const recipientEmails = selectedUsers.map(u => u.email);
 
+    let invitationSaved = false;
     try {
         const invitationRef = await addDoc(collection(db, "invitations"), {
             createdBy: auth.currentUser.email,
@@ -1847,8 +1979,9 @@ async function createNewInvitation() {
             mapsUrl,
             createdAt: serverTimestamp()
         });
+        invitationSaved = true;
 
-        await dispatchNotifications(
+        const result = await dispatchNotifications(
     'invitations', 
     selectedUsers.map(user => user.id), 
     subjectTemplate || 'Neue Einladung', 
@@ -1861,9 +1994,15 @@ async function createNewInvitation() {
     }
 );
 
-        alert('Einladungen erfolgreich versendet!');
+        alert(result?.emailEnabled === false
+            ? 'Einladung im Portal gespeichert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen.'
+            : result?.email
+                ? `Einladung gespeichert und für ${result.email} ausgewählte Personen zum E-Mail-Versand vorgemerkt.`
+                : 'Einladung gespeichert, aber es wurden keine gültigen E-Mail-Adressen gefunden. Die Portal-Zugriffsrechte bleiben bestehen.');
     } catch (err) {
-        alert('Fehler beim Versenden: ' + (err.message || JSON.stringify(err)));
+        alert(invitationSaved
+            ? 'Einladung im Portal gespeichert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + (err.message || JSON.stringify(err))
+            : 'Fehler beim Speichern der Einladung: ' + (err.message || JSON.stringify(err)));
     }
 }
 
@@ -1880,9 +2019,10 @@ window.updateAndResendInvitation = async (invId) => {
     const subjectTemplate = document.getElementById('email-subject-input').value;
     const messageTemplate = document.getElementById('email-message-input').value;
     const center = map ? map.getCenter() : { lat: 47.5750, lng: 8.2860 };
-    const mapsUrl = `[https://www.google.com/maps?q=$](https://www.google.com/maps?q=$){center.lat},${center.lng}`;
+    const mapsUrl = `https://www.google.com/maps?q=${center.lat},${center.lng}`;
     const recipientEmails = selectedUsers.map(u => u.email);
 
+    let invitationSaved = false;
     try {
         await updateDoc(doc(db, "invitations", invId), {
             recipients: recipientEmails,
@@ -1892,13 +2032,20 @@ window.updateAndResendInvitation = async (invId) => {
             mapsUrl,
             updatedAt: serverTimestamp()
         });
+        invitationSaved = true;
 
-        await dispatchNotifications('invitations', selectedUsers.map(user => user.id), subjectTemplate || 'Einladung aktualisiert', messageTemplate || datetime, { invitationId: invId, datetime, mapsUrl });
+        const result = await dispatchNotifications('invitations', selectedUsers.map(user => user.id), subjectTemplate || 'Einladung aktualisiert', messageTemplate || datetime, { invitationId: invId, datetime, mapsUrl });
 
         resetSendButtonToCreate();
-        alert('Einladung erfolgreich aktualisiert und versendet!');
+        alert(result?.emailEnabled === false
+            ? 'Einladung im Portal aktualisiert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen.'
+            : result?.email
+                ? `Einladung aktualisiert und für ${result.email} ausgewählte Personen zum E-Mail-Versand vorgemerkt.`
+                : 'Einladung aktualisiert, aber es wurden keine gültigen E-Mail-Adressen gefunden. Die Portal-Zugriffsrechte bleiben bestehen.');
     } catch (err) {
-        alert('Fehler beim Senden: ' + (err.message || JSON.stringify(err)));
+        alert(invitationSaved
+            ? 'Einladung im Portal aktualisiert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + (err.message || JSON.stringify(err))
+            : 'Fehler beim Aktualisieren der Einladung: ' + (err.message || JSON.stringify(err)));
     }
 };
 
@@ -1908,14 +2055,22 @@ if (sendInviteBtn) {
 }
 
 function loadInvitations() {
-    const unsub = onSnapshot(query(collection(db, "invitations"), orderBy("createdAt", "desc")), (snapshot) => {
+    const invitationsQuery = currentUserData?.role === 'admin'
+        ? query(collection(db, "invitations"), orderBy("createdAt", "desc"))
+        : query(collection(db, "invitations"), where("recipients", "array-contains", auth.currentUser.email));
+    const unsub = onSnapshot(invitationsQuery, (snapshot) => {
         const container = document.getElementById('invitations-list');
         if (!container) return;
         container.innerHTML = '';
         invitationsCache = {};
 
         let count = 0;
-        snapshot.forEach(docSnap => {
+        const invitationDocs = snapshot.docs.slice().sort((first, second) => {
+            const firstCreated = first.data().createdAt?.toMillis?.() || 0;
+            const secondCreated = second.data().createdAt?.toMillis?.() || 0;
+            return secondCreated - firstCreated;
+        });
+        invitationDocs.forEach(docSnap => {
             const inv = docSnap.data();
             const invId = docSnap.id;
             invitationsCache[invId] = inv;
@@ -2202,7 +2357,13 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
         ))
         .map(user => user.id);
     const preview = text || 'hat ein Bild geteilt.';
-    await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId: currentChatRoom });
+    try {
+        const result = await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId: currentChatRoom });
+        if (result?.emailEnabled === false) setChatInputStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
+    } catch (error) {
+        console.error('E-Mail-Auftrag für Chatnachricht fehlgeschlagen:', error);
+        setChatInputStatus(`Nachricht gesendet, E-Mail-Auftrag fehlgeschlagen: ${error.message}`);
+    }
 }
 
 function renderAdminUsers() {

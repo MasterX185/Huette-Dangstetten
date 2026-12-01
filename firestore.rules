@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function hasTag(tagName) {
+      return isAuthenticated() &&
+        tagName in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tags;
+    }
+
+    function canUpdateOwnProfile(userId) {
+      let changedFields = request.resource.data.diff(resource.data).affectedKeys();
+      return isAuthenticated() &&
+        request.auth.uid == userId &&
+        changedFields.hasOnly(['name', 'email', 'notificationPreferences', 'photoURL', 'design']) &&
+        (!changedFields.hasAny(['design']) ||
+          (request.resource.data.keys().hasAny(['design']) &&
+            request.resource.data.design in [
+              'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+              'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+              'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+              'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+              'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+              'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
+            ]));
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.auth.uid == userId &&
+        request.resource.data.role == 'user' &&
+        request.resource.data.tags is list &&
+        request.resource.data.tags.size() == 0 &&
+        request.resource.data.keys().hasOnly([
+          'name', 'email', 'role', 'tags', 'design', 'notificationPreferences'
+        ]) &&
+        (!request.resource.data.keys().hasAny(['design']) ||
+          request.resource.data.design in [
+            'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+            'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+            'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+            'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+            'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+            'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
+          ]);
+      allow update: if isAdmin() || canUpdateOwnProfile(userId);
+      allow delete: if isAdmin();
+    }
+
+    match /locations/{locationId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /invitations/{invitationId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+
+      match /responses/{userId} {
+        allow read: if isAuthenticated();
+        allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      }
+    }
+
+    match /tags/{tagId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /templates/{templateId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /chat_groups/{groupId} {
+      allow read: if isAuthenticated();
+      allow create, delete, update: if isAdmin();
+    }
+
+    match /chats/{roomId}/messages/{messageId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (
+        roomId == 'global' ||
+        roomId.matches('.*' + request.auth.uid + '.*') ||
+        roomId.matches('.*' + request.auth.token.email + '.*') ||
+        (roomId.matches('^tag_.*') && (isAdmin() || hasTag(roomId.replace('tag_', ''))))
+      );
+    }
+  }
+}

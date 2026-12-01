@@ -1,6 +1,6 @@
 # Hütten-Manager (Firebase Chat & Event Platform)
 
-A full-featured, mobile-first web application designed for group coordination, real-time communication, and invitation management. Built with **vanilla JavaScript**, **Firebase** (Authentication, Cloud Firestore), **Leaflet maps**, and **EmailJS**.
+A full-featured, mobile-first web application designed for group coordination, real-time communication, and invitation management. Built with **vanilla JavaScript**, **Firebase** (Authentication, Cloud Firestore), and **Leaflet maps**. The Cloudflare Worker archives email jobs in a private GitHub repository, where GitHub Actions sends them through SMTP.
 
 ---
 
@@ -22,7 +22,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Group Settings Panel:** In-chat admin panel for quick tag management, participant lookup, and channel deletion.
 
 ### Event Invitations & RSVP
-* **Personalized Email Invitations:** Send customizable HTML email invitations powered by EmailJS using template placeholders like `{{name}}`.
+* **Targeted Email Invitations:** Send customizable email invitations only to selected members; those same members are the only ones who can open the invitation in the portal.
 * **Interactive Maps:** Integrated Leaflet / OpenStreetMap controls to set precise location pins or select from pre-saved locations.
 * **URL & In-App RSVP:** Invited users can confirm (`Yes`) or decline (`No`) directly from email links or within the dashboard.
 * **Live Guest List:** Real-time visibility into current responses and guest attendance counts.
@@ -41,6 +41,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
 * **Dark Mode:** Toggleable dark theme with system preference fallback and local persistence.
+* **Personal Designs:** Thirty themes with light and dark modes, including Liquid Glass, Frosted Glass, Material 3 Expressive, dashboard, newspaper, terminal, and 8-bit arcade layouts. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
 * **Performance:** Static lightweight backgrounds, reduced blur cost, deferred third-party scripts, and guarded Firebase listener initialization.
 * **Notifications:** Per-user settings for email notification preferences.
 
@@ -52,7 +53,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 | :--- | :--- |
 | **Frontend** | HTML5, Modern CSS (Custom Properties / Flexbox / Grid), JavaScript ES6+ (Modules) |
 | **Database & Auth** | Firebase Web SDK v10 (Cloud Firestore, Authentication with Redirect/Popup handling) |
-| **Email Service** | EmailJS Browser SDK |
+| **Email Service** | GitHub REST API, GitHub Actions, SMTP |
 | **Maps & Routing** | Leaflet.js / OpenStreetMap |
 | **Date Pickers** | Flatpickr (German Localization) |
 
@@ -63,6 +64,8 @@ A full-featured, mobile-first web application designed for group coordination, r
 ```text
 ├── index.html        # Main HTML structure, modal views, and CSS variables/styles
 ├── app.js            # Main application logic, Firebase SDK setup, and real-time listeners
+├── firestore.rules  # Firestore access rules
+├── firebase.json    # Firebase CLI rules configuration
 ├── image-worker/     # Cloudflare Worker for authenticated external image uploads
 ├── CHANGELOG.md      # Chronological project changes
 └── README.md         # Technical documentation and user guide
@@ -74,7 +77,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 
 ### 1. Prerequisites
 * A [Firebase Project](https://console.firebase.google.com/) with **Authentication** (Email/Password and the desired Google, Apple, and/or Microsoft sign-in providers) and **Cloud Firestore** enabled.
-* An active [EmailJS Account](https://www.emailjs.com/) for dispatching invitations.
+* A private `MasterX185/huette-dangstetten-email` repository with the SMTP GitHub Actions secrets configured.
 
 ### 2. Firebase Configuration
 Update `app.js` with your project's configuration credentials:
@@ -91,16 +94,19 @@ const firebaseConfig = {
 
 ```
 
-Der Einladungs- und Benachrichtigungsversand läuft über den Cloudflare Worker. Dafür wird das vorhandene EmailJS-Template `template_rl8z3ur` mit `to_email`, `subject`, `message`, `from_name` und `reply_to` verwendet.
+Einladungen, Blog-, Chat- und Event-Benachrichtigungen werden über den Cloudflare Worker als Markdown-Dateien im privaten E-Mail-Archiv abgelegt. GitHub Actions übernimmt den SMTP-Versand; Empfängeradressen werden nicht in den E-Mail-Headern veröffentlicht und pro Empfänger personalisiert. Bei Einladungen entspricht die E-Mail-Empfängerauswahl dem Zugriff auf die Einladung im Portal.
 
 ### 3. Cloudflare Worker konfigurieren
 Der Worker ist unter `https://huettenportal-image-worker.j-s-schulze.workers.dev` deployed. Für den Versand müssen einmalig im Verzeichnis `image-worker/` folgende Werte gesetzt werden:
 
 ```bash
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GITHUB_TOKEN
 ```
 
-Als Wert wird der komplette JSON-Inhalt eines Firebase-Service-Accounts eingegeben. Das JSON niemals committen oder in `wrangler.toml` eintragen. Der Worker verwendet zusätzlich die Variablen `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID` und `EMAILJS_PUBLIC_KEY` aus `wrangler.toml`.
+`FIREBASE_SERVICE_ACCOUNT_JSON` ist der komplette JSON-Inhalt eines Firebase-Service-Accounts. `GITHUB_TOKEN` ist ein Fine-grained Personal Access Token mit Zugriff nur auf das Mail-Repository und den Berechtigungen `Contents: Read and write` sowie `Variables: Read and write`. Secrets niemals committen oder in `wrangler.toml` eintragen. Die Werte `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USER` und `SMTP_PASSWORD` müssen als Actions Secrets im Mail-Repository hinterlegt werden.
+
+Im Admin-Profil kann der globale E-Mail-Versand vorübergehend pausiert werden. Die Einstellung steuert die GitHub Actions Repository Variable `EMAIL_ENABLED` und wird vor dem SMTP-Versand im Workflow geprüft. Fehlt die Variable, bleibt der Versand aus Sicherheitsgründen deaktiviert. In-App-Inhalte bleiben während einer Pause verfügbar; bereits laufende SMTP-Versände werden nicht abgebrochen. Empfängeradressen werden im privaten E-Mail-Archiv gespeichert; halte dieses Repository privat.
 
 Der Worker stellt außerdem `/event-request` bereit. Er speichert Event-Anfragen und die zugehörigen Gastnachrichten serverseitig mit dem vorhandenen Service-Account; hierfür sind keine öffentlichen Firestore-Regeln erforderlich. Nach Änderungen im Ordner `image-worker` neu deployen, z. B. mit `npx wrangler@3 deploy`.
 
@@ -121,89 +127,15 @@ By default, newly registered users receive the `user` role. To elevate an accoun
 
 ## Cloud Firestore Security Rules
 
-Apply these rules in your **Firebase Console** under **Firestore Database > Rules**:
+The canonical rules are in [firestore.rules](firestore.rules). Users may update their own email, notification preferences, profile photo, and one of the approved design IDs; roles and group assignments remain admin-only. New accounts start with the recommended `forest` design; existing accounts without a preference also use it until they choose another.
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    
-    // --- Helper Functions ---
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-    
-    function isAdmin() {
-      return isAuthenticated() && 
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-    }
+Deploy with Firebase CLI after selecting the correct project:
 
-    function hasTag(tagName) {
-      return isAuthenticated() && 
-        tagName in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tags;
-    }
-
-    // --- User Profiles ---
-    match /users/{userId} {
-      allow read: if isAuthenticated();
-      // Admins can update any user; users can edit their own profile
-      allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-    }
-
-    // --- Saved Locations ---
-    match /locations/{locationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // --- Invitations & Responses ---
-    match /invitations/{invitationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-
-      // RSVP Subcollection
-      match /responses/{userId} {
-        allow read: if isAuthenticated();
-        allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
-      }
-    }
-
-    // --- Tags / Group Channels Metadata ---
-    match /tags/{tagId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // --- Email Templates ---
-    match /templates/{templateId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    // --- Chat Room Metadata ---
-    match /chat_groups/{groupId} {
-      allow read: if isAuthenticated();
-      allow create, delete, update: if isAdmin();
-    }
-
-    // --- Chat Messages Subcollection ---
-    match /chats/{roomId}/messages/{messageId} {
-      allow read: if isAuthenticated();
-      
-      // Write permission logic:
-      // 1. 'global' room (all authenticated users)
-      // 2. Direct Messages (room ID contains the sender's UID or Email)
-      // 3. Tag channels (admin OR user possessing the corresponding tag)
-      allow create: if isAuthenticated() && (
-        roomId == 'global' ||
-        roomId.matches('.*' + request.auth.uid + '.*') ||
-        roomId.matches('.*' + request.auth.token.email + '.*') ||
-        (roomId.matches('^tag_.*') && (isAdmin() || hasTag(roomId.replace('tag_', ''))))
-      );
-    }
-  }
-}
+```sh
+firebase deploy --only firestore:rules --project <project-id>
 ```
+
+Alternatively, copy [firestore.rules](firestore.rules) into **Firebase Console > Firestore Database > Rules**.
 
 ---
 
