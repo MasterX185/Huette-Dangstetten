@@ -32,6 +32,10 @@ let currentUserData = null;
 let usersList = [];
 let tagsList = [];
 let templatesList = [];
+let festivalsList = [];
+let drinkCatalog = [];
+let flatRatesList = [];
+let drinkEntriesList = [];
 let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
@@ -63,6 +67,7 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     eventRequests: true
 };
 const DEFAULT_DESIGN = 'forest';
+const DEFAULT_BOTTOM_NAVIGATION = true;
 const AVAILABLE_DESIGNS = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
     'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
@@ -155,7 +160,7 @@ async function ensureUserDocument(user) {
             role: 'user',
             tags: [],
             design: DEFAULT_DESIGN,
-            bottomNavigation: false,
+            bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
             notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
         };
         await setDoc(userRef, newUserData);
@@ -178,6 +183,10 @@ async function ensureUserDocument(user) {
     if (!AVAILABLE_DESIGNS.includes(data.design)) {
         await updateDoc(userRef, { design: DEFAULT_DESIGN });
         data.design = DEFAULT_DESIGN;
+    }
+    if (typeof data.bottomNavigation !== 'boolean') {
+        await updateDoc(userRef, { bottomNavigation: DEFAULT_BOTTOM_NAVIGATION });
+        data.bottomNavigation = DEFAULT_BOTTOM_NAVIGATION;
     }
     return data;
 }
@@ -550,6 +559,7 @@ const forgotPasswordContainer = document.getElementById('forgot-password-contain
 const navHomeBtn = document.querySelector('#app-menu [data-menu-tab="home"]');
 const navInviteBtn = document.getElementById('nav-invite-btn');
 const navBlogBtn = document.getElementById('nav-blog-btn');
+const navLeaderboardBtn = document.getElementById('nav-leaderboard-btn');
 const navChatBtn = document.getElementById('nav-chat-btn');
 const navProfileBtn = document.getElementById('nav-profile-btn');
 const menuHelpBtn = document.getElementById('menu-help-btn');
@@ -557,6 +567,7 @@ const menuHelpBtn = document.getElementById('menu-help-btn');
 const tabHomeContent = document.getElementById('tab-home-content');
 const tabInviteContent = document.getElementById('tab-invite-content');
 const tabBlogContent = document.getElementById('tab-blog-content');
+const tabLeaderboardContent = document.getElementById('tab-leaderboard-content');
 const tabChatContent = document.getElementById('tab-chat-content');
 const tabProfileContent = document.getElementById('tab-profile-content');
 const tabEventRequestsContent = document.getElementById('tab-event-requests-content');
@@ -565,7 +576,7 @@ const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
 
 function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('[data-menu-tab]').forEach(button => button.classList.remove('active'));
-    [tabHomeContent, tabInviteContent, tabBlogContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
+    [tabHomeContent, tabInviteContent, tabBlogContent, tabLeaderboardContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
     if (activeContent) activeContent.classList.remove('hidden');
     if (activeContent === tabInviteContent && map) {
@@ -575,6 +586,7 @@ function switchTab(activeBtn, activeContent) {
 
 navInviteBtn?.addEventListener('click', () => switchTab(navInviteBtn, tabInviteContent));
 navBlogBtn?.addEventListener('click', () => switchTab(navBlogBtn, tabBlogContent));
+navLeaderboardBtn?.addEventListener('click', () => switchTab(navLeaderboardBtn, tabLeaderboardContent));
 navChatBtn?.addEventListener('click', () => {
     switchTab(navChatBtn, tabChatContent);
     if (window.innerWidth < 768) {
@@ -684,6 +696,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
         home: [navHomeBtn, tabHomeContent, 'Startseite'],
         invite: [navInviteBtn, tabInviteContent, 'Einladungen'],
         blog: [navBlogBtn, tabBlogContent, 'Blog'],
+        leaderboard: [document.querySelector('#app-menu [data-menu-tab="leaderboard"]'), tabLeaderboardContent, 'Rangliste'],
         chat: [navChatBtn, tabChatContent, 'Chat'],
         profile: [navProfileBtn, tabProfileContent, 'Einstellungen'],
         'event-requests': [menuEventRequestsBtn, tabEventRequestsContent, 'Event-Anfragen'],
@@ -695,6 +708,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
     switchTab(target[0], target[1]);
     if (tabName === 'home') renderHomeOverview();
     if (tabName === 'profile') renderProfileTags();
+    if (tabName === 'leaderboard') renderDrinkLeaderboard();
     if (tabName === 'event-requests') loadAdminEventRequests();
     if (tabName === 'chat' && window.innerWidth < 768) {
         document.getElementById('chat-sidebar').style.display = 'flex';
@@ -875,7 +889,9 @@ authSubmitBtn?.addEventListener('click', async () => {
                 email,
                 role: 'user',
                 tags: [],
-                design: DEFAULT_DESIGN
+                design: DEFAULT_DESIGN,
+                bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
+                notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
             }, { merge: true });
             await sendEmailVerification(cred.user);
             authMessage.style.color = 'var(--success)';
@@ -1173,6 +1189,10 @@ onAuthStateChanged(auth, async (user) => {
         homeInvitationError = '';
         homeInvitationRequestId++;
         applyNavigationMode(false);
+        festivalsList = [];
+        drinkCatalog = [];
+        flatRatesList = [];
+        drinkEntriesList = [];
         appInitialized = false;
         stopAllListeners();
         authSection.classList.remove('hidden');
@@ -1217,9 +1237,10 @@ function updateUIForCurrentUser() {
 
     renderProfileTags();
     renderNotificationSettings();
-    applyNavigationMode(Boolean(currentUserData.bottomNavigation));
+    applyNavigationMode(Boolean(currentUserData.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION));
     const adminEmailControl = document.getElementById('admin-email-control');
     adminEmailControl?.classList.toggle('hidden', !isAdmin);
+    document.getElementById('leaderboard-admin-controls')?.classList.toggle('hidden', !isAdmin);
     if (isAdmin) loadAdminEmailSetting();
     updateVerificationStatusUI();
 }
@@ -1401,6 +1422,7 @@ function initApp() {
     loadLocations();
     loadInvitations();
     loadBlogs();
+    loadDrinkLeaderboardData();
     selectAppMenuTab('home');
 }
 
@@ -1437,6 +1459,7 @@ function loadUsers() {
             }
             usersList.push({ id: docSnap.id, ...data });
         });
+        renderDrinkLeaderboard();
         if (currentUserData && currentUserData.role === 'admin') {
             renderUserChips();
             renderAdminUsers();
@@ -1894,6 +1917,341 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
         alert(blogSaved
             ? 'Blogbeitrag gespeichert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + err.message
             : 'Fehler beim Speichern des Blogbeitrags: ' + err.message);
+    }
+});
+
+function formatEuro(cents) {
+    return (Number(cents || 0) / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+}
+
+function getFestivalLabel(festival) {
+    const date = festival.date
+        ? ` · ${new Date(`${festival.date}T00:00:00`).toLocaleDateString('de-DE')}`
+        : '';
+    return `${festival.name || 'Hüttenfest'}${date}`;
+}
+
+function populateLeaderboardSelect(selectId, options, placeholder, selectFirst = false) {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+    const previousValue = select.value;
+    select.innerHTML = `<option value="">${escapeHtml(placeholder)}</option>${options.map(option =>
+        `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`
+    ).join('')}`;
+    if (options.some(option => option.value === previousValue)) {
+        select.value = previousValue;
+    } else if (selectFirst && options.length) {
+        select.value = options[0].value;
+    }
+}
+
+function updateLeaderboardControls() {
+    const festivals = festivalsList
+        .slice()
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.name || '').localeCompare(b.name || ''))
+        .map(festival => ({ value: festival.id, label: getFestivalLabel(festival) }));
+    const festivalPlaceholder = festivals.length ? '-- Hüttenfest auswählen --' : 'Noch kein Hüttenfest angelegt';
+    ['leaderboard-flatrate-festival', 'leaderboard-drink-festival', 'leaderboard-flat-purchase-festival'].forEach(id =>
+        populateLeaderboardSelect(id, festivals, festivalPlaceholder, true)
+    );
+    populateLeaderboardSelect('leaderboard-festival-select', festivals, 'Hüttenfest auswählen', true);
+
+    const users = usersList
+        .slice()
+        .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''))
+        .map(user => ({ value: user.id, label: user.name || user.email || 'Nutzer' }));
+    const userPlaceholder = users.length ? '-- Account auswählen --' : 'Keine Nutzer verfügbar';
+    ['leaderboard-drink-user', 'leaderboard-flat-purchase-user'].forEach(id =>
+        populateLeaderboardSelect(id, users, userPlaceholder, false)
+    );
+
+    const drinks = drinkCatalog
+        .slice()
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map(drink => ({ value: drink.id, label: `${drink.name || 'Getränk'} · ${formatEuro(drink.priceCents)}` }));
+    const drinkPlaceholder = drinks.length ? '-- Getränk auswählen --' : 'Noch kein Getränk angelegt';
+    populateLeaderboardSelect('leaderboard-drink-choice', drinks, drinkPlaceholder, false);
+
+    const multiSelect = document.getElementById('leaderboard-flatrate-drinks');
+    if (multiSelect) {
+        const selectedValues = new Set(Array.from(multiSelect.selectedOptions, option => option.value));
+        multiSelect.innerHTML = drinks.map(drink =>
+            `<option value="${escapeHtml(drink.value)}" ${selectedValues.has(drink.value) ? 'selected' : ''}>${escapeHtml(drink.label)}</option>`
+        ).join('');
+    }
+
+    updateFlatRatePurchaseOptions();
+    renderLeaderboardCatalogs();
+}
+
+function updateFlatRatePurchaseOptions() {
+    const festivalId = document.getElementById('leaderboard-flat-purchase-festival')?.value;
+    const rates = flatRatesList
+        .filter(rate => rate.festivalId === festivalId)
+        .slice()
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map(rate => ({ value: rate.id, label: `${rate.name || 'Flatrate'} · ${formatEuro(rate.priceCents)}` }));
+    populateLeaderboardSelect(
+        'leaderboard-flat-purchase-choice',
+        rates,
+        rates.length ? '-- Flatrate auswählen --' : 'Keine passende Flatrate vorhanden',
+        false
+    );
+}
+
+function renderLeaderboardCatalogs() {
+    const drinkList = document.getElementById('leaderboard-drink-list');
+    if (drinkList) {
+        drinkList.innerHTML = drinkCatalog.length
+            ? drinkCatalog.map(drink => `<div>${escapeHtml(drink.name)} · ${formatEuro(drink.priceCents)}</div>`).join('')
+            : '<span class="home-overview-empty">Noch keine Getränke.</span>';
+    }
+
+    const flatRateList = document.getElementById('leaderboard-flatrate-list');
+    if (flatRateList) {
+        flatRateList.innerHTML = flatRatesList.length
+            ? flatRatesList.map(rate => {
+                const festival = festivalsList.find(item => item.id === rate.festivalId);
+                const includedDrinks = (rate.drinkIds || [])
+                    .map(id => drinkCatalog.find(drink => drink.id === id)?.name)
+                    .filter(Boolean);
+                return `<div style="margin-bottom:6px;"><strong>${escapeHtml(rate.name)}</strong> · ${formatEuro(rate.priceCents)}<br><span class="home-overview-empty">${escapeHtml(festival?.name || rate.festivalName || 'Hüttenfest')} · ${escapeHtml(includedDrinks.join(', ') || 'Keine Getränke')}</span></div>`;
+            }).join('')
+            : '<span class="home-overview-empty">Noch keine Flatrates.</span>';
+    }
+}
+
+function calculateLeaderboard(entries) {
+    const totals = new Map();
+    entries.forEach(entry => {
+        if (!entry.userId) return;
+        const total = totals.get(entry.userId) || {
+            userId: entry.userId,
+            name: entry.userName || 'Unbekannt',
+            drinkCount: 0,
+            spentCents: 0
+        };
+        total.name = entry.userName || total.name;
+        if (entry.type === 'drink') total.drinkCount++;
+        if (entry.type === 'drink' || entry.type === 'flatRate') total.spentCents += Number(entry.priceCents) || 0;
+        totals.set(entry.userId, total);
+    });
+    return Array.from(totals.values());
+}
+
+function renderLeaderboardTable(stats, metric) {
+    if (!stats.length) return '<span class="home-overview-empty">Noch keine Einträge.</span>';
+    const sorted = stats.slice().sort((a, b) => {
+        const primary = metric === 'spending'
+            ? b.spentCents - a.spentCents
+            : b.drinkCount - a.drinkCount;
+        return primary || b.drinkCount - a.drinkCount || b.spentCents - a.spentCents || a.name.localeCompare(b.name);
+    });
+    const rows = sorted.map((entry, index) => `
+        <tr>
+            <td style="padding:7px 5px;">${index + 1}.</td>
+            <td style="padding:7px 5px;">${escapeHtml(entry.name)}</td>
+            <td style="padding:7px 5px; text-align:right;">${entry.drinkCount}</td>
+            <td style="padding:7px 5px; text-align:right;">${formatEuro(entry.spentCents)}</td>
+        </tr>
+    `).join('');
+    return `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:.86rem;">
+        <thead><tr style="border-bottom:1px solid var(--border-strong); text-align:left;"><th style="padding:7px 5px;">#</th><th style="padding:7px 5px;">Account</th><th style="padding:7px 5px; text-align:right;">Getränke</th><th style="padding:7px 5px; text-align:right;">Ausgaben</th></tr></thead>
+        <tbody>${rows}</tbody>
+    </table></div>`;
+}
+
+function renderLeaderboardScope(containerId, entries) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const stats = calculateLeaderboard(entries);
+    container.innerHTML = `
+        <section>
+            <h4>Meiste Getränke</h4>
+            ${renderLeaderboardTable(stats, 'drinks')}
+        </section>
+        <section>
+            <h4>Meiste Ausgaben</h4>
+            ${renderLeaderboardTable(stats, 'spending')}
+        </section>
+    `;
+}
+
+function renderDrinkLeaderboard() {
+    updateLeaderboardControls();
+    renderLeaderboardScope('leaderboard-overall', drinkEntriesList);
+
+    const festivalId = document.getElementById('leaderboard-festival-select')?.value;
+    const festivalEntries = festivalId
+        ? drinkEntriesList.filter(entry => entry.festivalId === festivalId)
+        : [];
+    renderLeaderboardScope('leaderboard-festival', festivalEntries);
+}
+
+function renderLeaderboardError(error) {
+    const status = document.getElementById('leaderboard-status');
+    if (status) status.innerText = `Rangliste konnte nicht geladen werden: ${error.message}`;
+    console.error('Rangliste konnte nicht geladen werden:', error);
+}
+
+function loadDrinkLeaderboardData() {
+    const sources = [
+        ['festivals', data => { festivalsList = data; }],
+        ['drinks', data => { drinkCatalog = data; }],
+        ['flatRates', data => { flatRatesList = data; }],
+        ['drinkEntries', data => { drinkEntriesList = data; }]
+    ];
+    sources.forEach(([collectionName, assign]) => {
+        const unsubscribe = onSnapshot(collection(db, collectionName), snapshot => {
+            assign(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
+            updateLeaderboardControls();
+            renderDrinkLeaderboard();
+        }, renderLeaderboardError);
+        activeUnsubscribes.push(unsubscribe);
+    });
+}
+
+function getSelectedUser(userSelectId) {
+    return usersList.find(user => user.id === document.getElementById(userSelectId)?.value);
+}
+
+function getEuroCents(inputId) {
+    const input = document.getElementById(inputId);
+    const value = Number(input?.value.replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0) return null;
+    return Math.round(value * 100);
+}
+
+document.getElementById('leaderboard-festival-select')?.addEventListener('change', renderDrinkLeaderboard);
+document.getElementById('leaderboard-flat-purchase-festival')?.addEventListener('change', updateFlatRatePurchaseOptions);
+
+document.getElementById('leaderboard-create-festival')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const nameInput = document.getElementById('leaderboard-festival-name');
+    const name = nameInput.value.trim();
+    if (!name) return alert('Bitte gib einen Namen für das Hüttenfest ein.');
+    try {
+        await addDoc(collection(db, 'festivals'), {
+            name,
+            date: document.getElementById('leaderboard-festival-date').value || '',
+            createdAt: serverTimestamp()
+        });
+        nameInput.value = '';
+        document.getElementById('leaderboard-festival-date').value = '';
+    } catch (error) {
+        alert(`Hüttenfest konnte nicht gespeichert werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-create-drink')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const nameInput = document.getElementById('leaderboard-drink-name');
+    const name = nameInput.value.trim();
+    const priceCents = getEuroCents('leaderboard-drink-price');
+    if (!name || priceCents === null) return alert('Bitte gib einen Getränkenamen und einen gültigen Preis ein.');
+    try {
+        await addDoc(collection(db, 'drinks'), { name, priceCents, createdAt: serverTimestamp() });
+        nameInput.value = '';
+        document.getElementById('leaderboard-drink-price').value = '';
+    } catch (error) {
+        alert(`Getränk konnte nicht gespeichert werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-create-flatrate')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const nameInput = document.getElementById('leaderboard-flatrate-name');
+    const name = nameInput.value.trim();
+    const priceCents = getEuroCents('leaderboard-flatrate-price');
+    const festivalId = document.getElementById('leaderboard-flatrate-festival').value;
+    const festival = festivalsList.find(item => item.id === festivalId);
+    const drinkIds = Array.from(document.getElementById('leaderboard-flatrate-drinks').selectedOptions, option => option.value);
+    if (!name || priceCents === null || !festival || !drinkIds.length) {
+        return alert('Bitte gib Name und Preis ein und wähle ein Hüttenfest sowie mindestens ein Getränk aus.');
+    }
+    try {
+        await addDoc(collection(db, 'flatRates'), {
+            name,
+            priceCents,
+            festivalId,
+            festivalName: festival.name,
+            drinkIds,
+            createdAt: serverTimestamp()
+        });
+        nameInput.value = '';
+        document.getElementById('leaderboard-flatrate-price').value = '';
+        document.getElementById('leaderboard-flatrate-drinks').selectedIndex = -1;
+    } catch (error) {
+        alert(`Flatrate konnte nicht gespeichert werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-record-drink')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const festivalId = document.getElementById('leaderboard-drink-festival').value;
+    const festival = festivalsList.find(item => item.id === festivalId);
+    const user = getSelectedUser('leaderboard-drink-user');
+    const drink = drinkCatalog.find(item => item.id === document.getElementById('leaderboard-drink-choice').value);
+    if (!festival || !user || !drink) return alert('Bitte wähle Hüttenfest, Account und Getränk aus.');
+
+    const hasFlatRate = drinkEntriesList.some(entry =>
+        entry.type === 'flatRate' &&
+        entry.userId === user.id &&
+        entry.festivalId === festival.id &&
+        flatRatesList.some(rate =>
+            rate.id === entry.flatRateId &&
+            rate.festivalId === festival.id &&
+            (rate.drinkIds || []).includes(drink.id)
+        )
+    );
+    try {
+        await addDoc(collection(db, 'drinkEntries'), {
+            type: 'drink',
+            festivalId: festival.id,
+            festivalName: festival.name,
+            userId: user.id,
+            userName: user.name || user.email || 'Nutzer',
+            drinkId: drink.id,
+            drinkName: drink.name,
+            priceCents: hasFlatRate ? 0 : drink.priceCents,
+            coveredByFlatRate: hasFlatRate,
+            createdAt: serverTimestamp(),
+            recordedBy: auth.currentUser.uid
+        });
+        alert(hasFlatRate
+            ? `${drink.name} wurde kostenlos über die Flatrate erfasst.`
+            : `${drink.name} wurde mit ${formatEuro(drink.priceCents)} erfasst.`);
+    } catch (error) {
+        alert(`Getränk konnte nicht erfasst werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-record-flat-purchase')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const festivalId = document.getElementById('leaderboard-flat-purchase-festival').value;
+    const festival = festivalsList.find(item => item.id === festivalId);
+    const user = getSelectedUser('leaderboard-flat-purchase-user');
+    const flatRate = flatRatesList.find(rate =>
+        rate.id === document.getElementById('leaderboard-flat-purchase-choice').value &&
+        rate.festivalId === festivalId
+    );
+    if (!festival || !user || !flatRate) return alert('Bitte wähle Hüttenfest, Account und Flatrate aus.');
+    try {
+        await addDoc(collection(db, 'drinkEntries'), {
+            type: 'flatRate',
+            festivalId: festival.id,
+            festivalName: festival.name,
+            userId: user.id,
+            userName: user.name || user.email || 'Nutzer',
+            flatRateId: flatRate.id,
+            flatRateName: flatRate.name,
+            priceCents: flatRate.priceCents,
+            createdAt: serverTimestamp(),
+            recordedBy: auth.currentUser.uid
+        });
+        alert(`${flatRate.name} wurde für ${user.name || user.email} erfasst.`);
+    } catch (error) {
+        alert(`Flatrate-Kauf konnte nicht erfasst werden: ${error.message}`);
     }
 });
 
