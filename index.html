@@ -2800,7 +2800,6 @@
         :root[data-design="liquid"] .chat-container,
         :root[data-design="liquid"] .modal-box,
         :root[data-design="liquid"] .blog-preview {
-            position: relative;
             isolation: isolate;
             background:
                 linear-gradient(145deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.12) 42%, rgba(255, 255, 255, 0.28)),
@@ -2812,6 +2811,9 @@
                 inset 0 -1px 0 rgba(255, 255, 255, 0.24);
             backdrop-filter: blur(30px) saturate(185%);
             -webkit-backdrop-filter: blur(30px) saturate(185%);
+        }
+        :root[data-design="liquid"] .card {
+            position: relative;
         }
         :root[data-design="liquid"][data-theme="dark"] .app-bar,
         :root[data-design="liquid"][data-theme="dark"] .app-menu,
@@ -3112,6 +3114,132 @@
             :root[data-design="gallery"] .menu-design-setting { flex: 0 0 auto; }
             :root[data-design="gallery"] .menu-design-setting select { width: 150px; }
         }
+
+        .home-overview-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+            margin-top: 20px;
+        }
+        .home-overview-card { min-width: 0; }
+        .home-overview-card h3 {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .home-overview-list { display: grid; gap: 8px; }
+        .home-overview-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            width: 100%;
+            padding: 12px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-sm);
+            background: var(--background);
+            color: var(--text);
+            text-align: left;
+            cursor: pointer;
+        }
+        .home-overview-item:hover { border-color: var(--primary); }
+        .home-overview-item small { display: block; margin-top: 3px; color: var(--text-muted); }
+        .home-overview-empty { color: var(--text-muted); font-size: .88rem; }
+        .bottom-nav { display: none; }
+        .bottom-nav-badge {
+            position: absolute;
+            top: -3px;
+            right: -9px;
+            min-width: 18px;
+            padding: 2px 5px;
+            border-radius: 999px;
+            background: var(--danger);
+            color: white;
+            font-size: .62rem;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        :root[data-navigation="bottom"] #bottom-nav {
+            position: fixed;
+            z-index: 1250;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 4px;
+            padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+            border-top: 1px solid var(--border);
+            background: color-mix(in srgb, var(--surface) 94%, transparent);
+            box-shadow: 0 -8px 28px rgba(0, 0, 0, .1);
+            backdrop-filter: blur(18px) saturate(1.35);
+            -webkit-backdrop-filter: blur(18px) saturate(1.35);
+        }
+        :root[data-navigation="bottom"] .bottom-nav-item {
+            position: relative;
+            display: flex;
+            min-width: 0;
+            min-height: 48px;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            padding: 4px 2px;
+            border: 0;
+            border-radius: var(--radius-sm);
+            background: transparent;
+            color: var(--text-muted);
+            font-size: .68rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        :root[data-navigation="bottom"] .bottom-nav-item .icon { width: 21px; height: 21px; }
+        :root[data-navigation="bottom"] .bottom-nav-item.active {
+            background: var(--primary-light);
+            color: var(--primary-dark);
+        }
+        :root[data-navigation="bottom"] #app-section > .container:not(.hidden) {
+            padding-bottom: calc(96px + env(safe-area-inset-bottom));
+        }
+        :root[data-navigation="bottom"] #app-section:not(.hidden) {
+            display: block;
+            min-height: 100vh;
+        }
+        :root[data-navigation="bottom"] #app-section > #app-menu {
+            position: fixed;
+            top: 0;
+            right: auto;
+            bottom: 0;
+            left: 0;
+            z-index: 1200;
+            display: block;
+            width: min(84vw, 350px);
+            padding: 22px 14px;
+            overflow-y: auto;
+            border-radius: 0 24px 24px 0;
+            transform: translateX(-105%);
+        }
+        :root[data-navigation="bottom"] #app-section > #app-menu.open { transform: translateX(0); }
+        :root[data-navigation="bottom"] #app-section > .app-bar {
+            position: sticky;
+            top: 0;
+            z-index: 900;
+        }
+        :root[data-navigation="bottom"] #app-section > .container {
+            width: min(100%, 1120px);
+            max-width: 1120px;
+            margin: 0 auto;
+        }
+        :root[data-navigation="bottom"] #open-app-menu-btn { display: inline-flex; }
+        :root[data-navigation="bottom"] #app-menu .menu-item { width: 100%; }
+        :root[data-navigation="bottom"] #app-menu [data-menu-tab]:not(#menu-event-requests-btn):not(#menu-help-btn) {
+            display: none;
+        }
+        @media (max-width: 640px) {
+            .home-overview-grid { grid-template-columns: 1fr; }
+            :root[data-navigation="bottom"] .bottom-nav-item { font-size: .62rem; }
+        }
     </style>
 </head>
 <body>
@@ -3214,7 +3342,11 @@
                 </button>
             </div>
             <div class="menu-section-label">Bereiche</div>
-            <button class="menu-item active" data-menu-tab="invite" type="button">
+            <button class="menu-item active" data-menu-tab="home" type="button">
+                <svg class="icon" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg>
+                <span>Startseite</span>
+            </button>
+            <button class="menu-item" data-menu-tab="invite" type="button">
                 <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
                 <span>Einladungen</span>
             </button>
@@ -3304,14 +3436,71 @@
                 <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
             </button>
             <div class="app-bar-title">
-                <strong id="app-bar-title">Einladungen</strong>
+                <strong id="app-bar-title">Startseite</strong>
                 <span>HüttenPortal · Dangstetten</span>
             </div>
             <a class="app-bar-link" href="https://hutte-dangstetten-2.jimdosite.com/" target="_blank" rel="noopener">Landingpage</a>
         </header>
 
+        <nav id="bottom-nav" class="bottom-nav" aria-label="Hauptnavigation">
+            <button class="bottom-nav-item active" type="button" data-menu-tab="home" aria-label="Startseite">
+                <svg class="icon" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg>
+                <span>Startseite</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-menu-tab="invite" aria-label="Einladungen">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                <span>Einladungen</span>
+                <span id="bottom-invitation-badge" class="bottom-nav-badge hidden"></span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-menu-tab="chat" aria-label="Chat">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>Chat</span>
+                <span id="bottom-chat-badge" class="bottom-nav-badge hidden"></span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-menu-tab="blog" aria-label="Blog">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
+                <span>Blog</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-menu-tab="profile" aria-label="Einstellungen">
+                <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+                <span>Einstellungen</span>
+            </button>
+        </nav>
+
+        <!-- Tab: Startseite -->
+        <div id="tab-home-content" class="container">
+            <header style="margin-bottom:20px; padding:0 4px;">
+                <h2>Startseite</h2>
+                <span style="font-size:.88rem; color:var(--text-muted);">Dein kompakter Überblick</span>
+            </header>
+            <div class="home-overview-grid">
+                <section class="card home-overview-card">
+                    <h3>
+                        <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                        Ungelesene Nachrichten <span id="home-unread-count" class="badge-user">0</span>
+                    </h3>
+                    <div id="home-unread-list" class="home-overview-list"><span class="home-overview-empty">Nachrichten werden geladen …</span></div>
+                    <div id="home-unread-status" class="home-overview-empty" role="status"></div>
+                </section>
+                <section class="card home-overview-card">
+                    <h3>
+                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                        Unbeantwortete Einladungen <span id="home-pending-count" class="badge-user">0</span>
+                    </h3>
+                    <div id="home-pending-list" class="home-overview-list"><span class="home-overview-empty">Einladungen werden geladen …</span></div>
+                </section>
+                <section class="card home-overview-card">
+                    <h3>
+                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                        Anstehende Termine <span id="home-upcoming-count" class="badge-user">0</span>
+                    </h3>
+                    <div id="home-upcoming-list" class="home-overview-list"><span class="home-overview-empty">Termine werden geladen …</span></div>
+                </section>
+            </div>
+        </div>
+
         <!-- Tab 1: Einladungen -->
-        <div id="tab-invite-content" class="container">
+        <div id="tab-invite-content" class="container hidden">
             <header style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; padding: 0 4px;">
                 <div>
                     <h2>Einladungen</h2>
@@ -3507,7 +3696,17 @@
 
         <div id="tab-profile-content" class="container hidden">
             <div class="card">
-                <h3>Dein Profil</h3>
+                <h3>Einstellungen</h3>
+                <div class="settings-section">
+                    <h4 class="settings-title">Navigation</h4>
+                    <p class="settings-hint">Zeige die Hauptnavigation kompakt am unteren Bildschirmrand statt im Seitenmenü.</p>
+                    <label class="notification-option">
+                        <input type="checkbox" id="bottom-navigation-enabled">
+                        <span>Untere Navigationsleiste verwenden</span>
+                    </label>
+                    <span id="bottom-navigation-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
+                </div>
+                <h3 style="margin-top:20px;">Dein Profil</h3>
                 <div class="settings-section" style="margin-top:14px;">
                     <h4 class="settings-title">Profilbild</h4>
                     <p class="settings-hint">Wird in Direkt-Chats und neben deinen Nachrichten angezeigt.</p>
