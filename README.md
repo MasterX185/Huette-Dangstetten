@@ -19,6 +19,8 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Tag-Based Group Channels (`#channel`):** Exclusive channels dynamically created by admins (e.g., `#Orga`, `#Küche`). Access is automatically restricted based on user tags.
 * **Direct Messages (DMs):** Private 1-on-1 messaging between registered users.
 * **Chat Media & Dictation:** Images can be uploaded through the authenticated image API; speech input uses the browser's speech-recognition feature where available.
+* **Chat presence & receipts:** Online/last-seen and typing indicators use Firebase Realtime Database; messages show read receipts.
+* **Chat polls:** Members can create polls with 2–6 options and change their vote; results update live.
 * **Group Settings Panel:** In-chat admin panel for quick tag management, participant lookup, and channel deletion.
 
 ### Event Invitations & RSVP
@@ -39,10 +41,11 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Chat Avatars:** Profile images appear in direct-chat lists and beside chat messages, with initials as fallback.
 
 ### Getränkerangliste
-* Admins can create Hüttenfeste and drinks, define festival-specific flat rates, and record a user's consumed drink or flat-rate purchase.
-* A flat rate grants unlimited free consumption of its selected drinks at the festival where it was purchased.
-* The rankings show consumed drink counts and spending both across all festivals and for an individual festival. Flat-rate purchases count toward spending, not toward the drink count.
-* Firestore rules restrict catalog changes and consumption/purchase records to admins; all signed-in users can read the rankings.
+* Hüttenfeste are identified by their existing invitation documents; no separate festival record is created.
+* Admins can create, edit, and archive drinks and flat rates, and record flat-rate purchases and individual drink issues for any account, including other admins.
+* Each drink issue is explicitly a single purchase, a drink covered by a previously purchased flat rate, or a gift. Flat rates are event-specific; each purchase snapshots its price and covered drinks, and later purchases never change earlier entries.
+* The rankings can be viewed overall or for one invitation and sorted by spending, drinks, single purchases, or flat rates. They show spending, all drink counts by issue type, gifts, and flat-rate purchases.
+* Drink issues and flat-rate purchases are immutable ledger records. Catalog edits and archiving are captured in an admin-only audit log; Firestore rules restrict catalog changes and ledger writes to admins.
 
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
@@ -95,6 +98,7 @@ Update `app.js` with your project's configuration credentials:
 const firebaseConfig = {
     apiKey: "YOUR_API_KEY",
     authDomain: "YOUR_PROJECT.firebaseapp.com",
+    databaseURL: "https://YOUR_PROJECT-default-rtdb.REGION.firebasedatabase.app",
     projectId: "YOUR_PROJECT_ID",
     storageBucket: "YOUR_PROJECT.appspot.com",
     appId: "YOUR_APP_ID"
@@ -135,15 +139,15 @@ By default, newly registered users receive the `user` role. To elevate an accoun
 
 ## Cloud Firestore Security Rules
 
-The canonical rules are in [firestore.rules](firestore.rules). Users may update their own email, notification preferences, profile photo, and one of the approved design IDs; roles and group assignments remain admin-only. New accounts start with the recommended `forest` design; existing accounts without a preference also use it until they choose another.
+The canonical rules are in [firestore.rules](firestore.rules) and [database.rules.json](database.rules.json). Users may update their own email, notification preferences, profile photo, and one of the approved design IDs; roles and group assignments remain admin-only. New accounts start with the recommended `forest` design and bottom navigation; existing accounts without a navigation preference are migrated to bottom navigation.
 
 Deploy with Firebase CLI after selecting the correct project:
 
 ```sh
-firebase deploy --only firestore:rules --project <project-id>
+firebase deploy --only firestore:rules,database --project <project-id>
 ```
 
-Alternatively, copy [firestore.rules](firestore.rules) into **Firebase Console > Firestore Database > Rules**.
+Alternatively, copy [firestore.rules](firestore.rules) into **Firebase Console > Firestore Database > Rules** and [database.rules.json](database.rules.json) into **Firebase Console > Realtime Database > Rules**.
 
 ---
 

@@ -10,9 +10,122 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
+    function validCatalogItem(data, isFlatRate) {
+      return data.keys().hasOnly([
+          'name', 'priceCents', 'active', 'drinkIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string &&
+        data.name.size() > 0 &&
+        data.name.size() <= 100 &&
+        data.priceCents is int &&
+        data.priceCents > 0 &&
+        data.active is bool &&
+        (isFlatRate
+          ? data.drinkIds is list && data.drinkIds.size() > 0
+          : !data.keys().hasAny(['drinkIds'])) &&
+        (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
+        (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function validLedgerCommon(data) {
+      return data.invitationId is string &&
+        exists(/databases/$(database)/documents/invitations/$(data.invitationId)) &&
+        data.eventName is string &&
+        data.userId is string &&
+        exists(/databases/$(database)/documents/users/$(data.userId)) &&
+        data.userName is string &&
+        data.chargedCents is int &&
+        data.chargedCents >= 0 &&
+        data.createdAt is timestamp &&
+        data.recordedBy == request.auth.uid &&
+        data.recordedByName is string;
+    }
+
+    function validFlatRatePurchase(data) {
+      let ratePath = /databases/$(database)/documents/flatRates/$(data.flatRateId);
+      return data.keys().hasOnly([
+          'recordType', 'invitationId', 'eventName', 'userId', 'userName',
+          'flatRateId', 'flatRateName', 'flatRatePriceCents', 'coveredDrinkIds',
+          'chargedCents', 'createdAt', 'recordedBy', 'recordedByName'
+        ]) &&
+        validLedgerCommon(data) &&
+        data.recordType == 'flatRatePurchase' &&
+        data.flatRateId is string &&
+        exists(ratePath) &&
+        get(ratePath).data.active == true &&
+        get(ratePath).data.name == data.flatRateName &&
+        get(ratePath).data.priceCents == data.flatRatePriceCents &&
+        get(ratePath).data.drinkIds == data.coveredDrinkIds &&
+        data.flatRatePriceCents is int &&
+        data.chargedCents == data.flatRatePriceCents &&
+        data.coveredDrinkIds is list &&
+        data.coveredDrinkIds.size() > 0;
+    }
+
+    function validDrinkIssue(data) {
+      let drinkPath = /databases/$(database)/documents/drinks/$(data.drinkId);
+      return data.keys().hasOnly([
+          'recordType', 'invitationId', 'eventName', 'userId', 'userName',
+          'drinkId', 'drinkName', 'drinkPriceCents', 'issueType',
+          'flatRatePurchaseId', 'chargedCents', 'createdAt', 'recordedBy',
+          'recordedByName'
+        ]) &&
+        validLedgerCommon(data) &&
+        data.recordType == 'drinkIssue' &&
+        data.drinkId is string &&
+        exists(drinkPath) &&
+        get(drinkPath).data.active == true &&
+        get(drinkPath).data.name == data.drinkName &&
+        get(drinkPath).data.priceCents == data.drinkPriceCents &&
+        data.drinkPriceCents is int &&
+        data.issueType in ['single', 'flatRate', 'gift'] &&
+        (data.issueType == 'single'
+          ? data.chargedCents == data.drinkPriceCents && data.flatRatePurchaseId == null
+          : data.chargedCents == 0 &&
+            (data.issueType == 'gift'
+              ? data.flatRatePurchaseId == null
+              : validFlatRateDrinkEntitlement(data)));
+    }
+
+    function validFlatRateDrinkEntitlement(data) {
+      let purchasePath = /databases/$(database)/documents/drinkEntries/$(data.flatRatePurchaseId);
+      return data.flatRatePurchaseId is string &&
+        exists(purchasePath) &&
+        get(purchasePath).data.recordType == 'flatRatePurchase' &&
+        get(purchasePath).data.invitationId == data.invitationId &&
+        get(purchasePath).data.userId == data.userId &&
+        data.drinkId in get(purchasePath).data.coveredDrinkIds;
+    }
+
+    function validBeverageAudit(data) {
+      return data.keys().hasOnly([
+          'type', 'itemId', 'action', 'before', 'after', 'recordedBy',
+          'recordedByName', 'createdAt'
+        ]) &&
+        data.type in ['drink', 'flatRate'] &&
+        data.itemId is string &&
+        data.action in ['created', 'updated', 'archived', 'reactivated'] &&
+        data.recordedBy == request.auth.uid &&
+        data.recordedByName is string &&
+        data.createdAt is timestamp &&
+        (data.before == null || data.before is map) &&
+        (data.after == null || data.after is map);
+    }
+
     function hasTag(tagName) {
       return isAuthenticated() &&
         tagName in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.tags;
+    }
+
+    function canAccessChatRoom(roomId) {
+      return isAuthenticated() && (
+        roomId == 'global' ||
+        roomId.matches('.*' + request.auth.uid + '.*') ||
+        roomId.matches('.*' + request.auth.token.email + '.*') ||
+        (roomId.matches('^tag_.*') &&
+          (isAdmin() || hasTag(roomId.replace('tag_', '')))
+        )
+      );
     }
 
     function canUpdateOwnProfile(userId) {
@@ -82,24 +195,31 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    match /festivals/{festivalId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
     match /drinks/{drinkId} {
       allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() && validCatalogItem(request.resource.data, false);
+      allow delete: if false;
     }
 
     match /flatRates/{flatRateId} {
       allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow create, update: if isAdmin() && validCatalogItem(request.resource.data, true);
+      allow delete: if false;
     }
 
     match /drinkEntries/{entryId} {
       allow read: if isAuthenticated();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAdmin() &&
+        (request.resource.data.recordType == 'flatRatePurchase'
+          ? validFlatRatePurchase(request.resource.data)
+          : validDrinkIssue(request.resource.data));
+      allow update, delete: if false;
+    }
+
+    match /beverageAuditLogs/{auditId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && validBeverageAudit(request.resource.data);
+      allow update, delete: if false;
     }
 
     match /invitations/{invitationId} {
@@ -129,12 +249,46 @@ service cloud.firestore {
 
     match /chats/{roomId}/messages/{messageId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && (
-        roomId == 'global' ||
-        roomId.matches('.*' + request.auth.uid + '.*') ||
-        roomId.matches('.*' + request.auth.token.email + '.*') ||
-        (roomId.matches('^tag_.*') && (isAdmin() || hasTag(roomId.replace('tag_', ''))))
-      );
+      allow create: if canAccessChatRoom(roomId);
+
+      match /readBy/{readerId} {
+        allow read: if isAuthenticated();
+        allow create, update: if canAccessChatRoom(roomId) &&
+          request.auth.uid == readerId &&
+          request.resource.data.keys().hasOnly(['roomId', 'readAt']) &&
+          request.resource.data.roomId == roomId &&
+          request.resource.data.readAt is timestamp;
+        allow delete: if false;
+      }
+    }
+
+    match /chats/{roomId}/polls/{pollId} {
+      allow read: if canAccessChatRoom(roomId);
+      allow create: if canAccessChatRoom(roomId) &&
+        request.resource.data.keys().hasOnly(['question', 'options', 'createdBy', 'createdByName', 'createdAt']) &&
+        request.resource.data.question is string &&
+        request.resource.data.options is list &&
+        request.resource.data.options.size() >= 2 &&
+        request.resource.data.options.size() <= 6 &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.createdByName is string &&
+        request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+
+      match /pollVotes/{voterId} {
+        allow read: if canAccessChatRoom(roomId);
+        allow create, update: if canAccessChatRoom(roomId) &&
+          request.auth.uid == voterId &&
+          request.resource.data.keys().hasOnly(['roomId', 'optionIndex', 'voterName', 'votedAt']) &&
+          request.resource.data.roomId == roomId &&
+          request.resource.data.optionIndex is int &&
+          request.resource.data.optionIndex >= 0 &&
+          request.resource.data.optionIndex <
+            get(/databases/$(database)/documents/chats/$(roomId)/polls/$(pollId)).data.options.size() &&
+          request.resource.data.voterName is string &&
+          request.resource.data.votedAt is timestamp;
+        allow delete: if false;
+      }
     }
   }
 }

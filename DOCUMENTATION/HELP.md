@@ -67,6 +67,7 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 * **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Die Einstellung wird für dein Konto gespeichert.
 * **Profilbild:** Lade ein eigenes Profilbild hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
+* **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
   - Neue & geänderte Blogbeiträge
   - Neue Chatnachrichten
@@ -74,9 +75,33 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
   - Neue Event-Anfragen (nur Admins)
 * **Automatische Button-Anpassung in E-Mails:** E-Mails werden dynamisch optimiert. Links und Buttons (wie Google Maps oder Status-Buttons) werden nur dann in der E-Mail angezeigt, wenn für die jeweilige Benachrichtigung entsprechende Daten vorhanden sind[cite: 6].
 
+### Chat
+* Chats zeigen den Online- oder zuletzt-online-Status und, wenn jemand schreibt, einen Tippindikator.
+* Eigene gesendete Nachrichten erhalten eine Lesebestätigung, sobald ein anderer Teilnehmer den Chat geöffnet hat.
+* Über das Abstimmungs-Symbol kannst du eine Umfrage mit 2 bis 6 Antwortmöglichkeiten starten und deine Stimme später ändern.
+* Chatnachrichten und Umfragen können E-Mail-Benachrichtigungen auslösen. Empfänger steuern dies in **Einstellungen** → **E-Mail-Benachrichtigungen**.
+
 ---
 
-## 7. Administrator-Anleitung (Nur für Admins)
+## 7. Getränkerangliste
+
+Im Tab **Rangliste** sehen alle angemeldeten Mitglieder die Ausgaben und Getränke aller Accounts. Die Rangliste kann für den gesamten Zeitraum oder eine einzelne Einladung (das jeweilige Hüttenfest) angezeigt und nach Ausgaben, Getränken, Einzelkäufen oder gekauften Flatrates sortiert werden.
+
+Angezeigt werden Gesamtausgaben, alle ausgegebenen Getränke, Einzelkäufe, Flatrate-Getränke, Geschenke und gekaufte Flatrates. Getränke und Flatrate-Käufe werden als getrennte, unveränderliche Buchungen gespeichert.
+
+### Getränkesystem verwalten (Nur für Admins)
+* Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
+* Getränke und Flatrates lassen sich erstellen und bearbeiten. Nicht mehr verwendete Produkte werden archiviert statt gelöscht; Änderungen werden im Admin-Auditprotokoll festgehalten.
+* Beim Flatrate-Kauf werden Hüttenfest, Mitglied, Preis und enthaltene Getränke als Snapshot gespeichert. Eine Flatrate gilt ausschließlich für dieses Fest.
+* Bei jeder Getränkeausgabe muss die Ausgabeart angegeben werden:
+  - **Einzelkauf:** der Getränkepreis wird berechnet.
+  - **Flatrate:** kostenlos, aber nur mit einer vorher für dasselbe Mitglied und Fest gekauften Flatrate, die das Getränk enthält.
+  - **Geschenk:** kostenlos und getrennt von bezahltem Konsum ausgewiesen.
+* Frühere Einzelkäufe bleiben Einzelkäufe, wenn später eine Flatrate gekauft wird. Admins können auch sich selbst Getränke zuteilen oder Flatrates buchen.
+
+---
+
+## 8. Administrator-Anleitung (Nur für Admins)
 
 Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
@@ -109,7 +134,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
 ---
 
-## 8. Support & Kontakt
+## 9. Support & Kontakt
 
 Solltest du Fragen haben, dein Konto löschen wollen oder Hilfe benötigen, wende dich bitte an das Admin-Team:
 * **Chat:** Sende einen Chat an einen der Admins im **Chat-Tab**

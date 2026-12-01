@@ -349,6 +349,11 @@
         .msg-sender { font-size: 0.75rem; font-weight: 600; color: var(--primary); margin-bottom: 3px; }
         .other-message .msg-sender { color: var(--text-muted); }
         .msg-time { font-size: 0.65rem; opacity: 0.7; text-align: right; margin-top: 4px; }
+        .msg-read-state { font-size: 0.65rem; opacity: .8; text-align: right; margin-top: 2px; }
+        #chat-presence-status, #chat-typing-status { font-size: .68rem; color: var(--text-muted); }
+        #chat-typing-status { color: var(--primary); min-height: 1em; }
+        .chat-poll-card { margin: 8px 12px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); }
+        .chat-poll-option { width: 100%; margin-top: 6px; text-align: left; }
 
         .chat-input-area { padding: 12px; background: var(--surface); border-top: 1px solid var(--border-strong); display: flex; gap: 8px; align-items: center; }
         .chat-input-area input { min-width: 0; }
@@ -3610,6 +3615,8 @@
             <div style="overflow: hidden;">
                 <div id="active-chat-title" style="font-weight: 700; font-size: 0.95rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">Chat</div>
                 <div id="active-chat-sub" style="font-size: 0.7rem; color: var(--text-muted);">...</div>
+                <div id="chat-presence-status" aria-live="polite"></div>
+                <div id="chat-typing-status" aria-live="polite"></div>
             </div>
         </div>
         <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" style="padding: 6px 10px;" title="Chat-Einstellungen">
@@ -3622,12 +3629,14 @@
                         <div id="group-settings-content"></div>
                     </div>
 
+                    <div id="chat-polls-list" role="region" aria-label="Chat-Abstimmungen"></div>
                     <div id="chat-messages" class="chat-messages"></div>
 
                     <div class="chat-input-area">
                         <input type="file" id="chat-image-file-input" accept="image/*" hidden>
                         <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild hochladen" aria-label="Bild hochladen"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
                         <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
+                        <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Abstimmung erstellen" aria-label="Abstimmung erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
                         <input type="text" id="chat-input" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
                         <button id="chat-send-btn" class="btn-primary" style="width: auto; border-radius: 20px; padding: 10px 18px;">
                             <svg class="icon icon-sm" style="stroke: white;" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
@@ -3645,55 +3654,75 @@
             </header>
             <div id="leaderboard-status" class="settings-hint" role="status"></div>
             <section class="card">
-                <h3>Alle Hüttenfeste</h3>
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                    <h3 style="margin:0;">Gesamter Zeitraum</h3>
+                    <label for="leaderboard-sort" style="display:flex; align-items:center; gap:8px; font-size:.82rem;">Sortieren
+                        <select id="leaderboard-sort">
+                            <option value="spending">Meiste Ausgaben</option>
+                            <option value="drinks">Meiste Getränke</option>
+                            <option value="single">Meiste Einzelkäufe</option>
+                            <option value="flatRates">Meiste Flatrates</option>
+                        </select>
+                    </label>
+                </div>
                 <div id="leaderboard-overall" class="leaderboard-grid"></div>
             </section>
             <section class="card">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
                     <h3 style="margin:0;">Einzelnes Hüttenfest</h3>
-                    <select id="leaderboard-festival-select" aria-label="Hüttenfest für Rangliste auswählen"></select>
+                    <select id="leaderboard-event-select" aria-label="Hüttenfest für Rangliste auswählen"></select>
                 </div>
-                <div id="leaderboard-festival" class="leaderboard-grid" style="margin-top:14px;"></div>
+                <div id="leaderboard-event" style="margin-top:14px;"></div>
             </section>
             <section id="leaderboard-admin-controls" class="card hidden">
                 <h3>Admin-Verwaltung</h3>
-                <p class="settings-hint">Nur Admins können Hüttenfeste, Getränke und Flatrates anlegen oder Getränke und Käufe erfassen.</p>
+                <p class="settings-hint">Hüttenfeste werden über Einladungen verwaltet. Nur Admins können Produkte und Buchungen verwalten.</p>
                 <div class="leaderboard-grid">
                     <div class="settings-section">
-                        <h4 class="settings-title">Hüttenfest anlegen</h4>
-                        <div class="form-group"><label for="leaderboard-festival-name">Name</label><input id="leaderboard-festival-name" maxlength="100" placeholder="z. B. Hüttenfest 2026"></div>
-                        <div class="form-group"><label for="leaderboard-festival-date">Datum (optional)</label><input id="leaderboard-festival-date" type="date"></div>
-                        <button id="leaderboard-create-festival" class="small-btn" type="button">Hüttenfest speichern</button>
-                    </div>
-                    <div class="settings-section">
-                        <h4 class="settings-title">Getränk hinzufügen</h4>
+                        <h4 class="settings-title">Getränk erstellen / bearbeiten</h4>
                         <div class="form-group"><label for="leaderboard-drink-name">Getränk</label><input id="leaderboard-drink-name" maxlength="100" placeholder="z. B. Wasser"></div>
                         <div class="form-group"><label for="leaderboard-drink-price">Preis pro Getränk (€)</label><input id="leaderboard-drink-price" type="number" min="0.01" step="0.01" placeholder="2,50"></div>
-                        <button id="leaderboard-create-drink" class="small-btn" type="button">Getränk speichern</button>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button id="leaderboard-save-drink" class="small-btn" type="button">Getränk speichern</button>
+                            <button id="leaderboard-cancel-drink-edit" class="small-btn btn-secondary hidden" type="button">Abbrechen</button>
+                        </div>
                         <div id="leaderboard-drink-list" style="margin-top:10px;"></div>
                     </div>
                     <div class="settings-section">
-                        <h4 class="settings-title">Flatrate hinzufügen</h4>
+                        <h4 class="settings-title">Flatrate erstellen / bearbeiten</h4>
                         <div class="form-group"><label for="leaderboard-flatrate-name">Name</label><input id="leaderboard-flatrate-name" maxlength="100" placeholder="z. B. Bier-Flatrate"></div>
                         <div class="form-group"><label for="leaderboard-flatrate-price">Einmaliger Preis (€)</label><input id="leaderboard-flatrate-price" type="number" min="0.01" step="0.01" placeholder="15,00"></div>
-                        <div class="form-group"><label for="leaderboard-flatrate-festival">Gültig für Hüttenfest</label><select id="leaderboard-flatrate-festival"></select></div>
                         <div class="form-group"><label for="leaderboard-flatrate-drinks">Enthaltene Getränke</label><select id="leaderboard-flatrate-drinks" multiple size="5" aria-label="Getränke für Flatrate auswählen"></select></div>
-                        <button id="leaderboard-create-flatrate" class="small-btn" type="button">Flatrate speichern</button>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                            <button id="leaderboard-save-flatrate" class="small-btn" type="button">Flatrate speichern</button>
+                            <button id="leaderboard-cancel-flatrate-edit" class="small-btn btn-secondary hidden" type="button">Abbrechen</button>
+                        </div>
                         <div id="leaderboard-flatrate-list" style="margin-top:10px;"></div>
                     </div>
                     <div class="settings-section">
                         <h4 class="settings-title">Getränk erfassen</h4>
-                        <div class="form-group"><label for="leaderboard-drink-festival">Hüttenfest</label><select id="leaderboard-drink-festival"></select></div>
+                        <div class="form-group"><label for="leaderboard-drink-event">Hüttenfest / Einladung</label><select id="leaderboard-drink-event"></select></div>
                         <div class="form-group"><label for="leaderboard-drink-user">Account</label><select id="leaderboard-drink-user"></select></div>
                         <div class="form-group"><label for="leaderboard-drink-choice">Getränk</label><select id="leaderboard-drink-choice"></select></div>
-                        <button id="leaderboard-record-drink" class="small-btn" type="button">Getränk als getrunken erfassen</button>
+                        <div class="form-group"><label for="leaderboard-drink-type">Ausgabeart</label><select id="leaderboard-drink-type"><option value="single">Einzelkauf</option><option value="flatRate">Flatrate</option><option value="gift">Geschenk</option></select></div>
+                        <div id="leaderboard-flat-rate-entitlement-group" class="form-group hidden"><label for="leaderboard-flat-rate-entitlement">Gekaufte Flatrate</label><select id="leaderboard-flat-rate-entitlement"></select></div>
+                        <div id="leaderboard-drink-charge" class="settings-hint" aria-live="polite"></div>
+                        <button id="leaderboard-record-drink-issue" class="small-btn" type="button">Getränkeausgabe erfassen</button>
                     </div>
                     <div class="settings-section">
                         <h4 class="settings-title">Flatrate-Kauf erfassen</h4>
-                        <div class="form-group"><label for="leaderboard-flat-purchase-festival">Hüttenfest</label><select id="leaderboard-flat-purchase-festival"></select></div>
+                        <div class="form-group"><label for="leaderboard-flat-purchase-event">Hüttenfest / Einladung</label><select id="leaderboard-flat-purchase-event"></select></div>
                         <div class="form-group"><label for="leaderboard-flat-purchase-user">Account</label><select id="leaderboard-flat-purchase-user"></select></div>
                         <div class="form-group"><label for="leaderboard-flat-purchase-choice">Flatrate</label><select id="leaderboard-flat-purchase-choice"></select></div>
-                        <button id="leaderboard-record-flat-purchase" class="small-btn" type="button">Flatrate-Kauf erfassen</button>
+                        <button id="leaderboard-record-flat-purchase-new" class="small-btn" type="button">Flatrate-Kauf erfassen</button>
+                    </div>
+                    <div class="settings-section">
+                        <h4 class="settings-title">Letzte Buchungen</h4>
+                        <div id="leaderboard-recent-entries"></div>
+                    </div>
+                    <div class="settings-section">
+                        <h4 class="settings-title">Produktänderungen</h4>
+                        <div id="leaderboard-audit-log"></div>
                     </div>
                 </div>
             </section>
@@ -3755,6 +3784,7 @@
                     </div>
                 </div>
 
+                <div id="blog-list-status" role="status" style="font-size:.8rem; color:var(--text-muted);"></div>
                 <div id="blog-list"></div>
             </div>
         </div>
@@ -3933,6 +3963,23 @@
             <div style="display:flex; justify-content:space-between; align-items:center;">
                 <h3 style="margin:0;">Neuen Chat starten</h3>
                 <button class="small-btn btn-secondary" onclick="document.getElementById('new-chat-modal').classList.add('hidden')" style="padding:2px 8px;">✕</button>
+            </div>
+
+            <div id="chat-poll-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="chat-poll-title">
+                <div class="modal-box">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                        <h3 id="chat-poll-title" style="margin:0;">Abstimmung erstellen</h3>
+                        <button id="close-chat-poll-modal-btn" class="small-btn btn-secondary" type="button" aria-label="Schließen">×</button>
+                    </div>
+                    <div class="form-group" style="margin-top:14px;">
+                        <label for="chat-poll-question">Frage</label>
+                        <input id="chat-poll-question" maxlength="180" placeholder="Worüber möchtest du abstimmen?">
+                    </div>
+                    <div id="chat-poll-options"></div>
+                    <button id="chat-poll-add-option-btn" class="small-btn btn-secondary" type="button">Antwortmöglichkeit hinzufügen</button>
+                    <button id="chat-poll-submit-btn" class="btn-primary" type="button" style="margin-top:14px;">Abstimmung starten</button>
+                    <div id="chat-poll-status" role="status" style="margin-top:8px; font-size:.8rem;"></div>
+                </div>
             </div>
 
             <div style="margin-top: 12px;">
