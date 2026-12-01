@@ -42,10 +42,10 @@ A full-featured, mobile-first web application designed for group coordination, r
 
 ### Getränkerangliste
 * Hüttenfeste are identified by their existing invitation documents; no separate festival record is created.
-* Admins can create, edit, and archive drinks and flat rates, and record flat-rate purchases and individual drink issues for any account, including other admins.
+* Admins can create, edit, archive, and delete drinks and flat rates, and record or void flat-rate purchases and individual drink issues for any account, including other admins.
 * Each drink issue is explicitly a single purchase, a drink covered by a previously purchased flat rate, or a gift. Flat rates are event-specific; each purchase snapshots its price and covered drinks, and later purchases never change earlier entries.
 * The rankings can be viewed overall or for one invitation and sorted by spending, drinks, single purchases, or flat rates. They show spending, all drink counts by issue type, gifts, and flat-rate purchases.
-* Drink issues and flat-rate purchases are immutable ledger records. Catalog edits and archiving are captured in an admin-only audit log; Firestore rules restrict catalog changes and ledger writes to admins.
+* Drink issues and flat-rate purchases are immutable ledger records; removing a booking marks it voided, excludes it from rankings, and preserves its audit trail. Catalog edits, archiving, and deletion are also captured in an admin-only audit log. Firestore rules restrict catalog changes and ledger writes to admins.
 
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.

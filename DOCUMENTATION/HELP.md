@@ -91,13 +91,14 @@ Angezeigt werden Gesamtausgaben, alle ausgegebenen Getränke, Einzelkäufe, Flat
 
 ### Getränkesystem verwalten (Nur für Admins)
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
-* Getränke und Flatrates lassen sich erstellen und bearbeiten. Nicht mehr verwendete Produkte werden archiviert statt gelöscht; Änderungen werden im Admin-Auditprotokoll festgehalten.
+* Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
 * Beim Flatrate-Kauf werden Hüttenfest, Mitglied, Preis und enthaltene Getränke als Snapshot gespeichert. Eine Flatrate gilt ausschließlich für dieses Fest.
 * Bei jeder Getränkeausgabe muss die Ausgabeart angegeben werden:
   - **Einzelkauf:** der Getränkepreis wird berechnet.
   - **Flatrate:** kostenlos, aber nur mit einer vorher für dasselbe Mitglied und Fest gekauften Flatrate, die das Getränk enthält.
   - **Geschenk:** kostenlos und getrennt von bezahltem Konsum ausgewiesen.
 * Frühere Einzelkäufe bleiben Einzelkäufe, wenn später eine Flatrate gekauft wird. Admins können auch sich selbst Getränke zuteilen oder Flatrates buchen.
+* Admins können fehlerhafte Buchungen aus der Liste der letzten Buchungen löschen. Sie werden aus den Ranglisten entfernt, aber als stornierte Buchung im Auditprotokoll erhalten. Kataloglöschungen entfernen nur die Vorlage; bereits erfasste Buchungen enthalten weiterhin ihre gespeicherten Snapshots.
 
 ---
 
