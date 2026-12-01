@@ -6,6 +6,20 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
+- Umschaltbare kompakte Bottom-Navigation; die Einstellung wird pro Nutzer in Firestore gespeichert.
+- 30 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
+
+### Geändert
+
+- Chat-Lesestatus wird getrennt vom Profil in der privaten Sammlung `users/{uid}/chatReads` gespeichert.
+
+### Behoben
+
+- Liquid Glass überschreibt nicht länger die Positionierung von Menü und App-Leiste: Das Menü bleibt viewport-hoch fixiert, die App-Leiste sticky.
+
 ### Geplant
 
 - Weitere Optimierungen der mobilen Chatansicht[cite: 7]

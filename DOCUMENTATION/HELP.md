@@ -8,8 +8,9 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 
 * **Registrierung & Login:** Du kannst dich mit deiner E-Mail-Adresse und einem Passwort registrieren oder direkt den **Mit Google anmelden**-Button nutzen.
 * **Passwort vergessen:** Gib deine E-Mail-Adresse im Anmeldefeld ein und klicke auf **Passwort vergessen?**. Du erhältst umgehend einen Link zum Zurücksetzen per E-Mail.
-* **E-Mail ändern:** Eingeloggte Nutzer können im Bereich **Profil & Verwaltung** jederzeit ihre E-Mail-Adresse aktualisieren.
+* **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Darstellung (Dark Mode):** Über das Hauptmenü (oben links) kannst du jederzeit zwischen hellem und dunklem Design umschalten.
+* **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
 
 ---
 
@@ -43,6 +44,7 @@ Das HüttenPortal bietet drei Arten von Chaträumen:
 * **Hütten-Hauptchat (`global`):** Öffentlicher Gruppenchat für alle registrierten Mitglieder.
 * **Gruppen-Kanäle (`#Kanalname`):** Spezialisierte Kanäle (z. B. `#Orga`, `#Küche`). Diese Räume sind nur für Mitglieder sichtbar, denen die entsprechende Gruppe zugewiesen wurde.
 * **Direktnachrichten (DM):** Private 1-zu-1-Chats mit anderen Mitgliedern. Klicke im Chatbereich auf **Neu**, um ein Mitglied auszuwählen.
+* **Ungelesen-Zähler:** Die Startseite zeigt neue Nachrichten pro Chat an. Öffnest du einen Chat, werden die angezeigten Nachrichten als gelesen markiert.
 
 ### Zusätzliche Chat-Funktionen
 * **Bilder teilen:** Klicke auf das Bild-Symbol neben dem Eingabefeld, um ein Foto im Chat hochzuladen.
@@ -59,10 +61,11 @@ Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte un
 
 ---
 
-## 6. Profil & Benachrichtigungen
+## 6. Einstellungen & Benachrichtigungen
 
-Unter **Profil & Verwaltung** kannst du dein Konto anpassen:
+Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
+* **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Die Einstellung wird für dein Konto gespeichert.
 * **Profilbild:** Lade ein eigenes Profilbild hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
   - Neue & geänderte Blogbeiträge
@@ -99,7 +102,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 * **E-Mail-Vorschau:** Beim Versenden von Blogbenachrichtigungen werden standortbezogene Buttons automatisch ausgeblendet, damit die E-Mail übersichtlich bleibt[cite: 6].
 
 ### Nutzer & Gruppen verwalten
-* Unter **Profil & Verwaltung** → **Admin-Verwaltung**:
+* Unter **Einstellungen** → **Admin-Verwaltung**:
   - **Rollen ändern:** Nutzer zu Admins befördern oder zurückstufen.
   - **Gruppen/Tags zuweisen:** Hakst du bei einem Nutzer z. B. `Orga` an, erhält dieser automatisch Zugriff auf den Chat-Kanal `#Orga`.
   - **Orte & Vorlagen:** Speichere häufig genutzte Standorte oder E-Mail-Texte für die Wiederverwendung.

@@ -19,7 +19,12 @@ service cloud.firestore {
       let changedFields = request.resource.data.diff(resource.data).affectedKeys();
       return isAuthenticated() &&
         request.auth.uid == userId &&
-        changedFields.hasOnly(['name', 'email', 'notificationPreferences', 'photoURL', 'design']) &&
+        changedFields.hasOnly([
+          'name', 'email', 'notificationPreferences', 'photoURL', 'design',
+          'bottomNavigation'
+        ]) &&
+        (!changedFields.hasAny(['bottomNavigation']) ||
+          request.resource.data.bottomNavigation is bool) &&
         (!changedFields.hasAny(['design']) ||
           (request.resource.data.keys().hasAny(['design']) &&
             request.resource.data.design in [
@@ -40,8 +45,11 @@ service cloud.firestore {
         request.resource.data.tags is list &&
         request.resource.data.tags.size() == 0 &&
         request.resource.data.keys().hasOnly([
-          'name', 'email', 'role', 'tags', 'design', 'notificationPreferences'
+          'name', 'email', 'role', 'tags', 'design', 'notificationPreferences',
+          'bottomNavigation'
         ]) &&
+        (!request.resource.data.keys().hasAny(['bottomNavigation']) ||
+          request.resource.data.bottomNavigation is bool) &&
         (!request.resource.data.keys().hasAny(['design']) ||
           request.resource.data.design in [
             'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
@@ -53,6 +61,15 @@ service cloud.firestore {
           ]);
       allow update: if isAdmin() || canUpdateOwnProfile(userId);
       allow delete: if isAdmin();
+
+      match /chatReads/{roomId} {
+        allow read: if isAuthenticated() && request.auth.uid == userId;
+        allow create, update: if isAuthenticated() &&
+          request.auth.uid == userId &&
+          request.resource.data.keys().hasOnly(['readAt']) &&
+          request.resource.data.readAt is timestamp;
+        allow delete: if false;
+      }
     }
 
     match /locations/{locationId} {

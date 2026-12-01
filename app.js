@@ -36,6 +36,7 @@ let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
 let currentChatRoom = "global";
+let latestChatMessageTimestamp = null;
 let activeChatUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
@@ -43,6 +44,16 @@ let appInitialized = false;
 let guestRequestSession = null;
 let adminEventRequests = [];
 let activeAdminEventRequest = null;
+let homePendingInvitations = [];
+let homeUpcomingEvents = [];
+let homeInvitationRequestId = 0;
+let homeInvitationError = '';
+const homeUnreadCounts = new Map();
+const homeUnreadErrors = new Map();
+const homeUnreadUnsubscribes = new Map();
+const homeReadStateUnsubscribes = new Map();
+const homeUnreadReadAt = new Map();
+const homeUnreadLoading = new Set();
 
 const DEFAULT_NOTIFICATION_PREFERENCES = {
     emailEnabled: true,
@@ -123,6 +134,7 @@ async function handleRSVPFromURL() {
                 respondedAt: serverTimestamp()
             });
 
+            refreshHomeInvitationOverview();
             window.history.replaceState({}, document.title, window.location.pathname);
             alert(status === 'yes' ? 'Vielen Dank! Deine Zusage wurde gespeichert.' : 'Schade! Deine Absage wurde gespeichert.');
         } catch (err) {
@@ -143,6 +155,7 @@ async function ensureUserDocument(user) {
             role: 'user',
             tags: [],
             design: DEFAULT_DESIGN,
+            bottomNavigation: false,
             notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
         };
         await setDoc(userRef, newUserData);
@@ -250,6 +263,16 @@ function stopAllListeners() {
         activeChatUnsubscribe();
         activeChatUnsubscribe = null;
     }
+    currentChatRoom = 'global';
+    latestChatMessageTimestamp = null;
+    homeUnreadUnsubscribes.forEach(unsubscribe => unsubscribe());
+    homeUnreadUnsubscribes.clear();
+    homeReadStateUnsubscribes.forEach(unsubscribe => unsubscribe());
+    homeReadStateUnsubscribes.clear();
+    homeUnreadCounts.clear();
+    homeUnreadErrors.clear();
+    homeUnreadReadAt.clear();
+    homeUnreadLoading.clear();
 }
 
 window.toggleUserTag = async (uid, tagName, add) => {
@@ -462,6 +485,7 @@ window.submitRSVP = async (invId, status) => {
             updatedAt: serverTimestamp()
         });
 
+        refreshHomeInvitationOverview();
         window.openInvitationModal(invId);
     } catch (err) {
         alert('Fehler beim Speichern der Rückmeldung: ' + err.message);
@@ -523,12 +547,14 @@ const authMessage = document.getElementById('auth-message');
 const forgotPasswordBtn = document.getElementById('forgot-password-btn');
 const forgotPasswordContainer = document.getElementById('forgot-password-container');
 
+const navHomeBtn = document.querySelector('#app-menu [data-menu-tab="home"]');
 const navInviteBtn = document.getElementById('nav-invite-btn');
 const navBlogBtn = document.getElementById('nav-blog-btn');
 const navChatBtn = document.getElementById('nav-chat-btn');
 const navProfileBtn = document.getElementById('nav-profile-btn');
 const menuHelpBtn = document.getElementById('menu-help-btn');
 
+const tabHomeContent = document.getElementById('tab-home-content');
 const tabInviteContent = document.getElementById('tab-invite-content');
 const tabBlogContent = document.getElementById('tab-blog-content');
 const tabChatContent = document.getElementById('tab-chat-content');
@@ -538,11 +564,11 @@ const tabHelpContent = document.getElementById('tab-help-content');
 const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
 
 function switchTab(activeBtn, activeContent) {
-    [navInviteBtn, navBlogBtn, navChatBtn, navProfileBtn].forEach(b => b && b.classList.remove('active'));
-    [tabInviteContent, tabBlogContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
+    document.querySelectorAll('[data-menu-tab]').forEach(button => button.classList.remove('active'));
+    [tabHomeContent, tabInviteContent, tabBlogContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
     if (activeContent) activeContent.classList.remove('hidden');
-    if (activeBtn === navInviteBtn && map) {
+    if (activeContent === tabInviteContent && map) {
         setTimeout(() => map.invalidateSize(), 200);
     }
 }
@@ -570,6 +596,35 @@ const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const themeToggleState = document.getElementById('theme-toggle-state');
 const designSelect = document.getElementById('design-select');
 const designSaveStatus = document.getElementById('design-save-status');
+const bottomNavigationCheckbox = document.getElementById('bottom-navigation-enabled');
+const bottomNavigationStatus = document.getElementById('bottom-navigation-status');
+
+function applyNavigationMode(useBottomNavigation) {
+    document.documentElement.dataset.navigation = useBottomNavigation ? 'bottom' : 'menu';
+    if (bottomNavigationCheckbox) bottomNavigationCheckbox.checked = useBottomNavigation;
+}
+
+async function saveNavigationPreference() {
+    if (!bottomNavigationCheckbox || !auth.currentUser || !currentUserData) {
+        if (bottomNavigationStatus) bottomNavigationStatus.innerText = 'Bitte erneut anmelden, um die Einstellung zu speichern.';
+        return;
+    }
+
+    const useBottomNavigation = bottomNavigationCheckbox.checked;
+    bottomNavigationCheckbox.disabled = true;
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { bottomNavigation: useBottomNavigation });
+        currentUserData.bottomNavigation = useBottomNavigation;
+        applyNavigationMode(useBottomNavigation);
+        if (bottomNavigationStatus) bottomNavigationStatus.innerText = 'Einstellung gespeichert.';
+    } catch (error) {
+        applyNavigationMode(Boolean(currentUserData.bottomNavigation));
+        if (bottomNavigationStatus) bottomNavigationStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+        console.error('Navigationseinstellung konnte nicht gespeichert werden:', error);
+    } finally {
+        bottomNavigationCheckbox.disabled = false;
+    }
+}
 
 function applyTheme(theme) {
     const isDark = theme === 'dark';
@@ -616,6 +671,7 @@ themeToggleBtn?.addEventListener('click', () => {
     applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 });
 designSelect?.addEventListener('change', saveDesignPreference);
+bottomNavigationCheckbox?.addEventListener('change', saveNavigationPreference);
 
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
@@ -623,12 +679,13 @@ function setAppMenuOpen(isOpen) {
     openAppMenuBtn?.setAttribute('aria-expanded', String(isOpen));
 }
 
-function selectAppMenuTab(tabName) {
+function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
     const tabMap = {
+        home: [navHomeBtn, tabHomeContent, 'Startseite'],
         invite: [navInviteBtn, tabInviteContent, 'Einladungen'],
         blog: [navBlogBtn, tabBlogContent, 'Blog'],
         chat: [navChatBtn, tabChatContent, 'Chat'],
-        profile: [navProfileBtn, tabProfileContent, 'Profil & Verwaltung'],
+        profile: [navProfileBtn, tabProfileContent, 'Einstellungen'],
         'event-requests': [menuEventRequestsBtn, tabEventRequestsContent, 'Event-Anfragen'],
         help: [menuHelpBtn, tabHelpContent, 'Hilfe & Support']
     };
@@ -636,12 +693,14 @@ function selectAppMenuTab(tabName) {
     if (!target) return;
 
     switchTab(target[0], target[1]);
-    if (target[0] === navProfileBtn) renderProfileTags();
-    if (target[0] === menuEventRequestsBtn) loadAdminEventRequests();
-    if (target[0] === navChatBtn && window.innerWidth < 768) {
+    if (tabName === 'home') renderHomeOverview();
+    if (tabName === 'profile') renderProfileTags();
+    if (tabName === 'event-requests') loadAdminEventRequests();
+    if (tabName === 'chat' && window.innerWidth < 768) {
         document.getElementById('chat-sidebar').style.display = 'flex';
         document.getElementById('chat-main').style.display = 'none';
     }
+    if (tabName === 'chat' && markCurrentChatAsRead) markVisibleChatRoomRead();
     if (tabName === 'help') {
         loadGitHubReadme();
     }
@@ -658,6 +717,18 @@ menuScrim?.addEventListener('click', () => setAppMenuOpen(false));
 document.querySelectorAll('[data-menu-tab]').forEach(item => {
     item.addEventListener('click', () => selectAppMenuTab(item.dataset.menuTab));
 });
+
+function markVisibleChatRoomRead() {
+    const chatMain = document.getElementById('chat-main');
+    if (document.visibilityState !== 'visible'
+        || tabChatContent?.classList.contains('hidden')
+        || !chatMain
+        || getComputedStyle(chatMain).display === 'none'
+        || !latestChatMessageTimestamp) return;
+    markChatRoomRead(currentChatRoom, latestChatMessageTimestamp);
+}
+
+document.addEventListener('visibilitychange', markVisibleChatRoomRead);
 
 // Hilfeseite-Modal auf dem Login-Bildschirm steuern
 document.getElementById('open-help-modal-btn')?.addEventListener('click', () => {
@@ -1097,6 +1168,11 @@ onAuthStateChanged(auth, async (user) => {
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
+        homePendingInvitations = [];
+        homeUpcomingEvents = [];
+        homeInvitationError = '';
+        homeInvitationRequestId++;
+        applyNavigationMode(false);
         appInitialized = false;
         stopAllListeners();
         authSection.classList.remove('hidden');
@@ -1141,6 +1217,7 @@ function updateUIForCurrentUser() {
 
     renderProfileTags();
     renderNotificationSettings();
+    applyNavigationMode(Boolean(currentUserData.bottomNavigation));
     const adminEmailControl = document.getElementById('admin-email-control');
     adminEmailControl?.classList.toggle('hidden', !isAdmin);
     if (isAdmin) loadAdminEmailSetting();
@@ -1324,6 +1401,7 @@ function initApp() {
     loadLocations();
     loadInvitations();
     loadBlogs();
+    selectAppMenuTab('home');
 }
 
 function initMap() {
@@ -1365,6 +1443,8 @@ function loadUsers() {
         }
         renderProfileTags();
         updateChatRoomsList();
+        refreshHomeChatSubscriptions();
+        renderHomeOverview();
     });
     activeUnsubscribes.push(unsub);
 }
@@ -1378,6 +1458,7 @@ function loadTags() {
             renderAdminUsers();
         }
         updateChatRoomsList();
+        refreshHomeChatSubscriptions();
     });
     activeUnsubscribes.push(unsub);
 }
@@ -2054,6 +2135,68 @@ if (sendInviteBtn) {
     sendInviteBtn.onclick = createNewInvitation;
 }
 
+function parseInvitationDate(value) {
+    const text = String(value || '').trim();
+    const germanDate = text.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{2}))?$/);
+    if (germanDate) {
+        const [, day, month, year, hour = '0', minute = '0'] = germanDate;
+        if (Number(hour) > 23 || Number(minute) > 59) return null;
+        const date = new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
+        return Number.isNaN(date.getTime())
+            || date.getFullYear() !== Number(year)
+            || date.getMonth() !== Number(month) - 1
+            || date.getDate() !== Number(day)
+            ? null
+            : date;
+    }
+    const date = new Date(text);
+    return text && !Number.isNaN(date.getTime()) ? date : null;
+}
+
+function formatOverviewDate(date) {
+    return date.toLocaleString('de-DE', {
+        weekday: 'short',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+async function refreshHomeInvitationOverview() {
+    const requestId = ++homeInvitationRequestId;
+    const uid = auth.currentUser?.uid;
+    const email = auth.currentUser?.email;
+    if (!uid || !email) return;
+
+    const invitations = Object.entries(invitationsCache)
+        .filter(([, invitation]) => invitation.recipients?.includes(email));
+    homeInvitationError = '';
+    try {
+        const responses = await Promise.all(invitations.map(async ([invitationId, invitation]) => {
+            const responseSnapshot = await getDoc(doc(db, `invitations/${invitationId}/responses`, uid));
+            const response = responseSnapshot.exists() ? responseSnapshot.data() : null;
+            return { invitationId, invitation, response, date: parseInvitationDate(invitation.datetime) };
+        }));
+        if (requestId !== homeInvitationRequestId) return;
+
+        const now = new Date();
+        homePendingInvitations = responses
+            .filter(item => !item.response?.status || !['yes', 'no'].includes(item.response.status))
+            .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
+        homeUpcomingEvents = responses
+            .filter(item => item.response?.status === 'yes' && item.date && item.date >= now)
+            .sort((a, b) => a.date.getTime() - b.date.getTime());
+        renderHomeOverview();
+    } catch (error) {
+        if (requestId !== homeInvitationRequestId) return;
+        console.error('Einladungsübersicht konnte nicht geladen werden:', error);
+        homeInvitationError = 'Einladungen konnten nicht geladen werden.';
+        renderHomeOverview();
+    }
+}
+
 function loadInvitations() {
     const invitationsQuery = currentUserData?.role === 'admin'
         ? query(collection(db, "invitations"), orderBy("createdAt", "desc"))
@@ -2103,9 +2246,251 @@ function loadInvitations() {
         if (count === 0) {
             container.innerHTML = '<em>Keine Einladungen vorhanden, in denen du eingetragen bist.</em>';
         }
+        refreshHomeInvitationOverview();
     });
     activeUnsubscribes.push(unsub);
 }
+
+function getAccessibleChatRooms() {
+    if (!auth.currentUser) return [];
+    const rooms = [{ id: 'global', title: 'Hütten-Hauptchat' }];
+    const userTags = currentUserData?.tags || [];
+    tagsList.forEach(tag => {
+        if (currentUserData?.role === 'admin' || userTags.includes(tag.name)) {
+            rooms.push({ id: `tag_${tag.name}`, title: `# ${tag.name}` });
+        }
+    });
+    usersList.forEach(user => {
+        if (user.id !== auth.currentUser.uid && user.email) {
+            rooms.push({
+                id: `dm_${getDMId(auth.currentUser.email, user.email)}`,
+                title: user.name || user.email
+            });
+        }
+    });
+    return rooms;
+}
+
+function isTimestampAfter(value, reference) {
+    const parts = timestamp => {
+        if (typeof timestamp?.seconds === 'number' && typeof timestamp?.nanoseconds === 'number') {
+            return [timestamp.seconds, timestamp.nanoseconds];
+        }
+        const date = timestamp?.toDate ? timestamp.toDate() : timestamp instanceof Date ? timestamp : null;
+        if (!date) return null;
+        const milliseconds = date.getTime();
+        return [Math.floor(milliseconds / 1000), (milliseconds % 1000) * 1_000_000];
+    };
+    const first = parts(value);
+    const second = parts(reference);
+    return Boolean(first && second && (
+        first[0] > second[0] || (first[0] === second[0] && first[1] > second[1])
+    ));
+}
+
+function subscribeHomeUnreadRoom(room) {
+    if (homeUnreadUnsubscribes.has(room.id) || homeUnreadLoading.has(room.id) || !auth.currentUser || !currentUserData) return;
+    const uid = auth.currentUser.uid;
+    homeUnreadLoading.add(room.id);
+
+    const loadRoomReadState = async () => {
+        try {
+            const readRef = doc(db, `users/${uid}/chatReads/${room.id}`);
+            const readSnapshot = await getDoc(readRef);
+            if (auth.currentUser?.uid !== uid) return;
+
+            const savedReadAt = readSnapshot.exists() ? readSnapshot.data().readAt : null;
+            const pendingReadAt = homeUnreadReadAt.get(room.id);
+            let readAt = savedReadAt || pendingReadAt || new Date();
+            if (pendingReadAt && isTimestampAfter(pendingReadAt, readAt)) readAt = pendingReadAt;
+            const shouldSaveReadAt = !savedReadAt || (pendingReadAt && isTimestampAfter(pendingReadAt, savedReadAt));
+
+            if (!getAccessibleChatRooms().some(item => item.id === room.id)) return;
+            if (shouldSaveReadAt && !pendingReadAt) await setDoc(readRef, { readAt });
+            if (auth.currentUser?.uid !== uid
+                || homeUnreadUnsubscribes.has(room.id)
+                || !getAccessibleChatRooms().some(item => item.id === room.id)) return;
+
+            homeUnreadReadAt.set(room.id, readAt);
+            if (!homeReadStateUnsubscribes.has(room.id)) {
+                const unsubscribeReadState = onSnapshot(readRef, snapshot => {
+                    if (auth.currentUser?.uid !== uid) return;
+                    if (!snapshot.exists()) return;
+                    const latestReadAt = snapshot.data().readAt;
+                    const currentReadAt = homeUnreadReadAt.get(room.id);
+                    if (!latestReadAt || !currentReadAt || !isTimestampAfter(latestReadAt, currentReadAt)) return;
+                    homeUnreadReadAt.set(room.id, latestReadAt);
+                    homeUnreadCounts.set(room.id, 0);
+                    homeUnreadUnsubscribes.get(room.id)?.();
+                    homeUnreadUnsubscribes.delete(room.id);
+                    subscribeHomeUnreadRoom(room);
+                    renderHomeOverview();
+                }, error => {
+                    if (auth.currentUser?.uid !== uid) return;
+                    console.error(`Chat-Lesestatus für ${room.id} konnte nicht synchronisiert werden:`, error);
+                    homeUnreadErrors.set(room.id, 'Der Lesestatus konnte nicht synchronisiert werden.');
+                    renderHomeOverview();
+                });
+                homeReadStateUnsubscribes.set(room.id, unsubscribeReadState);
+            }
+            const messagesQuery = query(
+                collection(db, `chats/${room.id}/messages`),
+                where('createdAt', '>', readAt)
+            );
+            const unsubscribe = onSnapshot(messagesQuery, snapshot => {
+                if (auth.currentUser?.uid !== uid) return;
+                const latestReadAt = homeUnreadReadAt.get(room.id) || readAt;
+                const unreadCount = snapshot.docs.filter(message => {
+                    const data = message.data();
+                    return data.senderEmail !== auth.currentUser?.email
+                        && data.createdAt
+                        && isTimestampAfter(data.createdAt, latestReadAt);
+                }).length;
+                homeUnreadErrors.delete(room.id);
+                homeUnreadCounts.set(room.id, unreadCount);
+                renderHomeOverview();
+            }, error => {
+                if (auth.currentUser?.uid !== uid) return;
+                console.error(`Ungelesene Nachrichten in ${room.id} konnten nicht geladen werden:`, error);
+                homeUnreadErrors.set(room.id, 'Nachrichten konnten nicht vollständig geladen werden.');
+                renderHomeOverview();
+            });
+            homeUnreadUnsubscribes.set(room.id, unsubscribe);
+        } catch (error) {
+            console.error(`Chat-Lesestatus für ${room.id} konnte nicht geladen werden:`, error);
+            homeUnreadErrors.set(room.id, 'Der Nachrichtenstatus konnte nicht geladen werden.');
+            renderHomeOverview();
+        } finally {
+            homeUnreadLoading.delete(room.id);
+        }
+    };
+    loadRoomReadState();
+}
+
+function refreshHomeChatSubscriptions() {
+    if (!auth.currentUser || !currentUserData) return;
+    const rooms = getAccessibleChatRooms();
+    const roomIds = new Set(rooms.map(room => room.id));
+    homeUnreadUnsubscribes.forEach((unsubscribe, roomId) => {
+        if (!roomIds.has(roomId)) {
+            unsubscribe();
+            homeUnreadUnsubscribes.delete(roomId);
+            homeUnreadCounts.delete(roomId);
+            homeUnreadReadAt.delete(roomId);
+            homeUnreadErrors.delete(roomId);
+            homeReadStateUnsubscribes.get(roomId)?.();
+            homeReadStateUnsubscribes.delete(roomId);
+        }
+    });
+    rooms.forEach(subscribeHomeUnreadRoom);
+    renderHomeOverview();
+}
+
+function markChatRoomRead(roomId, readAt) {
+    if (!auth.currentUser || !currentUserData) return;
+    const timestamp = readAt instanceof Date ? readAt : readAt?.toDate?.();
+    if (!timestamp || Number.isNaN(timestamp.getTime())) return;
+    const previousReadAt = homeUnreadReadAt.get(roomId);
+    if (previousReadAt && !isTimestampAfter(readAt, previousReadAt)) return;
+
+    const storedReadAt = readAt?.toDate ? readAt : timestamp;
+    homeUnreadReadAt.set(roomId, storedReadAt);
+    homeUnreadCounts.set(roomId, 0);
+    const unsubscribe = homeUnreadUnsubscribes.get(roomId);
+    if (unsubscribe) {
+        unsubscribe();
+        homeUnreadUnsubscribes.delete(roomId);
+    }
+    const room = getAccessibleChatRooms().find(item => item.id === roomId);
+    if (room) subscribeHomeUnreadRoom(room);
+    renderHomeOverview();
+
+    setDoc(doc(db, `users/${auth.currentUser.uid}/chatReads/${roomId}`), { readAt: storedReadAt })
+        .catch(error => {
+            console.error('Chat-Lesezeit konnte nicht gespeichert werden:', error);
+            homeUnreadErrors.set(roomId, 'Der Lesestatus konnte nicht synchronisiert werden.');
+            renderHomeOverview();
+        });
+}
+
+function setOverviewBadge(elementId, count) {
+    const badge = document.getElementById(elementId);
+    if (!badge) return;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.classList.toggle('hidden', count === 0);
+}
+
+function renderHomeOverview() {
+    const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
+    const unreadCount = document.getElementById('home-unread-count');
+    const pendingCount = document.getElementById('home-pending-count');
+    const upcomingCount = document.getElementById('home-upcoming-count');
+    if (unreadCount) unreadCount.textContent = String(unreadTotal);
+    if (pendingCount) pendingCount.textContent = String(homePendingInvitations.length);
+    if (upcomingCount) upcomingCount.textContent = String(homeUpcomingEvents.length);
+    const unreadStatus = document.getElementById('home-unread-status');
+    if (unreadStatus) unreadStatus.textContent = homeUnreadErrors.size
+        ? 'Nachrichten oder Lesestatus konnten nicht vollständig synchronisiert werden.'
+        : '';
+    setOverviewBadge('bottom-chat-badge', unreadTotal);
+    setOverviewBadge('bottom-invitation-badge', homePendingInvitations.length);
+
+    const unreadList = document.getElementById('home-unread-list');
+    if (unreadList) {
+        const roomsById = new Map(getAccessibleChatRooms().map(room => [room.id, room]));
+        const unreadRooms = Array.from(homeUnreadCounts.entries())
+            .filter(([, count]) => count > 0)
+            .sort((a, b) => b[1] - a[1]);
+        unreadList.innerHTML = unreadRooms.length
+            ? unreadRooms.slice(0, 5).map(([roomId, count]) => {
+                const room = roomsById.get(roomId);
+                if (!room) return '';
+                return `<button class="home-overview-item" type="button" data-home-chat-room="${escapeHtml(roomId)}">
+                    <span>${escapeHtml(room.title)}<small>${count} ungelesene ${count === 1 ? 'Nachricht' : 'Nachrichten'}</small></span>
+                    <span aria-hidden="true">›</span>
+                </button>`;
+            }).join('')
+            : '<span class="home-overview-empty">Alles gelesen – keine neuen Nachrichten.</span>';
+    }
+
+    const pendingList = document.getElementById('home-pending-list');
+    if (pendingList) {
+        pendingList.innerHTML = homePendingInvitations.length
+            ? homePendingInvitations.slice(0, 5).map(({ invitationId, invitation, date }) => `
+                <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
+                    <span>${escapeHtml(invitation.subject || 'Einladung')}<small>${date ? escapeHtml(formatOverviewDate(date)) : 'Termin ohne Datum'}</small></span>
+                    <span aria-hidden="true">›</span>
+                </button>`).join('')
+            : `<span class="home-overview-empty">${homeInvitationError || 'Keine unbeantworteten Einladungen.'}</span>`;
+    }
+
+    const upcomingList = document.getElementById('home-upcoming-list');
+    if (upcomingList) {
+        upcomingList.innerHTML = homeUpcomingEvents.length
+            ? homeUpcomingEvents.slice(0, 5).map(({ invitationId, invitation, date }) => `
+                <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
+                    <span>${escapeHtml(invitation.subject || 'Hütten-Termin')}<small>${escapeHtml(formatOverviewDate(date))}</small></span>
+                    <span aria-hidden="true">›</span>
+                </button>`).join('')
+            : '<span class="home-overview-empty">Keine bestätigten Termine in nächster Zeit.</span>';
+    }
+}
+
+document.getElementById('tab-home-content')?.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return;
+    const invitationButton = event.target.closest('[data-home-invitation]');
+    if (invitationButton) {
+        window.openInvitationModal(invitationButton.dataset.homeInvitation);
+        return;
+    }
+    const chatButton = event.target.closest('[data-home-chat-room]');
+    if (chatButton) {
+        const room = getAccessibleChatRooms().find(item => item.id === chatButton.dataset.homeChatRoom);
+        if (!room) return;
+        selectAppMenuTab('chat', false);
+        window.switchChatRoom(room.id, room.title, 'Chat', '');
+    }
+});
 
 function getDMId(email1, email2) { return [email1, email2].sort().join("_"); }
 
@@ -2168,6 +2553,7 @@ function updateChatRoomsList() {
 
 window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     currentChatRoom = roomId;
+    latestChatMessageTimestamp = null;
     document.getElementById('active-chat-title').innerText = title;
     document.getElementById('active-chat-sub').innerText = subtitle;
     document.getElementById('active-chat-avatar').innerHTML = avatarHTML || '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
@@ -2243,6 +2629,11 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
             }
             container.appendChild(row);
         });
+        const latestMessage = snapshot.docs[snapshot.docs.length - 1]?.data();
+        if (latestMessage?.createdAt?.toDate) {
+            latestChatMessageTimestamp = latestMessage.createdAt;
+            markVisibleChatRoomRead();
+        }
         container.scrollTop = container.scrollHeight;
     });
 };
