@@ -27,7 +27,8 @@ service cloud.firestore {
               'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
               'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
               'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
-              'aurora', 'zen', 'retro', 'highcontrast', 'compact'
+              'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+              'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
             ]));
     }
 
@@ -47,7 +48,8 @@ service cloud.firestore {
             'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
             'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
             'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
-            'aurora', 'zen', 'retro', 'highcontrast', 'compact'
+            'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+            'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
           ]);
       allow update: if isAdmin() || canUpdateOwnProfile(userId);
       allow delete: if isAdmin();

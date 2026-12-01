@@ -737,11 +737,21 @@
         .app-bar-menu {
             width: 42px;
             height: 42px;
+            min-width: 42px;
+            flex: 0 0 42px;
+            padding: 0;
             border: 0;
             border-radius: var(--radius-sm);
             background: var(--primary);
             color: var(--on-primary, #ffffff);
             box-shadow: none;
+        }
+        .app-bar-menu .icon {
+            display: block;
+            flex: 0 0 30px;
+            width: 30px;
+            height: 30px;
+            stroke-width: 2.25;
         }
         .app-bar-menu:hover { background: var(--primary-dark); }
         .app-bar-title strong, .app-menu-head strong { letter-spacing: -0.025em; }
@@ -2351,7 +2361,9 @@
         }
         :root[data-design="material3"] .app-bar-menu {
             width: 52px;
+            min-width: 52px;
             height: 52px;
+            flex-basis: 52px;
             border-radius: 18px;
         }
         :root[data-design="material3"] .card {
@@ -2532,7 +2544,7 @@
         :root[data-design="compact"] .container { max-width: 1240px; padding: 14px 20px; }
         :root[data-design="compact"] .card { padding: 14px 16px; margin-bottom: 10px; }
         :root[data-design="compact"] .app-bar { min-height: 56px; padding: 6px 16px; }
-        :root[data-design="compact"] .app-bar-menu { width: 36px; height: 36px; }
+        :root[data-design="compact"] .app-bar-menu { width: 36px; min-width: 36px; height: 36px; flex-basis: 36px; }
         :root[data-design="compact"] .menu-item { padding: 8px 10px; margin: 1px 0; }
         :root[data-design="compact"] .settings-section { padding: 12px 0; }
         :root[data-design="compact"] .form-group { margin-bottom: 9px; }
@@ -2541,6 +2553,564 @@
             :root[data-design="bauhaus"] #tab-invite-content { display: block; }
             :root[data-design="zen"] .app-bar { justify-content: flex-start; }
             :root[data-design="zen"] .app-bar-link { position: static; }
+        }
+
+        :root[data-design="cyberpunk"] {
+            --primary: #7838c4;
+            --primary-dark: #552595;
+            --primary-light: #eee1ff;
+            --on-primary: #ffffff;
+            --secondary: #087c86;
+            --accent: #d43279;
+            --background: #f3eff8;
+            --surface: #fffaff;
+            --surface-container: #eae3f0;
+            --surface-container-high: #ddd3e8;
+            --text: #241a32;
+            --text-muted: #685878;
+            --border: #d8c8e8;
+            --border-strong: #a68aba;
+            --danger: #bb244c;
+            --success: #087969;
+            --radius-sm: 5px;
+            --radius-md: 9px;
+            --radius-lg: 14px;
+            --shadow: 0 0 18px rgba(120, 56, 196, 0.13);
+            --focus-ring: rgba(212, 50, 121, 0.3);
+        }
+        :root[data-design="cyberpunk"][data-theme="dark"] {
+            --primary: #df8cff;
+            --primary-dark: #efb5ff;
+            --primary-light: #3c2053;
+            --on-primary: #24102f;
+            --secondary: #68f0e2;
+            --accent: #ff559c;
+            --background: #100d18;
+            --surface: #191323;
+            --surface-container: #21192e;
+            --surface-container-high: #2c203c;
+            --text: #f7eaff;
+            --text-muted: #c3a9d8;
+            --border: #422951;
+            --border-strong: #765093;
+            --danger: #ff6d8f;
+            --success: #64f2c5;
+            --shadow: 0 0 22px rgba(192, 73, 255, 0.18);
+            --focus-ring: rgba(255, 85, 156, 0.38);
+        }
+
+        :root[data-design="clay"] {
+            --primary: #d66b55;
+            --primary-dark: #b94f3b;
+            --primary-light: #ffe8de;
+            --on-primary: #ffffff;
+            --secondary: #647fa3;
+            --accent: #e6a544;
+            --background: #f3e8df;
+            --surface: #fff7f0;
+            --surface-container: #f4e7dc;
+            --surface-container-high: #ead9cb;
+            --text: #45342d;
+            --text-muted: #856f63;
+            --border: #f8eee5;
+            --border-strong: #dfc8b7;
+            --danger: #b94b4b;
+            --success: #528264;
+            --radius-sm: 14px;
+            --radius-md: 24px;
+            --radius-lg: 32px;
+            --shadow: 10px 10px 22px #d5c7ba, -10px -10px 22px #fffaf3;
+            --focus-ring: rgba(214, 107, 85, 0.28);
+        }
+        :root[data-design="clay"][data-theme="dark"] {
+            --primary: #f3a18d;
+            --primary-dark: #ffc0ad;
+            --primary-light: #4a302e;
+            --on-primary: #301a18;
+            --secondary: #a2b9dc;
+            --accent: #f2c16f;
+            --background: #282222;
+            --surface: #332b2a;
+            --surface-container: #2b2424;
+            --surface-container-high: #3a3030;
+            --text: #f4e8e1;
+            --text-muted: #c1aaa0;
+            --border: #453938;
+            --border-strong: #584644;
+            --danger: #ff9a91;
+            --success: #9bd1a2;
+            --shadow: 9px 9px 20px #1e1919, -9px -9px 20px #322b2b;
+            --focus-ring: rgba(243, 161, 141, 0.34);
+        }
+
+        :root[data-design="swiss"] {
+            --primary: #df342c;
+            --primary-dark: #b91f1a;
+            --primary-light: #f8e5e2;
+            --on-primary: #ffffff;
+            --secondary: #222222;
+            --accent: #2457a6;
+            --background: #f7f6f2;
+            --surface: #ffffff;
+            --surface-container: #f0efeb;
+            --surface-container-high: #e4e3de;
+            --text: #171717;
+            --text-muted: #5a5a58;
+            --border: #d9d8d2;
+            --border-strong: #aaa9a1;
+            --danger: #c52222;
+            --success: #26734b;
+            --radius-sm: 0px;
+            --radius-md: 0px;
+            --radius-lg: 0px;
+            --shadow: none;
+            --focus-ring: rgba(223, 52, 44, 0.24);
+        }
+        :root[data-design="swiss"][data-theme="dark"] {
+            --primary: #ff766c;
+            --primary-dark: #ffaaa3;
+            --primary-light: #492927;
+            --on-primary: #2a1210;
+            --secondary: #e8e7e1;
+            --accent: #82aaff;
+            --background: #171717;
+            --surface: #202020;
+            --surface-container: #292929;
+            --surface-container-high: #333333;
+            --text: #f4f3ee;
+            --text-muted: #bdbcb7;
+            --border: #383838;
+            --border-strong: #595959;
+            --danger: #ff8e86;
+            --success: #8ed3a8;
+            --shadow: none;
+            --focus-ring: rgba(255, 118, 108, 0.35);
+        }
+
+        :root[data-design="sketchbook"] {
+            --primary: #325f9c;
+            --primary-dark: #224979;
+            --primary-light: #e1ebfa;
+            --on-primary: #ffffff;
+            --secondary: #64805e;
+            --accent: #c05c45;
+            --background: #f5f0df;
+            --surface: #fffbed;
+            --surface-container: #eee8d5;
+            --surface-container-high: #e3dbc4;
+            --text: #303638;
+            --text-muted: #68706d;
+            --border: #d5cbb0;
+            --border-strong: #948a73;
+            --danger: #aa423d;
+            --success: #47734c;
+            --radius-sm: 7px;
+            --radius-md: 13px;
+            --radius-lg: 19px;
+            --shadow: 3px 4px 0 rgba(87, 77, 55, 0.12);
+            --focus-ring: rgba(50, 95, 156, 0.24);
+        }
+        :root[data-design="sketchbook"][data-theme="dark"] {
+            --primary: #9ec4ff;
+            --primary-dark: #c1d8ff;
+            --primary-light: #293a52;
+            --on-primary: #17273d;
+            --secondary: #b0d1a3;
+            --accent: #f0a08a;
+            --background: #20211f;
+            --surface: #2b2c28;
+            --surface-container: #34352f;
+            --surface-container-high: #414139;
+            --text: #f1eee1;
+            --text-muted: #b7b6a8;
+            --border: #4a4b41;
+            --border-strong: #777764;
+            --danger: #ee9189;
+            --success: #a2d49d;
+            --shadow: 3px 4px 0 rgba(0, 0, 0, 0.27);
+            --focus-ring: rgba(158, 196, 255, 0.32);
+        }
+
+        :root[data-design="gallery"] {
+            --primary: #262626;
+            --primary-dark: #090909;
+            --primary-light: #ededeb;
+            --on-primary: #ffffff;
+            --secondary: #555555;
+            --accent: #c1a06a;
+            --background: #e9e8e4;
+            --surface: #fbfaf7;
+            --surface-container: #f0efeb;
+            --surface-container-high: #e5e3de;
+            --text: #1d1d1b;
+            --text-muted: #696863;
+            --border: #dedcd5;
+            --border-strong: #b8b5ad;
+            --danger: #a53d39;
+            --success: #477257;
+            --radius-sm: 2px;
+            --radius-md: 4px;
+            --radius-lg: 6px;
+            --shadow: 0 12px 32px rgba(32, 30, 25, 0.08);
+            --focus-ring: rgba(193, 160, 106, 0.3);
+        }
+        :root[data-design="gallery"][data-theme="dark"] {
+            --primary: #efe7d5;
+            --primary-dark: #ffffff;
+            --primary-light: #3c3932;
+            --on-primary: #1c1b19;
+            --secondary: #c4bdaf;
+            --accent: #d6b77f;
+            --background: #181817;
+            --surface: #222220;
+            --surface-container: #2b2b28;
+            --surface-container-high: #373630;
+            --text: #f1eee6;
+            --text-muted: #b9b5aa;
+            --border: #3a3934;
+            --border-strong: #59574e;
+            --danger: #f0968c;
+            --success: #9bcc9e;
+            --shadow: 0 12px 34px rgba(0, 0, 0, 0.28);
+            --focus-ring: rgba(214, 183, 127, 0.34);
+        }
+
+        :root[data-design="liquid"] body {
+            min-height: 100vh;
+            background:
+                radial-gradient(ellipse at 16% 12%, rgba(126, 181, 255, 0.65), transparent 34%),
+                radial-gradient(ellipse at 79% 16%, rgba(235, 159, 222, 0.54), transparent 32%),
+                radial-gradient(ellipse at 72% 82%, rgba(108, 220, 209, 0.55), transparent 37%),
+                radial-gradient(ellipse at 25% 80%, rgba(255, 209, 144, 0.42), transparent 35%),
+                linear-gradient(140deg, #e5edfc, #f8eef9 52%, #e6f4f3);
+            background-attachment: fixed;
+        }
+        :root[data-design="liquid"][data-theme="dark"] body {
+            background:
+                radial-gradient(ellipse at 16% 12%, rgba(77, 118, 209, 0.45), transparent 34%),
+                radial-gradient(ellipse at 79% 16%, rgba(156, 72, 152, 0.35), transparent 32%),
+                radial-gradient(ellipse at 72% 82%, rgba(45, 154, 151, 0.32), transparent 37%),
+                radial-gradient(ellipse at 25% 80%, rgba(174, 123, 61, 0.2), transparent 35%),
+                linear-gradient(140deg, #11182a, #1d1830 52%, #102324);
+            background-attachment: fixed;
+        }
+        :root[data-design="liquid"] .app-bar,
+        :root[data-design="liquid"] .app-menu,
+        :root[data-design="liquid"] .card,
+        :root[data-design="liquid"] .chat-container,
+        :root[data-design="liquid"] .modal-box,
+        :root[data-design="liquid"] .blog-preview {
+            position: relative;
+            isolation: isolate;
+            background:
+                linear-gradient(145deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.12) 42%, rgba(255, 255, 255, 0.28)),
+                var(--surface);
+            border: 1px solid rgba(255, 255, 255, 0.72);
+            box-shadow:
+                0 18px 48px rgba(52, 72, 124, 0.16),
+                inset 0 1px 0 rgba(255, 255, 255, 0.94),
+                inset 0 -1px 0 rgba(255, 255, 255, 0.24);
+            backdrop-filter: blur(30px) saturate(185%);
+            -webkit-backdrop-filter: blur(30px) saturate(185%);
+        }
+        :root[data-design="liquid"][data-theme="dark"] .app-bar,
+        :root[data-design="liquid"][data-theme="dark"] .app-menu,
+        :root[data-design="liquid"][data-theme="dark"] .card,
+        :root[data-design="liquid"][data-theme="dark"] .chat-container,
+        :root[data-design="liquid"][data-theme="dark"] .modal-box,
+        :root[data-design="liquid"][data-theme="dark"] .blog-preview {
+            background:
+                linear-gradient(145deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.035) 44%, rgba(158, 190, 255, 0.1)),
+                var(--surface);
+            border-color: rgba(224, 235, 255, 0.24);
+            box-shadow:
+                0 20px 52px rgba(0, 0, 0, 0.34),
+                inset 0 1px 0 rgba(255, 255, 255, 0.34),
+                inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+        }
+        :root[data-design="liquid"] .app-bar {
+            margin: 12px clamp(12px, 2vw, 28px) 0;
+            min-height: 68px;
+            border-radius: 24px;
+        }
+        :root[data-design="liquid"] .app-menu {
+            background: color-mix(in srgb, var(--surface) 72%, transparent);
+            border-radius: 0 30px 30px 0;
+        }
+        :root[data-design="liquid"] .app-menu::after,
+        :root[data-design="liquid"] .card::after {
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            border-radius: inherit;
+            content: "";
+            pointer-events: none;
+            background: linear-gradient(118deg, rgba(255,255,255,0.42), transparent 24%, transparent 76%, rgba(255,255,255,0.12));
+        }
+        :root[data-design="liquid"] .card {
+            overflow: hidden;
+            border-radius: 28px;
+        }
+        :root[data-design="liquid"] .menu-item {
+            border-radius: 16px;
+            transition: background-color 180ms ease, transform 180ms ease;
+        }
+        :root[data-design="liquid"] .menu-item:hover,
+        :root[data-design="liquid"] .menu-item.active {
+            background: color-mix(in srgb, var(--primary-light) 70%, transparent);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.45);
+        }
+        :root[data-design="liquid"] .app-bar-menu {
+            border: 1px solid rgba(255,255,255,0.75);
+            border-radius: 16px;
+            background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 88%, white), var(--primary));
+            box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 32%, transparent), inset 0 1px rgba(255,255,255,0.55);
+        }
+
+        :root[data-design="frosted"] body {
+            background:
+                radial-gradient(ellipse at 12% 18%, rgba(115, 193, 208, 0.52), transparent 34%),
+                radial-gradient(ellipse at 87% 24%, rgba(220, 173, 139, 0.44), transparent 34%),
+                radial-gradient(ellipse at 52% 92%, rgba(158, 187, 165, 0.42), transparent 40%),
+                linear-gradient(135deg, #dcebef, #f1eee7 54%, #dde8e3);
+            background-attachment: fixed;
+        }
+        :root[data-design="frosted"][data-theme="dark"] body {
+            background:
+                radial-gradient(ellipse at 12% 18%, rgba(50, 130, 146, 0.4), transparent 34%),
+                radial-gradient(ellipse at 87% 24%, rgba(140, 92, 63, 0.32), transparent 34%),
+                radial-gradient(ellipse at 52% 92%, rgba(69, 117, 83, 0.3), transparent 40%),
+                linear-gradient(135deg, #122126, #1a2322 54%, #192321);
+            background-attachment: fixed;
+        }
+        :root[data-design="frosted"] .app-bar,
+        :root[data-design="frosted"] .app-menu,
+        :root[data-design="frosted"] .card,
+        :root[data-design="frosted"] .chat-container,
+        :root[data-design="frosted"] .modal-box,
+        :root[data-design="frosted"] .blog-preview {
+            background: color-mix(in srgb, var(--surface) 76%, transparent);
+            border: 1px solid rgba(255,255,255,0.62);
+            box-shadow: 0 12px 36px rgba(40, 68, 78, 0.13), inset 0 1px rgba(255,255,255,0.68);
+            backdrop-filter: blur(24px) saturate(135%);
+            -webkit-backdrop-filter: blur(24px) saturate(135%);
+        }
+        :root[data-design="frosted"][data-theme="dark"] .app-bar,
+        :root[data-design="frosted"][data-theme="dark"] .app-menu,
+        :root[data-design="frosted"][data-theme="dark"] .card,
+        :root[data-design="frosted"][data-theme="dark"] .chat-container,
+        :root[data-design="frosted"][data-theme="dark"] .modal-box,
+        :root[data-design="frosted"][data-theme="dark"] .blog-preview {
+            border-color: rgba(221, 245, 246, 0.2);
+            box-shadow: 0 14px 40px rgba(0,0,0,0.28), inset 0 1px rgba(255,255,255,0.2);
+        }
+        :root[data-design="frosted"] .app-menu {
+            background: color-mix(in srgb, var(--surface) 66%, transparent);
+            border-radius: 0 22px 22px 0;
+        }
+        :root[data-design="frosted"] .card { border-radius: 18px; }
+        :root[data-design="frosted"] .app-bar-menu {
+            background: color-mix(in srgb, var(--primary) 82%, white);
+            border: 1px solid rgba(255,255,255,0.74);
+            box-shadow: 0 5px 16px color-mix(in srgb, var(--primary) 25%, transparent);
+        }
+
+        :root[data-design="cyberpunk"] body {
+            background:
+                linear-gradient(rgba(120, 56, 196, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(120, 56, 196, 0.05) 1px, transparent 1px),
+                var(--background);
+            background-size: 34px 34px;
+        }
+        :root[data-design="cyberpunk"][data-theme="dark"] body {
+            background:
+                linear-gradient(rgba(104, 240, 226, 0.06) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(104, 240, 226, 0.06) 1px, transparent 1px),
+                radial-gradient(ellipse at 85% 20%, rgba(212, 50, 121, 0.14), transparent 40%),
+                var(--background);
+            background-size: 34px 34px, 34px 34px, auto, auto;
+        }
+        :root[data-design="cyberpunk"] .app-bar { border-bottom: 2px solid var(--accent); }
+        :root[data-design="cyberpunk"] .card {
+            border: 1px solid var(--primary);
+            border-left: 4px solid var(--accent);
+            box-shadow: 5px 5px 0 color-mix(in srgb, var(--primary) 24%, transparent);
+        }
+        :root[data-design="cyberpunk"] .menu-item.active {
+            background: var(--primary-light);
+            box-shadow: inset 3px 0 var(--accent), 0 0 15px color-mix(in srgb, var(--primary) 24%, transparent);
+        }
+        :root[data-design="cyberpunk"] button,
+        :root[data-design="cyberpunk"] .btn { border-radius: 4px; }
+
+        :root[data-design="clay"] .card,
+        :root[data-design="clay"] .app-menu,
+        :root[data-design="clay"] .chat-container,
+        :root[data-design="clay"] .modal-box {
+            border: 0;
+            border-radius: 26px;
+            box-shadow: var(--shadow);
+        }
+        :root[data-design="clay"] .app-menu {
+            border-radius: 0 28px 28px 0;
+            background: var(--background);
+        }
+        :root[data-design="clay"] .menu-item,
+        :root[data-design="clay"] .app-bar-menu,
+        :root[data-design="clay"] .small-btn {
+            border-radius: 16px;
+            box-shadow: 4px 4px 9px color-mix(in srgb, var(--text) 12%, transparent), -4px -4px 9px color-mix(in srgb, var(--surface) 92%, transparent);
+        }
+        :root[data-design="clay"] .menu-item.active {
+            background: var(--surface-container);
+            box-shadow: inset 3px 3px 7px color-mix(in srgb, var(--text) 10%, transparent), inset -3px -3px 7px color-mix(in srgb, var(--surface) 90%, transparent);
+        }
+        :root[data-design="clay"] input,
+        :root[data-design="clay"] select,
+        :root[data-design="clay"] textarea {
+            border: 0;
+            box-shadow: inset 4px 4px 8px color-mix(in srgb, var(--text) 9%, transparent), inset -4px -4px 8px color-mix(in srgb, var(--surface) 90%, transparent);
+        }
+
+        :root[data-design="swiss"] body,
+        :root[data-design="swiss"] body * {
+            font-family: Arial, Helvetica, sans-serif;
+        }
+        :root[data-design="swiss"] .app-bar {
+            min-height: 64px;
+            border-bottom: 2px solid var(--text);
+        }
+        :root[data-design="swiss"] .app-bar-title strong,
+        :root[data-design="swiss"] h2,
+        :root[data-design="swiss"] h3 {
+            font-weight: 850;
+            letter-spacing: -0.065em;
+        }
+        :root[data-design="swiss"] #tab-invite-content {
+            display: grid;
+            grid-template-columns: repeat(12, minmax(0, 1fr));
+            align-content: start;
+            gap: 18px;
+        }
+        :root[data-design="swiss"] #tab-invite-content > header { grid-column: 1 / -1; }
+        :root[data-design="swiss"] #admin-invite-creator-card { grid-column: 1 / span 5; }
+        :root[data-design="swiss"] #tab-invite-content > h3,
+        :root[data-design="swiss"] #invitations-list { grid-column: 7 / -1; }
+        :root[data-design="swiss"] .card {
+            border: 0;
+            border-top: 3px solid var(--text);
+            border-radius: 0;
+            padding: 28px 24px;
+            box-shadow: none;
+        }
+        :root[data-design="swiss"] .menu-item.active {
+            color: var(--accent);
+            background: transparent;
+            box-shadow: inset 4px 0 var(--accent);
+        }
+
+        :root[data-design="sketchbook"] body,
+        :root[data-design="sketchbook"] body * {
+            font-family: "Comic Sans MS", "Bradley Hand", cursive;
+        }
+        :root[data-design="sketchbook"] body {
+            background-image:
+                repeating-linear-gradient(0deg, transparent 0 30px, color-mix(in srgb, var(--primary) 8%, transparent) 31px),
+                radial-gradient(ellipse at 82% 10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 30%);
+        }
+        :root[data-design="sketchbook"] .card,
+        :root[data-design="sketchbook"] .chat-container,
+        :root[data-design="sketchbook"] .blog-preview {
+            border: 2px dashed var(--border-strong);
+            border-radius: 16px 13px 18px 12px;
+            box-shadow: 3px 4px 0 color-mix(in srgb, var(--text) 12%, transparent);
+        }
+        :root[data-design="sketchbook"] .app-bar { border-bottom: 2px dashed var(--border-strong); }
+        :root[data-design="sketchbook"] .menu-item.active {
+            background: var(--primary-light);
+            box-shadow: none;
+            transform: rotate(-1deg);
+        }
+        :root[data-design="sketchbook"] button,
+        :root[data-design="sketchbook"] .btn { border: 2px solid var(--border-strong); }
+
+        :root[data-design="gallery"] #app-section > .app-bar {
+            min-height: 86px;
+            padding-inline: clamp(24px, 6vw, 84px);
+            border-bottom: 0;
+            background: var(--surface);
+        }
+        :root[data-design="gallery"] #app-section > #app-menu {
+            position: sticky;
+            top: 0;
+            left: auto;
+            bottom: auto;
+            z-index: 899;
+            width: 100%;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 10px clamp(20px, 6vw, 84px);
+            border: 0;
+            border-bottom: 1px solid var(--border-strong);
+            background: var(--surface);
+            box-shadow: none;
+            transform: none;
+        }
+        :root[data-design="gallery"] #app-section > #app-menu.open { transform: none; }
+        :root[data-design="gallery"] .app-menu-head,
+        :root[data-design="gallery"] .menu-section-label,
+        :root[data-design="gallery"] .menu-divider,
+        :root[data-design="gallery"] .app-menu-close,
+        :root[data-design="gallery"] #open-app-menu-btn { display: none; }
+        :root[data-design="gallery"] .menu-item {
+            width: auto;
+            flex: 0 0 auto;
+            padding: 9px 12px;
+        }
+        :root[data-design="gallery"] .menu-item.active {
+            background: transparent;
+            box-shadow: inset 0 -2px var(--accent);
+        }
+        :root[data-design="gallery"] .menu-design-setting {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-left: auto;
+            padding: 0;
+        }
+        :root[data-design="gallery"] .menu-design-setting select { width: 190px; }
+        :root[data-design="gallery"] #app-section > .container {
+            width: min(100%, 1500px);
+            max-width: 1500px;
+            padding: 34px clamp(20px, 6vw, 84px);
+        }
+        :root[data-design="gallery"] #tab-invite-content {
+            display: grid;
+            grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+            align-content: start;
+            gap: 20px 32px;
+        }
+        :root[data-design="gallery"] #tab-invite-content > header { grid-column: 1 / -1; }
+        :root[data-design="gallery"] #admin-invite-creator-card { grid-column: 1; grid-row: span 2; }
+        :root[data-design="gallery"] #tab-invite-content > h3,
+        :root[data-design="gallery"] #invitations-list { grid-column: 2; }
+        :root[data-design="gallery"] #tab-invite-content:not(:has(#admin-invite-creator-card:not(.hidden))) > h3,
+        :root[data-design="gallery"] #tab-invite-content:not(:has(#admin-invite-creator-card:not(.hidden))) #invitations-list {
+            grid-column: 1 / -1;
+        }
+
+        @media (max-width: 760px) {
+            :root[data-design="swiss"] #tab-invite-content,
+            :root[data-design="gallery"] #tab-invite-content { display: block; }
+            :root[data-design="gallery"] #app-section > #app-menu {
+                flex-wrap: nowrap;
+                overflow-x: auto;
+                overflow-y: hidden;
+                padding-inline: 12px;
+            }
+            :root[data-design="gallery"] .menu-design-setting { flex: 0 0 auto; }
+            :root[data-design="gallery"] .menu-design-setting select { width: 150px; }
         }
     </style>
 </head>
@@ -2708,6 +3278,11 @@
                     <option value="retro">Retro Print</option>
                     <option value="highcontrast">High Contrast</option>
                     <option value="compact">Compact</option>
+                    <option value="cyberpunk">Cyberpunk</option>
+                    <option value="clay">Claymorphism</option>
+                    <option value="swiss">Swiss Grid</option>
+                    <option value="sketchbook">Sketchbook</option>
+                    <option value="gallery">Gallery</option>
                 </select>
                 <span id="design-save-status" aria-live="polite"></span>
             </div>

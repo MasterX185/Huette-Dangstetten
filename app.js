@@ -57,7 +57,8 @@ const AVAILABLE_DESIGNS = [
     'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
     'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
     'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
-    'aurora', 'zen', 'retro', 'highcontrast', 'compact'
+    'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
 ];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
