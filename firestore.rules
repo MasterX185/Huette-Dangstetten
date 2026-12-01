@@ -72,9 +72,34 @@ service cloud.firestore {
       }
     }
 
+    match /blogs/{blogId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
+    }
+
     match /locations/{locationId} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
+    }
+
+    match /festivals/{festivalId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /drinks/{drinkId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /flatRates/{flatRateId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /drinkEntries/{entryId} {
+      allow read: if isAuthenticated();
+      allow create, update, delete: if isAdmin();
     }
 
     match /invitations/{invitationId} {

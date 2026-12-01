@@ -38,10 +38,16 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **External Image Uploads:** Blog, profile, and chat images are uploaded through the Cloudflare Worker; the ImgBB key is never exposed to the browser.
 * **Chat Avatars:** Profile images appear in direct-chat lists and beside chat messages, with initials as fallback.
 
+### Getränkerangliste
+* Admins can create Hüttenfeste and drinks, define festival-specific flat rates, and record a user's consumed drink or flat-rate purchase.
+* A flat rate grants unlimited free consumption of its selected drinks at the festival where it was purchased.
+* The rankings show consumed drink counts and spending both across all festivals and for an individual festival. Flat-rate purchases count toward spending, not toward the drink count.
+* Firestore rules restrict catalog changes and consumption/purchase records to admins; all signed-in users can read the rankings.
+
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
 * **Personal Start Page:** Shows unread chat messages, unanswered invitations, and upcoming confirmed dates.
-* **Navigation Choice:** Each user can switch between the drawer and a compact fixed bottom navigation; the preference is stored in Firestore.
+* **Navigation Choice:** Each user can switch between the drawer and a compact fixed bottom navigation; the bottom navigation is enabled by default and the preference is stored in Firestore.
 * **Dark Mode:** Toggleable dark theme with system preference fallback and local persistence.
 * **Personal Designs:** Thirty themes with light and dark modes, including Liquid Glass, Frosted Glass, Material 3 Expressive, dashboard, newspaper, terminal, and 8-bit arcade layouts. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
 * **Performance:** Static lightweight backgrounds, reduced blur cost, deferred third-party scripts, and guarded Firebase listener initialization.

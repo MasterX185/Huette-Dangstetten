@@ -3146,6 +3146,7 @@
         .home-overview-item:hover { border-color: var(--primary); }
         .home-overview-item small { display: block; margin-top: 3px; color: var(--text-muted); }
         .home-overview-empty { color: var(--text-muted); font-size: .88rem; }
+        .leaderboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
         .bottom-nav { display: none; }
         .bottom-nav-badge {
             position: absolute;
@@ -3167,7 +3168,7 @@
             bottom: 0;
             left: 0;
             display: grid;
-            grid-template-columns: repeat(5, minmax(0, 1fr));
+            grid-template-columns: repeat(6, minmax(0, 1fr));
             gap: 4px;
             padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
             border-top: 1px solid var(--border);
@@ -3254,7 +3255,7 @@
 
             <div id="name-group" class="form-group" style="display: none;">
                 <label>Name</label>
-                <input type="text" id="auth-name" placeholder="Dein Vorname">
+                <input type="text" id="auth-name" placeholder="Dein Name">
             </div>
             <div class="form-group">
                 <label>E-Mail</label>
@@ -3353,6 +3354,10 @@
             <button class="menu-item" data-menu-tab="blog" type="button">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
                 <span>Blog</span>
+            </button>
+            <button class="menu-item" data-menu-tab="leaderboard" type="button">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg>
+                <span>Rangliste</span>
             </button>
             <button class="menu-item" data-menu-tab="chat" type="button">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -3460,6 +3465,10 @@
             <button class="bottom-nav-item" type="button" data-menu-tab="blog" aria-label="Blog">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
                 <span>Blog</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-menu-tab="leaderboard" aria-label="Rangliste">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 0-4 4"/></svg>
+                <span>Rangliste</span>
             </button>
             <button class="bottom-nav-item" type="button" data-menu-tab="profile" aria-label="Einstellungen">
                 <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
@@ -3627,6 +3636,67 @@
                     <div id="chat-input-status" class="chat-input-status" aria-live="polite"></div>
                 </div>
             </div>
+        </div>
+
+        <div id="tab-leaderboard-content" class="container hidden">
+            <header style="margin-bottom:20px; padding:0 4px;">
+                <h2>Rangliste</h2>
+                <span style="font-size:.88rem; color:var(--text-muted);">Getrunkene Getränke und Ausgaben – insgesamt und je Hüttenfest</span>
+            </header>
+            <div id="leaderboard-status" class="settings-hint" role="status"></div>
+            <section class="card">
+                <h3>Alle Hüttenfeste</h3>
+                <div id="leaderboard-overall" class="leaderboard-grid"></div>
+            </section>
+            <section class="card">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                    <h3 style="margin:0;">Einzelnes Hüttenfest</h3>
+                    <select id="leaderboard-festival-select" aria-label="Hüttenfest für Rangliste auswählen"></select>
+                </div>
+                <div id="leaderboard-festival" class="leaderboard-grid" style="margin-top:14px;"></div>
+            </section>
+            <section id="leaderboard-admin-controls" class="card hidden">
+                <h3>Admin-Verwaltung</h3>
+                <p class="settings-hint">Nur Admins können Hüttenfeste, Getränke und Flatrates anlegen oder Getränke und Käufe erfassen.</p>
+                <div class="leaderboard-grid">
+                    <div class="settings-section">
+                        <h4 class="settings-title">Hüttenfest anlegen</h4>
+                        <div class="form-group"><label for="leaderboard-festival-name">Name</label><input id="leaderboard-festival-name" maxlength="100" placeholder="z. B. Hüttenfest 2026"></div>
+                        <div class="form-group"><label for="leaderboard-festival-date">Datum (optional)</label><input id="leaderboard-festival-date" type="date"></div>
+                        <button id="leaderboard-create-festival" class="small-btn" type="button">Hüttenfest speichern</button>
+                    </div>
+                    <div class="settings-section">
+                        <h4 class="settings-title">Getränk hinzufügen</h4>
+                        <div class="form-group"><label for="leaderboard-drink-name">Getränk</label><input id="leaderboard-drink-name" maxlength="100" placeholder="z. B. Wasser"></div>
+                        <div class="form-group"><label for="leaderboard-drink-price">Preis pro Getränk (€)</label><input id="leaderboard-drink-price" type="number" min="0.01" step="0.01" placeholder="2,50"></div>
+                        <button id="leaderboard-create-drink" class="small-btn" type="button">Getränk speichern</button>
+                        <div id="leaderboard-drink-list" style="margin-top:10px;"></div>
+                    </div>
+                    <div class="settings-section">
+                        <h4 class="settings-title">Flatrate hinzufügen</h4>
+                        <div class="form-group"><label for="leaderboard-flatrate-name">Name</label><input id="leaderboard-flatrate-name" maxlength="100" placeholder="z. B. Bier-Flatrate"></div>
+                        <div class="form-group"><label for="leaderboard-flatrate-price">Einmaliger Preis (€)</label><input id="leaderboard-flatrate-price" type="number" min="0.01" step="0.01" placeholder="15,00"></div>
+                        <div class="form-group"><label for="leaderboard-flatrate-festival">Gültig für Hüttenfest</label><select id="leaderboard-flatrate-festival"></select></div>
+                        <div class="form-group"><label for="leaderboard-flatrate-drinks">Enthaltene Getränke</label><select id="leaderboard-flatrate-drinks" multiple size="5" aria-label="Getränke für Flatrate auswählen"></select></div>
+                        <button id="leaderboard-create-flatrate" class="small-btn" type="button">Flatrate speichern</button>
+                        <div id="leaderboard-flatrate-list" style="margin-top:10px;"></div>
+                    </div>
+                    <div class="settings-section">
+                        <h4 class="settings-title">Getränk erfassen</h4>
+                        <div class="form-group"><label for="leaderboard-drink-festival">Hüttenfest</label><select id="leaderboard-drink-festival"></select></div>
+                        <div class="form-group"><label for="leaderboard-drink-user">Account</label><select id="leaderboard-drink-user"></select></div>
+                        <div class="form-group"><label for="leaderboard-drink-choice">Getränk</label><select id="leaderboard-drink-choice"></select></div>
+                        <button id="leaderboard-record-drink" class="small-btn" type="button">Getränk als getrunken erfassen</button>
+                    </div>
+                    <div class="settings-section">
+                        <h4 class="settings-title">Flatrate-Kauf erfassen</h4>
+                        <div class="form-group"><label for="leaderboard-flat-purchase-festival">Hüttenfest</label><select id="leaderboard-flat-purchase-festival"></select></div>
+                        <div class="form-group"><label for="leaderboard-flat-purchase-user">Account</label><select id="leaderboard-flat-purchase-user"></select></div>
+                        <div class="form-group"><label for="leaderboard-flat-purchase-choice">Flatrate</label><select id="leaderboard-flat-purchase-choice"></select></div>
+                        <button id="leaderboard-record-flat-purchase" class="small-btn" type="button">Flatrate-Kauf erfassen</button>
+                    </div>
+                </div>
+            </section>
         </div>
 
         <!-- Tab 3: Blog -->
@@ -3837,6 +3907,10 @@
         <button id="nav-blog-btn" class="nav-btn">
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v15H6.5A2.5 2.5 0 0 1 4 14.5V4.5A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
             Blog
+        </button>
+        <button id="nav-leaderboard-btn" class="nav-btn">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 0-4 4"/></svg>
+            Rangliste
         </button>
         <button id="nav-chat-btn" class="nav-btn">
             <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
