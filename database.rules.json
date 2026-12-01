@@ -1,6 +1,7 @@
 {
   "rules": {
     "status": {
+      ".read": "auth != null",
       "$uid": {
         ".read": "auth != null",
         "$connectionId": {

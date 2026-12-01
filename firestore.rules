@@ -275,6 +275,14 @@ service cloud.firestore {
       }
     }
 
+    match /{path=**}/readBy/{readerId} {
+      allow read: if isAuthenticated();
+    }
+
+    match /{path=**}/readBy/{readerId} {
+      allow read: if isAuthenticated();
+    }
+
     match /chats/{roomId}/polls/{pollId} {
       allow read: if canAccessChatRoom(roomId);
       allow create: if canAccessChatRoom(roomId) &&

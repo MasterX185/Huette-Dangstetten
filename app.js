@@ -787,13 +787,7 @@ function switchTab(activeBtn, activeContent) {
 navInviteBtn?.addEventListener('click', () => switchTab(navInviteBtn, tabInviteContent));
 navBlogBtn?.addEventListener('click', () => switchTab(navBlogBtn, tabBlogContent));
 navLeaderboardBtn?.addEventListener('click', () => switchTab(navLeaderboardBtn, tabLeaderboardContent));
-navChatBtn?.addEventListener('click', () => {
-    switchTab(navChatBtn, tabChatContent);
-    if (window.innerWidth < 768) {
-        document.getElementById('chat-sidebar').style.display = 'flex';
-        document.getElementById('chat-main').style.display = 'none';
-    }
-});
+navChatBtn?.addEventListener('click', () => selectAppMenuTab('chat'));
 navProfileBtn?.addEventListener('click', () => {
     switchTab(navProfileBtn, tabProfileContent);
     renderProfileTags();
@@ -914,7 +908,15 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
         document.getElementById('chat-sidebar').style.display = 'flex';
         document.getElementById('chat-main').style.display = 'none';
     }
-    if (tabName === 'chat' && markCurrentChatAsRead) markVisibleChatRoomRead();
+    if (tabName === 'chat') {
+        const rooms = getAccessibleChatRooms();
+        const room = rooms.find(item => item.id === currentChatRoom) || rooms[0];
+        if (room && !activeChatUnsubscribe) {
+            window.switchChatRoom(room.id, room.title, 'Chat', '');
+        } else if (markCurrentChatAsRead) {
+            markVisibleChatRoomRead();
+        }
+    }
     if (tabName === 'help') {
         loadGitHubReadme();
     }
@@ -3879,6 +3881,16 @@ function subscribeToChatReadReceipts(roomId) {
     );
 }
 
+function getChatMessageDate(message) {
+    const timestamp = message.createdAt ?? message.timestamp;
+    if (timestamp?.toDate) return timestamp.toDate();
+    if (timestamp instanceof Date) return timestamp;
+    if (typeof timestamp?.seconds === 'number') return new Date(timestamp.seconds * 1000);
+    if (timestamp === undefined || timestamp === null || timestamp === '') return null;
+    const date = new Date(timestamp);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function markActiveMessagesAsRead(roomId) {
     const uid = auth.currentUser?.uid;
     if (!uid) return;
@@ -3911,7 +3923,10 @@ function renderActiveChatMessages() {
         row.className = `message-row ${isMe ? 'mine' : ''}`;
         const msgDiv = document.createElement('div');
         msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
-        const timeStr = msg.createdAt ? new Date(msg.createdAt.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const messageDate = getChatMessageDate(msg);
+        const timeStr = messageDate
+            ? messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : '';
         const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
         const senderTags = sender?.tags && sender.tags.length > 0 ? renderTagsHtml(sender.tags, 3) : '';
         const readers = Array.from(messageReadersById.get(message.id) || [])
@@ -3948,8 +3963,8 @@ function renderActiveChatMessages() {
     });
 
     const latestMessage = activeChatMessages[activeChatMessages.length - 1]?.data;
-    if (latestMessage?.createdAt?.toDate) {
-        latestChatMessageTimestamp = latestMessage.createdAt;
+    if (latestMessage) {
+        latestChatMessageTimestamp = latestMessage.createdAt || latestMessage.timestamp || null;
         markVisibleChatRoomRead();
     }
     markActiveMessagesAsRead(currentChatRoom);
@@ -4045,6 +4060,9 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
     messageReadersById = new Map();
+    const messagesContainer = document.getElementById('chat-messages');
+    if (messagesContainer) messagesContainer.innerText = 'Nachrichten werden geladen …';
+    setChatInputStatus('');
     document.getElementById('active-chat-title').innerText = title;
     document.getElementById('active-chat-sub').innerText = subtitle;
     document.getElementById('active-chat-avatar').innerHTML = avatarHTML || '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
@@ -4081,11 +4099,22 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     subscribeToChatPolls(roomId);
     renderChatPresence();
 
-    const q = query(collection(db, `chats/${roomId}/messages`), orderBy("createdAt", "asc"));
-    activeChatUnsubscribe = onSnapshot(q, (snapshot) => {
-        activeChatMessages = snapshot.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() }));
-        renderActiveChatMessages();
-    });
+    activeChatUnsubscribe = onSnapshot(
+        collection(db, `chats/${roomId}/messages`),
+        snapshot => {
+            activeChatMessages = snapshot.docs
+                .map(docSnap => ({ id: docSnap.id, data: docSnap.data() }))
+                .sort((a, b) => (getChatMessageDate(a.data)?.getTime() ?? 0) - (getChatMessageDate(b.data)?.getTime() ?? 0));
+            setChatInputStatus('');
+            renderActiveChatMessages();
+        },
+        error => {
+            console.error(`Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
+            activeChatMessages = [];
+            if (messagesContainer) messagesContainer.innerText = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+            setChatInputStatus(`Nachrichten konnten nicht geladen werden: ${error.message}`);
+        }
+    );
 };
 
 document.getElementById('toggle-chat-settings-btn').onclick = () => {
@@ -4281,21 +4310,28 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
     const input = document.getElementById('chat-input');
     const text = input.value.trim();
     if ((!text && !imageUrl) || !auth.currentUser) return;
-    input.value = '';
-    updateTypingState();
-    await addDoc(collection(db, `chats/${currentChatRoom}/messages`), {
-        text,
-        imageUrl,
-        senderUid: auth.currentUser.uid,
-        senderEmail: auth.currentUser.email,
-        senderName: currentUserData ? currentUserData.name : auth.currentUser.email,
-        createdAt: serverTimestamp()
-    });
+    const roomId = currentChatRoom;
+    try {
+        await addDoc(collection(db, `chats/${roomId}/messages`), {
+            text,
+            imageUrl,
+            senderUid: auth.currentUser.uid,
+            senderEmail: auth.currentUser.email,
+            senderName: currentUserData ? currentUserData.name : auth.currentUser.email,
+            createdAt: serverTimestamp()
+        });
+        input.value = '';
+        updateTypingState();
+    } catch (error) {
+        console.error('Chatnachricht konnte nicht gespeichert werden:', error);
+        setChatInputStatus(`Nachricht konnte nicht gespeichert werden: ${error.message}`);
+        return;
+    }
 
-    const recipientUids = getChatNotificationRecipients(currentChatRoom);
+    const recipientUids = getChatNotificationRecipients(roomId);
     const preview = text || 'hat ein Bild geteilt.';
     try {
-        const result = await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId: currentChatRoom });
+        const result = await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId });
         if (result?.emailEnabled === false) setChatInputStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
     } catch (error) {
         console.error('E-Mail-Auftrag für Chatnachricht fehlgeschlagen:', error);
