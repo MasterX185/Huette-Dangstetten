@@ -45,6 +45,7 @@ let drinkEntriesList = [];
 let beverageAuditLogs = [];
 let editingDrinkId = null;
 let editingFlatRateId = null;
+let selectedFlatRateDrinkIds = new Set();
 let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
@@ -2260,7 +2261,7 @@ function legacyRenderLeaderboardCatalogs() {
 
 function legacyCalculateLeaderboard(entries) {
     const totals = new Map();
-    entries.forEach(entry => {
+    entries.filter(entry => !entry.voidedAt).forEach(entry => {
         if (!entry.userId) return;
         const total = totals.get(entry.userId) || {
             userId: entry.userId,
@@ -2552,11 +2553,13 @@ function resetDrinkEditor() {
 
 function resetFlatRateEditor() {
     editingFlatRateId = null;
+    selectedFlatRateDrinkIds.clear();
     document.getElementById('leaderboard-flatrate-name').value = '';
     document.getElementById('leaderboard-flatrate-price').value = '';
-    document.getElementById('leaderboard-flatrate-drinks').selectedIndex = -1;
+    document.getElementById('leaderboard-flatrate-drink-search').value = '';
     document.getElementById('leaderboard-save-flatrate').innerText = 'Flatrate speichern';
     document.getElementById('leaderboard-cancel-flatrate-edit').classList.add('hidden');
+    renderFlatRateDrinkChips();
 }
 
 function populateLeaderboardSelect(selectId, options, placeholder, selectFirst = false) {
@@ -2602,16 +2605,7 @@ function updateLeaderboardControls() {
         activeDrinks.length ? '-- Getränk auswählen --' : 'Noch kein aktives Getränk vorhanden'
     );
 
-    const multiSelect = document.getElementById('leaderboard-flatrate-drinks');
-    if (multiSelect) {
-        const selectedValues = new Set(Array.from(multiSelect.selectedOptions, option => option.value));
-        multiSelect.innerHTML = drinkCatalog
-            .slice()
-            .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-            .map(drink => `<option value="${escapeHtml(drink.id)}" ${selectedValues.has(drink.id) ? 'selected' : ''} ${drink.active === false ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' (archiviert)' : ''}</option>`)
-            .join('');
-    }
-
+    renderFlatRateDrinkChips();
     updateFlatRatePurchaseOptions();
     updateFlatRateEntitlementOptions();
     updateDrinkChargePreview();
@@ -2637,6 +2631,7 @@ function updateFlatRateEntitlementOptions() {
     const entitlements = drinkEntriesList
         .filter(entry =>
             entry.recordType === 'flatRatePurchase' &&
+            !entry.voidedAt &&
             entry.invitationId === eventId &&
             entry.userId === userId &&
             (entry.coveredDrinkIds || []).includes(drinkId)
@@ -2669,6 +2664,38 @@ function updateDrinkChargePreview() {
     } else {
         status.innerText = 'Geschenk: 0,00 €; wird nicht als bezahlter Konsum gezählt.';
     }
+}
+
+function renderFlatRateDrinkChips() {
+    const container = document.getElementById('leaderboard-flatrate-drink-chips');
+    const count = document.getElementById('leaderboard-flatrate-drink-selection-count');
+    if (!container) return;
+    const activeIds = new Set(getActiveCatalogItems(drinkCatalog).map(drink => drink.id));
+    selectedFlatRateDrinkIds = new Set(Array.from(selectedFlatRateDrinkIds).filter(id => activeIds.has(id)));
+    const searchTerm = document.getElementById('leaderboard-flatrate-drink-search')?.value.trim().toLocaleLowerCase('de-DE') || '';
+    const drinks = getActiveCatalogItems(drinkCatalog)
+        .slice()
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de-DE'))
+        .filter(drink => `${drink.name || ''} ${formatEuro(drink.priceCents)}`.toLocaleLowerCase('de-DE').includes(searchTerm));
+    container.innerHTML = '';
+    drinks.forEach(drink => {
+        const selected = selectedFlatRateDrinkIds.has(drink.id);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `leaderboard-drink-chip${selected ? ' selected' : ''}`;
+        chip.setAttribute('aria-pressed', String(selected));
+        chip.innerHTML = `<span class="user-chip-icon">${selected ? '✓' : '+'}</span><span>${escapeHtml(drink.name)} · ${formatEuro(drink.priceCents)}</span>`;
+        chip.onclick = () => {
+            if (selectedFlatRateDrinkIds.has(drink.id)) selectedFlatRateDrinkIds.delete(drink.id);
+            else selectedFlatRateDrinkIds.add(drink.id);
+            renderFlatRateDrinkChips();
+        };
+        container.appendChild(chip);
+    });
+    if (!drinks.length) {
+        container.innerHTML = `<span class="home-overview-empty">${searchTerm ? 'Keine passenden Getränke gefunden.' : 'Noch keine aktiven Getränke vorhanden.'}</span>`;
+    }
+    if (count) count.innerText = `${selectedFlatRateDrinkIds.size} Getränk${selectedFlatRateDrinkIds.size === 1 ? '' : 'e'} ausgewählt`;
 }
 
 function renderCatalogList(containerId, items, type) {
@@ -2707,6 +2734,12 @@ function renderCatalogList(containerId, items, type) {
         archiveButton.innerText = item.active === false ? 'Reaktivieren' : 'Archivieren';
         archiveButton.onclick = () => archiveCatalogItem(type, item);
         actions.appendChild(archiveButton);
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
+        deleteButton.className = 'small-btn delete-btn';
+        deleteButton.innerText = 'Löschen';
+        deleteButton.onclick = () => deleteCatalogItem(type, item);
+        actions.appendChild(deleteButton);
         row.append(details, actions);
         container.appendChild(row);
     });
@@ -2727,16 +2760,29 @@ function beginDrinkEdit(drink) {
 
 function beginFlatRateEdit(rate) {
     editingFlatRateId = rate.id;
+    selectedFlatRateDrinkIds = new Set(
+        (rate.drinkIds || []).filter(id => getActiveCatalogItems(drinkCatalog).some(drink => drink.id === id))
+    );
     document.getElementById('leaderboard-flatrate-name').value = rate.name || '';
     document.getElementById('leaderboard-flatrate-price').value = (Number(rate.priceCents) / 100).toFixed(2);
-    const drinkSelect = document.getElementById('leaderboard-flatrate-drinks');
-    Array.from(drinkSelect.options).forEach(option => { option.selected = (rate.drinkIds || []).includes(option.value); });
+    document.getElementById('leaderboard-flatrate-drink-search').value = '';
     document.getElementById('leaderboard-save-flatrate').innerText = 'Änderungen speichern';
     document.getElementById('leaderboard-cancel-flatrate-edit').classList.remove('hidden');
+    renderFlatRateDrinkChips();
 }
 
 async function archiveCatalogItem(type, item) {
     if (currentUserData?.role !== 'admin') return;
+    if (type === 'drink' && item.active !== false && flatRatesList.some(rate =>
+        rate.active !== false && (rate.drinkIds || []).includes(item.id)
+    )) {
+        return alert('Dieses Getränk ist in einer aktiven Flatrate enthalten. Entferne es zuerst aus allen Flatrates.');
+    }
+    if (type === 'flatRate' && item.active === false && (item.drinkIds || []).some(id =>
+        !getActiveCatalogItems(drinkCatalog).some(drink => drink.id === id)
+    )) {
+        return alert('Diese Flatrate enthält archivierte oder gelöschte Getränke. Bearbeite sie zuerst und wähle aktive Getränke aus.');
+    }
     const collectionName = type === 'drink' ? 'drinks' : 'flatRates';
     const next = { ...item, active: item.active === false };
     try {
@@ -2753,6 +2799,33 @@ async function archiveCatalogItem(type, item) {
         });
     } catch (error) {
         alert(`Produktstatus konnte nicht geändert werden: ${error.message}`);
+    }
+}
+
+async function deleteCatalogItem(type, item) {
+    if (currentUserData?.role !== 'admin') return;
+    if (type === 'drink' && flatRatesList.some(rate =>
+        rate.active !== false && (rate.drinkIds || []).includes(item.id)
+    )) {
+        return alert('Dieses Getränk ist in einer aktiven Flatrate enthalten. Entferne es zuerst aus allen Flatrates.');
+    }
+    if (!confirm(`"${item.name}" wirklich endgültig aus dem Katalog löschen? Die Löschung wird protokolliert.`)) return;
+    const collectionName = type === 'drink' ? 'drinks' : 'flatRates';
+    try {
+        await commitCatalogChange({
+            type,
+            itemId: item.id,
+            action: 'deleted',
+            before: item,
+            after: null,
+            apply: batch => batch.delete(doc(db, collectionName, item.id))
+        });
+        if (type === 'drink' && selectedFlatRateDrinkIds.has(item.id)) {
+            selectedFlatRateDrinkIds.delete(item.id);
+            renderFlatRateDrinkChips();
+        }
+    } catch (error) {
+        alert(`Produkt konnte nicht gelöscht werden: ${error.message}`);
     }
 }
 
@@ -2833,19 +2906,29 @@ function renderRecentDrinkEntries() {
     const container = document.getElementById('leaderboard-recent-entries');
     if (!container) return;
     const entries = drinkEntriesList
+        .filter(entry => !entry.voidedAt)
         .slice()
-        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
-        .slice(0, 25);
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
     container.innerHTML = entries.length ? entries.map(entry => {
         const timestamp = entry.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt';
         const description = entry.recordType === 'flatRatePurchase'
             ? `Flatrate-Kauf: ${entry.flatRateName}`
             : `${entry.drinkName} (${entry.issueType === 'single' ? 'Einzelkauf' : entry.issueType === 'flatRate' ? 'Flatrate' : 'Geschenk'})`;
         return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
-            <strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(entry.chargedCents)}
-            <div class="home-overview-empty">${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</div>
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div><strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(entry.chargedCents)}
+                    <div class="home-overview-empty">${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</div>
+                </div>
+                <button class="small-btn delete-btn" type="button" data-ledger-delete="${escapeHtml(entry.id)}">Löschen</button>
+            </div>
         </div>`;
     }).join('') : '<span class="home-overview-empty">Noch keine Buchungen.</span>';
+    container.querySelectorAll('[data-ledger-delete]').forEach(button => {
+        button.addEventListener('click', () => {
+            const entry = entries.find(item => item.id === button.dataset.ledgerDelete);
+            if (entry) voidLedgerEntry(entry);
+        });
+    });
 }
 
 function renderBeverageAuditLogs() {
@@ -2857,12 +2940,69 @@ function renderBeverageAuditLogs() {
         .slice(0, 30);
     container.innerHTML = logs.length ? logs.map(log => {
         const snapshot = log.after || log.before || {};
-        const action = log.action === 'created' ? 'erstellt' : log.action === 'updated' ? 'bearbeitet' : log.action === 'archived' ? 'archiviert' : 'reaktiviert';
+        const action = log.action === 'created' ? 'erstellt'
+            : log.action === 'updated' ? 'bearbeitet'
+                : log.action === 'archived' ? 'archiviert'
+                    : log.action === 'reactivated' ? 'reaktiviert'
+                        : log.action === 'voided' ? 'gelöscht'
+                            : 'endgültig gelöscht';
         return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
-            <strong>${escapeHtml(snapshot.name || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}
+            <strong>${escapeHtml(snapshot.name || snapshot.flatRateName || snapshot.drinkName || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}
             <div class="home-overview-empty">${escapeHtml(log.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt')}</div>
         </div>`;
     }).join('') : '<span class="home-overview-empty">Noch keine Produktänderungen.</span>';
+}
+
+function getLedgerAuditSnapshot(entry) {
+    return {
+        recordType: entry.recordType,
+        invitationId: entry.invitationId,
+        eventName: entry.eventName,
+        userId: entry.userId,
+        userName: entry.userName,
+        drinkId: entry.drinkId || null,
+        drinkName: entry.drinkName || null,
+        flatRateId: entry.flatRateId || null,
+        flatRateName: entry.flatRateName || null,
+        issueType: entry.issueType || null,
+        chargedCents: entry.chargedCents
+    };
+}
+
+async function voidLedgerEntry(entry) {
+    if (currentUserData?.role !== 'admin' || !auth.currentUser || entry.voidedAt) return;
+    if (entry.recordType === 'flatRatePurchase' && drinkEntriesList.some(item =>
+        item.recordType === 'drinkIssue' &&
+        item.issueType === 'flatRate' &&
+        item.flatRatePurchaseId === entry.id &&
+        !item.voidedAt
+    )) {
+        return alert('Diese Flatrate hat noch erfasste Getränke. Lösche zuerst die zugehörigen Getränkeausgaben.');
+    }
+    const label = entry.recordType === 'flatRatePurchase' ? entry.flatRateName : entry.drinkName;
+    if (!confirm(`Die Buchung "${label}" wirklich löschen? Sie wird aus den Ranglisten entfernt und im Auditprotokoll festgehalten.`)) return;
+    const batch = writeBatch(db);
+    const auditRef = doc(collection(db, 'beverageAuditLogs'));
+    batch.update(doc(db, 'drinkEntries', entry.id), {
+        voidedAt: serverTimestamp(),
+        voidedBy: auth.currentUser.uid,
+        voidedByName: currentUserData.name || auth.currentUser.email || 'Administrator'
+    });
+    batch.set(auditRef, {
+        type: 'ledger',
+        itemId: entry.id,
+        action: 'voided',
+        before: getLedgerAuditSnapshot(entry),
+        after: { voided: true },
+        recordedBy: auth.currentUser.uid,
+        recordedByName: currentUserData.name || auth.currentUser.email || 'Administrator',
+        createdAt: serverTimestamp()
+    });
+    try {
+        await batch.commit();
+    } catch (error) {
+        alert(`Buchung konnte nicht gelöscht werden: ${error.message}`);
+    }
 }
 
 function renderDrinkLeaderboard() {
@@ -2947,7 +3087,7 @@ document.getElementById('leaderboard-save-flatrate')?.addEventListener('click', 
     if (currentUserData?.role !== 'admin') return;
     const name = document.getElementById('leaderboard-flatrate-name').value.trim();
     const priceCents = getEuroCents('leaderboard-flatrate-price');
-    const drinkIds = Array.from(document.getElementById('leaderboard-flatrate-drinks').selectedOptions, option => option.value)
+    const drinkIds = Array.from(selectedFlatRateDrinkIds)
         .filter(id => getActiveCatalogItems(drinkCatalog).some(drink => drink.id === id));
     if (!name || priceCents === null || !drinkIds.length) {
         return alert('Bitte gib einen Namen und Preis ein und wähle mindestens ein aktives Getränk aus.');
@@ -2974,6 +3114,18 @@ document.getElementById('leaderboard-save-flatrate')?.addEventListener('click', 
 });
 
 document.getElementById('leaderboard-cancel-flatrate-edit')?.addEventListener('click', resetFlatRateEditor);
+document.getElementById('leaderboard-flatrate-drink-search')?.addEventListener('input', renderFlatRateDrinkChips);
+document.getElementById('leaderboard-select-all-drinks')?.addEventListener('click', () => {
+    const searchTerm = document.getElementById('leaderboard-flatrate-drink-search')?.value.trim().toLocaleLowerCase('de-DE') || '';
+    getActiveCatalogItems(drinkCatalog)
+        .filter(drink => `${drink.name || ''} ${formatEuro(drink.priceCents)}`.toLocaleLowerCase('de-DE').includes(searchTerm))
+        .forEach(drink => selectedFlatRateDrinkIds.add(drink.id));
+    renderFlatRateDrinkChips();
+});
+document.getElementById('leaderboard-clear-drinks')?.addEventListener('click', () => {
+    selectedFlatRateDrinkIds.clear();
+    renderFlatRateDrinkChips();
+});
 
 document.getElementById('leaderboard-record-drink-issue')?.addEventListener('click', async () => {
     if (currentUserData?.role !== 'admin' || !auth.currentUser) return;

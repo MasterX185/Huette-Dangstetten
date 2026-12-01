@@ -92,9 +92,21 @@ service cloud.firestore {
       return data.flatRatePurchaseId is string &&
         exists(purchasePath) &&
         get(purchasePath).data.recordType == 'flatRatePurchase' &&
+        !get(purchasePath).data.keys().hasAny(['voidedAt']) &&
         get(purchasePath).data.invitationId == data.invitationId &&
         get(purchasePath).data.userId == data.userId &&
         data.drinkId in get(purchasePath).data.coveredDrinkIds;
+    }
+
+    function validLedgerVoid() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isAdmin() &&
+        !resource.data.keys().hasAny(['voidedAt']) &&
+        changed.hasOnly(['voidedAt', 'voidedBy', 'voidedByName']) &&
+        changed.hasAll(['voidedAt', 'voidedBy', 'voidedByName']) &&
+        request.resource.data.voidedAt is timestamp &&
+        request.resource.data.voidedBy == request.auth.uid &&
+        request.resource.data.voidedByName is string;
     }
 
     function validBeverageAudit(data) {
@@ -102,9 +114,9 @@ service cloud.firestore {
           'type', 'itemId', 'action', 'before', 'after', 'recordedBy',
           'recordedByName', 'createdAt'
         ]) &&
-        data.type in ['drink', 'flatRate'] &&
+        data.type in ['drink', 'flatRate', 'ledger'] &&
         data.itemId is string &&
-        data.action in ['created', 'updated', 'archived', 'reactivated'] &&
+        data.action in ['created', 'updated', 'archived', 'reactivated', 'deleted', 'voided'] &&
         data.recordedBy == request.auth.uid &&
         data.recordedByName is string &&
         data.createdAt is timestamp &&
@@ -198,13 +210,13 @@ service cloud.firestore {
     match /drinks/{drinkId} {
       allow read: if isAuthenticated();
       allow create, update: if isAdmin() && validCatalogItem(request.resource.data, false);
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
     match /flatRates/{flatRateId} {
       allow read: if isAuthenticated();
       allow create, update: if isAdmin() && validCatalogItem(request.resource.data, true);
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
     match /drinkEntries/{entryId} {
@@ -213,7 +225,8 @@ service cloud.firestore {
         (request.resource.data.recordType == 'flatRatePurchase'
           ? validFlatRatePurchase(request.resource.data)
           : validDrinkIssue(request.resource.data));
-      allow update, delete: if false;
+      allow update: if validLedgerVoid();
+      allow delete: if false;
     }
 
     match /beverageAuditLogs/{auditId} {
