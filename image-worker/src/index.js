@@ -201,6 +201,7 @@ async function archiveEmail(category, recipients, title, body, context, env) {
     const markdownContent = [
         "---",
         `category: ${category}`,
+        `notification_type: ${context?.notificationType || ""}`,
         `recipients: ${JSON.stringify(validRecipients.map(({ email, name }) => ({ email, name: name || "" })))}`,
         `context: ${JSON.stringify(context || {})}`,
         "---",
@@ -276,6 +277,7 @@ async function sendNotifications(request, env, user) {
     }[payload.type];
     const mapsUrl = extraParams.mapsUrl || extraParams.maps_url || "";
     const context = {
+        notificationType: payload.type,
         ...extraParams,
         maps_url: mapsUrl,
         status_url: extraParams.status_url || extraParams.statusUrl || "",

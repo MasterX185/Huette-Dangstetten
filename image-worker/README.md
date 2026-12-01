@@ -18,7 +18,7 @@ npx wrangler deploy
 
 Der produktive Worker ist unter `https://huettenportal-image-worker.j-s-schulze.workers.dev` erreichbar. Die App verwendet `/upload` für Bilder, `/notify` zum Erstellen archivierter E-Mail-Aufträge und `/email-settings` für den nur Admins zugänglichen globalen Versand-Schalter. Der Schalter steuert die GitHub Actions Repository Variable `EMAIL_ENABLED`; fehlt sie, bleibt der Versand aus Sicherheitsgründen deaktiviert.
 
-Empfängeradressen und Namen stehen im Frontmatter der archivierten Markdown-Datei. Das Mail-Repository muss deshalb privat bleiben. Bei Einladungen werden nur ausgewählte Empfänger archiviert und angeschrieben; dieselben Adressen bestimmen weiterhin den Zugriff auf die Einladung im Portal.
+Empfängeradressen und Namen stehen im Frontmatter der archivierten Markdown-Datei. `category` und `notification_type` unterscheiden unter anderem Blogbeiträge (`blog`), Chatnachrichten (`chat`) und Einladungen (`invitations`); das Mail-Repository muss deshalb privat bleiben. Bei Einladungen werden nur ausgewählte Empfänger archiviert und angeschrieben; dieselben Adressen bestimmen weiterhin den Zugriff auf die Einladung im Portal.
 
 Der Worker akzeptiert Firebase-ID-Tokens. Für Bloguploads und globale E-Mail-Einstellungen prüft er `role == "admin"`; Profiluploads sind für alle angemeldeten Nutzer erlaubt. Der globale Schalter pausiert neue E-Mail-Aufträge, bricht aber keine bereits laufenden E-Mail-Versände ab und verändert keine In-App-Inhalte.
 

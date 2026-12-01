@@ -7,12 +7,17 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
-    query, orderBy, where, serverTimestamp, deleteDoc, updateDoc, getDocs
+    collectionGroup, query, orderBy, where, serverTimestamp, deleteDoc, updateDoc, getDocs, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import {
+    getDatabase, ref, set, remove, onDisconnect, onValue, push,
+    serverTimestamp as realtimeServerTimestamp
+} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
     authDomain: "huette-dangstetten-3a737.firebaseapp.com",
+    databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
     projectId: "huette-dangstetten-3a737",
     storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
     appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
@@ -26,22 +31,29 @@ const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+const realtimeDb = getDatabase(app);
 
 let isRegistering = false;
 let currentUserData = null;
 let usersList = [];
 let tagsList = [];
 let templatesList = [];
-let festivalsList = [];
+let leaderboardEventsList = [];
 let drinkCatalog = [];
 let flatRatesList = [];
 let drinkEntriesList = [];
+let beverageAuditLogs = [];
+let editingDrinkId = null;
+let editingFlatRateId = null;
 let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
 let currentChatRoom = "global";
 let latestChatMessageTimestamp = null;
 let activeChatUnsubscribe = null;
+let activeReadReceiptsUnsubscribe = null;
+let activeChatPollUnsubscribe = null;
+let activeTypingUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let appInitialized = false;
@@ -52,6 +64,18 @@ let homePendingInvitations = [];
 let homeUpcomingEvents = [];
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
+let activeChatMessages = [];
+let activeChatPolls = [];
+let messageReadersById = new Map();
+let pollVotesById = new Map();
+let presenceByUid = new Map();
+let typingUserIds = new Set();
+let activePollVoteUnsubscribes = new Map();
+let pendingMessageReadReceipts = new Set();
+let presenceUnsubscribes = [];
+let presenceRef = null;
+let currentTypingRef = null;
+let typingTimeout = null;
 const homeUnreadCounts = new Map();
 const homeUnreadErrors = new Map();
 const homeUnreadUnsubscribes = new Map();
@@ -272,8 +296,34 @@ function stopAllListeners() {
         activeChatUnsubscribe();
         activeChatUnsubscribe = null;
     }
+    if (activeReadReceiptsUnsubscribe) {
+        activeReadReceiptsUnsubscribe();
+        activeReadReceiptsUnsubscribe = null;
+    }
+    if (activeChatPollUnsubscribe) {
+        activeChatPollUnsubscribe();
+        activeChatPollUnsubscribe = null;
+    }
+    if (activeTypingUnsubscribe) {
+        activeTypingUnsubscribe();
+        activeTypingUnsubscribe = null;
+    }
+    if (currentTypingRef) {
+        remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
+        currentTypingRef = null;
+    }
+    clearTimeout(typingTimeout);
+    activePollVoteUnsubscribes.forEach(unsubscribe => unsubscribe());
+    activePollVoteUnsubscribes.clear();
+    stopPresenceTracking();
     currentChatRoom = 'global';
     latestChatMessageTimestamp = null;
+    activeChatMessages = [];
+    activeChatPolls = [];
+    messageReadersById.clear();
+    pollVotesById.clear();
+    pendingMessageReadReceipts.clear();
+    typingUserIds.clear();
     homeUnreadUnsubscribes.forEach(unsubscribe => unsubscribe());
     homeUnreadUnsubscribes.clear();
     homeReadStateUnsubscribes.forEach(unsubscribe => unsubscribe());
@@ -282,6 +332,155 @@ function stopAllListeners() {
     homeUnreadErrors.clear();
     homeUnreadReadAt.clear();
     homeUnreadLoading.clear();
+}
+
+function stopPresenceTracking() {
+    presenceUnsubscribes.forEach(unsubscribe => unsubscribe());
+    presenceUnsubscribes = [];
+    if (presenceRef && auth.currentUser?.uid === presenceRef.parent?.key) {
+        set(presenceRef, { state: 'offline', lastChanged: realtimeServerTimestamp() })
+            .catch(error => console.error('Offline-Status konnte nicht gespeichert werden:', error));
+    }
+    presenceRef = null;
+    presenceByUid.clear();
+}
+
+function startPresenceTracking(user) {
+    stopPresenceTracking();
+    const statusListener = onValue(ref(realtimeDb, 'status'), snapshot => {
+        presenceByUid.clear();
+        snapshot.forEach(userSnapshot => {
+            let latestSeen = 0;
+            let isOnline = false;
+            userSnapshot.forEach(connectionSnapshot => {
+                const connection = connectionSnapshot.val();
+                if (connection?.state === 'online') isOnline = true;
+                if (typeof connection?.lastChanged === 'number') {
+                    latestSeen = Math.max(latestSeen, connection.lastChanged);
+                }
+            });
+            presenceByUid.set(userSnapshot.key, { isOnline, lastSeen: latestSeen });
+        });
+        updateChatRoomsList();
+        renderChatPresence();
+    }, error => {
+        console.error('Online-Status konnte nicht geladen werden:', error);
+        setChatInputStatus(`Online-Status konnte nicht geladen werden: ${error.message}`);
+    });
+    presenceUnsubscribes.push(statusListener);
+
+    const connectionListener = onValue(ref(realtimeDb, '.info/connected'), async snapshot => {
+        if (!snapshot.val() || auth.currentUser?.uid !== user.uid) return;
+        const nextPresenceRef = push(ref(realtimeDb, `status/${user.uid}`));
+        try {
+            await onDisconnect(nextPresenceRef).set({
+                state: 'offline',
+                lastChanged: realtimeServerTimestamp()
+            });
+            await set(nextPresenceRef, {
+                state: 'online',
+                lastChanged: realtimeServerTimestamp()
+            });
+            presenceRef = nextPresenceRef;
+        } catch (error) {
+            console.error('Online-Status konnte nicht gespeichert werden:', error);
+            setChatInputStatus(`Online-Status konnte nicht gespeichert werden: ${error.message}`);
+        }
+    }, error => {
+        console.error('Realtime-Database-Verbindung konnte nicht geladen werden:', error);
+    });
+    presenceUnsubscribes.push(connectionListener);
+}
+
+function getPresenceLabel(userId) {
+    const presence = presenceByUid.get(userId);
+    if (presence?.isOnline) return 'Online';
+    if (!presence?.lastSeen) return 'Zuletzt online unbekannt';
+    return `Zuletzt online ${new Date(presence.lastSeen).toLocaleString('de-DE', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    })}`;
+}
+
+function getActiveChatParticipants() {
+    if (!auth.currentUser) return [];
+    if (currentChatRoom === 'global') return usersList;
+    if (currentChatRoom.startsWith('tag_')) {
+        const tagName = currentChatRoom.slice(4);
+        return usersList.filter(user => user.role === 'admin' || (user.tags || []).includes(tagName));
+    }
+    return usersList.filter(user =>
+        user.id === auth.currentUser.uid ||
+        `dm_${getDMId(auth.currentUser.email, user.email)}` === currentChatRoom
+    );
+}
+
+function renderChatPresence() {
+    const statusElement = document.getElementById('chat-presence-status');
+    const typingElement = document.getElementById('chat-typing-status');
+    const participants = getActiveChatParticipants();
+    const onlineCount = participants.filter(user => presenceByUid.get(user.id)?.isOnline).length;
+    if (statusElement) {
+        const otherParticipant = currentChatRoom.startsWith('dm_')
+            ? participants.find(user => user.id !== auth.currentUser?.uid)
+            : null;
+        statusElement.innerText = otherParticipant
+            ? getPresenceLabel(otherParticipant.id)
+            : `${onlineCount} ${onlineCount === 1 ? 'Person online' : 'Personen online'}`;
+    }
+    if (typingElement) {
+        const typingNames = Array.from(typingUserIds)
+            .map(uid => usersList.find(user => user.id === uid)?.name)
+            .filter(Boolean);
+        typingElement.innerText = typingNames.length
+            ? `${typingNames.join(', ')} ${typingNames.length === 1 ? 'tippt' : 'tippen'} gerade …`
+            : '';
+    }
+}
+
+function subscribeToChatTyping(roomId) {
+    activeTypingUnsubscribe?.();
+    activeTypingUnsubscribe = null;
+    typingUserIds.clear();
+    if (currentTypingRef) {
+        remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
+        currentTypingRef = null;
+    }
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+
+    const roomTypingRef = ref(realtimeDb, `typing/${encodeURIComponent(roomId)}`);
+    activeTypingUnsubscribe = onValue(roomTypingRef, snapshot => {
+        typingUserIds = new Set();
+        snapshot.forEach(userSnapshot => {
+            if (userSnapshot.key !== uid && userSnapshot.val() === true) typingUserIds.add(userSnapshot.key);
+        });
+        renderChatPresence();
+    }, error => {
+        console.error('Schreibstatus konnte nicht geladen werden:', error);
+    });
+    currentTypingRef = ref(realtimeDb, `typing/${encodeURIComponent(roomId)}/${uid}`);
+    onDisconnect(currentTypingRef).remove().catch(error => {
+        console.error('Schreibstatus konnte nicht automatisch beendet werden:', error);
+    });
+}
+
+function updateTypingState() {
+    if (!currentTypingRef) return;
+    const hasText = Boolean(document.getElementById('chat-input')?.value.trim());
+    clearTimeout(typingTimeout);
+    if (!hasText) {
+        remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
+        return;
+    }
+    set(currentTypingRef, true).catch(error => console.error('Schreibstatus konnte nicht gespeichert werden:', error));
+    typingTimeout = setTimeout(() => {
+        if (currentTypingRef) {
+            remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
+        }
+    }, 2500);
 }
 
 window.toggleUserTag = async (uid, tagName, add) => {
@@ -1175,6 +1374,7 @@ onAuthStateChanged(auth, async (user) => {
     if (user) {
         guestRequestSection.classList.add('hidden');
         currentUserData = await ensureUserDocument(user);
+        startPresenceTracking(user);
         applyDesign(currentUserData.design || DEFAULT_DESIGN);
         authSection.classList.add('hidden');
         appSection.classList.remove('hidden');
@@ -1189,10 +1389,11 @@ onAuthStateChanged(auth, async (user) => {
         homeInvitationError = '';
         homeInvitationRequestId++;
         applyNavigationMode(false);
-        festivalsList = [];
+        leaderboardEventsList = [];
         drinkCatalog = [];
         flatRatesList = [];
         drinkEntriesList = [];
+        beverageAuditLogs = [];
         appInitialized = false;
         stopAllListeners();
         authSection.classList.remove('hidden');
@@ -1280,10 +1481,15 @@ async function saveNotificationPreferences() {
     Object.entries(notificationPreferenceFields).forEach(([key, id]) => {
         notificationPreferences[key] = Boolean(document.getElementById(id)?.checked);
     });
-    await updateDoc(doc(db, 'users', auth.currentUser.uid), { notificationPreferences });
-    currentUserData.notificationPreferences = notificationPreferences;
     const status = document.getElementById('notification-status');
-    if (status) status.innerText = 'Einstellungen gespeichert.';
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { notificationPreferences });
+        currentUserData.notificationPreferences = notificationPreferences;
+        if (status) status.innerText = 'Einstellungen gespeichert.';
+    } catch (error) {
+        if (status) status.innerText = `Einstellungen konnten nicht gespeichert werden: ${error.message}`;
+        console.error('E-Mail-Benachrichtigungen konnten nicht gespeichert werden:', error);
+    }
 }
 
 async function dispatchNotifications(type, recipientUids, title, body, data = {}) {
@@ -1466,6 +1672,7 @@ function loadUsers() {
         }
         renderProfileTags();
         updateChatRoomsList();
+        renderChatPresence();
         refreshHomeChatSubscriptions();
         renderHomeOverview();
     });
@@ -1686,42 +1893,65 @@ function renderBlogContent(content) {
     return renderMarkdownToHtml(normalized);
 }
 
-function loadBlogs() {
-    const unsub = onSnapshot(query(collection(db, "blogs"), orderBy("createdAt", "desc")), (snapshot) => {
-        const container = document.getElementById('blog-list');
-        if (!container) return;
-        container.innerHTML = '';
+function renderBlogList(snapshot) {
+    const container = document.getElementById('blog-list');
+    const status = document.getElementById('blog-list-status');
+    if (!container) return;
+    if (status) status.innerText = '';
+    container.innerHTML = '';
+    if (snapshot.empty) {
+        container.innerHTML = '<em>Es wurden noch keine Blogbeiträge veröffentlicht.</em>';
+        return;
+    }
 
-        if (snapshot.empty) {
-            container.innerHTML = '<em>Es wurden noch keine Blogbeiträge veröffentlicht.</em>';
-            return;
-        }
-
-        snapshot.forEach(docSnap => {
-            const blog = docSnap.data();
-            const article = document.createElement('article');
-            article.className = 'card';
-            article.dataset.blogId = docSnap.id;
-            article.style.padding = '18px';
-            article.innerHTML = `
-                <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin-bottom:12px;">
-                    <div>
-                        <h4 style="margin:0 0 6px;">${escapeHtml(blog.title || 'Ohne Titel')}</h4>
-                        <div style="font-size:0.75rem; color:var(--text-muted);">Von ${escapeHtml(blog.author || 'Unbekannt')} · ${blog.createdAt ? new Date(blog.createdAt.toDate()).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Datum unbekannt'}</div>
+    snapshot.forEach(docSnap => {
+        const blog = docSnap.data();
+        const article = document.createElement('article');
+        article.className = 'card';
+        article.dataset.blogId = docSnap.id;
+        article.style.padding = '18px';
+        article.innerHTML = `
+            <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin-bottom:12px;">
+                <div>
+                    <h4 style="margin:0 0 6px;">${escapeHtml(blog.title || 'Ohne Titel')}</h4>
+                    <div style="font-size:0.75rem; color:var(--text-muted);">Von ${escapeHtml(blog.author || 'Unbekannt')} · ${blog.createdAt?.toDate ? new Date(blog.createdAt.toDate()).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Datum unbekannt'}</div>
+                </div>
+                ${currentUserData && currentUserData.role === 'admin' ? `
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
+                        <button class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
                     </div>
-                    ${currentUserData && currentUserData.role === 'admin' ? `
-                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                            <button class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
-                            <button class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
-                        </div>
-                    ` : ''}
-                </div>
-                <div class="blog-preview" style="margin-top:0; padding:0; border:none; background:transparent;">
-                    <div class="blog-content">${renderBlogContent(blog.content)}</div>
-                </div>
-            `;
-            container.appendChild(article);
-        });
+                ` : ''}
+            </div>
+            <div class="blog-preview" style="margin-top:0; padding:0; border:none; background:transparent;">
+                <div class="blog-content">${renderBlogContent(blog.content)}</div>
+            </div>
+        `;
+        container.appendChild(article);
+    });
+}
+
+async function refreshBlogList() {
+    const blogQuery = query(collection(db, 'blogs'), orderBy('createdAt', 'desc'));
+    renderBlogList(await getDocs(blogQuery));
+}
+
+async function refreshSavedBlogList() {
+    try {
+        await refreshBlogList();
+    } catch (error) {
+        const status = document.getElementById('blog-list-status');
+        if (status) status.innerText = `Beitrag gespeichert, die Liste konnte aber nicht aktualisiert werden: ${error.message}`;
+        console.error('Blogliste konnte nach dem Speichern nicht aktualisiert werden:', error);
+    }
+}
+
+function loadBlogs() {
+    const blogQuery = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
+    const unsub = onSnapshot(blogQuery, renderBlogList, error => {
+        const status = document.getElementById('blog-list-status');
+        if (status) status.innerText = `Blogbeiträge konnten nicht geladen werden: ${error.message}`;
+        console.error('Blogbeiträge konnten nicht geladen werden:', error);
     });
     activeUnsubscribes.push(unsub);
 }
@@ -1879,6 +2109,11 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
     }
 
     const blogId = document.getElementById('create-blog-btn').dataset.blogId;
+    const emailBody = content
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[#*_`>]/g, '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 400) || title;
 
     let blogSaved = false;
     try {
@@ -1890,7 +2125,8 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
                 updatedAt: serverTimestamp()
             });
             blogSaved = true;
-            const result = await dispatchNotifications('blog', usersList.map(user => user.id), 'Blogbeitrag aktualisiert', title, { blogId });
+            await refreshSavedBlogList();
+            const result = await dispatchNotifications('blog', usersList.map(user => user.id), `Blogbeitrag aktualisiert: ${title}`, emailBody, { blogId });
             alert(result?.emailEnabled === false
                 ? 'Blogbeitrag aktualisiert. Der globale E-Mail-Versand ist pausiert.'
                 : result?.email
@@ -1904,7 +2140,8 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
                 createdAt: serverTimestamp()
             });
             blogSaved = true;
-            const result = await dispatchNotifications('blog', usersList.map(user => user.id), 'Neuer Blogbeitrag', title, { blogId: blogRef.id });
+            await refreshSavedBlogList();
+            const result = await dispatchNotifications('blog', usersList.map(user => user.id), `Neuer Blogbeitrag: ${title}`, emailBody, { blogId: blogRef.id });
             alert(result?.emailEnabled === false
                 ? 'Blogbeitrag veröffentlicht. Der globale E-Mail-Versand ist pausiert.'
                 : result?.email
@@ -1924,14 +2161,14 @@ function formatEuro(cents) {
     return (Number(cents || 0) / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 }
 
-function getFestivalLabel(festival) {
+function legacyGetFestivalLabel(festival) {
     const date = festival.date
         ? ` · ${new Date(`${festival.date}T00:00:00`).toLocaleDateString('de-DE')}`
         : '';
     return `${festival.name || 'Hüttenfest'}${date}`;
 }
 
-function populateLeaderboardSelect(selectId, options, placeholder, selectFirst = false) {
+function legacyPopulateLeaderboardSelect(selectId, options, placeholder, selectFirst = false) {
     const select = document.getElementById(selectId);
     if (!select) return;
     const previousValue = select.value;
@@ -1945,7 +2182,7 @@ function populateLeaderboardSelect(selectId, options, placeholder, selectFirst =
     }
 }
 
-function updateLeaderboardControls() {
+function legacyUpdateLeaderboardControls() {
     const festivals = festivalsList
         .slice()
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.name || '').localeCompare(b.name || ''))
@@ -1984,7 +2221,7 @@ function updateLeaderboardControls() {
     renderLeaderboardCatalogs();
 }
 
-function updateFlatRatePurchaseOptions() {
+function legacyUpdateFlatRatePurchaseOptions() {
     const festivalId = document.getElementById('leaderboard-flat-purchase-festival')?.value;
     const rates = flatRatesList
         .filter(rate => rate.festivalId === festivalId)
@@ -1999,7 +2236,7 @@ function updateFlatRatePurchaseOptions() {
     );
 }
 
-function renderLeaderboardCatalogs() {
+function legacyRenderLeaderboardCatalogs() {
     const drinkList = document.getElementById('leaderboard-drink-list');
     if (drinkList) {
         drinkList.innerHTML = drinkCatalog.length
@@ -2021,7 +2258,7 @@ function renderLeaderboardCatalogs() {
     }
 }
 
-function calculateLeaderboard(entries) {
+function legacyCalculateLeaderboard(entries) {
     const totals = new Map();
     entries.forEach(entry => {
         if (!entry.userId) return;
@@ -2039,7 +2276,7 @@ function calculateLeaderboard(entries) {
     return Array.from(totals.values());
 }
 
-function renderLeaderboardTable(stats, metric) {
+function legacyRenderLeaderboardTable(stats, metric) {
     if (!stats.length) return '<span class="home-overview-empty">Noch keine Einträge.</span>';
     const sorted = stats.slice().sort((a, b) => {
         const primary = metric === 'spending'
@@ -2061,7 +2298,7 @@ function renderLeaderboardTable(stats, metric) {
     </table></div>`;
 }
 
-function renderLeaderboardScope(containerId, entries) {
+function legacyRenderLeaderboardScope(containerId, entries) {
     const container = document.getElementById(containerId);
     if (!container) return;
     const stats = calculateLeaderboard(entries);
@@ -2077,7 +2314,7 @@ function renderLeaderboardScope(containerId, entries) {
     `;
 }
 
-function renderDrinkLeaderboard() {
+function legacyRenderDrinkLeaderboard() {
     updateLeaderboardControls();
     renderLeaderboardScope('leaderboard-overall', drinkEntriesList);
 
@@ -2088,13 +2325,13 @@ function renderDrinkLeaderboard() {
     renderLeaderboardScope('leaderboard-festival', festivalEntries);
 }
 
-function renderLeaderboardError(error) {
+function legacyRenderLeaderboardError(error) {
     const status = document.getElementById('leaderboard-status');
     if (status) status.innerText = `Rangliste konnte nicht geladen werden: ${error.message}`;
     console.error('Rangliste konnte nicht geladen werden:', error);
 }
 
-function loadDrinkLeaderboardData() {
+function legacyLoadDrinkLeaderboardData() {
     const sources = [
         ['festivals', data => { festivalsList = data; }],
         ['drinks', data => { drinkCatalog = data; }],
@@ -2236,8 +2473,15 @@ document.getElementById('leaderboard-record-flat-purchase')?.addEventListener('c
         rate.festivalId === festivalId
     );
     if (!festival || !user || !flatRate) return alert('Bitte wähle Hüttenfest, Account und Flatrate aus.');
+    const alreadyPurchased = drinkEntriesList.some(entry =>
+        entry.type === 'flatRate' &&
+        entry.userId === user.id &&
+        entry.festivalId === festival.id &&
+        entry.flatRateId === flatRate.id
+    );
+    if (alreadyPurchased) return alert('Dieser Account hat diese Flatrate für das Hüttenfest bereits gekauft.');
     try {
-        await addDoc(collection(db, 'drinkEntries'), {
+        await setDoc(doc(db, 'drinkEntries', `${festival.id}_${user.id}_${flatRate.id}`), {
             type: 'flatRate',
             festivalId: festival.id,
             festivalName: festival.name,
@@ -2250,6 +2494,550 @@ document.getElementById('leaderboard-record-flat-purchase')?.addEventListener('c
             recordedBy: auth.currentUser.uid
         });
         alert(`${flatRate.name} wurde für ${user.name || user.email} erfasst.`);
+    } catch (error) {
+        alert(`Flatrate-Kauf konnte nicht erfasst werden: ${error.message}`);
+    }
+});
+
+function getFestivalLabel(event) {
+    const date = event.datetime ? ` · ${event.datetime}` : '';
+    return `${event.subject || 'Hüttenfest'}${date}`;
+}
+
+function getActiveCatalogItems(items) {
+    return items.filter(item => item.active !== false);
+}
+
+function getSelectedEvent(selectId) {
+    return leaderboardEventsList.find(event => event.id === document.getElementById(selectId)?.value);
+}
+
+function getCatalogSnapshot(type, item) {
+    const snapshot = {
+        name: item.name,
+        priceCents: item.priceCents,
+        active: item.active !== false
+    };
+    if (type === 'flatRate') snapshot.drinkIds = item.drinkIds || [];
+    return snapshot;
+}
+
+async function commitCatalogChange({ type, itemId, action, before, after, apply }) {
+    if (currentUserData?.role !== 'admin' || !auth.currentUser) {
+        throw new Error('Nur Administratoren dürfen Produkte verwalten.');
+    }
+    const batch = writeBatch(db);
+    const auditRef = doc(collection(db, 'beverageAuditLogs'));
+    apply(batch);
+    batch.set(auditRef, {
+        type,
+        itemId,
+        action,
+        before: before ? getCatalogSnapshot(type, before) : null,
+        after: after ? getCatalogSnapshot(type, after) : null,
+        recordedBy: auth.currentUser.uid,
+        recordedByName: currentUserData.name || auth.currentUser.email || 'Administrator',
+        createdAt: serverTimestamp()
+    });
+    await batch.commit();
+}
+
+function resetDrinkEditor() {
+    editingDrinkId = null;
+    document.getElementById('leaderboard-drink-name').value = '';
+    document.getElementById('leaderboard-drink-price').value = '';
+    document.getElementById('leaderboard-save-drink').innerText = 'Getränk speichern';
+    document.getElementById('leaderboard-cancel-drink-edit').classList.add('hidden');
+}
+
+function resetFlatRateEditor() {
+    editingFlatRateId = null;
+    document.getElementById('leaderboard-flatrate-name').value = '';
+    document.getElementById('leaderboard-flatrate-price').value = '';
+    document.getElementById('leaderboard-flatrate-drinks').selectedIndex = -1;
+    document.getElementById('leaderboard-save-flatrate').innerText = 'Flatrate speichern';
+    document.getElementById('leaderboard-cancel-flatrate-edit').classList.add('hidden');
+}
+
+function populateLeaderboardSelect(selectId, options, placeholder, selectFirst = false) {
+    const select = document.getElementById(selectId);
+    if (!select) return;
+    const previousValue = select.value;
+    select.innerHTML = `<option value="">${escapeHtml(placeholder)}</option>${options.map(option =>
+        `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`
+    ).join('')}`;
+    if (options.some(option => option.value === previousValue)) {
+        select.value = previousValue;
+    } else if (selectFirst && options.length) {
+        select.value = options[0].value;
+    }
+}
+
+function updateLeaderboardControls() {
+    const events = leaderboardEventsList
+        .slice()
+        .sort((a, b) => (parseInvitationDate(a.datetime)?.getTime() ?? 0) - (parseInvitationDate(b.datetime)?.getTime() ?? 0))
+        .map(event => ({ value: event.id, label: getFestivalLabel(event) }));
+    const eventPlaceholder = events.length ? '-- Hüttenfest auswählen --' : 'Noch keine Einladungen vorhanden';
+    ['leaderboard-event-select', 'leaderboard-drink-event', 'leaderboard-flat-purchase-event'].forEach(id =>
+        populateLeaderboardSelect(id, events, eventPlaceholder, id !== 'leaderboard-event-select')
+    );
+
+    const users = usersList
+        .slice()
+        .sort((a, b) => (a.name || a.email || '').localeCompare(b.name || b.email || ''))
+        .map(user => ({ value: user.id, label: user.name || user.email || 'Nutzer' }));
+    const userPlaceholder = users.length ? '-- Account auswählen --' : 'Keine Nutzer verfügbar';
+    ['leaderboard-drink-user', 'leaderboard-flat-purchase-user'].forEach(id =>
+        populateLeaderboardSelect(id, users, userPlaceholder, false)
+    );
+
+    const activeDrinks = getActiveCatalogItems(drinkCatalog)
+        .slice()
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map(drink => ({ value: drink.id, label: `${drink.name || 'Getränk'} · ${formatEuro(drink.priceCents)}` }));
+    populateLeaderboardSelect(
+        'leaderboard-drink-choice',
+        activeDrinks,
+        activeDrinks.length ? '-- Getränk auswählen --' : 'Noch kein aktives Getränk vorhanden'
+    );
+
+    const multiSelect = document.getElementById('leaderboard-flatrate-drinks');
+    if (multiSelect) {
+        const selectedValues = new Set(Array.from(multiSelect.selectedOptions, option => option.value));
+        multiSelect.innerHTML = drinkCatalog
+            .slice()
+            .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+            .map(drink => `<option value="${escapeHtml(drink.id)}" ${selectedValues.has(drink.id) ? 'selected' : ''} ${drink.active === false ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' (archiviert)' : ''}</option>`)
+            .join('');
+    }
+
+    updateFlatRatePurchaseOptions();
+    updateFlatRateEntitlementOptions();
+    updateDrinkChargePreview();
+    renderLeaderboardCatalogs();
+}
+
+function updateFlatRatePurchaseOptions() {
+    const rates = getActiveCatalogItems(flatRatesList)
+        .slice()
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+        .map(rate => ({ value: rate.id, label: `${rate.name || 'Flatrate'} · ${formatEuro(rate.priceCents)}` }));
+    populateLeaderboardSelect(
+        'leaderboard-flat-purchase-choice',
+        rates,
+        rates.length ? '-- Flatrate auswählen --' : 'Keine aktive Flatrate vorhanden'
+    );
+}
+
+function updateFlatRateEntitlementOptions() {
+    const eventId = document.getElementById('leaderboard-drink-event')?.value;
+    const userId = document.getElementById('leaderboard-drink-user')?.value;
+    const drinkId = document.getElementById('leaderboard-drink-choice')?.value;
+    const entitlements = drinkEntriesList
+        .filter(entry =>
+            entry.recordType === 'flatRatePurchase' &&
+            entry.invitationId === eventId &&
+            entry.userId === userId &&
+            (entry.coveredDrinkIds || []).includes(drinkId)
+        )
+        .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0))
+        .map(entry => ({
+            value: entry.id,
+            label: `${entry.flatRateName} · gekauft ${entry.createdAt?.toDate?.().toLocaleDateString('de-DE') || ''}`
+        }));
+    populateLeaderboardSelect(
+        'leaderboard-flat-rate-entitlement',
+        entitlements,
+        entitlements.length ? '-- Gekaufte Flatrate auswählen --' : 'Keine passende Flatrate gekauft'
+    );
+    document.getElementById('leaderboard-flat-rate-entitlement-group')
+        ?.classList.toggle('hidden', document.getElementById('leaderboard-drink-type')?.value !== 'flatRate');
+}
+
+function updateDrinkChargePreview() {
+    const drink = drinkCatalog.find(item => item.id === document.getElementById('leaderboard-drink-choice')?.value);
+    const type = document.getElementById('leaderboard-drink-type')?.value;
+    const status = document.getElementById('leaderboard-drink-charge');
+    if (!status) return;
+    if (!drink) {
+        status.innerText = 'Wähle ein Getränk und eine Ausgabeart.';
+    } else if (type === 'single') {
+        status.innerText = `Einzelkauf: ${formatEuro(drink.priceCents)} werden berechnet.`;
+    } else if (type === 'flatRate') {
+        status.innerText = 'Flatrate: 0,00 €; eine passende, vorher gekaufte Flatrate muss gewählt sein.';
+    } else {
+        status.innerText = 'Geschenk: 0,00 €; wird nicht als bezahlter Konsum gezählt.';
+    }
+}
+
+function renderCatalogList(containerId, items, type) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    if (!items.length) {
+        container.innerHTML = '<span class="home-overview-empty">Noch keine Einträge.</span>';
+        return;
+    }
+    container.innerHTML = '';
+    items.forEach(item => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);';
+        const details = document.createElement('div');
+        const label = document.createElement('strong');
+        label.innerText = `${item.name} · ${formatEuro(item.priceCents)}${item.active === false ? ' (archiviert)' : ''}`;
+        details.appendChild(label);
+        if (type === 'flatRate') {
+            const names = (item.drinkIds || []).map(id => drinkCatalog.find(drink => drink.id === id)?.name || 'Archiviertes Getränk');
+            const included = document.createElement('div');
+            included.className = 'home-overview-empty';
+            included.innerText = `Enthalten: ${names.join(', ') || 'Keine Getränke'}`;
+            details.appendChild(included);
+        }
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;';
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.className = 'small-btn btn-secondary';
+        editButton.innerText = 'Bearbeiten';
+        editButton.onclick = () => type === 'drink' ? beginDrinkEdit(item) : beginFlatRateEdit(item);
+        actions.appendChild(editButton);
+        const archiveButton = document.createElement('button');
+        archiveButton.type = 'button';
+        archiveButton.className = 'small-btn delete-btn';
+        archiveButton.innerText = item.active === false ? 'Reaktivieren' : 'Archivieren';
+        archiveButton.onclick = () => archiveCatalogItem(type, item);
+        actions.appendChild(archiveButton);
+        row.append(details, actions);
+        container.appendChild(row);
+    });
+}
+
+function renderLeaderboardCatalogs() {
+    renderCatalogList('leaderboard-drink-list', drinkCatalog, 'drink');
+    renderCatalogList('leaderboard-flatrate-list', flatRatesList, 'flatRate');
+}
+
+function beginDrinkEdit(drink) {
+    editingDrinkId = drink.id;
+    document.getElementById('leaderboard-drink-name').value = drink.name || '';
+    document.getElementById('leaderboard-drink-price').value = (Number(drink.priceCents) / 100).toFixed(2);
+    document.getElementById('leaderboard-save-drink').innerText = 'Änderungen speichern';
+    document.getElementById('leaderboard-cancel-drink-edit').classList.remove('hidden');
+}
+
+function beginFlatRateEdit(rate) {
+    editingFlatRateId = rate.id;
+    document.getElementById('leaderboard-flatrate-name').value = rate.name || '';
+    document.getElementById('leaderboard-flatrate-price').value = (Number(rate.priceCents) / 100).toFixed(2);
+    const drinkSelect = document.getElementById('leaderboard-flatrate-drinks');
+    Array.from(drinkSelect.options).forEach(option => { option.selected = (rate.drinkIds || []).includes(option.value); });
+    document.getElementById('leaderboard-save-flatrate').innerText = 'Änderungen speichern';
+    document.getElementById('leaderboard-cancel-flatrate-edit').classList.remove('hidden');
+}
+
+async function archiveCatalogItem(type, item) {
+    if (currentUserData?.role !== 'admin') return;
+    const collectionName = type === 'drink' ? 'drinks' : 'flatRates';
+    const next = { ...item, active: item.active === false };
+    try {
+        await commitCatalogChange({
+            type,
+            itemId: item.id,
+            action: next.active ? 'reactivated' : 'archived',
+            before: item,
+            after: next,
+            apply: batch => batch.update(doc(db, collectionName, item.id), {
+                active: next.active,
+                updatedAt: serverTimestamp()
+            })
+        });
+    } catch (error) {
+        alert(`Produktstatus konnte nicht geändert werden: ${error.message}`);
+    }
+}
+
+function calculateLeaderboard(entries) {
+    const totals = new Map(usersList.map(user => [user.id, {
+        userId: user.id,
+        name: user.name || user.email || 'Nutzer',
+        spentCents: 0,
+        drinkCount: 0,
+        singleCount: 0,
+        flatRateDrinkCount: 0,
+        giftCount: 0,
+        flatRatePurchaseCount: 0
+    }]));
+    entries.forEach(entry => {
+        if (!entry.userId) return;
+        const total = totals.get(entry.userId) || {
+            userId: entry.userId,
+            name: entry.userName || 'Unbekannt',
+            spentCents: 0,
+            drinkCount: 0,
+            singleCount: 0,
+            flatRateDrinkCount: 0,
+            giftCount: 0,
+            flatRatePurchaseCount: 0
+        };
+        total.name = entry.userName || total.name;
+        total.spentCents += Number(entry.chargedCents) || 0;
+        if (entry.recordType === 'drinkIssue') {
+            total.drinkCount++;
+            if (entry.issueType === 'single') total.singleCount++;
+            if (entry.issueType === 'flatRate') total.flatRateDrinkCount++;
+            if (entry.issueType === 'gift') total.giftCount++;
+        } else if (entry.recordType === 'flatRatePurchase') {
+            total.flatRatePurchaseCount++;
+        }
+        totals.set(entry.userId, total);
+    });
+    return Array.from(totals.values());
+}
+
+function renderLeaderboardTable(stats, metric) {
+    const sorters = {
+        spending: (a, b) => b.spentCents - a.spentCents,
+        drinks: (a, b) => b.drinkCount - a.drinkCount,
+        single: (a, b) => b.singleCount - a.singleCount,
+        flatRates: (a, b) => b.flatRatePurchaseCount - a.flatRatePurchaseCount
+    };
+    const sorted = stats.slice().sort((a, b) =>
+        (sorters[metric] || sorters.spending)(a, b) ||
+        b.spentCents - a.spentCents ||
+        b.drinkCount - a.drinkCount ||
+        a.name.localeCompare(b.name)
+    );
+    if (!sorted.length) return '<span class="home-overview-empty">Noch keine Accounts vorhanden.</span>';
+    return `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.82rem;">
+        <thead><tr style="border-bottom:1px solid var(--border-strong);text-align:left;">
+            <th style="padding:7px 5px;">#</th><th style="padding:7px 5px;">Account</th>
+            <th style="padding:7px 5px;text-align:right;">Ausgaben</th><th style="padding:7px 5px;text-align:right;">Getränke</th>
+            <th style="padding:7px 5px;text-align:right;">Einzel</th><th style="padding:7px 5px;text-align:right;">Flatrate-Getränke</th>
+            <th style="padding:7px 5px;text-align:right;">Geschenke</th><th style="padding:7px 5px;text-align:right;">Flatrates gekauft</th>
+        </tr></thead><tbody>${sorted.map((entry, index) => `<tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:7px 5px;">${index + 1}.</td><td style="padding:7px 5px;">${escapeHtml(entry.name)}</td>
+            <td style="padding:7px 5px;text-align:right;">${formatEuro(entry.spentCents)}</td><td style="padding:7px 5px;text-align:right;">${entry.drinkCount}</td>
+            <td style="padding:7px 5px;text-align:right;">${entry.singleCount}</td><td style="padding:7px 5px;text-align:right;">${entry.flatRateDrinkCount}</td>
+            <td style="padding:7px 5px;text-align:right;">${entry.giftCount}</td><td style="padding:7px 5px;text-align:right;">${entry.flatRatePurchaseCount}</td>
+        </tr>`).join('')}</tbody></table></div>`;
+}
+
+function renderLeaderboardScope(containerId, entries) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const metric = document.getElementById('leaderboard-sort')?.value || 'spending';
+    container.innerHTML = renderLeaderboardTable(calculateLeaderboard(entries), metric);
+}
+
+function renderRecentDrinkEntries() {
+    const container = document.getElementById('leaderboard-recent-entries');
+    if (!container) return;
+    const entries = drinkEntriesList
+        .slice()
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+        .slice(0, 25);
+    container.innerHTML = entries.length ? entries.map(entry => {
+        const timestamp = entry.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt';
+        const description = entry.recordType === 'flatRatePurchase'
+            ? `Flatrate-Kauf: ${entry.flatRateName}`
+            : `${entry.drinkName} (${entry.issueType === 'single' ? 'Einzelkauf' : entry.issueType === 'flatRate' ? 'Flatrate' : 'Geschenk'})`;
+        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
+            <strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(entry.chargedCents)}
+            <div class="home-overview-empty">${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</div>
+        </div>`;
+    }).join('') : '<span class="home-overview-empty">Noch keine Buchungen.</span>';
+}
+
+function renderBeverageAuditLogs() {
+    const container = document.getElementById('leaderboard-audit-log');
+    if (!container || currentUserData?.role !== 'admin') return;
+    const logs = beverageAuditLogs
+        .slice()
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0))
+        .slice(0, 30);
+    container.innerHTML = logs.length ? logs.map(log => {
+        const snapshot = log.after || log.before || {};
+        const action = log.action === 'created' ? 'erstellt' : log.action === 'updated' ? 'bearbeitet' : log.action === 'archived' ? 'archiviert' : 'reaktiviert';
+        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
+            <strong>${escapeHtml(snapshot.name || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}
+            <div class="home-overview-empty">${escapeHtml(log.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt')}</div>
+        </div>`;
+    }).join('') : '<span class="home-overview-empty">Noch keine Produktänderungen.</span>';
+}
+
+function renderDrinkLeaderboard() {
+    updateLeaderboardControls();
+    renderLeaderboardScope('leaderboard-overall', drinkEntriesList);
+    const eventId = document.getElementById('leaderboard-event-select')?.value;
+    renderLeaderboardScope(
+        'leaderboard-event',
+        eventId ? drinkEntriesList.filter(entry => entry.invitationId === eventId) : []
+    );
+    renderRecentDrinkEntries();
+    renderBeverageAuditLogs();
+}
+
+function renderLeaderboardError(error) {
+    const status = document.getElementById('leaderboard-status');
+    if (status) status.innerText = `Rangliste konnte nicht geladen werden: ${error.message}`;
+    console.error('Rangliste konnte nicht geladen werden:', error);
+}
+
+function loadDrinkLeaderboardData() {
+    const sources = [
+        ['invitations', data => { leaderboardEventsList = data; }],
+        ['drinks', data => { drinkCatalog = data; }],
+        ['flatRates', data => { flatRatesList = data; }],
+        ['drinkEntries', data => { drinkEntriesList = data; }]
+    ];
+    sources.forEach(([collectionName, assign]) => {
+        const unsubscribe = onSnapshot(collection(db, collectionName), snapshot => {
+            assign(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
+            updateLeaderboardControls();
+            renderDrinkLeaderboard();
+        }, renderLeaderboardError);
+        activeUnsubscribes.push(unsubscribe);
+    });
+    if (currentUserData?.role === 'admin') {
+        const unsubscribe = onSnapshot(collection(db, 'beverageAuditLogs'), snapshot => {
+            beverageAuditLogs = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+            renderBeverageAuditLogs();
+        }, renderLeaderboardError);
+        activeUnsubscribes.push(unsubscribe);
+    }
+}
+
+document.getElementById('leaderboard-event-select')?.addEventListener('change', renderDrinkLeaderboard);
+document.getElementById('leaderboard-sort')?.addEventListener('change', renderDrinkLeaderboard);
+['leaderboard-drink-event', 'leaderboard-drink-user', 'leaderboard-drink-choice', 'leaderboard-drink-type']
+    .forEach(id => document.getElementById(id)?.addEventListener('change', () => {
+        updateFlatRateEntitlementOptions();
+        updateDrinkChargePreview();
+    }));
+
+document.getElementById('leaderboard-save-drink')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const name = document.getElementById('leaderboard-drink-name').value.trim();
+    const priceCents = getEuroCents('leaderboard-drink-price');
+    if (!name || priceCents === null) return alert('Bitte gib einen Getränkenamen und einen gültigen Preis ein.');
+    const before = drinkCatalog.find(item => item.id === editingDrinkId);
+    const after = { name, priceCents, active: true };
+    try {
+        if (before) {
+            await commitCatalogChange({
+                type: 'drink', itemId: before.id, action: 'updated', before, after,
+                apply: batch => batch.update(doc(db, 'drinks', before.id), { ...after, updatedAt: serverTimestamp() })
+            });
+        } else {
+            const itemRef = doc(collection(db, 'drinks'));
+            await commitCatalogChange({
+                type: 'drink', itemId: itemRef.id, action: 'created', before: null, after,
+                apply: batch => batch.set(itemRef, { ...after, createdAt: serverTimestamp() })
+            });
+        }
+        resetDrinkEditor();
+    } catch (error) {
+        alert(`Getränk konnte nicht gespeichert werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-cancel-drink-edit')?.addEventListener('click', resetDrinkEditor);
+
+document.getElementById('leaderboard-save-flatrate')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const name = document.getElementById('leaderboard-flatrate-name').value.trim();
+    const priceCents = getEuroCents('leaderboard-flatrate-price');
+    const drinkIds = Array.from(document.getElementById('leaderboard-flatrate-drinks').selectedOptions, option => option.value)
+        .filter(id => getActiveCatalogItems(drinkCatalog).some(drink => drink.id === id));
+    if (!name || priceCents === null || !drinkIds.length) {
+        return alert('Bitte gib einen Namen und Preis ein und wähle mindestens ein aktives Getränk aus.');
+    }
+    const before = flatRatesList.find(rate => rate.id === editingFlatRateId);
+    const after = { name, priceCents, drinkIds, active: true };
+    try {
+        if (before) {
+            await commitCatalogChange({
+                type: 'flatRate', itemId: before.id, action: 'updated', before, after,
+                apply: batch => batch.update(doc(db, 'flatRates', before.id), { ...after, updatedAt: serverTimestamp() })
+            });
+        } else {
+            const itemRef = doc(collection(db, 'flatRates'));
+            await commitCatalogChange({
+                type: 'flatRate', itemId: itemRef.id, action: 'created', before: null, after,
+                apply: batch => batch.set(itemRef, { ...after, createdAt: serverTimestamp() })
+            });
+        }
+        resetFlatRateEditor();
+    } catch (error) {
+        alert(`Flatrate konnte nicht gespeichert werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-cancel-flatrate-edit')?.addEventListener('click', resetFlatRateEditor);
+
+document.getElementById('leaderboard-record-drink-issue')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin' || !auth.currentUser) return;
+    const event = getSelectedEvent('leaderboard-drink-event');
+    const user = getSelectedUser('leaderboard-drink-user');
+    const drink = drinkCatalog.find(item => item.id === document.getElementById('leaderboard-drink-choice').value && item.active !== false);
+    const issueType = document.getElementById('leaderboard-drink-type').value;
+    const purchase = drinkEntriesList.find(entry =>
+        entry.id === document.getElementById('leaderboard-flat-rate-entitlement')?.value &&
+        entry.recordType === 'flatRatePurchase' &&
+        entry.userId === user?.id &&
+        entry.invitationId === event?.id &&
+        (entry.coveredDrinkIds || []).includes(drink?.id)
+    );
+    if (!event || !user || !drink) return alert('Bitte wähle Hüttenfest, Account und Getränk aus.');
+    if (!['single', 'flatRate', 'gift'].includes(issueType)) return alert('Bitte wähle eine gültige Ausgabeart aus.');
+    if (issueType === 'flatRate' && !purchase) return alert('Für dieses Getränk wurde für dieses Mitglied bei diesem Hüttenfest keine passende Flatrate gekauft.');
+    const chargedCents = issueType === 'single' ? Number(drink.priceCents) : 0;
+    try {
+        await addDoc(collection(db, 'drinkEntries'), {
+            recordType: 'drinkIssue',
+            invitationId: event.id,
+            eventName: event.subject || 'Hüttenfest',
+            userId: user.id,
+            userName: user.name || user.email || 'Nutzer',
+            drinkId: drink.id,
+            drinkName: drink.name,
+            drinkPriceCents: Number(drink.priceCents),
+            issueType,
+            flatRatePurchaseId: issueType === 'flatRate' ? purchase.id : null,
+            chargedCents,
+            createdAt: serverTimestamp(),
+            recordedBy: auth.currentUser.uid,
+            recordedByName: currentUserData.name || auth.currentUser.email || 'Administrator'
+        });
+        alert(`${drink.name} wurde als ${issueType === 'single' ? 'Einzelkauf' : issueType === 'flatRate' ? 'Flatrate-Getränk' : 'Geschenk'} erfasst (${formatEuro(chargedCents)}).`);
+    } catch (error) {
+        alert(`Getränkeausgabe konnte nicht erfasst werden: ${error.message}`);
+    }
+});
+
+document.getElementById('leaderboard-record-flat-purchase-new')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin' || !auth.currentUser) return;
+    const event = getSelectedEvent('leaderboard-flat-purchase-event');
+    const user = getSelectedUser('leaderboard-flat-purchase-user');
+    const rate = getActiveCatalogItems(flatRatesList).find(item => item.id === document.getElementById('leaderboard-flat-purchase-choice').value);
+    if (!event || !user || !rate) return alert('Bitte wähle Hüttenfest, Account und Flatrate aus.');
+    try {
+        await addDoc(collection(db, 'drinkEntries'), {
+            recordType: 'flatRatePurchase',
+            invitationId: event.id,
+            eventName: event.subject || 'Hüttenfest',
+            userId: user.id,
+            userName: user.name || user.email || 'Nutzer',
+            flatRateId: rate.id,
+            flatRateName: rate.name,
+            flatRatePriceCents: Number(rate.priceCents),
+            coveredDrinkIds: rate.drinkIds || [],
+            chargedCents: Number(rate.priceCents),
+            createdAt: serverTimestamp(),
+            recordedBy: auth.currentUser.uid,
+            recordedByName: currentUserData.name || auth.currentUser.email || 'Administrator'
+        });
+        alert(`${rate.name} wurde für ${user.name || user.email} beim Hüttenfest erfasst.`);
     } catch (error) {
         alert(`Flatrate-Kauf konnte nicht erfasst werden: ${error.message}`);
     }
@@ -2902,16 +3690,209 @@ function updateChatRoomsList() {
         const dmItem = document.createElement('div');
         dmItem.className = `chat-room-item ${currentChatRoom === dmId ? 'active' : ''}`;
         dmItem.dataset.roomId = dmId;
-        dmItem.innerHTML = renderUserProfileBadge(u, { maxTags: 2, showEmail: false });
+        dmItem.innerHTML = `
+            <div class="room-avatar">${getAvatarMarkup(u)}</div>
+            <div class="room-meta">
+                <div class="room-name">${escapeHtml(u.name || u.email)}</div>
+                <div class="room-sub">${escapeHtml(getPresenceLabel(u.id))}</div>
+            </div>
+        `;
         dmItem.onclick = () => window.switchChatRoom(dmId, u.name || u.email, `Privater Chat`, getAvatarMarkup(u));
         sidebarList.appendChild(dmItem);
     }
 });
 }
 
+function subscribeToChatReadReceipts(roomId) {
+    activeReadReceiptsUnsubscribe?.();
+    messageReadersById = new Map();
+    activeReadReceiptsUnsubscribe = onSnapshot(
+        query(collectionGroup(db, 'readBy'), where('roomId', '==', roomId)),
+        snapshot => {
+            const readers = new Map();
+            snapshot.forEach(receipt => {
+                const messageId = receipt.ref.parent.parent?.id;
+                if (!messageId) return;
+                if (!readers.has(messageId)) readers.set(messageId, new Set());
+                readers.get(messageId).add(receipt.id);
+                pendingMessageReadReceipts.delete(`${roomId}/${messageId}/${receipt.id}`);
+            });
+            messageReadersById = readers;
+            renderActiveChatMessages();
+        },
+        error => {
+            console.error('Lesebestätigungen konnten nicht geladen werden:', error);
+            setChatInputStatus(`Lesebestätigungen konnten nicht geladen werden: ${error.message}`);
+        }
+    );
+}
+
+function markActiveMessagesAsRead(roomId) {
+    const uid = auth.currentUser?.uid;
+    if (!uid) return;
+    activeChatMessages.forEach(message => {
+        if (message.senderUid === uid || message.senderEmail === auth.currentUser.email) return;
+        const key = `${roomId}/${message.id}/${uid}`;
+        if (messageReadersById.get(message.id)?.has(uid) || pendingMessageReadReceipts.has(key)) return;
+        pendingMessageReadReceipts.add(key);
+        setDoc(doc(db, `chats/${roomId}/messages/${message.id}/readBy`, uid), {
+            roomId,
+            readAt: serverTimestamp()
+        }).catch(error => {
+            pendingMessageReadReceipts.delete(key);
+            console.error('Nachricht konnte nicht als gelesen markiert werden:', error);
+        });
+    });
+}
+
+function renderActiveChatMessages() {
+    const container = document.getElementById('chat-messages');
+    if (!container) return;
+    container.innerHTML = activeChatMessages.length ? '' : '<em>Noch keine Nachrichten in diesem Kanal.</em>';
+    activeChatMessages.forEach(message => {
+        const msg = message.data;
+        const isMe = auth.currentUser && auth.currentUser.email === msg.senderEmail;
+        const sender = isMe
+            ? currentUserData
+            : usersList.find(user => user.email === msg.senderEmail) || { name: msg.senderName || msg.senderEmail, email: msg.senderEmail };
+        const row = document.createElement('div');
+        row.className = `message-row ${isMe ? 'mine' : ''}`;
+        const msgDiv = document.createElement('div');
+        msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
+        const timeStr = msg.createdAt ? new Date(msg.createdAt.toDate()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
+        const senderTags = sender?.tags && sender.tags.length > 0 ? renderTagsHtml(sender.tags, 3) : '';
+        const readers = Array.from(messageReadersById.get(message.id) || [])
+            .filter(readerId => readerId !== msg.senderUid && readerId !== auth.currentUser?.uid);
+        const readNames = readers.map(readerId => usersList.find(user => user.id === readerId)?.name).filter(Boolean);
+        const readLabel = readers.length
+            ? (readNames.length > 1 ? `Gelesen von ${readNames.map(escapeHtml).join(', ')}` : 'Gelesen')
+            : '';
+
+        msgDiv.innerHTML = `
+            ${!isMe ? `
+                <div class="msg-sender" style="display:flex; flex-direction:column; gap:2px; margin-bottom:4px;">
+                    <strong>${escapeHtml(sender?.name || msg.senderName || 'Unbenannt')}</strong>
+                    <span style="font-size:.72rem; color:var(--text-muted); font-weight:normal;">${escapeHtml(sender?.email || msg.senderEmail)}</span>
+                    ${senderTags}
+                </div>
+            ` : ''}
+            ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
+            ${imageUrl ? `<a href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-image" src="${escapeHtml(imageUrl)}" alt="Geteiltes Bild" loading="lazy"></a>` : ''}
+            <div class="msg-time">${timeStr}</div>
+            ${isMe && readLabel ? `<div class="msg-read-state">${readLabel}</div>` : ''}
+        `;
+        const avatar = document.createElement('div');
+        avatar.className = 'message-avatar';
+        avatar.innerHTML = getAvatarMarkup(sender);
+        if (isMe) {
+            row.appendChild(msgDiv);
+            row.appendChild(avatar);
+        } else {
+            row.appendChild(avatar);
+            row.appendChild(msgDiv);
+        }
+        container.appendChild(row);
+    });
+
+    const latestMessage = activeChatMessages[activeChatMessages.length - 1]?.data;
+    if (latestMessage?.createdAt?.toDate) {
+        latestChatMessageTimestamp = latestMessage.createdAt;
+        markVisibleChatRoomRead();
+    }
+    markActiveMessagesAsRead(currentChatRoom);
+    container.scrollTop = container.scrollHeight;
+}
+
+function renderChatPolls() {
+    const container = document.getElementById('chat-polls-list');
+    if (!container) return;
+    container.innerHTML = '';
+    activeChatPolls.forEach(poll => {
+        const votes = pollVotesById.get(poll.id) || new Map();
+        const ownVote = votes.get(auth.currentUser?.uid)?.optionIndex;
+        const totalVotes = votes.size;
+        const card = document.createElement('section');
+        card.className = 'chat-poll-card';
+        const optionsHtml = poll.options.map((option, index) => {
+            const count = Array.from(votes.values()).filter(vote => vote.optionIndex === index).length;
+            const percent = totalVotes ? Math.round(count / totalVotes * 100) : 0;
+            return `<button class="small-btn btn-secondary chat-poll-option" type="button" data-option-index="${index}" aria-pressed="${ownVote === index}">
+                <span style="display:flex; justify-content:space-between; gap:10px;"><span>${escapeHtml(option)}</span><strong>${count}</strong></span>
+                <span style="display:block; height:4px; margin-top:5px; background:var(--border); border-radius:4px;"><span style="display:block; width:${percent}%; height:100%; background:var(--primary); border-radius:4px;"></span></span>
+            </button>`;
+        }).join('');
+        card.innerHTML = `
+            <strong>${escapeHtml(poll.question)}</strong>
+            <div class="home-overview-empty" style="margin-top:3px;">${escapeHtml(poll.createdByName || 'Nutzer')} · ${totalVotes} ${totalVotes === 1 ? 'Stimme' : 'Stimmen'}${ownVote !== undefined ? ' · Deine Stimme ist gespeichert' : ''}</div>
+            ${optionsHtml}
+        `;
+        card.querySelectorAll('[data-option-index]').forEach(button => {
+            button.addEventListener('click', () => voteInChatPoll(poll, Number(button.dataset.optionIndex)));
+        });
+        container.appendChild(card);
+    });
+}
+
+function subscribeToChatPolls(roomId) {
+    activeChatPollUnsubscribe?.();
+    activePollVoteUnsubscribes.forEach(unsubscribe => unsubscribe());
+    activePollVoteUnsubscribes.clear();
+    pollVotesById = new Map();
+    activeChatPolls = [];
+    renderChatPolls();
+    activeChatPollUnsubscribe = onSnapshot(
+        query(collection(db, `chats/${roomId}/polls`), orderBy('createdAt', 'asc')),
+        snapshot => {
+            activeChatPolls = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+            const currentPollIds = new Set(activeChatPolls.map(poll => poll.id));
+            activePollVoteUnsubscribes.forEach((unsubscribe, pollId) => {
+                if (!currentPollIds.has(pollId)) {
+                    unsubscribe();
+                    activePollVoteUnsubscribes.delete(pollId);
+                    pollVotesById.delete(pollId);
+                }
+            });
+            activeChatPolls.forEach(poll => {
+                if (activePollVoteUnsubscribes.has(poll.id)) return;
+                const unsubscribe = onSnapshot(
+                    collection(db, `chats/${roomId}/polls/${poll.id}/pollVotes`),
+                    voteSnapshot => {
+                        pollVotesById.set(poll.id, new Map(voteSnapshot.docs.map(vote => [vote.id, vote.data()])));
+                        renderChatPolls();
+                    },
+                    error => console.error('Abstimmungsstimmen konnten nicht geladen werden:', error)
+                );
+                activePollVoteUnsubscribes.set(poll.id, unsubscribe);
+            });
+            renderChatPolls();
+        },
+        error => {
+            console.error('Abstimmungen konnten nicht geladen werden:', error);
+            setChatInputStatus(`Abstimmungen konnten nicht geladen werden: ${error.message}`);
+        }
+    );
+}
+
+async function voteInChatPoll(poll, optionIndex) {
+    if (!auth.currentUser || !poll.options[optionIndex]) return;
+    try {
+        await setDoc(doc(db, `chats/${currentChatRoom}/polls/${poll.id}/pollVotes`, auth.currentUser.uid), {
+            roomId: currentChatRoom,
+            optionIndex,
+            voterName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
+            votedAt: serverTimestamp()
+        });
+    } catch (error) {
+        alert(`Stimme konnte nicht gespeichert werden: ${error.message}`);
+    }
+}
+
 window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     currentChatRoom = roomId;
     latestChatMessageTimestamp = null;
+    activeChatMessages = [];
+    messageReadersById = new Map();
     document.getElementById('active-chat-title').innerText = title;
     document.getElementById('active-chat-sub').innerText = subtitle;
     document.getElementById('active-chat-avatar').innerHTML = avatarHTML || '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
@@ -2943,56 +3924,15 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     }
 
     if (activeChatUnsubscribe) activeChatUnsubscribe();
+    subscribeToChatTyping(roomId);
+    subscribeToChatReadReceipts(roomId);
+    subscribeToChatPolls(roomId);
+    renderChatPresence();
 
     const q = query(collection(db, `chats/${roomId}/messages`), orderBy("createdAt", "asc"));
     activeChatUnsubscribe = onSnapshot(q, (snapshot) => {
-        const container = document.getElementById('chat-messages');
-        container.innerHTML = snapshot.empty ? '<em>Noch keine Nachrichten in diesem Kanal.</em>' : '';
-        snapshot.forEach(docSnap => {
-            const msg = docSnap.data();
-            const isMe = auth.currentUser && auth.currentUser.email === msg.senderEmail;
-            const sender = isMe
-                ? currentUserData
-                : usersList.find(user => user.email === msg.senderEmail) || { name: msg.senderName || msg.senderEmail, email: msg.senderEmail };
-            
-            const row = document.createElement('div');
-            row.className = `message-row ${isMe ? 'mine' : ''}`;
-            const msgDiv = document.createElement('div');
-            msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
-            const timeStr = msg.createdAt ? new Date(msg.createdAt.toDate()).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
-            const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
-            const senderTags = sender?.tags && sender.tags.length > 0 ? renderTagsHtml(sender.tags, 3) : '';
-
-            msgDiv.innerHTML = `
-            ${!isMe ? `
-                <div class="msg-sender" style="display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px;">
-                    <strong>${escapeHtml(sender?.name || msg.senderName || 'Unbenannt')}</strong>
-                    <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: normal;">${escapeHtml(sender?.email || msg.senderEmail)}</span>
-                    ${senderTags}
-                </div>
-            ` : ''}
-            ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
-            ${imageUrl ? `<a href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-image" src="${escapeHtml(imageUrl)}" alt="Geteiltes Bild" loading="lazy"></a>` : ''}
-            <div class="msg-time">${timeStr}</div>
-            `;
-            const avatar = document.createElement('div');
-            avatar.className = 'message-avatar';
-            avatar.innerHTML = getAvatarMarkup(sender);
-            if (isMe) {
-                row.appendChild(msgDiv);
-                row.appendChild(avatar);
-            } else {
-                row.appendChild(avatar);
-                row.appendChild(msgDiv);
-            }
-            container.appendChild(row);
-        });
-        const latestMessage = snapshot.docs[snapshot.docs.length - 1]?.data();
-        if (latestMessage?.createdAt?.toDate) {
-            latestChatMessageTimestamp = latestMessage.createdAt;
-            markVisibleChatRoomRead();
-        }
-        container.scrollTop = container.scrollHeight;
+        activeChatMessages = snapshot.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() }));
+        renderActiveChatMessages();
     });
 };
 
@@ -3025,6 +3965,7 @@ function setupTagSettingsPanel(tagName) {
 
 document.getElementById('chat-send-btn').addEventListener('click', sendChatMessage);
 document.getElementById('chat-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChatMessage(); });
+document.getElementById('chat-input').addEventListener('input', updateTypingState);
 
 function setChatInputStatus(message = '') {
     const status = document.getElementById('chat-input-status');
@@ -3085,26 +4026,121 @@ document.getElementById('chat-speech-btn')?.addEventListener('click', () => {
     recognition.start();
 });
 
+function addChatPollOption(value = '') {
+    const container = document.getElementById('chat-poll-options');
+    if (!container || container.children.length >= 6) return;
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    row.style.marginBottom = '8px';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 100;
+    input.placeholder = `Antwort ${container.children.length + 1}`;
+    input.value = value;
+    input.className = 'chat-poll-option-input';
+    input.setAttribute('aria-label', input.placeholder);
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'small-btn btn-secondary';
+    removeButton.textContent = 'Entfernen';
+    removeButton.addEventListener('click', () => {
+        row.remove();
+        Array.from(container.querySelectorAll('input')).forEach((option, index) => {
+            option.placeholder = `Antwort ${index + 1}`;
+            option.setAttribute('aria-label', option.placeholder);
+        });
+        updateChatPollOptionButton();
+    });
+    row.append(input, removeButton);
+    container.appendChild(row);
+    updateChatPollOptionButton();
+}
+
+function updateChatPollOptionButton() {
+    const button = document.getElementById('chat-poll-add-option-btn');
+    const count = document.getElementById('chat-poll-options')?.children.length || 0;
+    if (button) button.disabled = count >= 6;
+}
+
+const chatPollModal = document.getElementById('chat-poll-modal');
+document.getElementById('chat-poll-options') && addChatPollOption();
+document.getElementById('chat-poll-options') && addChatPollOption();
+document.getElementById('chat-create-poll-btn')?.addEventListener('click', () => {
+    document.getElementById('chat-poll-question').value = '';
+    document.getElementById('chat-poll-status').innerText = '';
+    chatPollModal?.classList.remove('hidden');
+    document.getElementById('chat-poll-question')?.focus();
+});
+document.getElementById('close-chat-poll-modal-btn')?.addEventListener('click', () => chatPollModal?.classList.add('hidden'));
+document.getElementById('chat-poll-add-option-btn')?.addEventListener('click', () => addChatPollOption());
+document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async () => {
+    if (!auth.currentUser) return;
+    const question = document.getElementById('chat-poll-question').value.trim();
+    const options = Array.from(document.querySelectorAll('#chat-poll-options input'))
+        .map(input => input.value.trim())
+        .filter(Boolean);
+    const status = document.getElementById('chat-poll-status');
+    if (!question || options.length < 2 || options.length > 6) {
+        status.innerText = 'Bitte gib eine Frage und mindestens zwei, höchstens sechs Antworten ein.';
+        return;
+    }
+    if (new Set(options.map(option => option.toLocaleLowerCase())).size !== options.length) {
+        status.innerText = 'Antwortmöglichkeiten müssen unterschiedlich sein.';
+        return;
+    }
+
+    const roomId = currentChatRoom;
+    const submitButton = document.getElementById('chat-poll-submit-btn');
+    submitButton.disabled = true;
+    try {
+        await addDoc(collection(db, `chats/${roomId}/polls`), {
+            question,
+            options,
+            createdBy: auth.currentUser.uid,
+            createdByName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
+            createdAt: serverTimestamp()
+        });
+        chatPollModal?.classList.add('hidden');
+        const recipients = getChatNotificationRecipients(roomId);
+        try {
+            await dispatchNotifications('chat', recipients, 'Neue Chat-Abstimmung', question, { roomId, poll: true });
+        } catch (error) {
+            console.error('E-Mail-Auftrag für Chat-Abstimmung fehlgeschlagen:', error);
+            setChatInputStatus(`Abstimmung erstellt, E-Mail-Auftrag fehlgeschlagen: ${error.message}`);
+        }
+    } catch (error) {
+        status.innerText = `Abstimmung konnte nicht erstellt werden: ${error.message}`;
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
+function getChatNotificationRecipients(roomId) {
+    return usersList
+        .filter(user => user.id !== auth.currentUser?.uid && (
+            roomId === 'global' ||
+            (roomId.startsWith('tag_') && (user.tags || []).includes(roomId.slice(4))) ||
+            (roomId.startsWith('dm_') && roomId.includes(user.email))
+        ))
+        .map(user => user.id);
+}
+
 async function sendChatMessage({ imageUrl = '' } = {}) {
     const input = document.getElementById('chat-input');
     const text = input.value.trim();
     if ((!text && !imageUrl) || !auth.currentUser) return;
     input.value = '';
+    updateTypingState();
     await addDoc(collection(db, `chats/${currentChatRoom}/messages`), {
         text,
         imageUrl,
+        senderUid: auth.currentUser.uid,
         senderEmail: auth.currentUser.email,
         senderName: currentUserData ? currentUserData.name : auth.currentUser.email,
         createdAt: serverTimestamp()
     });
 
-    const recipientUids = usersList
-        .filter(user => user.id !== auth.currentUser.uid && (
-            currentChatRoom === 'global' ||
-            (currentChatRoom.startsWith('tag_') && (user.tags || []).includes(currentChatRoom.slice(4))) ||
-            (currentChatRoom.startsWith('dm_') && currentChatRoom.includes(user.email))
-        ))
-        .map(user => user.id);
+    const recipientUids = getChatNotificationRecipients(currentChatRoom);
     const preview = text || 'hat ein Bild geteilt.';
     try {
         const result = await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId: currentChatRoom });
