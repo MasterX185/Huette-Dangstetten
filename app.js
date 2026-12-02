@@ -1560,10 +1560,25 @@ async function openAdminEventRequest(requestId) {
             <div class="req-card" style="background:var(--surface); border-radius:18px; border:1px solid var(--border-strong); padding:20px;">
                 <h4 style="margin:0 0 12px; font-size:0.95rem; font-weight:700;">Nachrichtenverlauf</h4>
                 <div id="admin-request-messages" class="guest-chat" style="margin-bottom:12px; max-height:280px; overflow-y:auto;"></div>
-                <div style="display:flex; gap:8px;">
-                    <input id="admin-request-message-input" type="text" placeholder="Nachricht an ${escapeHtml(request.name)} schreiben...">
-                    <button id="admin-request-message-btn" class="small-btn" type="button" style="flex-shrink:0;">Senden</button>
-                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input
+                    id="admin-request-message-input"
+                    type="text"
+                    placeholder="Nachricht an ${escapeHtml(request.name)} schreiben..."
+                    style="flex:1; min-width:180px;"
+                >
+                <button id="admin-request-message-btn" class="small-btn" type="button">
+                    Senden
+                </button>
+            </div>
+                
+            <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+                <button
+                    id="admin-request-delete-btn"
+                    class="small-btn btn-danger"
+                    type="button">
+                    Anfrage löschen
+                </button>
             </div>
         `;
         document.getElementById('admin-request-status').value = request.status;
@@ -1574,6 +1589,43 @@ async function openAdminEventRequest(requestId) {
             item.innerHTML = `<strong>${message.sender === 'admin' ? 'HüttenPortal-Team' : escapeHtml(request.name)}</strong><br>${escapeHtml(message.text)}`;
             messages.appendChild(item);
         });
+
+
+
+    document.getElementById('admin-request-delete-btn').onclick = async () => {
+    const deleteBtn = document.getElementById('admin-request-delete-btn');
+
+    if (!confirm('Diese Event-Anfrage wirklich endgültig löschen?')) {
+        return;
+    }
+
+    deleteBtn.disabled = true;
+    deleteBtn.textContent = 'Wird gelöscht...';
+
+    try {
+        await eventRequestApi({
+            action: 'admin-delete',
+            requestId
+        }, true);
+
+        activeAdminEventRequest = null;
+
+        document.getElementById('admin-event-request-detail').innerHTML =
+            '<em>Die Event-Anfrage wurde gelöscht.</em>';
+
+        await loadAdminEventRequests();
+
+    } catch (error) {
+        alert('Löschen fehlgeschlagen: ' + error.message);
+
+        deleteBtn.disabled = false;
+        deleteBtn.textContent = 'Anfrage löschen';
+    }
+};
+
+messages.scrollTop = messages.scrollHeight;
+
+
         messages.scrollTop = messages.scrollHeight;
 
         document.getElementById('admin-request-save-btn').onclick = async () => {
