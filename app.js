@@ -1565,11 +1565,6 @@ async function openAdminEventRequest(requestId) {
                     <button id="admin-request-message-btn" class="small-btn" type="button" style="flex-shrink:0;">Senden</button>
                 </div>
             </div>
-
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:12px;">
-                <button id="admin-request-delete-btn" class="small-btn delete-btn" type="button">Anfrage löschen</button>
-                <button id="admin-request-save-btn-bottom" class="small-btn" type="button" style="flex-shrink:0;">Status speichern</button>
-            </div>
         `;
         document.getElementById('admin-request-status').value = request.status;
         const messages = document.getElementById('admin-request-messages');
@@ -1579,45 +1574,15 @@ async function openAdminEventRequest(requestId) {
             item.innerHTML = `<strong>${message.sender === 'admin' ? 'HüttenPortal-Team' : escapeHtml(request.name)}</strong><br>${escapeHtml(message.text)}`;
             messages.appendChild(item);
         });
-
-        const deleteBtn = document.getElementById('admin-request-delete-btn');
-        if (deleteBtn) {
-            deleteBtn.onclick = async () => {
-                if (currentUserData?.role !== 'admin') return;
-                if (!confirm(`Event-Anfrage von "${request.name}" wirklich endgültig löschen?`)) return;
-
-                deleteBtn.disabled = true;
-                const originalLabel = deleteBtn.innerText;
-                deleteBtn.innerText = 'Wird gelöscht …';
-                try {
-                    await eventRequestApi({ action: 'admin-delete', requestId }, true);
-                    activeAdminEventRequest = null;
-                    document.getElementById('admin-event-request-detail').innerHTML =
-                        '<span class="home-overview-empty">Anfrage gelöscht. Wähle links eine andere Anfrage aus.</span>';
-                    await loadAdminEventRequests();
-                } catch (err) {
-                    deleteBtn.disabled = false;
-                    deleteBtn.innerText = originalLabel;
-                    alert('Fehler beim Löschen der Event-Anfrage: ' + err.message);
-                }
-            };
-        }
         messages.scrollTop = messages.scrollHeight;
 
-        const saveRequestStatus = async () => {
-            const updated = await eventRequestApi({
-                action: 'admin-update',
-                requestId,
-                status: document.getElementById('admin-request-status').value,
-                adminNote: document.getElementById('admin-request-note').value
-            }, true);
+        document.getElementById('admin-request-save-btn').onclick = async () => {
+            const updated = await eventRequestApi({ action: 'admin-update', requestId, status: document.getElementById('admin-request-status').value, adminNote: document.getElementById('admin-request-note').value }, true);
             await openAdminEventRequest(requestId);
             await loadAdminEventRequests();
             return updated;
         };
-        document.getElementById('admin-request-save-btn').onclick = saveRequestStatus;
-        document.getElementById('admin-request-save-btn-bottom').onclick = saveRequestStatus;
-        document.getElementById('admin-request-message-send-btn').onclick = async () => {
+        document.getElementById('admin-request-message-btn').onclick = async () => {
             const input = document.getElementById('admin-request-message-input');
             if (!input.value.trim()) return;
             await eventRequestApi({ action: 'admin-message', requestId, text: input.value }, true);
@@ -2369,7 +2334,13 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
     }
 
     const blogId = document.getElementById('create-blog-btn').dataset.blogId;
+    const emailBody = content
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[#*_`>]/g, '')
+        .replace(/\s+/g, ' ')
+        .slice(0, 400) || title;
 
+    let blogSaved = false;
     try {
         if (blogId) {
             await updateDoc(doc(db, 'blogs', blogId), {
@@ -2378,22 +2349,36 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
                 author: currentUserData.name || auth.currentUser.email,
                 updatedAt: serverTimestamp()
             });
+            blogSaved = true;
             await refreshSavedBlogList();
-            alert('Blogbeitrag aktualisiert.');
+            const result = await dispatchNotifications('blog', usersList.map(user => user.id), `Blogbeitrag aktualisiert: ${title}`, emailBody, { blogId });
+            alert(result?.emailEnabled === false
+                ? 'Blogbeitrag aktualisiert. Der globale E-Mail-Versand ist pausiert.'
+                : result?.email
+                    ? `Blogbeitrag aktualisiert; E-Mail-Aufträge für ${result.email} Empfänger wurden vorgemerkt.`
+                    : 'Blogbeitrag aktualisiert; es gibt keine passenden E-Mail-Empfänger.');
         } else {
-            await addDoc(collection(db, 'blogs'), {
+            const blogRef = await addDoc(collection(db, 'blogs'), {
                 title,
                 content,
                 author: currentUserData.name || auth.currentUser.email,
                 createdAt: serverTimestamp()
             });
+            blogSaved = true;
             await refreshSavedBlogList();
-            alert('Blogbeitrag veröffentlicht.');
+            const result = await dispatchNotifications('blog', usersList.map(user => user.id), `Neuer Blogbeitrag: ${title}`, emailBody, { blogId: blogRef.id });
+            alert(result?.emailEnabled === false
+                ? 'Blogbeitrag veröffentlicht. Der globale E-Mail-Versand ist pausiert.'
+                : result?.email
+                    ? `Blogbeitrag veröffentlicht; E-Mail-Aufträge für ${result.email} Empfänger wurden vorgemerkt.`
+                    : 'Blogbeitrag veröffentlicht; es gibt keine passenden E-Mail-Empfänger.');
         }
 
         resetBlogForm();
     } catch (err) {
-        alert('Fehler beim Speichern des Blogbeitrags: ' + err.message);
+        alert(blogSaved
+            ? 'Blogbeitrag gespeichert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + err.message
+            : 'Fehler beim Speichern des Blogbeitrags: ' + err.message);
     }
 });
 
