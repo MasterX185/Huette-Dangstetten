@@ -1655,6 +1655,7 @@ onAuthStateChanged(auth, async (user) => {
         updateUIForCurrentUser();
         initApp();
         await handleRSVPFromURL();
+        hideLoadingScreen();
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
@@ -1672,6 +1673,7 @@ onAuthStateChanged(auth, async (user) => {
         stopAllListeners();
         authSection.classList.remove('hidden');
         appSection.classList.add('hidden');
+        hideLoadingScreen();
     }
 });
 
@@ -1930,6 +1932,29 @@ function initFlatpickr() {
         });
     }
 }
+
+let loadingScreenHidden = false;
+
+function setLoadingStatus(text) {
+    const el = document.getElementById('loading-status-text');
+    if (el && text) el.innerText = text;
+}
+
+function hideLoadingScreen() {
+    if (loadingScreenHidden) return;
+    loadingScreenHidden = true;
+
+    const screen = document.getElementById('loading-screen');
+    if (!screen) return;
+
+    screen.classList.add('fade-out');
+    setTimeout(() => {
+        screen.classList.add('hidden');
+    }, 280);
+}
+
+// Sicherheitsnetz, falls Netzwerk oder Auth ungewöhnlich lange dauert
+setTimeout(() => hideLoadingScreen(), 8000);
 
 function loadUsers() {
     const unsub = onSnapshot(collection(db, "users"), (snapshot) => {
