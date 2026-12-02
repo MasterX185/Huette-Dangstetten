@@ -3636,16 +3636,20 @@ async function createNewInvitation() {
         });
         invitationSaved = true;
 
-        const result = await dispatchNotifications(
-    'invitations', 
-    selectedUsers.map(user => user.id), 
-    subjectTemplate || 'Neue Einladung', 
-    messageTemplate || datetime, 
-    { 
-        invitationId: invitationRef.id, 
-        datetime, 
-        maps_url: mapsUrl, 
-        status_url: `https://huette-dangstetten.vercel.app/` // Deine Domain
+        const portalUrl = "https://huette-dangstetten.vercel.app/"; // Deine Domain
+
+const result = await dispatchNotifications(
+    'invitations',
+    selectedUsers.map(user => user.id),
+    subjectTemplate || 'Neue Einladung',
+    messageTemplate || datetime,
+    {
+        invitationId: invitationRef.id,
+        datetime,
+        maps_url: mapsUrl,
+        portal_url: portalUrl,
+        rsvp_yes_url: `${portalUrl}?rsvp_inv=${invitationRef.id}&rsvp_status=yes`,
+        rsvp_no_url: `${portalUrl}?rsvp_inv=${invitationRef.id}&rsvp_status=no`
     }
 );
 
