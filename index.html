@@ -3282,9 +3282,97 @@
             .home-overview-grid { grid-template-columns: 1fr; }
             :root[data-navigation="bottom"] .bottom-nav-item { font-size: .62rem; }
         }
+
+        /* Ladebildschirm (Splash / Loading Screen) */
+#loading-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: var(--background);
+    color: var(--text);
+    transition: opacity 260ms ease, visibility 260ms ease;
+}
+
+#loading-screen.fade-out {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.loading-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 28px 32px;
+    min-width: min(100%, 300px);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow);
+    text-align: center;
+}
+
+.loading-spinner-wrap {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--primary-light);
+    color: var(--primary);
+}
+
+.loading-ring {
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 3px solid transparent;
+    border-top-color: var(--primary);
+    border-right-color: var(--accent);
+    animation: huettenSpin 950ms linear infinite;
+}
+
+.loading-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.loading-subtitle {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+@keyframes huettenSpin {
+    to { transform: rotate(360deg); }
+}
     </style>
 </head>
 <body>
+
+    <!-- Ladebildschirm -->
+    <div id="loading-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
+        <div class="loading-card">
+            <div class="loading-spinner-wrap">
+                <div class="loading-ring" aria-hidden="true"></div>
+                <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m3 11 9-8 9 8"/>
+                    <path d="M5 10v10h14V10"/>
+                    <path d="M9 20v-6h6v6"/>
+                </svg>
+            </div>
+            <div>
+                <div class="loading-title">HüttenPortal</div>
+                <div id="loading-status-text" class="loading-subtitle">Session &amp; Daten werden geladen …</div>
+            </div>
+        </div>
+    </div>
 
     <!-- Auth Bereich -->
     <div id="auth-section" class="container auth-container">
