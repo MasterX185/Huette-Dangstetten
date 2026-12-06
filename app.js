@@ -3,6 +3,7 @@ import {
     getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
+    linkWithPopup, fetchSignInMethodsForEmail,
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
@@ -164,27 +165,189 @@ function renderUserProfileBadge(user, options = { maxTags: 2, showEmail: true })
 `;
 }
 
-async function handleRSVPFromURL() {
-    const urlParams = new URLSearchParams(window.location.search);
-    const invId = urlParams.get('rsvp_inv');
-    const status = urlParams.get('rsvp_status');
+const PENDING_RSVP_STORAGE_KEY = 'pending_rsvp';
+const ALLOWED_RSVP_STATUSES = new Set(['yes', 'no', 'maybe']);
+let activeModalResponsesUnsubscribe = null;
+let rsvpToastTimeout = null;
 
-    if (invId && status && auth.currentUser) {
-        try {
-            const rsvpRef = doc(db, `invitations/${invId}/responses`, auth.currentUser.uid);
-            await setDoc(rsvpRef, {
-                userEmail: auth.currentUser.email,
-                userName: currentUserData?.name || auth.currentUser.email,
-                status: status,
-                respondedAt: serverTimestamp()
-            });
+function showRsvpToast(message, variant = 'info') {
+    const toast = document.getElementById('rsvp-toast');
+    if (!toast) {
+        console.log(`[RSVP ${variant}]:`, message);
+        return;
+    }
+    clearTimeout(rsvpToastTimeout);
+    toast.textContent = message;
+    toast.style.borderColor = variant === 'error'
+        ? 'var(--danger)'
+        : variant === 'success'
+            ? 'var(--success)'
+            : 'var(--border-strong)';
+    toast.style.color = variant === 'error'
+        ? 'var(--danger)'
+        : variant === 'success'
+            ? 'var(--success)'
+            : 'var(--text)';
+    toast.classList.remove('hidden');
+    rsvpToastTimeout = setTimeout(() => {
+        toast.classList.add('hidden');
+    }, 4200);
+}
 
-            refreshHomeInvitationOverview();
-            window.history.replaceState({}, document.title, window.location.pathname);
-            alert(status === 'yes' ? 'Vielen Dank! Deine Zusage wurde gespeichert.' : 'Schade! Deine Absage wurde gespeichert.');
-        } catch (err) {
-            console.error("Fehler beim Speichern der Rückmeldung:", err);
+function normalizeRsvpStatus(status) {
+    const normalized = String(status || '').trim().toLowerCase();
+    return ALLOWED_RSVP_STATUSES.has(normalized) ? normalized : null;
+}
+
+function capturePendingRSVPFromURL() {
+    try {
+        const url = new URL(window.location.href);
+        const invId = (url.searchParams.get('rsvp_inv') || '').trim();
+        const rawStatus = url.searchParams.get('rsvp_status');
+
+        if (invId || rawStatus !== null) {
+            const normalizedStatus = normalizeRsvpStatus(rawStatus);
+            if (invId && normalizedStatus) {
+                sessionStorage.setItem(PENDING_RSVP_STORAGE_KEY, JSON.stringify({
+                    invId,
+                    status: normalizedStatus
+                }));
+            } else if (invId) {
+                // Ungültigen Status markieren, damit pending_rsvp nach Login bereinigt wird
+                sessionStorage.setItem(PENDING_RSVP_STORAGE_KEY, JSON.stringify({
+                    invId,
+                    status: rawStatus || '__invalid__'
+                }));
+            }
+
+            url.searchParams.delete('rsvp_inv');
+            url.searchParams.delete('rsvp_status');
+            const cleanSearch = url.searchParams.toString();
+            const cleanUrl = `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${url.hash}`;
+            window.history.replaceState({}, document.title, cleanUrl);
         }
+    } catch (err) {
+        console.error('Fehler beim Auslesen der RSVP-URL-Parameter:', err);
+    }
+}
+
+capturePendingRSVPFromURL();
+
+function canUserRespondToInvitation(inv, user = auth.currentUser) {
+    if (!inv || !user) return false;
+    if (currentUserData?.role === 'admin') return true;
+    const recipients = Array.isArray(inv.recipients) ? inv.recipients : [];
+    const userEmail = (user.email || '').toLowerCase();
+    return recipients.some(rec => {
+        const normalized = String(rec || '').trim().toLowerCase();
+        return normalized === 'all' || (userEmail && normalized === userEmail) || rec === user.uid;
+    });
+}
+
+async function saveRSVPResponse(invId, rawStatus) {
+    if (!auth.currentUser) {
+        showRsvpToast('Bitte melde dich an, um auf die Einladung zu antworten.', 'error');
+        return false;
+    }
+
+    const status = normalizeRsvpStatus(rawStatus);
+    if (!status) {
+        showRsvpToast('Ungültiger RSVP-Status. Erlaubt sind nur Zusagen oder Absagen.', 'error');
+        return false;
+    }
+
+    let inv = invitationsCache[invId];
+    if (!inv) {
+        try {
+            const invSnap = await getDoc(doc(db, 'invitations', invId));
+            if (invSnap.exists()) {
+                inv = invSnap.data();
+                invitationsCache[invId] = inv;
+            }
+        } catch (err) {
+            if (err?.code === 'permission-denied') {
+                showRsvpToast('Keine Berechtigung für diese Einladung.', 'error');
+                return false;
+            }
+            throw err;
+        }
+    }
+
+    if (!inv) {
+        showRsvpToast('Die angefragte Einladung wurde nicht gefunden.', 'error');
+        return false;
+    }
+
+    if (!canUserRespondToInvitation(inv, auth.currentUser)) {
+        showRsvpToast('Du bist nicht als Empfänger für diese Einladung eingetragen.', 'error');
+        return false;
+    }
+
+    try {
+        const responseRef = doc(db, `invitations/${invId}/responses`, auth.currentUser.uid);
+        await setDoc(responseRef, {
+            userId: auth.currentUser.uid,
+            userEmail: auth.currentUser.email || '',
+            userName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
+            status,
+            respondedAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+        }, { merge: true });
+
+        await refreshHomeInvitationOverview();
+        showRsvpToast(
+            status === 'yes'
+                ? 'Vielen Dank! Deine Zusage wurde gespeichert.'
+                : status === 'no'
+                    ? 'Deine Absage wurde gespeichert.'
+                    : 'Deine Rückmeldung wurde gespeichert.',
+            'success'
+        );
+        return true;
+    } catch (err) {
+        if (err?.code === 'permission-denied') {
+            showRsvpToast('Zugriff verweigert: Du darfst nur deine eigene Rückmeldung speichern.', 'error');
+        } else {
+            console.error('Fehler beim Speichern der Rückmeldung:', err);
+            showRsvpToast(`Fehler beim Speichern der Rückmeldung: ${err.message}`, 'error');
+        }
+        return false;
+    }
+}
+
+async function handleRSVPFromURL() {
+    capturePendingRSVPFromURL();
+    const rawPending = sessionStorage.getItem(PENDING_RSVP_STORAGE_KEY);
+    if (!rawPending || !auth.currentUser) return;
+
+    let parsed = null;
+    try {
+        parsed = JSON.parse(rawPending);
+    } catch {
+        sessionStorage.removeItem(PENDING_RSVP_STORAGE_KEY);
+        return;
+    }
+
+    const invId = (parsed?.invId || '').trim();
+    const status = normalizeRsvpStatus(parsed?.status);
+
+    try {
+        if (!invId || !status) {
+            showRsvpToast('Der RSVP-Link enthält einen ungültigen Status.', 'error');
+            return;
+        }
+        const ok = await saveRSVPResponse(invId, status);
+if (ok) {
+    if (!invitationsCache[invId]) {
+        const snap = await getDoc(doc(db, 'invitations', invId));
+        if (snap.exists()) invitationsCache[invId] = snap.data();
+    }
+    if (invitationsCache[invId]) {
+        await window.openInvitationModal(invId);
+    }
+}
+    } finally {
+        sessionStorage.removeItem(PENDING_RSVP_STORAGE_KEY);
     }
 }
 
@@ -753,32 +916,16 @@ window.openInvitationModal = async (invId) => {
     const inv = invitationsCache[invId];
     if (!inv) return;
 
+    if (activeModalResponsesUnsubscribe) {
+        activeModalResponsesUnsubscribe();
+        activeModalResponsesUnsubscribe = null;
+    }
+
     const modal = document.getElementById('invitation-modal');
     const contentBox = document.getElementById('modal-content-box');
     const isAdmin = currentUserData && currentUserData.role === 'admin';
-    const isRecipient = auth.currentUser && inv.recipients?.includes(auth.currentUser.email);
+    const isRecipient = canUserRespondToInvitation(inv, auth.currentUser);
     if (!isAdmin && !isRecipient) return;
-    const userUid = auth.currentUser ? auth.currentUser.uid : null;
-
-    let yesList = [];
-    let noList = [];
-    let myCurrentStatus = null;
-
-    try {
-        const responsesSnap = await getDocs(collection(db, `invitations/${invId}/responses`));
-        responsesSnap.forEach(docSnap => {
-            const data = docSnap.data();
-            const displayName = data.userName || data.userEmail;
-            if (data.status === 'yes') yesList.push(displayName);
-            if (data.status === 'no') noList.push(displayName);
-
-            if (docSnap.id === userUid) {
-                myCurrentStatus = data.status;
-            }
-        });
-    } catch (err) {
-        console.error("Fehler beim Laden der Rückmeldungen:", err);
-    }
 
     contentBox.innerHTML = `
     <div class="inv-modal-header">
@@ -832,35 +979,20 @@ window.openInvitationModal = async (invId) => {
     <div class="inv-rsvp-section">
         <div class="inv-rsvp-label">Deine Rückmeldung</div>
         <div class="inv-rsvp-btns">
-            <button class="inv-rsvp-btn inv-rsvp-yes ${myCurrentStatus === 'yes' ? 'selected' : ''}" id="rsvp-yes-btn">
+            <button class="inv-rsvp-btn inv-rsvp-yes" id="rsvp-yes-btn">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
-                ${myCurrentStatus === 'yes' ? 'Zugesagt' : 'Ich komme'}
+                Ich komme
             </button>
-            <button class="inv-rsvp-btn inv-rsvp-no ${myCurrentStatus === 'no' ? 'selected' : ''}" id="rsvp-no-btn">
+            <button class="inv-rsvp-btn inv-rsvp-no" id="rsvp-no-btn">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                ${myCurrentStatus === 'no' ? 'Abgesagt' : 'Ich kann nicht'}
+                Ich kann nicht
             </button>
         </div>
     </div>
 
-    <div class="inv-attendees">
+    <div id="inv-attendees-dynamic" class="inv-attendees">
         <div class="inv-attendees-title">Teilnehmer-Status</div>
-        <div class="inv-attendees-row">
-            <span class="inv-attendee-dot" style="background:var(--success)"></span>
-            <span class="inv-info-label" style="color:var(--success)">Zusagen</span>
-            <span class="inv-attendees-count">${yesList.length}</span>
-        </div>
-        <div style="padding:4px 0 8px 18px">
-            ${yesList.length > 0 ? '<span class="inv-attendees-names">' + escapeHtml(yesList.join(', ')) + '</span>' : '<span class="inv-attendees-empty">Noch keine Zusagen</span>'}
-        </div>
-        <div class="inv-attendees-row">
-            <span class="inv-attendee-dot" style="background:var(--danger)"></span>
-            <span class="inv-info-label" style="color:var(--danger)">Absagen</span>
-            <span class="inv-attendees-count">${noList.length}</span>
-        </div>
-        <div style="padding:4px 0 0 18px">
-            ${noList.length > 0 ? '<span class="inv-attendees-names">' + escapeHtml(noList.join(', ')) + '</span>' : '<span class="inv-attendees-empty">Noch keine Absagen</span>'}
-        </div>
+        <span class="inv-attendees-empty">Lade Teilnehmerstatus …</span>
     </div>
 
     ${isAdmin ? `
@@ -879,27 +1011,30 @@ window.openInvitationModal = async (invId) => {
     document.getElementById('rsvp-no-btn').onclick = () => window.submitRSVP(invId, 'no');
 
     modal.classList.remove('hidden');
+
+    activeModalResponsesUnsubscribe = onSnapshot(
+        collection(db, `invitations/${invId}/responses`),
+        (responsesSnap) => renderModalResponses(responsesSnap, contentBox),
+        (err) => {
+            if (err?.code === 'permission-denied') {
+                showRsvpToast('Keine Berechtigung zum Lesen der Teilnehmerliste.', 'error');
+            } else {
+                console.error('Fehler beim Live-Laden der Rückmeldungen:', err);
+            }
+        }
+    );
 };
 
-window.submitRSVP = async (invId, status) => {
-    if (!auth.currentUser) return;
-    try {
-        const userRef = doc(db, `invitations/${invId}/responses`, auth.currentUser.uid);
-        await setDoc(userRef, {
-            userEmail: auth.currentUser.email,
-            userName: currentUserData?.name || auth.currentUser.email,
-            status: status,
-            updatedAt: serverTimestamp()
-        });
 
-        refreshHomeInvitationOverview();
-        window.openInvitationModal(invId);
-    } catch (err) {
-        alert('Fehler beim Speichern der Rückmeldung: ' + err.message);
-    }
+window.submitRSVP = async (invId, status) => {
+    await saveRSVPResponse(invId, status);
 };
 
 window.closeModal = () => {
+    if (activeModalResponsesUnsubscribe) {
+        activeModalResponsesUnsubscribe();
+        activeModalResponsesUnsubscribe = null;
+    }
     document.getElementById('invitation-modal').classList.add('hidden');
 };
 
@@ -1357,25 +1492,6 @@ if (forgotPasswordBtn) {
     });
 }
 
-async function signInWithProvider(provider, providerName) {
-    authMessage.innerText = '';
-    authMessage.style.color = 'var(--danger)';
-    try {
-        const result = await signInWithPopup(auth, provider);
-        await ensureUserDocument(result.user);
-    } catch (error) {
-        if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
-            try {
-                await signInWithRedirect(auth, provider);
-            } catch (redirectErr) {
-                authMessage.innerText = `${providerName}-Anmeldung fehlgeschlagen:${redirectErr.message}`;
-            }
-        } else {
-            authMessage.innerText = `${providerName}-Anmeldung fehlgeschlagen:${error.message}`;
-        }
-    }
-}
-
 googleLoginBtn?.addEventListener('click', () => {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
@@ -1387,6 +1503,63 @@ githubLoginBtn?.addEventListener('click', () => {
     provider.addScope('user:email');
     signInWithProvider(provider, 'GitHub');
 });
+
+let pendingGithubCredential = null;
+
+async function linkGithubToCurrentUser() {
+    authMessage.innerText = '';
+    authMessage.style.color = 'var(--danger)';
+
+    if (!auth.currentUser) {
+        authMessage.innerText = 'Bitte melde dich zuerst mit deinem bestehenden Konto (z. B. Google oder E-Mail) an, um GitHub zu verknüpfen.';
+        return;
+    }
+
+    try {
+        const provider = new GithubAuthProvider();
+        provider.addScope('user:email');
+        const result = await linkWithPopup(auth.currentUser, provider);
+        await ensureUserDocument(result.user);
+        authMessage.style.color = 'var(--success)';
+        authMessage.innerText = 'GitHub-Konto erfolgreich verknüpft.';
+    } catch (error) {
+        authMessage.style.color = 'var(--danger)';
+        if (error.code === 'auth/credential-already-in-use') {
+            authMessage.innerText = 'Dieses GitHub-Konto ist bereits mit einem anderen Nutzerkonto verknüpft.';
+        } else {
+            authMessage.innerText = `GitHub-Verknüpfung fehlgeschlagen: ${error.message}`;
+        }
+    }
+}
+
+async function signInWithProvider(provider, providerName) {
+    authMessage.innerText = '';
+    authMessage.style.color = 'var(--danger)';
+    try {
+        const result = await signInWithPopup(auth, provider);
+        await ensureUserDocument(result.user);
+    } catch (error) {
+        if (error.code === 'auth/account-exists-with-different-credential') {
+            const email = error.customData?.email;
+            pendingGithubCredential = provider instanceof GithubAuthProvider
+            ? GithubAuthProvider.credentialFromError(error)
+            : null;
+            const methods = email ? await fetchSignInMethodsForEmail(auth, email) : [];
+            const hint = methods.length ? ` (${methods.join(', ')})` : '';
+            authMessage.innerText = `Für ${email || 'diese E-Mail'} existiert bereits ein Konto${hint}. Melde dich zuerst damit an und verknüpfe GitHub anschließend.`;
+            return;
+        }
+        if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
+            try {
+                await signInWithRedirect(auth, provider);
+            } catch (redirectErr) {
+                authMessage.innerText = `${providerName}-Anmeldung fehlgeschlagen: ${redirectErr.message}`;
+            }
+        } else {
+            authMessage.innerText = `${providerName}-Anmeldung fehlgeschlagen: ${error.message}`;
+        }
+    }
+}
 
 async function eventRequestApi(payload, requiresAuth = false) {
     const headers = { 'Content-Type': 'application/json' };
