@@ -3373,8 +3373,7 @@
             </div>
         </div>
     </div>
-
-    <!-- Auth Bereich -->
+<!-- Auth Bereich -->
     <div id="auth-section" class="container auth-container">
         <div class="card glass-card" style="padding: 28px;">
             <div style="text-align: center; margin-bottom: 24px;">
@@ -3401,9 +3400,14 @@
             </div>
 
             <button id="auth-submit-btn" class="btn-primary" style="margin-bottom: 10px;">Anmelden</button>
+            <span id="auth-toggle-text" style="font-size: 0.85rem; color: var(--text-muted);">Noch keinen Account?</span>
+                <a href="#" id="auth-toggle-btn" class="auth-toggle-link">Registrieren</a>
             <div class="auth-divider">oder anmelden mit</div>
             <button id="google-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit Google anmelden</button>
             <button id="github-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit GitHub anmelden</button>
+
+
+
             <button id="open-event-request-btn" class="btn-secondary auth-provider-btn" type="button">Event anfragen</button>
             <div style="display:flex; gap:8px; margin-top:10px;">
                 <input id="event-access-key-input" type="text" placeholder="Anfrage-Schlüssel eingeben" aria-label="Anfrage-Schlüssel">
@@ -3418,10 +3422,7 @@
             <div style="text-align: center; border-top: 1px solid var(--border); padding-top: 16px;">
             <div id="adblocker-auth-notice" style="margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-container); font-size: 0.82rem; color: var(--text-muted); line-height: 1.45;">
     <strong>Hinweis zur Anmeldung mit Google oder GitHub:</strong> Falls sich kein Anmeldefenster öffnet oder die Anmeldung abbricht, deaktiviere bitte vorübergehend Werbe- oder Tracking-Blocker (z. B. AdGuard, uBlock) für diese Seite.
-</div>
-                <span id="auth-toggle-text" style="font-size: 0.85rem; color: var(--text-muted);">Noch keinen Account?</span>
-                <a href="#" id="auth-toggle-btn" style="color: var(--primary); font-weight: 600; font-size: 0.85rem; text-decoration: none; margin-left: 4px;">Registrieren</a>
-            </div>
+
             <div id="auth-message" style="color: var(--danger); font-size: 0.85rem; margin-top: 12px; text-align: center; font-weight: 500;"></div>
 
             <div style="text-align: center; border-top: 1px solid var(--border); padding-top: 14px; margin-top: 14px; font-size: 0.8rem; color: var(--text-muted); line-height: 1.45;">
@@ -3433,6 +3434,7 @@
             </div>
         </div>
     </div>
+
 
     <div id="guest-request-section" class="container auth-container hidden">
         <div class="card glass-card" style="padding:28px;">
