@@ -3,7 +3,7 @@ import {
     getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
-    linkWithPopup, fetchSignInMethodsForEmail,
+    linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
@@ -1454,6 +1454,7 @@ authSubmitBtn?.addEventListener('click', async () => {
             authMessage.innerText = 'Account erstellt! Bitte prüfe deinen Posteingang und bestätige deine E-Mail-Adresse.';
         } else {
             await signInWithEmailAndPassword(auth, email, password);
+            await consumePendingGithubCredential(auth.currentUser);
         }
     } catch (error) {
         authMessage.style.color = 'var(--danger)';
@@ -1506,12 +1507,50 @@ githubLoginBtn?.addEventListener('click', () => {
 
 let pendingGithubCredential = null;
 
+function setAuthStatusText(message, isSuccess = false) {
+    if (authMessage) {
+        authMessage.style.color = isSuccess ? 'var(--success)' : 'var(--danger)';
+        authMessage.innerText = message;
+    }
+    if (message && auth.currentUser) {
+        showRsvpToast(message, isSuccess ? 'success' : 'error');
+    }
+}
+
+async function consumePendingGithubCredential(user = auth.currentUser) {
+    if (!user || !pendingGithubCredential) return false;
+
+    const credentialToLink = pendingGithubCredential;
+    try {
+        await linkWithCredential(user, credentialToLink);
+        pendingGithubCredential = null;
+        await ensureUserDocument(user);
+        setAuthStatusText('GitHub-Konto wurde erfolgreich mit deinem bestehenden Konto verknüpft.', true);
+        return true;
+    } catch (error) {
+        if (error.code === 'auth/credential-already-in-use') {
+            pendingGithubCredential = null;
+            setAuthStatusText('Dieses GitHub-Konto ist bereits mit einem anderen Nutzerkonto verknüpft.');
+        } else if (error.code === 'auth/provider-already-linked') {
+            pendingGithubCredential = null;
+            setAuthStatusText('GitHub ist bereits mit diesem Konto verknüpft.', true);
+        } else {
+            setAuthStatusText(`GitHub-Verknüpfung fehlgeschlagen: ${error.message}`);
+        }
+        return false;
+    }
+}
+
 async function linkGithubToCurrentUser() {
-    authMessage.innerText = '';
-    authMessage.style.color = 'var(--danger)';
+    if (authMessage) authMessage.innerText = '';
 
     if (!auth.currentUser) {
-        authMessage.innerText = 'Bitte melde dich zuerst mit deinem bestehenden Konto (z. B. Google oder E-Mail) an, um GitHub zu verknüpfen.';
+        setAuthStatusText('Bitte melde dich zuerst mit deinem bestehenden Konto (z. B. Google oder E-Mail) an, um GitHub zu verknüpfen.');
+        return;
+    }
+
+    if (pendingGithubCredential) {
+        await consumePendingGithubCredential(auth.currentUser);
         return;
     }
 
@@ -1520,24 +1559,22 @@ async function linkGithubToCurrentUser() {
         provider.addScope('user:email');
         const result = await linkWithPopup(auth.currentUser, provider);
         await ensureUserDocument(result.user);
-        authMessage.style.color = 'var(--success)';
-        authMessage.innerText = 'GitHub-Konto erfolgreich verknüpft.';
+        setAuthStatusText('GitHub-Konto erfolgreich verknüpft.', true);
     } catch (error) {
-        authMessage.style.color = 'var(--danger)';
         if (error.code === 'auth/credential-already-in-use') {
-            authMessage.innerText = 'Dieses GitHub-Konto ist bereits mit einem anderen Nutzerkonto verknüpft.';
+            setAuthStatusText('Dieses GitHub-Konto ist bereits mit einem anderen Nutzerkonto verknüpft.');
         } else {
-            authMessage.innerText = `GitHub-Verknüpfung fehlgeschlagen: ${error.message}`;
+            setAuthStatusText(`GitHub-Verknüpfung fehlgeschlagen: ${error.message}`);
         }
     }
 }
 
 async function signInWithProvider(provider, providerName) {
-    authMessage.innerText = '';
-    authMessage.style.color = 'var(--danger)';
+    if (authMessage) authMessage.innerText = '';
     try {
         const result = await signInWithPopup(auth, provider);
         await ensureUserDocument(result.user);
+        await consumePendingGithubCredential(result.user);
     } catch (error) {
         if (error.code === 'auth/account-exists-with-different-credential') {
             const email = error.customData?.email;
@@ -1546,17 +1583,19 @@ async function signInWithProvider(provider, providerName) {
             : null;
             const methods = email ? await fetchSignInMethodsForEmail(auth, email) : [];
             const hint = methods.length ? ` (${methods.join(', ')})` : '';
-            authMessage.innerText = `Für ${email || 'diese E-Mail'} existiert bereits ein Konto${hint}. Melde dich zuerst damit an und verknüpfe GitHub anschließend.`;
+            setAuthStatusText(
+                `Für ${email || 'diese E-Mail'} existiert bereits ein Konto${hint}. Melde dich jetzt damit an – GitHub wird danach automatisch verknüpft.`
+            );
             return;
         }
         if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
             try {
                 await signInWithRedirect(auth, provider);
             } catch (redirectErr) {
-                authMessage.innerText = `${providerName}-Anmeldung fehlgeschlagen: ${redirectErr.message}`;
+                setAuthStatusText(`${providerName}-Anmeldung fehlgeschlagen: ${redirectErr.message}`);
             }
         } else {
-            authMessage.innerText = `${providerName}-Anmeldung fehlgeschlagen: ${error.message}`;
+            setAuthStatusText(`${providerName}-Anmeldung fehlgeschlagen: ${error.message}`);
         }
     }
 }
@@ -1821,6 +1860,7 @@ onAuthStateChanged(auth, async (user) => {
     if (user) {
         guestRequestSection.classList.add('hidden');
         currentUserData = await ensureUserDocument(user);
+        await consumePendingGithubCredential(user);
         startPresenceTracking(user);
         applyDesign(currentUserData.design || DEFAULT_DESIGN);
         authSection.classList.add('hidden');
