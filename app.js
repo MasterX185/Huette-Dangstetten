@@ -1589,6 +1589,7 @@ async function signInWithProvider(provider, providerName) {
             return;
         }
         if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
+            setAuthStatusText('Anmeldefenster wurde blockiert oder geschlossen. Bitte Popups und Werbeblocker (z. B. AdGuard) für diese Seite erlauben.');
             try {
                 await signInWithRedirect(auth, provider);
             } catch (redirectErr) {
@@ -1599,7 +1600,6 @@ async function signInWithProvider(provider, providerName) {
         }
     }
 }
-
 async function eventRequestApi(payload, requiresAuth = false) {
     const headers = { 'Content-Type': 'application/json' };
     if (requiresAuth && auth.currentUser) headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
