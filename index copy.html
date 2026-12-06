@@ -3386,7 +3386,24 @@
 </head>
 <body>
 
-    <!-- Auth Bereich -->
+    <!-- Ladebildschirm -->
+    <div id="loading-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
+        <div class="loading-card">
+            <div class="loading-spinner-wrap">
+                <div class="loading-ring" aria-hidden="true"></div>
+                <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m3 11 9-8 9 8"/>
+                    <path d="M5 10v10h14V10"/>
+                    <path d="M9 20v-6h6v6"/>
+                </svg>
+            </div>
+            <div>
+                <div class="loading-title">HüttenPortal</div>
+                <div id="loading-status-text" class="loading-subtitle">Session &amp; Daten werden geladen …</div>
+            </div>
+        </div>
+    </div>
+<!-- Auth Bereich -->
     <div id="auth-section" class="container auth-container">
         <div class="card glass-card" style="padding: 28px;">
             <div style="text-align: center; margin-bottom: 24px;">
@@ -3434,19 +3451,22 @@
 
             <div style="text-align: center; border-top: 1px solid var(--border); padding-top: 16px;">
             <div id="adblocker-auth-notice" style="margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-container); font-size: 0.82rem; color: var(--text-muted); line-height: 1.45;">
-    <strong>Hinweis zur Anmeldung mit Google oder GitHub:</strong> Falls sich kein Anmeldefenster öffnet oder die Anmeldung abbricht, deaktiviere bitte vorübergehend Werbe- oder Tracking-Blocker (z. B. AdGuard, uBlock) für diese Seite.
+                <strong>Hinweis zur Anmeldung mit Google oder GitHub:</strong> Falls sich kein Anmeldefenster öffnet oder die Anmeldung abbricht, deaktiviere bitte vorübergehend Werbe- oder Tracking-Blocker (z. B. AdGuard, uBlock) für diese Seite.
+            </div>
 
             <div id="auth-message" style="color: var(--danger); font-size: 0.85rem; margin-top: 12px; text-align: center; font-weight: 500;"></div>
 
             <div style="text-align: center; border-top: 1px solid var(--border); padding-top: 14px; margin-top: 14px; font-size: 0.8rem; color: var(--text-muted); line-height: 1.45;">
                 Bei Fragen &amp; Problemen wende dich bitte an:<br>
                 <a href="mailto:huette-dangstetten@gmx.de" style="color: var(--primary); font-weight: 700; text-decoration: underline;">huette-dangstetten@gmx.de</a>
-            </div>
+            </div><!-- <-- hier den Support-Block schließen -->
+
             <div style="text-align: center; margin-top: 10px;">
                 <button type="button" id="open-help-modal-btn" class="small-btn btn-secondary" style="font-size:0.78rem;">📖 Hilfe &amp; Anleitung öffnen</button>
             </div>
         </div>
     </div>
+
 
     <div id="guest-request-section" class="container auth-container hidden">
         <div class="card glass-card" style="padding:28px;">
