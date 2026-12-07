@@ -63,7 +63,7 @@ function showAccessDenied(message) {
         <main class="access-denied">
             <h1>Zugriff verweigert</h1>
             <p></p>
-            <a href="index.html">Zurück zur Startseite</a>
+            <a href="index.html" id="back-to-home-link">Zurück zur Startseite</a>
         </main>
     `;
 
