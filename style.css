@@ -3356,9 +3356,19 @@
 /* Admin-Panel */
 
 
+
 html.admin-checking body {
+    visibility: visible;
+}
+
+html.admin-checking body > :not(#loading-screen) {
     visibility: hidden;
 }
+
+html.admin-checking #loading-screen {
+    visibility: visible;
+}
+
 
 .access-denied {
     min-height: 100vh;
