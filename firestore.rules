@@ -5,11 +5,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
-      return isAuthenticated() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-    }
-
     function validCatalogItem(data, isFlatRate) {
       return data.keys().hasOnly([
           'name', 'priceCents', 'active', 'drinkIds', 'createdAt', 'updatedAt'
@@ -85,6 +80,13 @@ service cloud.firestore {
             (data.issueType == 'gift'
               ? data.flatRatePurchaseId == null
               : validFlatRateDrinkEntitlement(data)));
+    }
+
+    function isAdmin() {
+    return request.auth != null
+        && get(
+            /databases/$(database)/documents/users/$(request.auth.uid)
+        ).data.role == "admin";
     }
 
     function validFlatRateDrinkEntitlement(data) {
