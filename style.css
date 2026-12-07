@@ -3242,7 +3242,7 @@
         }
         :root[data-navigation="bottom"] #open-app-menu-btn { display: inline-flex; }
         :root[data-navigation="bottom"] #app-menu .menu-item { width: 100%; }
-        :root[data-navigation="bottom"] #app-menu [data-menu-tab]:not(#menu-event-requests-btn):not(#menu-help-btn) {
+        :root[data-navigation="bottom"] #app-menu [data-menu-tab]:not(#menu-event-requests-btn):not(#menu-help-btn):not(#menu-Admin-Panel-btn) {
             display: none;
         }
         @media (max-width: 640px) {
