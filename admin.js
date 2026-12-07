@@ -57,10 +57,13 @@ onAuthStateChanged(auth, async (user) => {
         }
 
         // Admin erfolgreich authentifiziert
+        applyAdminDesign(userSnap.data().design);
+        applyAdminTheme();
+            
         document.documentElement.classList.remove("admin-checking");
         document.body.classList.add("admin-authorized");
-
-        console.log("Admin-Zugriff erfolgreich:", user.uid);
+            
+        console.log("Admin-Zugriff erfolgreich:", user.uid);;
 
         // Hier später die eigentlichen Admin-Funktionen initialisieren.
 
@@ -72,3 +75,37 @@ onAuthStateChanged(auth, async (user) => {
         );
     }
 });
+
+
+
+const AVAILABLE_DESIGNS = [
+    'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
+    'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
+    'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
+    'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+    'aurora', 'zen', 'retro', 'highcontrast', 'compact',
+    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
+];
+
+function applyAdminDesign(design) {
+    const selectedDesign = AVAILABLE_DESIGNS.includes(design)
+        ? design
+        : 'forest';
+
+    document.documentElement.dataset.design = selectedDesign;
+}
+
+function applyAdminTheme() {
+    const savedTheme = localStorage.getItem('huettenportal-theme');
+
+    const isDark = savedTheme === 'dark' ||
+        (!savedTheme && window.matchMedia(
+            '(prefers-color-scheme: dark)'
+        ).matches);
+
+    document.documentElement.dataset.theme = isDark
+        ? 'dark'
+        : 'light';
+}
+
+
