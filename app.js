@@ -1907,6 +1907,8 @@ function updateUIForCurrentUser() {
 
     const isAdmin = currentUserData.role === 'admin';
     menuEventRequestsBtn?.classList.toggle('hidden', !isAdmin);
+    const menuAdminPanelBtn = document.getElementById('menu-Admin-Panel-btn');
+    menuAdminPanelBtn?.classList.toggle('hidden', !isAdmin);
     if (roleBadge) {
         roleBadge.innerText = isAdmin ? 'Admin' : 'User';
         roleBadge.className = isAdmin ? 'badge-admin' : 'badge-user';
