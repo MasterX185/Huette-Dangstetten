@@ -1,11 +1,43 @@
 
-import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
 
-// auth und db aus deiner bestehenden Firebase-Initialisierung verwenden.
-// Keine zweite initializeApp()-Instanz erzeugen.
+import {
+    getAuth,
+    onAuthStateChanged
+} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+
+import {
+    getFirestore,
+    doc,
+    getDoc
+} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+
+const firebaseConfig = {
+    apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
+    authDomain: "huette-dangstetten-3a737.firebaseapp.com",
+    databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "huette-dangstetten-3a737",
+    storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
+    appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
 
 document.documentElement.classList.add("admin-checking");
+
+function showAccessDenied(message) {
+    document.body.innerHTML = `
+        <main class="access-denied">
+            <h1>Zugriff verweigert</h1>
+            <p>${message}</p>
+            <a href="index.html">Zurück zur Startseite</a>
+        </main>
+    `;
+
+    document.documentElement.classList.remove("admin-checking");
+}
 
 onAuthStateChanged(auth, async (user) => {
     if (!user) {
@@ -17,43 +49,26 @@ onAuthStateChanged(auth, async (user) => {
         const userRef = doc(db, "users", user.uid);
         const userSnap = await getDoc(userRef);
 
-        const isAdmin =
-            userSnap.exists() &&
-            userSnap.data().role === "admin";
-
-        if (!isAdmin) {
-            document.body.innerHTML = `
-                <main class="access-denied">
-                    <h1>Zugriff verweigert</h1>
-                    <p>
-                        Du hast keine Berechtigung,
-                        das Admin-Panel aufzurufen.
-                    </p>
-                    <a href="index.html">Zurück zur Startseite</a>
-                </main>
-            `;
-            document.documentElement.classList.remove("admin-checking");
+        if (!userSnap.exists() || userSnap.data().role !== "admin") {
+            showAccessDenied(
+                "Du besitzt keine Berechtigung für das Admin-Panel."
+            );
             return;
         }
 
-        // Zugriff freigeben
+        // Admin erfolgreich authentifiziert
         document.documentElement.classList.remove("admin-checking");
         document.body.classList.add("admin-authorized");
 
-        // Erst ab hier Admin-Funktionen initialisieren.
-        initializeAdminPanel();
+        console.log("Admin-Zugriff erfolgreich:", user.uid);
+
+        // Hier später die eigentlichen Admin-Funktionen initialisieren.
 
     } catch (error) {
-        console.error("Fehler bei der Admin-Prüfung:", error);
+        console.error("Admin-Prüfung fehlgeschlagen:", error);
 
-        document.body.innerHTML = `
-            <main class="access-denied">
-                <h1>Zugriff nicht möglich</h1>
-                <p>Die Berechtigung konnte nicht überprüft werden.</p>
-                <a href="index.html">Zurück zur Startseite</a>
-            </main>
-        `;
-
-        document.documentElement.classList.remove("admin-checking");
+        showAccessDenied(
+            "Deine Berechtigung konnte nicht überprüft werden. Bitte versuche es später erneut."
+        );
     }
 });
