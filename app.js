@@ -1106,6 +1106,7 @@ const tabProfileContent = document.getElementById('tab-profile-content');
 const tabEventRequestsContent = document.getElementById('tab-event-requests-content');
 const tabHelpContent = document.getElementById('tab-help-content');
 const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
+const adminPanelBtn = document.getElementById('admin-panel-btn');
 
 function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('[data-menu-tab]').forEach(button => button.classList.remove('active'));
@@ -1242,6 +1243,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
         chat: [navChatBtn, tabChatContent, 'Chat'],
         profile: [navProfileBtn, tabProfileContent, 'Einstellungen'],
         'event-requests': [menuEventRequestsBtn, tabEventRequestsContent, 'Event-Anfragen'],
+        'admin': [adminPanelBtn, tabEventRequestsContent, 'Admin-Panel'],
         help: [menuHelpBtn, tabHelpContent, 'Hilfe & Support']
     };
     const target = tabMap[tabName];
@@ -1907,6 +1909,8 @@ function updateUIForCurrentUser() {
 
     const isAdmin = currentUserData.role === 'admin';
     menuEventRequestsBtn?.classList.toggle('hidden', !isAdmin);
+    adminEventRequestsBtn?.classList.toggle('hidden', !isAdmin);
+    adminPanelBtn?.classList.toggle('hidden', !isAdmin);
     if (roleBadge) {
         roleBadge.innerText = isAdmin ? 'Admin' : 'User';
         roleBadge.className = isAdmin ? 'badge-admin' : 'badge-user';
