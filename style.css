@@ -3349,3 +3349,23 @@
 .auth-toggle-link:active {
     transform: translateY(0);
 }
+
+
+
+
+/* Admin-Panel */
+
+
+html.admin-checking body {
+    visibility: hidden;
+}
+
+.access-denied {
+    min-height: 100vh;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    text-align: center;
+    padding: 24px;
+    font-family: sans-serif;
+}
