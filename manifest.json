@@ -1,6 +1,7 @@
 {
   "name": "HüttenPortal",
   "short_name": "Hütte",
+  "description": "Ein Portal für die Hütte Dangstetten",
   "start_url": "https://huette-dangstetten.vercel.app/",
   "display": "standalone",
   "background_color": "#ffffff",
