@@ -1,7 +1,7 @@
 {
-  "name": "Hütten-Manager",
+  "name": "HüttenPortal",
   "short_name": "Hütte",
-  "start_url": "https://masterx185.github.io/",
+  "start_url": "https://huette-dangstetten.vercel.app/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#111827",
