@@ -1,5 +1,8 @@
 # Hütten-Manager (Firebase Chat & Event Platform)
 
+![GitHub Release](https://img.shields.io/github/v/release/MasterX185/Huette-Dangstetten)
+
+
 A full-featured, mobile-first web application designed for group coordination, real-time communication, and invitation management. Built with **vanilla JavaScript**, **Firebase** (Authentication, Cloud Firestore), and **Leaflet maps**. The Cloudflare Worker archives email jobs in a private GitHub repository, where GitHub Actions sends them through SMTP.
 
 ---
