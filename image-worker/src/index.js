@@ -113,7 +113,8 @@ async function getGoogleAccessToken(env) {
 async function getUserDocument(uid, accessToken, env) {
     const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(uid)}`;
     const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (!response.ok) return null;
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`Firebase-Nutzerprofil konnte nicht geladen werden (HTTP ${response.status}).`);
     return firestoreDocument(await response.json());
 }
 
@@ -176,7 +177,14 @@ function pushPreference(user, type) {
 }
 
 async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) {
-    if (!tokens.length || !env.FIREBASE_PROJECT_ID) return { sent: 0, invalidTokens: [] };
+    if (!tokens.length) return { sent: 0, invalidTokens: [], errors: [] };
+    if (!env.FIREBASE_PROJECT_ID) {
+        return {
+            sent: 0,
+            invalidTokens: [],
+            errors: [{ code: "missing-project-id", message: "FIREBASE_PROJECT_ID fehlt in der Worker-Konfiguration." }]
+        };
+    }
     const url = `https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`;
     const stringData = Object.fromEntries(
         Object.entries(data || {})
@@ -185,6 +193,7 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
     );
     let sent = 0;
     const invalidTokens = [];
+    const errors = [];
     for (const token of tokens) {
         try {
             const response = await fetch(url, {
@@ -224,12 +233,20 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
                 if (errCode === "UNREGISTERED" || response.status === 404) {
                     invalidTokens.push(token);
                 }
+                errors.push({
+                    code: errCode || `HTTP_${response.status}`,
+                    message: String(errData?.error?.message || `FCM antwortete mit HTTP ${response.status}.`).slice(0, 300)
+                });
             }
         } catch (err) {
             console.warn("FCM-Push fehlgeschlagen:", err);
+            errors.push({
+                code: "network-error",
+                message: String(err?.message || "FCM konnte nicht erreicht werden.").slice(0, 300)
+            });
         }
     }
-    return { sent, invalidTokens };
+    return { sent, invalidTokens, errors };
 }
 
 function base64Utf8(value) {
@@ -248,8 +265,8 @@ function slugify(value) {
         .slice(0, 48) || "nachricht";
 }
 
-async function archiveEmail(category, recipients, title, body, context, env) {
-    if (!(await getEmailEnabled(env))) return false;
+async function archiveEmail(category, recipients, title, body, context, env, emailEnabled = null) {
+    if (emailEnabled === null ? !(await getEmailEnabled(env)) : !emailEnabled) return false;
     const validRecipients = recipients.filter(recipient =>
         recipient?.email && /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(recipient.email)
     );
@@ -303,7 +320,16 @@ async function sendNotifications(request, env, user) {
     if ((payload.type === "blog" || payload.type === "invitations") && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
-    const emailEnabled = await getEmailEnabled(env);
+    let emailEnabled = false;
+    const emailErrors = [];
+    if (payload.type !== "test") {
+        try {
+            emailEnabled = await getEmailEnabled(env);
+        } catch (error) {
+            emailErrors.push(String(error?.message || "E-Mail-Einstellung konnte nicht geladen werden."));
+            console.warn("E-Mail-Einstellung konnte nicht geladen werden:", error);
+        }
+    }
     const { token: accessToken } = await getGoogleAccessToken(env);
     const senderUser = await getUserDocument(user.payload.sub, accessToken, env);
     const senderName = senderUser?.name || senderUser?.email || "Dein Hütten-Team";
@@ -325,25 +351,38 @@ async function sendNotifications(request, env, user) {
 
     const recipients = [];
     const pushTargets = [];
+    let pushEnabledRecipients = 0;
     for (const uid of recipientUids) {
         const recipient = await getUserDocument(uid, accessToken, env);
         if (!recipient) continue;
-        const shouldSendEmail = (payload.type === "invitations" || payload.type === "test") ? true : notificationPreference(recipient, payload.type);
+        const shouldSendEmail = payload.type === "invitations"
+            ? true
+            : payload.type === "test"
+                ? false
+                : notificationPreference(recipient, payload.type);
         if (emailEnabled && shouldSendEmail && recipient.email) {
             recipients.push({ email: recipient.email, name: recipient.name || "" });
         }
         const shouldSendPush = payload.type === "test"
             ? recipient.pushPreferences?.pushEnabled === true
             : pushPreference(recipient, payload.type);
-        if (shouldSendPush && Array.isArray(recipient.pushTokens) && recipient.pushTokens.length) {
-            pushTargets.push({ uid, tokens: recipient.pushTokens.filter(t => typeof t === "string" && t) });
+        if (shouldSendPush) {
+            pushEnabledRecipients += 1;
+            const tokens = Array.isArray(recipient.pushTokens)
+                ? recipient.pushTokens.filter(token => typeof token === "string" && token)
+                : [];
+            if (tokens.length) {
+                pushTargets.push({ uid, tokens });
+            }
         }
     }
 
     let pushSent = 0;
+    let pushErrors = [];
     for (const target of pushTargets) {
         const pushResult = await sendFcmPushToTokens(target.tokens, title, body, { type: payload.type, ...extraParams }, accessToken, env);
         pushSent += pushResult.sent;
+        pushErrors = pushErrors.concat(pushResult.errors);
         if (pushResult.invalidTokens.length) {
             const remainingTokens = target.tokens.filter(t => !pushResult.invalidTokens.includes(t));
             await firestoreApi(`/users/${encodeURIComponent(target.uid)}?updateMask.fieldPaths=pushTokens`, {
@@ -353,7 +392,13 @@ async function sendNotifications(request, env, user) {
         }
     }
 
-    if (!recipients.length) return { email: 0, push: pushSent, emailEnabled };
+    const pushSummary = {
+        push: pushSent,
+        pushEnabledRecipients,
+        pushTargets: pushTargets.reduce((count, target) => count + target.tokens.length, 0),
+        pushErrors: pushErrors.slice(0, 5)
+    };
+    if (!recipients.length) return { email: 0, emailErrors, ...pushSummary, emailEnabled };
 
     const category = {
         blog: "Blogpost",
@@ -370,10 +415,17 @@ async function sendNotifications(request, env, user) {
         maps_display: mapsUrl ? "inline-block" : "none",
         status_display: extraParams.status_url || extraParams.statusUrl ? "inline-block" : "none"
     };
-    const archived = await archiveEmail(category, recipients, title, body, context, env);
+    let archived = false;
+    try {
+        archived = await archiveEmail(category, recipients, title, body, context, env, emailEnabled);
+    } catch (error) {
+        emailErrors.push(String(error?.message || "E-Mail-Auftrag konnte nicht archiviert werden."));
+        console.error("E-Mail-Auftrag konnte nicht archiviert werden:", error);
+    }
     return {
         email: archived ? recipients.length : 0,
-        push: pushSent,
+        emailErrors,
+        ...pushSummary,
         emailEnabled: archived ? true : emailEnabled
     };
 }

@@ -2241,23 +2241,29 @@ async function enableWebPushNotifications() {
         }
 
         const registration = await registerPushServiceWorker();
-        await loadPushConfig();
+        if (!(await loadPushConfig())) return false;
         const vapidKey = getEffectiveVapidKey();
-        let savedToken = '';
-        if (vapidKey && await isMessagingSupported()) {
-            const messaging = getMessaging(app);
-            const fcmToken = await getToken(messaging, {
-                vapidKey,
-                serviceWorkerRegistration: registration || undefined
-            });
-            if (fcmToken && auth.currentUser) {
-                savedToken = fcmToken;
-                const existingTokens = Array.isArray(currentUserData?.pushTokens) ? currentUserData.pushTokens : [];
-                const nextTokens = Array.from(new Set([fcmToken, ...existingTokens])).slice(0, 10);
-                await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushTokens: nextTokens });
-                currentUserData.pushTokens = nextTokens;
-            }
+        if (!vapidKey) {
+            if (status) status.innerText = 'Push nicht aktiviert: Ein Admin muss zuerst den öffentlichen VAPID-Schlüssel speichern.';
+            return false;
         }
+        if (!(await isMessagingSupported())) {
+            if (status) status.innerText = 'Dieser Browser unterstützt kein Firebase Cloud Messaging.';
+            return false;
+        }
+
+        const messaging = getMessaging(app);
+        const fcmToken = await getToken(messaging, {
+            vapidKey,
+            serviceWorkerRegistration: registration || undefined
+        });
+        if (!fcmToken || !auth.currentUser) {
+            throw new Error('Firebase hat keinen Geräte-Token zurückgegeben.');
+        }
+        const existingTokens = Array.isArray(currentUserData?.pushTokens) ? currentUserData.pushTokens : [];
+        const nextTokens = Array.from(new Set([fcmToken, ...existingTokens])).slice(0, 10);
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushTokens: nextTokens });
+        currentUserData.pushTokens = nextTokens;
         await initForegroundPushListener();
 
         const masterCheckbox = document.getElementById('notify-push-enabled');
@@ -2266,9 +2272,7 @@ async function enableWebPushNotifications() {
         await savePushPreferences();
 
         if (status) {
-            status.innerText = savedToken
-                ? 'Push-Benachrichtigungen aktiv (auch bei geschlossener App / offline-Warteschlange).'
-                : 'Browser-Benachrichtigungen aktiv. Für Push bei geschlossener App muss ein Admin den VAPID-Schlüssel hinterlegen.';
+            status.innerText = 'Push aktiviert. Geräte-Token wurde gespeichert.';
         }
         return true;
     } catch (error) {
@@ -2305,7 +2309,7 @@ async function emailSettingsApi(action, enabled) {
 }
 
 async function loadPushConfig() {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser) return false;
     try {
         const snap = await getDoc(doc(db, 'appConfig', 'push'));
         loadedPushVapidKey = snap.exists() ? (snap.data()?.vapidKey || '').trim() : '';
@@ -2327,10 +2331,12 @@ async function loadPushConfig() {
                 }
             }
         }
+        return true;
     } catch (error) {
         console.warn('Push-Konfiguration konnte nicht geladen werden:', error?.message || error);
         const status = document.getElementById('push-notification-status');
         if (status) status.innerText = `Push-Konfiguration konnte nicht geladen werden: ${error.message}`;
+        return false;
     }
 }
 
@@ -2395,16 +2401,33 @@ document.getElementById('notify-push-enabled')?.addEventListener('change', async
 document.getElementById('enable-push-btn')?.addEventListener('click', enableWebPushNotifications);
 document.getElementById('test-push-btn')?.addEventListener('click', async () => {
     const status = document.getElementById('push-notification-status');
-    if (!('Notification' in window)) {
-        if (status) status.innerText = 'Dieser Browser unterstützt keine Push-Benachrichtigungen.';
-        return;
+    if (!auth.currentUser) return;
+    if (!(await enableWebPushNotifications())) return;
+    if (status) status.innerText = 'FCM-Test wird gesendet …';
+    try {
+        const result = await dispatchNotifications(
+            'test',
+            [auth.currentUser.uid],
+            'HüttenPortal Test-Push',
+            'Der Push-Versand über Firebase Cloud Messaging funktioniert.',
+            { url: '/' }
+        );
+        if (result?.push > 0) {
+            if (status) status.innerText = `FCM hat den Test an ${result.push} Gerät(e) übergeben.`;
+        } else if (result?.pushErrors?.length) {
+            const firstError = result.pushErrors[0];
+            if (status) status.innerText = `FCM-Fehler (${firstError.code}): ${firstError.message}`;
+        } else if (!result?.pushEnabledRecipients) {
+            if (status) status.innerText = 'Der Worker sieht Push beim Nutzerkonto als deaktiviert. Bitte Push-Einstellungen speichern und erneut testen.';
+        } else if (!result?.pushTargets) {
+            if (status) status.innerText = 'Der Worker findet keinen Geräte-Token im Nutzerprofil. Bitte Push erneut aktivieren.';
+        } else {
+            if (status) status.innerText = 'FCM hat den Test nicht angenommen. Bitte Worker-Konfiguration prüfen.';
+        }
+    } catch (error) {
+        console.error('FCM-Test fehlgeschlagen:', error);
+        if (status) status.innerText = `FCM-Test fehlgeschlagen: ${error.message}`;
     }
-    if (Notification.permission !== 'granted') {
-        const granted = await enableWebPushNotifications();
-        if (!granted) return;
-    }
-    await showLocalWebNotification('HüttenPortal Test-Push', 'Push-Benachrichtigungen sind aktiv!', { tag: 'test-push' });
-    if (status) status.innerText = 'Test-Push wurde ausgelöst.';
 });
 
 document.getElementById('admin-email-enabled')?.addEventListener('change', async (event) => {
@@ -5981,10 +6004,19 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
     const preview = text || 'hat ein Bild geteilt.';
     try {
         const result = await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId });
-        if (result?.emailEnabled === false) setChatInputStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
+        if (result?.pushErrors?.length) {
+            const firstError = result.pushErrors[0];
+            setChatInputStatus(`Nachricht gesendet, FCM-Push fehlgeschlagen (${firstError.code}): ${firstError.message}`);
+        } else if (result?.pushEnabledRecipients && !result?.pushTargets) {
+            setChatInputStatus('Nachricht gesendet; bei Push-aktivierten Empfängern ist kein Geräte-Token registriert.');
+        } else if (recipientUids.length && !result?.pushEnabledRecipients) {
+            setChatInputStatus('Nachricht gesendet; Push ist bei den Empfängern deaktiviert.');
+        } else if (result?.emailEnabled === false) {
+            setChatInputStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
+        }
     } catch (error) {
-        console.error('E-Mail-Auftrag für Chatnachricht fehlgeschlagen:', error);
-        setChatInputStatus(`Nachricht gesendet, E-Mail-Auftrag fehlgeschlagen: ${error.message}`);
+        console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', error);
+        setChatInputStatus(`Nachricht gesendet, Benachrichtigung fehlgeschlagen: ${error.message}`);
     }
 }
 
