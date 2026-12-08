@@ -24,6 +24,7 @@ const firebaseConfig = {
     databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
     projectId: "huette-dangstetten-3a737",
     storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
+    messagingSenderId: "700971650309",
     appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
 };
 
@@ -5144,7 +5145,7 @@ function buildPollCardElement(poll) {
     card.innerHTML = `
         <div class="chat-poll-header">
             <span>Umfrage von <strong>${escapeHtml(poll.createdByName || 'Nutzer')}</strong></span>
-            <span>${timeStr}</span>
+            <div class="chat-poll-header-actions"><span>${timeStr}</span></div>
         </div>
         ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
@@ -5155,11 +5156,48 @@ function buildPollCardElement(poll) {
             ${ownIndices.length ? '<button class="small-btn btn-secondary chat-poll-withdraw-btn" type="button">Stimme zurückziehen</button>' : ''}
         </div>
     `;
+    if (currentUserData?.role === 'admin' && !poll.hasPendingWrites) {
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
+        deleteButton.className = 'chat-poll-delete-btn';
+        deleteButton.title = 'Abstimmung löschen (Admin)';
+        deleteButton.setAttribute('aria-label', 'Abstimmung löschen');
+        deleteButton.innerHTML = '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+        deleteButton.addEventListener('click', event => {
+            event.stopPropagation();
+            deleteChatPoll(poll.id);
+        });
+        card.querySelector('.chat-poll-header-actions')?.appendChild(deleteButton);
+    }
     card.querySelectorAll('[data-option-index]').forEach(button => {
         button.addEventListener('click', () => voteInChatPoll(poll, Number(button.dataset.optionIndex)));
     });
     card.querySelector('.chat-poll-withdraw-btn')?.addEventListener('click', () => withdrawChatPollVote(poll));
     return card;
+}
+
+async function deleteChatPoll(pollId) {
+    if (!auth.currentUser || currentUserData?.role !== 'admin' || !pollId) return;
+    if (!confirm('Möchtest du diese Abstimmung und alle Stimmen wirklich löschen?')) return;
+
+    const roomId = currentChatRoom;
+    try {
+        const votesSnapshot = await getDocs(collection(db, `chats/${roomId}/polls/${pollId}/pollVotes`));
+        for (let offset = 0; offset < votesSnapshot.docs.length; offset += 450) {
+            const batch = writeBatch(db);
+            votesSnapshot.docs.slice(offset, offset + 450).forEach(vote => batch.delete(vote.ref));
+            await batch.commit();
+        }
+        await deleteDoc(doc(db, `chats/${roomId}/polls`, pollId));
+        setChatInputStatus('');
+    } catch (error) {
+        if (error?.code === 'permission-denied') {
+            setChatInputStatus('Abstimmung konnte nicht gelöscht werden: Bitte deploye zuerst die aktualisierten Firestore-Regeln.');
+            return;
+        }
+        console.error('Abstimmung konnte nicht gelöscht werden:', error);
+        setChatInputStatus(`Abstimmung konnte nicht gelöscht werden: ${error.message}`);
+    }
 }
 
 const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏'];

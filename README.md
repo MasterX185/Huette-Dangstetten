@@ -23,7 +23,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Direct Messages (DMs):** Private 1-on-1 messaging between registered users.
 * **Chat Media & Dictation:** Images can be uploaded through the authenticated image API; speech input uses the browser's speech-recognition feature where available.
 * **Chat presence & receipts:** Online/last-seen and typing indicators use Firebase Realtime Database; messages show read receipts.
-* **Chat polls:** Members can create polls with 2–6 options and change their vote; results update live.
+* **Chat polls:** Members can create polls with 2–6 options and change their vote; results update live. Admins can delete polls and their votes.
 * **Chat moderation:** Admins can delete chat messages; Firestore rules enforce the admin-only permission.
 * **Group Settings Panel:** In-chat admin panel for quick tag management, participant lookup, and channel deletion.
 
