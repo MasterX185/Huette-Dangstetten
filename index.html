@@ -175,6 +175,10 @@
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg>
                 <span>Rangliste</span>
             </button>
+            <button class="menu-item" data-menu-tab="members" type="button">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>Nutzer</span>
+            </button>
             <button class="menu-item" data-menu-tab="chat" type="button">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 <span>Chat</span>
@@ -296,6 +300,10 @@
             <button class="bottom-nav-item" type="button" data-bottom-nav-item="leaderboard" data-menu-tab="leaderboard" aria-label="Rangliste">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 0-4 4"/></svg>
                 <span>Rangliste</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="members" data-menu-tab="members" aria-label="Nutzer">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>Nutzer</span>
             </button>
             <button class="bottom-nav-item" type="button" data-bottom-nav-item="profile" data-menu-tab="profile" aria-label="Einstellungen">
                 <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
@@ -469,6 +477,13 @@
 
                     <div id="chat-messages" class="chat-messages"></div>
                     <div id="chat-typing-banner" class="chat-typing-banner hidden" aria-live="polite"></div>
+                    <div id="chat-reply-preview" class="chat-reply-preview hidden" role="status" aria-live="polite">
+                        <div class="chat-reply-preview-content">
+                            <strong id="chat-reply-preview-sender"></strong>
+                            <span id="chat-reply-preview-text"></span>
+                        </div>
+                        <button id="chat-reply-cancel-btn" class="chat-reply-cancel-btn" type="button" aria-label="Antwort abbrechen" title="Antwort abbrechen">×</button>
+                    </div>
 
                     <div class="chat-input-area">
                         <input type="file" id="chat-image-file-input" accept="image/*" hidden>
@@ -516,6 +531,42 @@
                 <h3>Kasse &amp; Artikelverwaltung</h3>
                 <p class="settings-hint">Getränke, Flatrates und Buchungen werden jetzt zentral im neuen Admin-Panel verwaltet.</p>
                 <a class="small-btn" href="admin.html">Kassen- und Admin-Panel öffnen</a>
+            </section>
+        </div>
+
+        <div id="tab-members-content" class="container hidden">
+            <header style="margin-bottom:20px; padding:0 4px;">
+                <h2>Nutzer</h2>
+                <span style="font-size:.88rem; color:var(--text-muted);">Wähle ein Mitglied für persönliche Statistiken und Auszeichnungen.</span>
+            </header>
+            <p id="members-status" class="settings-hint" role="status" aria-live="polite"></p>
+            <section id="user-directory-panel" class="card">
+                <label class="admin-search-field">
+                    <span class="sr-only">Nutzer suchen</span>
+                    <input id="user-directory-search" type="search" placeholder="Namen suchen …" autocomplete="off">
+                </label>
+                <div id="user-directory-list" class="user-directory-grid"></div>
+            </section>
+            <section id="user-profile-panel" class="hidden">
+                <button id="user-profile-back" type="button" class="small-btn btn-secondary">← Alle Nutzer</button>
+                <div id="user-profile-header" class="card user-profile-heading"></div>
+                <section class="card">
+                    <h3>Gesamtstatistik</h3>
+                    <div id="user-profile-statistics" class="user-statistics-grid"></div>
+                </section>
+                <section class="card">
+                    <h3>Auszeichnungen &amp; Fortschritt</h3>
+                    <div id="user-profile-achievements" class="user-achievements-grid"></div>
+                </section>
+                <section id="user-profile-vouchers" class="card hidden">
+                    <h3>Deine Gutscheine</h3>
+                    <div id="user-profile-registration-promo" class="registration-voucher-card hidden"></div>
+                    <div id="user-profile-voucher-list" class="user-achievements-grid"></div>
+                </section>
+                <section class="card">
+                    <h3>Statistik je Hüttenfest</h3>
+                    <div id="user-profile-events" class="user-profile-event-list"></div>
+                </section>
             </section>
         </div>
 
@@ -605,6 +656,7 @@
                             <label class="notification-option" data-bottom-navigation-option="chat"><input type="checkbox" data-bottom-navigation-item="chat"><span>Chat</span></label>
                             <label class="notification-option" data-bottom-navigation-option="blog"><input type="checkbox" data-bottom-navigation-item="blog"><span>Blog</span></label>
                             <label class="notification-option" data-bottom-navigation-option="leaderboard"><input type="checkbox" data-bottom-navigation-item="leaderboard"><span>Rangliste</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="members"><input type="checkbox" data-bottom-navigation-item="members"><span>Nutzer</span></label>
                             <label class="notification-option" data-bottom-navigation-option="profile"><input type="checkbox" data-bottom-navigation-item="profile"><span>Einstellungen</span></label>
                             <label class="notification-option" data-bottom-navigation-option="hut-tasks"><input type="checkbox" data-bottom-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
                             <label class="notification-option" data-bottom-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
@@ -647,6 +699,9 @@
                         <label class="notification-option"><input type="checkbox" id="notify-push-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-chat"><span>Neue Chatnachrichten</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-invitations"><span>Neue und geänderte Einladungen</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-task-assignments"><span>Neue Aufgaben-Zuweisungen</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-event-summary"><span>Hüttenfest-Abschlussbericht</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-achievement-awards"><span>Neue Auszeichnungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
                     </div>
                     <span id="push-notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
@@ -662,6 +717,9 @@
                         <label class="notification-option"><input type="checkbox" id="notify-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-chat"><span>Neue Chatnachrichten</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-invitations"><span>Neue und geänderte Einladungen</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-task-assignments"><span>Neue Aufgaben-Zuweisungen</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-event-summary"><span>Hüttenfest-Abschlussbericht</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-achievement-awards"><span>Neue Auszeichnungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
                     </div>
                     <span id="notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>

@@ -49,6 +49,7 @@ Das HüttenPortal bietet drei Arten von Chaträumen:
 ### Zusätzliche Chat-Funktionen
 * **Bilder teilen:** Klicke auf das Bild-Symbol neben dem Eingabefeld, um ein Foto im Chat hochzuladen.
 * **Spracheingabe:** Klicke auf das Mikrofon-Symbol, um deinen Text einzusprechen (erfordert Mikrofon-Freigabe im Browser).
+* **Auf Nachrichten antworten:** Nutze den Antwort-Pfeil an einer Nachricht. Die Antwort zeigt einen Ausschnitt der zitierten Nachricht; ein Klick darauf springt zurück zur ursprünglichen Nachricht.
 
 ---
 
@@ -72,7 +73,11 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
   - Neue & geänderte Blogbeiträge
   - Neue Chatnachrichten
   - Neue & geänderte Einladungen
+  - Zuweisung zu Hütten-Aufgaben
+  - Abschlussstatistik eines Hüttenfests
+  - Neue Auszeichnungen
   - Neue Event-Anfragen (nur Admins)
+* **Push-Benachrichtigungen:** Aktiviere Push im Browser und wähle anschließend im Profil die gewünschten Push-Kategorien aus. Push-Mitteilungen funktionieren auch, wenn die App nicht geöffnet ist, sofern Browser und Betriebssystem Hintergrundbenachrichtigungen erlauben.
 * **Automatische Button-Anpassung in E-Mails:** E-Mails werden dynamisch optimiert. Links und Buttons (wie Google Maps oder Status-Buttons) werden nur dann in der E-Mail angezeigt, wenn für die jeweilige Benachrichtigung entsprechende Daten vorhanden sind[cite: 6].
 
 ### Chat
@@ -87,11 +92,12 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 Im Tab **Rangliste** sehen alle angemeldeten Mitglieder die Ausgaben und Getränke aller Accounts. Die Rangliste kann für den gesamten Zeitraum oder eine einzelne Einladung (das jeweilige Hüttenfest) angezeigt und nach Ausgaben, Getränken, Einzelkäufen oder gekauften Flatrates sortiert werden.
 
-Angezeigt werden Gesamtausgaben, alle ausgegebenen Getränke, Einzelkäufe, Flatrate-Getränke, Geschenke und gekaufte Flatrates. Getränke und Flatrate-Käufe werden als getrennte, unveränderliche Buchungen gespeichert.
+Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einzelkäufe, Flatrate-Getränke, Geschenke und gekaufte Flatrates. Getränke und Flatrate-Käufe werden als getrennte Buchungen gespeichert.
 
 ### Getränkesystem verwalten (Nur für Admins)
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
 * Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
+* Über **Produkte & Preise** im Admin-Panel oder **Produkte & Flatrates verwalten** in der Kasse öffnest du die zentrale Katalogverwaltung.
 * Beim Flatrate-Kauf werden Hüttenfest, Mitglied, Preis und enthaltene Getränke als Snapshot gespeichert. Eine Flatrate gilt ausschließlich für dieses Fest.
 * Getränke, die von einer für dieses Mitglied und Hüttenfest gekauften Flatrate abgedeckt sind, werden in der Kasse automatisch als kostenlos angezeigt und als Flatrate-Getränk gebucht. Sie zählen weiterhin in der Getränkestatistik.
 * Für nicht abgedeckte Getränke wählst du Einzelkauf oder Geschenk; eine passende gekaufte Flatrate wird automatisch angewendet:
@@ -101,9 +107,27 @@ Angezeigt werden Gesamtausgaben, alle ausgegebenen Getränke, Einzelkäufe, Flat
 * Frühere Einzelkäufe bleiben Einzelkäufe, wenn später eine Flatrate gekauft wird. Admins können auch sich selbst Getränke zuteilen oder Flatrates buchen.
 * Admins können fehlerhafte Buchungen aus der Liste der letzten Buchungen löschen. Sie werden aus den Ranglisten entfernt, aber als stornierte Buchung im Auditprotokoll erhalten. Kataloglöschungen entfernen nur die Vorlage; bereits erfasste Buchungen enthalten weiterhin ihre gespeicherten Snapshots.
 * Mit **Vollbild** kannst du die Kassenansicht vergrößern. Beende den Vollbildmodus über den Button oder die Escape-Taste.
-* **Kompetenzmodus** öffnet eine vereinfachte Kasse automatisch im Vollbild. Verwaltungsbereiche, Favoriten und die Buchungshistorie werden ausgeblendet; zum normalen Admin-Panel kommst du über **Kompetenzmodus beenden** oder Escape zurück. Bei sehr langen Listen bleibt nur der jeweilige Listenbereich scrollbar.
+* **Kompetenzmodus** öffnet eine vereinfachte Kasse automatisch im Vollbild. Im Namensschritt kann über **+ Gastkonto hinzufügen** ein Gast direkt angelegt werden; Verwaltungsbereiche, Favoriten und Buchungshistorie bleiben ausgeblendet. Zum normalen Admin-Panel kommst du über **Kompetenzmodus beenden** oder Escape zurück.
+* Im Warenkorb kannst du einen prozentualen oder festen Rabatt auf alle kostenpflichtigen Positionen oder nur auf ausgewählte Artikel anwenden. Gutscheine aus Auszeichnungen gelten für das hinterlegte alkoholfreie Getränk und lassen sich nur einmal einlösen.
+* Die Kassenübersicht zeigt Einnahmen nach Rabatten, gewährte Rabatte, ausgegebene Getränke und verkaufte Flatrates für den gesamten Zeitraum sowie für das ausgewählte Hüttenfest und den gewählten Tag.
+* Beim Bearbeiten eines Getränks kannst du optionale Einkaufskosten pro Getränk eintragen. Der angezeigte Überschuss zieht nur bekannte Getränkekosten ab; Steuern und sonstige Kosten sind nicht berücksichtigt. Alte Buchungen ohne Kostensnapshot und Getränke ohne eingetragene Kosten werden als fehlende Kosten ausgewiesen.
+* Über **Hüttenfest beenden & Bericht senden** sperrst du weitere Buchungen für dieses Fest. Mitglieder mit Zusage erhalten ihre Artikel- und Ausgabenstatistik über ihre aktivierten Benachrichtigungskanäle. Berichte, die über keinen Kanal angenommen wurden, können erneut angestoßen werden; bereits übermittelte Empfänger werden übersprungen.
+* Neue Aufgaben-Zuweisungen lösen ebenfalls eine Benachrichtigung gemäß den persönlichen E-Mail- und Push-Einstellungen aus.
+* Das Portal zeigt keine Promille-Schätzung an: Eine Berechnung aus erfassten Käufen wäre keine verlässliche Messung des Blutalkoholspiegels.
 * Unter **Gastkonten verwalten** kann ein Admin für eine Person ohne Portal-Konto ein Kassenprofil anlegen. Es ist kein Login und taucht nicht als registrierter Nutzer in Chats oder Aufgaben auf.
 * Sobald die Person ein richtiges Konto erstellt hat, wähle dieses beim Gastprofil aus und bestätige **Verknüpfen & Käufe übertragen**. Alle Buchungen einschließlich Stornos werden dem echten Konto zugeordnet; Buchungsdaten und Zeitpunkte bleiben erhalten. Danach wird das Gastprofil gelöscht und die Verknüpfung im Auditprotokoll festgehalten. Bei einem unterbrochenen Transfer kann ein Admin ihn für dasselbe Zielkonto fortsetzen.
+
+### Registrierungsgutschein
+* Bei einem neu erstellten Konto wird automatisch ein persönlicher Gutschein **10 kaufen + 1 gratis** angelegt und im eigenen Nutzerprofil angezeigt.
+* Für den Fortschritt zählen ab Beginn desselben Hüttenfests nur bezahlte Einzelkäufe von Getränken, die als alkoholfrei markiert sind. Geschenke, Flatrate-Getränke, stornierte Buchungen und der Gutschein-Drink selbst zählen nicht.
+* Eine gekaufte Flatrate bei diesem Hüttenfest schließt den Gutschein für genau dieses Fest aus. Beim Beenden des Hüttenfests verfällt der dortige Fortschritt.
+* Sobald 10 Käufe erreicht sind, kann ein Admin im Checkout den Gutschein für ein alkoholfreies Einzelkauf-Getränk auswählen. Die Einlösung ist einmalig und wird atomar mit der Buchung gespeichert.
+
+### Nutzerprofile und Auszeichnungen
+* Unter **Nutzer** kannst du Mitglieder öffnen und deren Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichte Auszeichnungen ansehen.
+* Admins richten Auszeichnungen im Admin-Panel ein. Wähle ein Getränk, die benötigte Anzahl und die Buchungsarten, die zählen sollen: Einzelkäufe, Geschenke und/oder Flatrate-Getränke.
+* Nur Getränke, die beim Buchen ausdrücklich als alkoholfrei markiert wurden, zählen. Frühere Buchungen ohne gespeicherten Alkoholfrei-Snapshot werden nicht nachträglich angerechnet.
+* Bei Erreichen gibt es eine Nachricht oder einen Einmalgutschein für ein alkoholfreies Gratisgetränk beziehungsweise einen Rabatt. Push und E-Mail richten sich nach den Benachrichtigungseinstellungen der Person. Auszeichnungen werden ausgewertet, sobald ein Admin das Admin-Panel geöffnet hat; bei geschlossenem Panel erfolgt die Vergabe beim nächsten Öffnen.
 
 ---
 
@@ -137,6 +161,11 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
   - **Rollen ändern:** Nutzer zu Admins befördern oder zurückstufen.
   - **Gruppen/Tags zuweisen:** Hakst du bei einem Nutzer z. B. `Orga` an, erhält dieser automatisch Zugriff auf den Chat-Kanal `#Orga`.
   - **Orte & Vorlagen:** Speichere häufig genutzte Standorte oder E-Mail-Texte für die Wiederverwendung.
+
+### Globalen E-Mail-Versand steuern
+* Der globale E-Mail-Schalter pausiert den regulären E-Mail-Versand. In-App- und Push-Mitteilungen werden davon nicht abgeschaltet.
+* Für ausdrücklich freigegebene Ausnahmeadressen kann der Versand trotz Pause weiterlaufen. Die Adressen werden zentral über `EMAIL_ALWAYS_ALLOWED_RECIPIENTS` im Cloudflare Worker und im privaten E-Mail-Repository konfiguriert.
+* Ist die Ausnahmeliste nicht eingerichtet oder enthält eine E-Mail keinen passenden Empfänger, wird bei pausiertem Versand nichts gesendet. Die Ausnahmeliste kann nur von Personen mit Zugriff auf die technischen Einstellungen verwaltet werden.
 
 ---
 

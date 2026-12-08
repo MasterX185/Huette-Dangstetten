@@ -185,6 +185,20 @@ function pushPreference(user, type) {
     return preferences.pushEnabled === true && preferences[type] !== false;
 }
 
+const WEB_PUSH_DEFAULT_LINK = "https://huette-dangstetten.vercel.app/";
+const WEB_PUSH_ALLOWED_HOSTS = new Set(["huette-dangstetten.vercel.app", "masterx185.github.io"]);
+
+function getWebPushLink(candidate) {
+    try {
+        const url = new URL(candidate || WEB_PUSH_DEFAULT_LINK);
+        return url.protocol === "https:" && WEB_PUSH_ALLOWED_HOSTS.has(url.hostname)
+            ? url.href
+            : WEB_PUSH_DEFAULT_LINK;
+    } catch {
+        return WEB_PUSH_DEFAULT_LINK;
+    }
+}
+
 async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) {
     if (!tokens.length) return { sent: 0, invalidTokens: [], errors: [] };
     if (!env.FIREBASE_PROJECT_ID) {
@@ -222,7 +236,7 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
                                 TTL: "86400"
                             },
                             fcm_options: {
-                                link: "https://huette-dangstetten.vercel.app/"
+                                link: getWebPushLink(stringData.url)
                             },
                             notification: {
                                 title,
@@ -328,11 +342,12 @@ async function sendNotifications(request, env, user) {
     } catch {
         throw new Error("Ungültige Benachrichtigungsdaten");
     }
-    const allowedTypes = new Set(["blog", "chat", "invitations", "test"]);
+    const allowedTypes = new Set(["blog", "chat", "invitations", "taskAssignments", "eventSummary", "achievementAwards", "test"]);
     if (!allowedTypes.has(payload.type) || !Array.isArray(payload.recipientUids) || payload.recipientUids.length > 100) {
         throw new Error("Ungültige Benachrichtigungsdaten");
     }
-    if ((payload.type === "blog" || payload.type === "invitations") && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+    if (["blog", "invitations", "taskAssignments", "eventSummary", "achievementAwards"].includes(payload.type) &&
+        !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
     let emailEnabled = false;
@@ -353,7 +368,7 @@ async function sendNotifications(request, env, user) {
     const body = String(payload.body || "Es gibt neue Aktivitäten.").slice(0, 500);
     const recipientUids = payload.type === "test"
         ? [user.payload.sub]
-        : payload.type === "invitations"
+        : ["invitations", "taskAssignments", "eventSummary", "achievementAwards"].includes(payload.type)
         ? [...new Set(payload.recipientUids)]
         : [...new Set(payload.recipientUids)].filter(uid => uid !== user.payload.sub);
 
@@ -420,6 +435,9 @@ async function sendNotifications(request, env, user) {
     const category = {
         blog: "Blogpost",
         invitations: "Einladung",
+        taskAssignments: "Benachrichtigung",
+        eventSummary: "Benachrichtigung",
+        achievementAwards: "Auszeichnung",
         chat: "Benachrichtigung",
         test: "Test"
     }[payload.type];

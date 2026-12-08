@@ -8,7 +8,8 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
-    query, orderBy, where, serverTimestamp, deleteDoc, updateDoc, getDocs, writeBatch
+    query, orderBy, where, serverTimestamp, deleteDoc, updateDoc, getDocs, writeBatch,
+    runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import {
     getDatabase, ref, set, remove, onDisconnect, onValue, push,
@@ -17,6 +18,7 @@ import {
 import {
     getMessaging, getToken, onMessage, isSupported as isMessagingSupported
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging.js";
+import { dispatchNotifications } from "./notifications.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -29,7 +31,6 @@ const firebaseConfig = {
 };
 
 const IMAGE_UPLOAD_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/upload";
-const NOTIFICATION_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/notify";
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 
@@ -48,6 +49,11 @@ let drinkCatalog = [];
 let flatRatesList = [];
 let drinkEntriesList = [];
 let beverageAuditLogs = [];
+let achievementDefinitionsList = [];
+let userAchievementAwardsList = [];
+let ownAchievementVouchers = [];
+let ownRegistrationVoucher = null;
+let selectedUserProfileId = '';
 let editingDrinkId = null;
 let editingFlatRateId = null;
 let selectedFlatRateDrinkIds = new Set();
@@ -73,6 +79,7 @@ let homeInvitationRequestId = 0;
 let homeInvitationError = '';
 let activeChatMessages = [];
 let activeChatPolls = [];
+let replyingToChatMessage = null;
 let roomReadReceiptsByUid = new Map();
 let messageReadByReaders = new Map();
 let activeMessageReadByUnsubscribes = new Map();
@@ -113,6 +120,9 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     blog: true,
     chat: true,
     invitations: true,
+    taskAssignments: true,
+    eventSummary: true,
+    achievementAwards: true,
     eventRequests: true
 };
 const DEFAULT_PUSH_PREFERENCES = {
@@ -120,6 +130,9 @@ const DEFAULT_PUSH_PREFERENCES = {
     blog: true,
     chat: true,
     invitations: true,
+    taskAssignments: true,
+    eventSummary: true,
+    achievementAwards: true,
     eventRequests: true
 };
 const FCM_VAPID_KEY = window.FCM_VAPID_KEY || '';
@@ -138,6 +151,7 @@ const BOTTOM_NAV_ITEMS = [
     { id: 'chat', adminOnly: false },
     { id: 'blog', adminOnly: false },
     { id: 'leaderboard', adminOnly: false },
+    { id: 'members', adminOnly: false },
     { id: 'profile', adminOnly: false },
     { id: 'hut-tasks', adminOnly: false },
     { id: 'event-requests', adminOnly: true },
@@ -145,7 +159,7 @@ const BOTTOM_NAV_ITEMS = [
     { id: 'help', adminOnly: false }
 ];
 const DEFAULT_BOTTOM_NAVIGATION_ITEMS = [
-    'home', 'invite', 'chat', 'blog', 'leaderboard', 'profile'
+    'home', 'invite', 'chat', 'blog', 'leaderboard', 'members', 'profile'
 ];
 
 function isValidBottomNavigationItems(items) {
@@ -406,28 +420,46 @@ if (ok) {
     }
 }
 
-async function ensureUserDocument(user) {
+async function ensureUserDocument(user, profileDetails = {}) {
     if (!user) return null;
     const userRef = doc(db, "users", user.uid);
-    const userDoc = await getDoc(userRef);
+    const data = await runTransaction(db, async transaction => {
+        const userSnapshot = await transaction.get(userRef);
+        if (!userSnapshot.exists()) {
+            const voucherRef = doc(db, 'registrationVouchers', user.uid);
+            const voucherSnapshot = await transaction.get(voucherRef);
+            if (voucherSnapshot.exists()) {
+                throw new Error('Das Registrierungsgeschenk ist bereits angelegt, aber das Nutzerprofil fehlt.');
+            }
+            const newUserData = {
+                name: profileDetails.name?.trim() || user.displayName || user.email?.split('@')[0] || 'Neuer Nutzer',
+                email: user.email || '',
+                role: 'user',
+                tags: [],
+                design: DEFAULT_DESIGN,
+                bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
+                bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
+                notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
+                pushPreferences: { ...DEFAULT_PUSH_PREFERENCES }
+            };
+            transaction.set(userRef, newUserData);
+            transaction.set(voucherRef, {
+                userId: user.uid,
+                promoType: 'signupBuyTenGetOne',
+                status: 'available',
+                createdAt: serverTimestamp()
+            });
+            return newUserData;
+        }
 
-    if (!userDoc.exists()) {
-        const newUserData = {
-            name: user.displayName || user.email?.split('@')[0] || 'Neuer Nutzer',
-            email: user.email || '',
-            role: 'user',
-            tags: [],
-            design: DEFAULT_DESIGN,
-            bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
-            bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
-            notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
-            pushPreferences: { ...DEFAULT_PUSH_PREFERENCES }
-        };
-        await setDoc(userRef, newUserData);
-        return newUserData;
-    }
-    
-    const data = userDoc.data();
+        const existingData = userSnapshot.data();
+        const requestedName = profileDetails.name?.trim();
+        if (requestedName && requestedName !== existingData.name) {
+            transaction.update(userRef, { name: requestedName });
+            existingData.name = requestedName;
+        }
+        return existingData;
+    });
 
     // Synchronisiert geänderte/bestätigte E-Mail-Adresse mit Firestore
     if (user.email && data.email !== user.email) {
@@ -573,6 +605,8 @@ function stopAllListeners() {
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
     activeChatPolls = [];
+    replyingToChatMessage = null;
+    renderChatReplyPreview();
     roomReadReceiptsByUid.clear();
     messageReadByReaders.clear();
     messageReactionsByMessageId.clear();
@@ -1234,6 +1268,7 @@ const tabHomeContent = document.getElementById('tab-home-content');
 const tabInviteContent = document.getElementById('tab-invite-content');
 const tabBlogContent = document.getElementById('tab-blog-content');
 const tabLeaderboardContent = document.getElementById('tab-leaderboard-content');
+const tabMembersContent = document.getElementById('tab-members-content');
 const tabChatContent = document.getElementById('tab-chat-content');
 const tabProfileContent = document.getElementById('tab-profile-content');
 const tabEventRequestsContent = document.getElementById('tab-event-requests-content');
@@ -1242,7 +1277,7 @@ const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
 
 function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('[data-menu-tab]').forEach(button => button.classList.remove('active'));
-    [tabHomeContent, tabInviteContent, tabBlogContent, tabLeaderboardContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
+    [tabHomeContent, tabInviteContent, tabBlogContent, tabLeaderboardContent, tabMembersContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
     if (activeContent) activeContent.classList.remove('hidden');
     if (activeContent === tabInviteContent && map) {
@@ -1455,6 +1490,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
         invite: [navInviteBtn, tabInviteContent, 'Einladungen'],
         blog: [navBlogBtn, tabBlogContent, 'Blog'],
         leaderboard: [document.querySelector('#app-menu [data-menu-tab="leaderboard"]'), tabLeaderboardContent, 'Rangliste'],
+        members: [document.querySelector('#app-menu [data-menu-tab="members"]'), tabMembersContent, 'Nutzer'],
         chat: [navChatBtn, tabChatContent, 'Chat'],
         profile: [navProfileBtn, tabProfileContent, 'Einstellungen'],
         'event-requests': [menuEventRequestsBtn, tabEventRequestsContent, 'Event-Anfragen'],
@@ -1467,6 +1503,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
     if (tabName === 'home') renderHomeOverview();
     if (tabName === 'profile') renderProfileTags();
     if (tabName === 'leaderboard') renderDrinkLeaderboard();
+    if (tabName === 'members') renderUserDirectory();
     if (tabName === 'event-requests') loadAdminEventRequests();
     if (tabName === 'chat') {
         if (window.innerWidth < 768 && markCurrentChatAsRead) {
@@ -1684,16 +1721,7 @@ authSubmitBtn?.addEventListener('click', async () => {
                 return; 
             }
             const cred = await createUserWithEmailAndPassword(auth, email, password);
-            await setDoc(doc(db, "users", cred.user.uid), {
-                name,
-                email,
-                role: 'user',
-                tags: [],
-                design: DEFAULT_DESIGN,
-                bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
-                bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
-                notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
-            }, { merge: true });
+            await ensureUserDocument(cred.user, { name });
             await sendEmailVerification(cred.user);
             authMessage.style.color = 'var(--success)';
             authMessage.innerText = 'Account erstellt! Bitte prüfe deinen Posteingang und bestätige deine E-Mail-Adresse.';
@@ -2126,6 +2154,10 @@ onAuthStateChanged(auth, async (user) => {
         drinkCatalog = [];
         flatRatesList = [];
         drinkEntriesList = [];
+        achievementDefinitionsList = [];
+        userAchievementAwardsList = [];
+        ownAchievementVouchers = [];
+        ownRegistrationVoucher = null;
         beverageAuditLogs = [];
         appInitialized = false;
         stopAllListeners();
@@ -2189,6 +2221,9 @@ const notificationPreferenceFields = {
     blog: 'notify-blog',
     chat: 'notify-chat',
     invitations: 'notify-invitations',
+    taskAssignments: 'notify-task-assignments',
+    eventSummary: 'notify-event-summary',
+    achievementAwards: 'notify-achievement-awards',
     eventRequests: 'notify-event-requests'
 };
 
@@ -2197,6 +2232,9 @@ const pushPreferenceFields = {
     blog: 'notify-push-blog',
     chat: 'notify-push-chat',
     invitations: 'notify-push-invitations',
+    taskAssignments: 'notify-push-task-assignments',
+    eventSummary: 'notify-push-event-summary',
+    achievementAwards: 'notify-push-achievement-awards',
     eventRequests: 'notify-push-event-requests'
 };
 
@@ -2244,7 +2282,7 @@ function setEmailNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
+    ['notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -2256,7 +2294,7 @@ function setPushNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-event-requests'].forEach(id => {
+    ['notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -2409,19 +2447,6 @@ async function enableWebPushNotifications() {
     }
 }
 
-async function dispatchNotifications(type, recipientUids, title, body, data = {}) {
-    if (!auth.currentUser || !recipientUids?.length) return null;
-    const token = await auth.currentUser.getIdToken();
-    const response = await fetch(NOTIFICATION_WORKER_URL, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, recipientUids, title, body, data })
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result?.error || 'E-Mail-Auftrag konnte nicht archiviert werden.');
-    return result;
-}
-
 async function emailSettingsApi(action, enabled) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
     const token = await auth.currentUser.getIdToken();
@@ -2533,6 +2558,7 @@ document.getElementById('test-push-btn')?.addEventListener('click', async () => 
     if (status) status.innerText = 'FCM-Test wird gesendet …';
     try {
         const result = await dispatchNotifications(
+            auth.currentUser,
             'test',
             [auth.currentUser.uid],
             'HüttenPortal Test-Push',
@@ -2711,6 +2737,7 @@ function loadUsers() {
             usersList.push({ id: docSnap.id, ...data });
         });
         renderDrinkLeaderboard();
+        renderUserDirectory();
         if (currentUserData && currentUserData.role === 'admin') {
             renderUserChips();
             renderAdminUsers();
@@ -3171,7 +3198,7 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
             });
             blogSaved = true;
             await refreshSavedBlogList();
-            const result = await dispatchNotifications('blog', usersList.map(user => user.id), `Blogbeitrag aktualisiert: ${title}`, emailBody, { blogId });
+            const result = await dispatchNotifications(auth.currentUser, 'blog', usersList.map(user => user.id), `Blogbeitrag aktualisiert: ${title}`, emailBody, { blogId });
             alert(result?.emailEnabled === false
                 ? 'Blogbeitrag aktualisiert. Der globale E-Mail-Versand ist pausiert.'
                 : result?.email
@@ -3186,7 +3213,7 @@ document.getElementById('create-blog-btn')?.addEventListener('click', async () =
             });
             blogSaved = true;
             await refreshSavedBlogList();
-            const result = await dispatchNotifications('blog', usersList.map(user => user.id), `Neuer Blogbeitrag: ${title}`, emailBody, { blogId: blogRef.id });
+            const result = await dispatchNotifications(auth.currentUser, 'blog', usersList.map(user => user.id), `Neuer Blogbeitrag: ${title}`, emailBody, { blogId: blogRef.id });
             alert(result?.emailEnabled === false
                 ? 'Blogbeitrag veröffentlicht. Der globale E-Mail-Versand ist pausiert.'
                 : result?.email
@@ -3873,6 +3900,314 @@ async function deleteCatalogItem(type, item) {
     }
 }
 
+function getUserCashStatistics(userId) {
+    const stats = {
+        spentCents: 0,
+        discountCents: 0,
+        drinkCount: 0,
+        singleCount: 0,
+        flatRateDrinkCount: 0,
+        giftCount: 0,
+        flatRatePurchaseCount: 0,
+        nonAlcoholicDrinkCount: 0,
+        events: new Map()
+    };
+    const entries = drinkEntriesList.filter(entry => entry.userId === userId && !entry.voidedAt);
+
+    entries.forEach(entry => {
+        const chargedCents = Number(entry.chargedCents) || 0;
+        const discountCents = Number(entry.checkoutDiscountCents) || 0;
+        stats.spentCents += chargedCents - discountCents;
+        stats.discountCents += discountCents;
+
+        const eventKey = entry.invitationId || entry.eventName || 'unknown';
+        const event = stats.events.get(eventKey) || {
+            name: entry.eventName || 'Hüttenfest',
+            spentCents: 0,
+            discountCents: 0,
+            drinkCount: 0,
+            singleCount: 0,
+            flatRateDrinkCount: 0,
+            giftCount: 0,
+            flatRatePurchaseCount: 0
+        };
+        event.spentCents += chargedCents - discountCents;
+        event.discountCents += discountCents;
+
+        if (entry.recordType === 'drinkIssue') {
+            stats.drinkCount += 1;
+            event.drinkCount += 1;
+            if (entry.issueType === 'single') {
+                stats.singleCount += 1;
+                event.singleCount += 1;
+            } else if (entry.issueType === 'flatRate') {
+                stats.flatRateDrinkCount += 1;
+                event.flatRateDrinkCount += 1;
+            } else if (entry.issueType === 'gift') {
+                stats.giftCount += 1;
+                event.giftCount += 1;
+            }
+            if (entry.drinkAlcoholFree === true) stats.nonAlcoholicDrinkCount += 1;
+        } else if (entry.recordType === 'flatRatePurchase') {
+            stats.flatRatePurchaseCount += 1;
+            event.flatRatePurchaseCount += 1;
+        }
+        stats.events.set(eventKey, event);
+    });
+
+    return stats;
+}
+
+function getNonAlcoholicAchievementCount(userId, achievement) {
+    const allowedIssueTypes = new Set(achievement.countIssueTypes || []);
+    return drinkEntriesList.filter(entry => {
+        if (entry.userId !== userId || entry.recordType !== 'drinkIssue' || entry.voidedAt ||
+            entry.rewardVoucherId || entry.drinkId !== achievement.drinkId ||
+            !allowedIssueTypes.has(entry.issueType)) {
+            return false;
+        }
+        return entry.drinkAlcoholFree === true;
+    }).length;
+}
+
+function registrationPromoDate(value) {
+    if (!value) return null;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    if (typeof value.toDate === 'function') {
+        const date = value.toDate();
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+    if (typeof value.seconds === 'number') {
+        const date = new Date(value.seconds * 1000);
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+    return parseInvitationDate(String(value));
+}
+
+function getRegistrationPromoEvent() {
+    const events = leaderboardEventsList
+        .map(event => ({
+            event,
+            start: registrationPromoDate(event.datetime || event.date || event.eventDate)
+        }))
+        .filter(item => item.start)
+        .sort((first, second) => first.start.getTime() - second.start.getTime());
+    const now = Date.now();
+    const started = events.filter(item => !item.event.endedAt && item.start.getTime() <= now);
+    if (started.length) return started.at(-1);
+    const upcoming = events.find(item => !item.event.endedAt && item.start.getTime() > now);
+    return upcoming || events.at(-1) || null;
+}
+
+function getRegistrationPromoProgress(userId, event, start) {
+    const eventEntries = drinkEntriesList.filter(entry =>
+        entry.userId === userId && entry.invitationId === event.id && !entry.voidedAt
+    );
+    const hasFlatRate = eventEntries.some(entry => entry.recordType === 'flatRatePurchase');
+    const count = eventEntries.filter(entry => {
+        if (entry.recordType !== 'drinkIssue' ||
+            entry.issueType !== 'single' ||
+            entry.drinkAlcoholFree !== true ||
+            entry.rewardVoucherId ||
+            entry.registrationVoucherId ||
+            (Number(entry.chargedCents) || 0) <= (Number(entry.checkoutDiscountCents) || 0)) {
+            return false;
+        }
+        const createdAt = registrationPromoDate(entry.createdAt);
+        return createdAt && createdAt.getTime() >= start.getTime();
+    }).length;
+    return { count, hasFlatRate };
+}
+
+function renderRegistrationPromoCard(userId) {
+    const container = document.getElementById('user-profile-registration-promo');
+    if (!container) return;
+    if (userId !== auth.currentUser?.uid || !ownRegistrationVoucher) {
+        container.classList.add('hidden');
+        container.innerHTML = '';
+        return;
+    }
+
+    container.classList.remove('hidden');
+    const selection = getRegistrationPromoEvent();
+    let status = 'Der Gutschein kann beim nächsten Hüttenfest eingesetzt werden.';
+    if (ownRegistrationVoucher.status === 'redeemed') {
+        status = 'Dein einmaliger Registrierungsgutschein wurde bereits eingelöst.';
+    } else if (selection) {
+        const { event, start } = selection;
+        const eventName = event.subject || event.eventName || 'Hüttenfest';
+        const progress = getRegistrationPromoProgress(userId, event, start);
+        if (event.endedAt) {
+            status = `Der Fortschritt für ${eventName} ist am Festende verfallen (${Math.min(progress.count, 10)}/10).`;
+        } else if (start.getTime() > Date.now()) {
+            status = `Der Zähler für ${eventName} startet am ${start.toLocaleString('de-DE')}.`;
+        } else if (progress.hasFlatRate) {
+            status = `Für ${eventName} wurde eine Flatrate gekauft. Dieses Fest zählt deshalb nicht für den Gutschein.`;
+        } else if (progress.count >= 10) {
+            status = `10/10 erreicht! Dein Gratisgetränk kannst du bei ${eventName} jetzt einmalig an der Kasse einlösen.`;
+        } else {
+            status = `${eventName}: ${progress.count}/10 bezahlte Einzelkäufe alkoholfreier Getränke. Der Fortschritt verfällt am Festende.`;
+        }
+    }
+    container.innerHTML = `
+        <img src="registration-voucher.jpeg" alt="Registrierungsgutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten" loading="lazy">
+        <div>
+            <strong>Dein Registrierungsgeschenk</strong>
+            <p>${escapeHtml(status)}</p>
+        </div>
+    `;
+}
+
+function userAvatarMarkup(user) {
+    const name = user.name || user.displayName || 'Nutzer';
+    const initial = escapeHtml(name.slice(0, 1).toLocaleUpperCase('de-DE'));
+    const photoUrl = typeof user.photoURL === 'string' && /^https:\/\//i.test(user.photoURL)
+        ? user.photoURL
+        : '';
+    return `<span class="user-directory-avatar">${photoUrl
+        ? `<img src="${escapeHtml(photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+        : initial}</span>`;
+}
+
+function renderUserDirectory() {
+    const directory = document.getElementById('user-directory-list');
+    const detail = document.getElementById('user-profile-panel');
+    const directoryPanel = document.getElementById('user-directory-panel');
+    if (!directory || !detail || !directoryPanel) return;
+
+    const selectedUser = usersList.find(user => user.id === selectedUserProfileId);
+    if (selectedUser) {
+        directoryPanel.classList.add('hidden');
+        detail.classList.remove('hidden');
+        renderUserProfile(selectedUser);
+        return;
+    }
+
+    selectedUserProfileId = '';
+    detail.classList.add('hidden');
+    directoryPanel.classList.remove('hidden');
+    const searchTerm = document.getElementById('user-directory-search')?.value.trim().toLocaleLowerCase('de-DE') || '';
+    const matchingUsers = usersList
+        .filter(user => (user.name || user.displayName || 'Nutzer').toLocaleLowerCase('de-DE').includes(searchTerm))
+        .slice()
+        .sort((first, second) =>
+            (first.name || first.displayName || '').localeCompare(second.name || second.displayName || '', 'de-DE')
+        );
+    directory.innerHTML = matchingUsers.length
+        ? matchingUsers.map(user => `
+            <button type="button" class="user-directory-card" data-user-profile="${escapeHtml(user.id)}">
+                ${userAvatarMarkup(user)}
+                <span><strong>${escapeHtml(user.name || user.displayName || 'Nutzer')}</strong><small>Profilstatistik öffnen</small></span>
+                <span class="user-directory-chevron" aria-hidden="true">›</span>
+            </button>
+        `).join('')
+        : '<p class="home-overview-empty">Keine Nutzer gefunden.</p>';
+}
+
+function renderUserProfile(user) {
+    const stats = getUserCashStatistics(user.id);
+    const header = document.getElementById('user-profile-header');
+    header.innerHTML = `${userAvatarMarkup(user)}<div><h3>${escapeHtml(user.name || user.displayName || 'Nutzer')}</h3><span>${user.role === 'admin' ? 'Administrator' : 'Mitglied'}</span></div>`;
+
+    const values = [
+        ['Ausgaben nach Rabatten', formatEuro(stats.spentCents)],
+        ['Rabatte erhalten', formatEuro(stats.discountCents)],
+        ['Getränke insgesamt', stats.drinkCount],
+        ['Einzelkäufe', stats.singleCount],
+        ['Getränke über Flatrate', stats.flatRateDrinkCount],
+        ['Geschenke', stats.giftCount],
+        ['Flatrates gekauft', stats.flatRatePurchaseCount],
+        ['Alkoholfreie Getränke', stats.nonAlcoholicDrinkCount]
+    ];
+    document.getElementById('user-profile-statistics').innerHTML = values.map(([label, value]) => `
+        <div class="user-statistic-card"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div>
+    `).join('');
+
+    const awards = userAchievementAwardsList.filter(award => award.userId === user.id);
+    const achievements = achievementDefinitionsList.filter(achievement => achievement.active !== false);
+    const achievementRows = achievements.map(achievement => {
+        const award = awards.find(item => item.achievementId === achievement.id);
+        const count = getNonAlcoholicAchievementCount(user.id, achievement);
+        const target = Number(achievement.targetCount) || 1;
+        const progress = Math.min(count, target);
+        return `
+            <article class="user-achievement-card ${award ? 'earned' : ''}">
+                <span class="user-achievement-icon" aria-hidden="true">${award ? '🏅' : '○'}</span>
+                <div><strong>${escapeHtml(achievement.name || 'Auszeichnung')}</strong>
+                    <small>${escapeHtml(achievement.description || achievement.drinkName || 'Alkoholfreies Getränkeziel')}</small>
+                    <small>${award ? `Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}` : `${progress} von ${target}`}</small>
+                </div>
+            </article>
+        `;
+    });
+    const historicalAwards = awards
+        .filter(award => !achievements.some(achievement => achievement.id === award.achievementId))
+        .map(award => `
+            <article class="user-achievement-card earned">
+                <span class="user-achievement-icon" aria-hidden="true">🏅</span>
+                <div><strong>${escapeHtml(award.achievementName || 'Auszeichnung')}</strong>
+                    <small>${escapeHtml(award.description || '')}</small>
+                    <small>Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}</small>
+                </div>
+            </article>
+        `);
+    document.getElementById('user-profile-achievements').innerHTML = [...achievementRows, ...historicalAwards].join('') ||
+        '<p class="home-overview-empty">Noch keine Auszeichnungen eingerichtet.</p>';
+
+    const voucherSection = document.getElementById('user-profile-vouchers');
+    if (user.id === auth.currentUser?.uid) {
+        voucherSection.classList.remove('hidden');
+        renderRegistrationPromoCard(user.id);
+        const availableVouchers = ownAchievementVouchers.filter(voucher => voucher.status === 'available');
+        document.getElementById('user-profile-voucher-list').innerHTML = availableVouchers.length
+            ? availableVouchers.map(voucher => {
+                const drink = drinkCatalog.find(item => item.id === voucher.drinkId);
+                const reward = voucher.rewardType === 'freeDrink'
+                    ? `Gratisgetränk: ${drink?.name || 'Getränk'}`
+                    : voucher.discountType === 'percent'
+                        ? `${voucher.discountValue}% Rabatt auf ${drink?.name || 'alkoholfreies Getränk'}`
+                        : `${formatEuro(voucher.discountValueCents)} Rabatt auf ${drink?.name || 'alkoholfreies Getränk'}`;
+                return `<article class="user-achievement-card"><span class="user-achievement-icon" aria-hidden="true">🎁</span><div><strong>${escapeHtml(voucher.achievementName || 'Auszeichnungs-Gutschein')}</strong><small>${escapeHtml(reward)}</small><small>Einmalig an der Kasse einlösbar</small></div></article>`;
+            }).join('')
+            : '<p class="home-overview-empty">Keine offenen Gutscheine.</p>';
+    } else {
+        voucherSection.classList.add('hidden');
+        renderRegistrationPromoCard('');
+    }
+
+    const events = Array.from(stats.events.values()).sort((first, second) =>
+        first.name.localeCompare(second.name, 'de-DE')
+    );
+    document.getElementById('user-profile-events').innerHTML = events.length
+        ? events.map(event => `
+            <article class="user-profile-event-card">
+                <h4>${escapeHtml(event.name)}</h4>
+                <div class="user-profile-event-metrics">
+                    <span>Ausgaben: <strong>${formatEuro(event.spentCents)}</strong></span>
+                    <span>Rabatte: <strong>${formatEuro(event.discountCents)}</strong></span>
+                    <span>Getränke: <strong>${event.drinkCount}</strong></span>
+                    <span>Einzelkäufe: <strong>${event.singleCount}</strong></span>
+                    <span>Flatrate-Getränke: <strong>${event.flatRateDrinkCount}</strong></span>
+                    <span>Geschenke: <strong>${event.giftCount}</strong></span>
+                    <span>Flatrates gekauft: <strong>${event.flatRatePurchaseCount}</strong></span>
+                </div>
+            </article>
+        `).join('')
+        : '<p class="home-overview-empty">Für diesen Nutzer gibt es noch keine Buchungen.</p>';
+}
+
+document.getElementById('user-directory-search')?.addEventListener('input', renderUserDirectory);
+document.getElementById('user-directory-list')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-user-profile]');
+    if (!button) return;
+    selectedUserProfileId = button.dataset.userProfile;
+    renderUserDirectory();
+});
+document.getElementById('user-profile-back')?.addEventListener('click', () => {
+    selectedUserProfileId = '';
+    renderUserDirectory();
+});
+
 function calculateLeaderboard(entries) {
     const totals = new Map(usersList.map(user => [user.id, {
         userId: user.id,
@@ -3897,7 +4232,10 @@ function calculateLeaderboard(entries) {
             flatRatePurchaseCount: 0
         };
         total.name = entry.userName || total.name;
-        total.spentCents += Number(entry.chargedCents) || 0;
+        total.spentCents += Math.max(
+            0,
+            (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)
+        );
         if (entry.recordType === 'drinkIssue') {
             total.drinkCount++;
             if (entry.issueType === 'single') total.singleCount++;
@@ -3960,7 +4298,7 @@ function renderRecentDrinkEntries() {
             : `${entry.drinkName} (${entry.issueType === 'single' ? 'Einzelkauf' : entry.issueType === 'flatRate' ? 'Flatrate' : 'Geschenk'})`;
         return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-                <div><strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(entry.chargedCents)}
+                <div><strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)))}
                     <div class="home-overview-empty">${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</div>
                 </div>
                 <button class="small-btn delete-btn" type="button" data-ledger-delete="${escapeHtml(entry.id)}">Löschen</button>
@@ -4009,7 +4347,10 @@ function getLedgerAuditSnapshot(entry) {
         flatRateId: entry.flatRateId || null,
         flatRateName: entry.flatRateName || null,
         issueType: entry.issueType || null,
-        chargedCents: entry.chargedCents
+        chargedCents: entry.chargedCents,
+        checkoutDiscountCents: entry.checkoutDiscountCents || 0,
+        drinkAlcoholFree: entry.drinkAlcoholFree === true,
+        rewardVoucherId: entry.rewardVoucherId || null
     };
 }
 
@@ -4072,16 +4413,47 @@ function loadDrinkLeaderboardData() {
         ['invitations', data => { leaderboardEventsList = data; }],
         ['drinks', data => { drinkCatalog = data; }],
         ['flatRates', data => { flatRatesList = data; }],
-        ['drinkEntries', data => { drinkEntriesList = data; }]
+        ['drinkEntries', data => { drinkEntriesList = data; }],
+        ['achievements', data => { achievementDefinitionsList = data; }],
+        ['userAchievements', data => { userAchievementAwardsList = data; }]
     ];
     sources.forEach(([collectionName, assign]) => {
         const unsubscribe = onSnapshot(collection(db, collectionName), snapshot => {
             assign(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
             updateLeaderboardControls();
             renderDrinkLeaderboard();
+            renderUserDirectory();
         }, renderLeaderboardError);
         activeUnsubscribes.push(unsubscribe);
     });
+    const rewardsUnsubscribe = onSnapshot(
+        query(collection(db, 'achievementVouchers'), where('userId', '==', auth.currentUser.uid)),
+        snapshot => {
+            ownAchievementVouchers = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
+            renderUserDirectory();
+        },
+        error => {
+            console.error('Eigene Auszeichnungsgutscheine konnten nicht geladen werden:', error);
+            const status = document.getElementById('members-status');
+            if (status) status.innerText = 'Eigene Gutscheine konnten nicht geladen werden.';
+        }
+    );
+    activeUnsubscribes.push(rewardsUnsubscribe);
+    const registrationVoucherUnsubscribe = onSnapshot(
+        doc(db, 'registrationVouchers', auth.currentUser.uid),
+        snapshot => {
+            ownRegistrationVoucher = snapshot.exists()
+                ? { id: snapshot.id, ...snapshot.data() }
+                : null;
+            renderUserDirectory();
+        },
+        error => {
+            console.error('Registrierungsgutschein konnte nicht geladen werden:', error);
+            const status = document.getElementById('members-status');
+            if (status) status.innerText = 'Registrierungsgutschein konnte nicht geladen werden.';
+        }
+    );
+    activeUnsubscribes.push(registrationVoucherUnsubscribe);
     if (currentUserData?.role === 'admin') {
         const unsubscribe = onSnapshot(collection(db, 'beverageAuditLogs'), snapshot => {
             beverageAuditLogs = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
@@ -4198,6 +4570,8 @@ document.getElementById('leaderboard-record-drink-issue')?.addEventListener('cli
             drinkId: drink.id,
             drinkName: drink.name,
             drinkPriceCents: Number(drink.priceCents),
+            drinkAlcoholFree: drink.alcoholFree === true,
+            ...(Number.isInteger(drink.costCents) ? { drinkCostCents: drink.costCents } : {}),
             issueType,
             flatRatePurchaseId: issueType === 'flatRate' ? purchase.id : null,
             chargedCents,
@@ -4407,6 +4781,7 @@ async function createNewInvitation() {
         const portalUrl = "https://huette-dangstetten.vercel.app/"; // Deine Domain
 
 const result = await dispatchNotifications(
+    auth.currentUser,
     'invitations',
     selectedUsers.map(user => user.id),
     subjectTemplate || 'Neue Einladung',
@@ -4463,6 +4838,7 @@ window.updateAndResendInvitation = async (invId) => {
 
         const portalUrl = "https://huette-dangstetten.vercel.app/";
         const result = await dispatchNotifications(
+            auth.currentUser,
             'invitations',
             selectedUsers.map(user => user.id),
             subjectTemplate || 'Einladung aktualisiert',
@@ -5508,6 +5884,7 @@ function renderActiveChatTimeline() {
                 || { name: msg.senderName || msg.senderEmail, email: msg.senderEmail };
         const row = document.createElement('div');
         row.className = `message-row ${isMe ? 'mine' : ''}`;
+        row.dataset.messageId = message.id;
         const msgDiv = document.createElement('div');
         msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
         const messageDate = getChatMessageDate(msg);
@@ -5526,6 +5903,12 @@ function renderActiveChatTimeline() {
                     ${senderTags}
                 </div>
             ` : ''}
+            ${msg.replyToMessageId ? `
+                <button type="button" class="message-reply-quote" data-chat-reply-target="${escapeHtml(msg.replyToMessageId)}">
+                    <strong>${escapeHtml(msg.replyToSenderName || 'Nachricht')}</strong>
+                    <span>${escapeHtml(msg.replyToText || 'Nachricht')}</span>
+                </button>
+            ` : ''}
             ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
             ${imageUrl ? `<a href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-image" src="${escapeHtml(imageUrl)}" alt="Geteiltes Bild" loading="lazy"></a>` : ''}
             <div class="msg-footer">
@@ -5533,6 +5916,9 @@ function renderActiveChatTimeline() {
                 ${readStateHtml}
             </div>
         `;
+        msgDiv.querySelector('.message-reply-quote')?.addEventListener('click', () => {
+            scrollToChatMessage(msg.replyToMessageId);
+        });
         const avatar = document.createElement('div');
         avatar.className = 'message-avatar';
         avatar.innerHTML = getAvatarMarkup(sender);
@@ -5544,6 +5930,18 @@ function renderActiveChatTimeline() {
         bubbleWrap.appendChild(msgDiv);
 
         if (!message.hasPendingWrites) {
+            const replyBtn = document.createElement('button');
+            replyBtn.type = 'button';
+            replyBtn.className = 'msg-reply-btn';
+            replyBtn.title = 'Auf Nachricht antworten';
+            replyBtn.setAttribute('aria-label', 'Auf Nachricht antworten');
+            replyBtn.innerHTML = '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>';
+            replyBtn.addEventListener('click', event => {
+                event.stopPropagation();
+                setChatReplyTarget(message);
+            });
+            bubbleWrap.appendChild(replyBtn);
+
             const reactBtn = document.createElement('button');
             reactBtn.type = 'button';
             reactBtn.className = `msg-react-btn${openReactionPickerMessageId === message.id ? ' active' : ''}`;
@@ -5761,6 +6159,8 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
     activeChatPolls = [];
+    replyingToChatMessage = null;
+    renderChatReplyPreview();
     roomReadReceiptsByUid = new Map();
     clearMessageReactionsListeners();
     hasLoadedActiveChatMessages = false;
@@ -5864,10 +6264,54 @@ function setupTagSettingsPanel(tagName) {
 document.getElementById('chat-send-btn').addEventListener('click', sendChatMessage);
 document.getElementById('chat-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChatMessage(); });
 document.getElementById('chat-input').addEventListener('input', updateTypingState);
+document.getElementById('chat-reply-cancel-btn')?.addEventListener('click', () => {
+    replyingToChatMessage = null;
+    renderChatReplyPreview();
+    document.getElementById('chat-input')?.focus();
+});
 
 function setChatInputStatus(message = '') {
     const status = document.getElementById('chat-input-status');
     if (status) status.innerText = message;
+}
+
+function renderChatReplyPreview() {
+    const container = document.getElementById('chat-reply-preview');
+    const sender = document.getElementById('chat-reply-preview-sender');
+    const text = document.getElementById('chat-reply-preview-text');
+    if (!container || !sender || !text) return;
+    container.classList.toggle('hidden', !replyingToChatMessage);
+    sender.textContent = replyingToChatMessage ? `Antwort an ${replyingToChatMessage.senderName}` : '';
+    text.textContent = replyingToChatMessage?.preview || '';
+}
+
+function setChatReplyTarget(message) {
+    const data = message?.data;
+    if (!message?.id || !data || message.hasPendingWrites) return;
+    const fullText = String(data.text || '').trim();
+    const preview = fullText
+        ? `${fullText.slice(0, 160)}${fullText.length > 160 ? '…' : ''}`
+        : data.imageUrl ? 'Bild' : 'Nachricht';
+    const sender = usersList.find(user =>
+        (data.senderUid && user.id === data.senderUid) ||
+        (data.senderEmail && user.email === data.senderEmail)
+    );
+    replyingToChatMessage = {
+        messageId: message.id,
+        senderName: sender?.name || data.senderName || data.senderEmail || 'Nutzer',
+        preview
+    };
+    renderChatReplyPreview();
+    document.getElementById('chat-input')?.focus();
+}
+
+function scrollToChatMessage(messageId) {
+    const row = Array.from(document.querySelectorAll('#chat-messages .message-row'))
+        .find(messageRow => messageRow.dataset.messageId === messageId);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.add('message-highlight');
+    window.setTimeout(() => row.classList.remove('message-highlight'), 1400);
 }
 
 document.getElementById('chat-image-btn')?.addEventListener('click', () => {
@@ -6079,7 +6523,7 @@ document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async
         closeChatPollModal();
         const recipients = getChatNotificationRecipients(roomId);
         try {
-            await dispatchNotifications('chat', recipients, 'Neue Chat-Abstimmung', question, { roomId, poll: true });
+            await dispatchNotifications(auth.currentUser, 'chat', recipients, 'Neue Chat-Abstimmung', question, { roomId, poll: true });
         } catch (error) {
             console.error('E-Mail-Auftrag für Chat-Abstimmung fehlgeschlagen:', error);
             setChatInputStatus(`Abstimmung erstellt, E-Mail-Auftrag fehlgeschlagen: ${error.message}`);
@@ -6110,6 +6554,7 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
     const text = input.value.trim();
     if ((!text && !imageUrl) || !auth.currentUser) return;
     const roomId = currentChatRoom;
+    const reply = replyingToChatMessage;
     try {
         await addDoc(collection(db, `chats/${roomId}/messages`), {
             text,
@@ -6117,9 +6562,18 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
             senderUid: auth.currentUser.uid,
             senderEmail: auth.currentUser.email,
             senderName: currentUserData ? currentUserData.name : auth.currentUser.email,
+            ...(reply ? {
+                replyToMessageId: reply.messageId,
+                replyToSenderName: reply.senderName,
+                replyToText: reply.preview
+            } : {}),
             createdAt: serverTimestamp()
         });
         input.value = '';
+        if (replyingToChatMessage === reply) {
+            replyingToChatMessage = null;
+            renderChatReplyPreview();
+        }
         updateTypingState();
     } catch (error) {
         console.error('Chatnachricht konnte nicht gespeichert werden:', error);
@@ -6130,7 +6584,7 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
     const recipientUids = getChatNotificationRecipients(roomId);
     const preview = text || 'hat ein Bild geteilt.';
     try {
-        const result = await dispatchNotifications('chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId });
+        const result = await dispatchNotifications(auth.currentUser, 'chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId });
         if (result?.pushErrors?.length) {
             const firstError = result.pushErrors[0];
             setChatInputStatus(`Nachricht gesendet, FCM-Push fehlgeschlagen (${firstError.code}): ${firstError.message}`);

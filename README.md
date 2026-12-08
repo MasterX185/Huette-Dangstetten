@@ -34,13 +34,13 @@ Das Portal bietet einen hellen und dunklen Modus sowie mehrere persönliche Desi
 
 ### Chat und Blog
 
-Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
+Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Auf einzelne Nachrichten kann mit einem Antwort-Zitat geantwortet werden; ein Klick auf das Zitat springt zur ursprünglichen Nachricht. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
 
 Im Blog veröffentlicht das Team Neuigkeiten. Beiträge werden in der App angezeigt; E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen.
 
 ### Rangliste und Aufgaben
 
-Die Rangliste zeigt erfasste Getränke- und Flatratebuchungen. Sie kann nach Hüttenfest und Kennzahl gefiltert werden. Aufgaben erscheinen im Aufgabenbereich; Mitglieder können ihnen zugewiesene Aufgaben abhaken.
+Die Rangliste zeigt erfasste Getränke- und Flatratebuchungen. Sie kann nach Hüttenfest und Kennzahl gefiltert werden. Aufgaben erscheinen im Aufgabenbereich; Mitglieder können ihnen zugewiesene Aufgaben abhaken und erhalten bei einer neuen Zuweisung eine Mitteilung gemäß ihren Benachrichtigungseinstellungen.
 
 ## Für Administratoren
 
@@ -49,13 +49,23 @@ Die Rangliste zeigt erfasste Getränke- und Flatratebuchungen. Sie kann nach Hü
 Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort können Administratoren:
 
 - Personen und Hüttenfeste für Buchungen auswählen;
-- die Kasse im Vollbild oder im vereinfachten Kompetenzmodus öffnen und Gastkonten für Personen ohne Portal-Konto anlegen;
-- Getränke und Flatrates verwalten und Buchungen erfassen;
+- die Kasse im Vollbild oder im vereinfachten Kompetenzmodus öffnen und dort Gastkonten direkt hinzufügen;
+- Getränke und Flatrates über den eigenen Tab **Produkte & Preise** verwalten und Buchungen erfassen;
 - Buchungen nach Tag prüfen und Favoriten nach häufig gebuchten Artikeln ansehen;
 - Hütten-Aufgaben erstellen, mehreren Personen zuweisen und verwalten;
-- ein Budget und eine Einkaufsliste verwalten.
+- ein Budget und eine Einkaufsliste verwalten;
+- Kassenrabatte für den gesamten Warenkorb oder ausgewählte Artikel in Prozent oder Euro vergeben;
+- Auszeichnungen für ausdrücklich als alkoholfrei markierte Getränke einrichten und zwischen Nachricht, Gratisgetränk oder Einmalrabatt als Belohnung wählen.
 
 Eine Buchung enthält einen Snapshot der damals gültigen Preise und Artikel. Gekaufte Flatrates machen die enthaltenen Getränke für dieselbe Person und dasselbe Fest automatisch kostenlos; die Getränke bleiben in der Statistik sichtbar. Stornierungen werden aus der Rangliste herausgerechnet; Auditdaten bleiben erhalten.
+
+Die Kassenstatistik zeigt Einnahmen nach Rabatten, Rabattbeträge, ausgegebene Getränke und verkaufte Flatrates für den Gesamtzeitraum sowie das ausgewählte Fest und den ausgewählten Tag. Rabatte werden als unveränderliche Buchungsdaten gespeichert; Profilstatistiken und Ranglisten berücksichtigen den tatsächlich zu zahlenden Betrag. Für Getränke können optionale Stückkosten gepflegt werden; der ausgewiesene Überschuss zieht nur bekannte Getränkekosten ab und ist keine steuerliche Gewinnberechnung. Ältere Buchungen ohne Kostensnapshot sind darin als fehlende Kosten markiert. Admins können ein Fest beenden und die Artikel- und Ausgabenstatistik an Personen mit Zusage über deren aktivierte E-Mail- und Push-Kanäle übermitteln. Eine Promille-Schätzung wird nicht angezeigt, weil Buchungsdaten keine verlässliche Messung des Blutalkoholspiegels ermöglichen.
+
+Im **Nutzer**-Bereich können alle Mitglieder Profile mit Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichten Auszeichnungen öffnen. Admins legen Auszeichnungen nach Getränk, Zielmenge und zählenden Buchungsarten (Einzelkauf, Geschenk, Flatrate-Getränk) fest. Es zählen ausschließlich Buchungen mit gespeichertem Alkoholfrei-Snapshot; historische Buchungen ohne diese Kennzeichnung werden nicht nachträglich als alkoholfrei gewertet. Eine Auszeichnung wird einmalig vergeben und löst eine Mitteilung gemäß den persönlichen Benachrichtigungseinstellungen aus. Die Auswertung läuft, wenn ein Admin das Admin-Panel geöffnet hat; wird der Schwellwert bei geschlossenem Panel erreicht, erfolgt die Vergabe beim nächsten Öffnen.
+
+Eine Auszeichnung kann einen Einmalgutschein für ein alkoholfreies Gratisgetränk oder einen Rabattgutschein enthalten. Admins lösen ihn im Kassen-Checkout ein; der Gutschein wird zusammen mit der Buchung atomar als verwendet markiert und kann nicht ein zweites Mal eingesetzt werden. Manuelle Checkout-Rabatte und Gutscheine werden als getrennte Rabatte auf die betreffenden Positionen gespeichert.
+
+Neue Konten erhalten automatisch den persönlichen Gutschein **10 kaufen + 1 gratis**. Dafür zählen ab Beginn eines Hüttenfests zehn bezahlte Einzelkäufe alkoholfreier Getränke; Geschenke, Flatrate-Getränke, stornierte Buchungen und der Gutschein-Drink selbst zählen nicht. Eine Flatrate bei demselben Fest schließt den Gutschein für dieses Fest aus. Mit dem Beenden des Fests verfällt der Fortschritt. Der eingelöste Gratisdrink muss ein als alkoholfrei gekennzeichneter Einzelkauf sein; die Einlösung ist einmalig und wird atomar mit der Kassenbuchung gespeichert. Das Gutscheinmotiv und der Fortschritt werden im eigenen Nutzerprofil angezeigt.
 
 Gastkonten sind reine Kassenprofile ohne Login. Sobald die Person ein echtes Portal-Konto hat, kann ein Admin alle Käufe auf dieses Konto übertragen. Nach erfolgreicher Übertragung wird das Gastprofil gelöscht und der Vorgang protokolliert.
 
@@ -79,6 +89,8 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 - **Karten:** Leaflet und OpenStreetMap
 
 Die Web-App wird statisch gehostet. Der Cloudflare Worker verarbeitet authentifizierte Serveranfragen; Firebase-Zugangsdaten, SMTP-Passwörter und API-Secrets gehören nicht in die Web-App.
+
+Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden. Änderungen an `firestore.rules` benötigen ein separates Firebase-Regeldeployment.
 
 ## Einrichtung und Deployment
 
@@ -122,11 +134,11 @@ Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlic
 
 ## Benachrichtigungen und E-Mail-Versand
 
-Mitglieder können E-Mail- und Push-Mitteilungen einzeln verwalten. Der globale E-Mail-Schalter im Admin-Profil pausiert den regulären E-Mail-Versand; Push und In-App-Mitteilungen sind davon unabhängig.
+Mitglieder können E-Mail- und Push-Mitteilungen einzeln verwalten. Der globale E-Mail-Schalter im Admin-Profil pausiert den regulären E-Mail-Versand; Push und In-App-Mitteilungen sind davon unabhängig. Bei aktiviertem globalem Versand werden die vorgesehenen Empfänger berücksichtigt.
 
-Zwei ausdrücklich konfigurierte Empfänger können auch bei pausiertem globalem Versand E-Mails erhalten. Dafür muss `EMAIL_ALWAYS_ALLOWED_RECIPIENTS` sowohl als Cloudflare-Worker-Secret als auch als GitHub-Actions-Secret im privaten E-Mail-Repository gesetzt sein. Die Liste enthält ausschließlich die dafür vorgesehenen Adressen, getrennt durch Kommas oder Semikolons. Das E-Mail-Repository muss die Ausnahme beim Versand berücksichtigen; eine Worker-Änderung allein reicht dafür nicht.
+Ausdrücklich freigegebene Empfänger können auch bei pausiertem globalem Versand E-Mails erhalten. Dafür muss `EMAIL_ALWAYS_ALLOWED_RECIPIENTS` sowohl als Cloudflare-Worker-Secret als auch als GitHub-Actions-Secret im privaten E-Mail-Repository gesetzt sein. Trage nur die gewünschten Adressen ein und trenne mehrere Einträge durch Kommas oder Semikolons. Bei pausiertem Versand filtert der Mail-Workflow die archivierten Empfänger anhand dieser Liste; nicht freigegebene Empfänger erhalten keine E-Mail. Ist die Liste leer oder gibt es keinen Treffer, wird nichts versendet.
 
-Der Worker benötigt für E-Mail-Aufträge ein Fine-grained GitHub-Token mit Zugriff nur auf das private E-Mail-Repository und den erforderlichen Contents-/Variables-Berechtigungen. SMTP-Zugangsdaten werden als GitHub-Actions-Secrets im E-Mail-Repository hinterlegt. Empfängeradressen stehen in den archivierten E-Mail-Aufträgen; das Repository muss daher privat bleiben.
+Der Worker benötigt für E-Mail-Aufträge ein Fine-grained GitHub-Token mit Zugriff nur auf das private E-Mail-Repository und den erforderlichen Contents-/Variables-Berechtigungen. SMTP-Zugangsdaten werden als GitHub-Actions-Secrets im E-Mail-Repository hinterlegt; `EMAIL_ENABLED` ist dort eine Repository-Variable. Empfängeradressen stehen in den archivierten E-Mail-Aufträgen; das Repository muss daher privat bleiben.
 
 ## Einkaufsliste
 
@@ -149,6 +161,7 @@ Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eing
 - `firestore.rules` – Firestore-Zugriffsregeln
 - `image-worker/src/index.js` – Cloudflare Worker
 - `DOCUMENTATION/HELP.md` – ausführliche Benutzerhilfe
+- `DOCUMENTATION/CHANGELOG.md` – Änderungsverlauf
 - `image-worker/README.md` – Worker-Einrichtung
 
 Das Projekt steht unter der MIT-Lizenz; siehe [LICENSE](LICENSE).

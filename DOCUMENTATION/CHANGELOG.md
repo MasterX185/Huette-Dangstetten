@@ -11,10 +11,12 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
 - Umschaltbare kompakte Bottom-Navigation; die Einstellung wird pro Nutzer in Firestore gespeichert.
 - 30 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
+- Ausnahmeliste für den E-Mail-Versand: ausdrücklich konfigurierte Empfänger können auch bei global pausiertem Versand E-Mails erhalten.
 
 ### Geändert
 
 - Chat-Lesestatus wird getrennt vom Profil in der privaten Sammlung `users/{uid}/chatReads` gespeichert.
+- Cloudflare Worker und privates E-Mail-Repository verwenden dieselbe `EMAIL_ALWAYS_ALLOWED_RECIPIENTS`-Liste; bei pausiertem Versand werden ausschließlich passende Empfänger versendet.
 
 ### Behoben
 
