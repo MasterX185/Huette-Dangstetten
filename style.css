@@ -3418,3 +3418,1142 @@ html.admin-checking #loading-screen {
     text-decoration: none;
     transition: background-color 160ms ease, color 160ms ease, transform 140ms ease;
 }
+
+/* Kasse, Aufgaben und Einkaufsliste */
+.admin-app-shell {
+    width: min(1240px, calc(100% - 32px));
+    margin: 0 auto;
+    padding: 28px 0 56px;
+}
+
+.admin-topbar,
+.admin-section-heading,
+.admin-card-heading,
+.booking-selected-user {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+}
+
+.admin-topbar {
+    padding: 18px 22px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+
+.admin-topbar h1,
+.admin-section-heading h2 {
+    margin: 0;
+    color: var(--text);
+}
+
+.admin-topbar h1 {
+    font-size: clamp(1.35rem, 3vw, 1.8rem);
+}
+
+.admin-eyebrow {
+    margin: 0 0 4px;
+    color: var(--primary);
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+}
+
+.admin-user-label,
+.admin-section-heading p:not(.admin-eyebrow),
+.admin-card-heading p,
+.shopping-budget-card > div:first-child p {
+    margin: 5px 0 0;
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    line-height: 1.45;
+}
+
+.admin-back-link,
+.admin-primary-button,
+.admin-secondary-button,
+.admin-danger-button {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 14px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 750;
+    line-height: 1.15;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.admin-primary-button {
+    background: var(--primary);
+    color: var(--on-primary, #fff);
+}
+
+.admin-primary-button:hover:not(:disabled) {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+}
+
+.admin-secondary-button,
+.admin-back-link {
+    border-color: var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+}
+
+.admin-back-link {
+    color: var(--primary-dark);
+    white-space: nowrap;
+}
+
+.admin-danger-button {
+    border-color: color-mix(in srgb, #ba3d35 35%, var(--border));
+    background: color-mix(in srgb, #ba3d35 9%, var(--surface));
+    color: #a52e28;
+}
+
+.admin-primary-button:disabled,
+.booking-step-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
+}
+
+.admin-panel-tabs {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    margin: 18px 0;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+
+.admin-tab-button,
+.booking-step-button,
+.booking-catalogue-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 750;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.admin-tab-button {
+    min-height: 42px;
+    padding: 9px 16px;
+}
+
+.admin-tab-button.active,
+.booking-step-button.active,
+.booking-catalogue-tab.active {
+    background: var(--primary-light);
+    color: var(--primary-dark);
+}
+
+.admin-panel-main {
+    display: grid;
+    gap: 18px;
+}
+
+.admin-panel-view {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+}
+
+.admin-section-heading {
+    align-items: flex-end;
+    padding: 4px 2px;
+}
+
+.admin-section-heading h2 {
+    font-size: clamp(1.45rem, 3vw, 2rem);
+}
+
+.admin-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: 0.76rem;
+    font-weight: 750;
+}
+
+.admin-field input,
+.admin-field select,
+.admin-field textarea,
+.admin-search-field input {
+    min-width: 0;
+    min-height: 42px;
+    padding: 9px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.92rem;
+}
+
+.admin-field textarea {
+    resize: vertical;
+}
+
+.admin-event-field {
+    width: min(320px, 100%);
+}
+
+.admin-card {
+    min-width: 0;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+
+.admin-card-heading {
+    align-items: flex-start;
+    margin-bottom: 14px;
+}
+
+.admin-card-heading h3,
+.admin-card h3,
+.shopping-budget-card h3 {
+    margin: 0;
+    color: var(--text);
+    font-size: 1.05rem;
+}
+
+.admin-status {
+    display: none;
+    margin: 0;
+    padding: 11px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.86rem;
+    line-height: 1.4;
+}
+
+.admin-status.visible {
+    display: block;
+}
+
+.admin-status[data-type="success"] {
+    border-color: color-mix(in srgb, #27864d 35%, var(--border));
+    background: color-mix(in srgb, #27864d 9%, var(--surface));
+}
+
+.admin-status[data-type="error"] {
+    border-color: color-mix(in srgb, #ba3d35 40%, var(--border));
+    background: color-mix(in srgb, #ba3d35 9%, var(--surface));
+}
+
+.booking-step-nav {
+    display: flex;
+    gap: 8px;
+}
+
+.booking-step-button {
+    min-height: 42px;
+    padding: 8px 14px;
+    border-color: var(--border);
+    background: var(--surface);
+}
+
+.booking-step-button > span {
+    display: inline-grid;
+    width: 23px;
+    height: 23px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--background);
+    font-size: 0.78rem;
+}
+
+.booking-step-panel {
+    min-width: 0;
+}
+
+.booking-user-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+    gap: 9px;
+}
+
+.admin-search-field {
+    display: block;
+    width: min(280px, 100%);
+}
+
+.booking-user-button {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 11px;
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.booking-user-button:hover,
+.booking-user-button.selected {
+    border-color: var(--primary);
+    background: var(--primary-light);
+}
+
+.booking-user-avatar,
+.booking-favorite-rank {
+    display: inline-grid;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    place-items: center;
+    border-radius: 13px;
+    background: var(--primary-light);
+    color: var(--primary-dark);
+    font-weight: 850;
+}
+
+.booking-user-button > span:nth-child(2) {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+}
+
+.booking-user-button strong,
+.booking-user-button small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.booking-user-button small,
+.booking-cart-item small,
+.booking-favorite-button small,
+.catalogue-list-row small {
+    color: var(--text-muted);
+    font-size: 0.73rem;
+}
+
+.booking-user-arrow {
+    margin-left: auto;
+    color: var(--primary);
+    font-size: 1.1rem;
+}
+
+.booking-selected-user {
+    justify-content: flex-start;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+
+.booking-selected-user > div {
+    margin-right: auto;
+}
+
+.booking-selected-user h3 {
+    margin: 0;
+    font-size: 1.05rem;
+}
+
+.booking-charge-field {
+    width: min(230px, 100%);
+}
+
+.booking-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(290px, 0.85fr);
+    align-items: start;
+    gap: 16px;
+}
+
+.booking-catalogue-card {
+    display: grid;
+    gap: 12px;
+}
+
+.booking-catalogue-card > .admin-card-heading {
+    margin-bottom: 0;
+}
+
+.booking-catalogue-tabs {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    border-radius: var(--radius-sm);
+    background: var(--background);
+}
+
+.booking-catalogue-tab {
+    min-height: 37px;
+    flex: 1;
+    padding: 7px 10px;
+}
+
+.booking-product-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+    gap: 9px;
+}
+
+.booking-product-button {
+    position: relative;
+    display: grid;
+    min-height: 78px;
+    gap: 5px;
+    padding: 13px 42px 12px 13px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.booking-product-button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    border-color: var(--primary);
+}
+
+.booking-product-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.56;
+}
+
+.booking-product-name {
+    font-weight: 800;
+}
+
+.booking-product-price {
+    color: var(--text-muted);
+    font-size: 0.82rem;
+}
+
+.booking-product-add {
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    display: grid;
+    width: 27px;
+    height: 27px;
+    place-items: center;
+    transform: translateY(-50%);
+    border-radius: 50%;
+    background: var(--primary-light);
+    color: var(--primary-dark);
+    font-size: 1.12rem;
+    font-weight: 700;
+}
+
+.booking-sidebar {
+    display: grid;
+    gap: 14px;
+}
+
+.booking-favorites,
+.booking-cart-list {
+    display: grid;
+    gap: 7px;
+}
+
+.booking-favorite-button {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 9px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+}
+
+.booking-favorite-button:hover {
+    border-color: var(--primary);
+}
+
+.booking-favorite-rank {
+    width: 30px;
+    height: 30px;
+    flex-basis: 30px;
+    border-radius: 10px;
+    font-size: 0.8rem;
+}
+
+.booking-favorite-button > span:nth-child(2) {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+}
+
+.booking-favorite-button > span:last-child {
+    margin-left: auto;
+    color: var(--primary);
+    font-size: 1.1rem;
+}
+
+.booking-cart-card {
+    display: grid;
+    gap: 10px;
+}
+
+.booking-cart-card > .admin-card-heading {
+    margin-bottom: 0;
+}
+
+.booking-cart-item {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.booking-cart-item.unavailable {
+    opacity: 0.65;
+}
+
+.booking-cart-item-details {
+    display: grid;
+    min-width: 0;
+    gap: 3px;
+}
+
+.booking-cart-item-details strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.booking-cart-quantity {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.booking-cart-quantity button {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    place-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 1.1rem;
+    cursor: pointer;
+}
+
+.booking-cart-quantity span {
+    min-width: 18px;
+    text-align: center;
+    font-weight: 800;
+}
+
+.booking-cart-total {
+    display: flex;
+    justify-content: space-between;
+    padding: 12px 0 4px;
+    border-top: 1px solid var(--border-strong);
+    font-weight: 800;
+}
+
+.admin-wide-button {
+    width: 100%;
+}
+
+.admin-tools-disclosure {
+    margin-top: 8px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+}
+
+.admin-tools-disclosure summary {
+    color: var(--primary-dark);
+    font-size: 0.9rem;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.catalogue-management-grid,
+.catalogue-current-items {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+}
+
+.admin-form-card {
+    display: grid;
+    align-content: start;
+    gap: 11px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+}
+
+.admin-form-card h4,
+.catalogue-current-items h4 {
+    margin: 0;
+    font-size: 0.9rem;
+}
+
+.admin-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.admin-fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+}
+
+.admin-fieldset legend {
+    padding: 0 5px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    font-weight: 750;
+}
+
+.flat-rate-drink-options,
+.task-assignee-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.flat-rate-drink-option,
+.task-assignee-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+
+.flat-rate-drink-option:has(input:checked),
+.task-assignee-option.selected {
+    border-color: var(--primary);
+    background: var(--primary-light);
+    color: var(--primary-dark);
+}
+
+.flat-rate-drink-option input,
+.task-assignee-option input {
+    width: 16px;
+    height: 16px;
+    flex-basis: 16px;
+}
+
+.catalogue-current-items > div {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+}
+
+.catalogue-list-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.catalogue-list-row > span:first-child {
+    display: grid;
+    gap: 2px;
+}
+
+.catalogue-list-row.inactive {
+    opacity: 0.65;
+}
+
+.catalogue-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+}
+
+.catalogue-row-actions button {
+    min-height: 32px;
+    padding: 6px 9px;
+    font-size: 0.72rem;
+}
+
+.booking-ledger-card {
+    min-width: 0;
+}
+
+.booking-day-filter-field {
+    width: min(280px, 100%);
+}
+
+.booking-day-ledger {
+    display: grid;
+    gap: 16px;
+}
+
+.booking-day-group h4 {
+    margin: 0 0 8px;
+    color: var(--primary-dark);
+    font-size: 0.9rem;
+}
+
+.booking-day-entries {
+    display: grid;
+}
+
+.booking-ledger-row {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+}
+
+.booking-ledger-row.voided {
+    opacity: 0.55;
+}
+
+.booking-ledger-time,
+.booking-ledger-description small {
+    color: var(--text-muted);
+    font-size: 0.76rem;
+}
+
+.booking-ledger-description {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.booking-ledger-description strong {
+    overflow-wrap: anywhere;
+}
+
+.booking-ledger-price {
+    white-space: nowrap;
+}
+
+.booking-ledger-row .admin-danger-button {
+    min-height: 32px;
+    padding: 6px 9px;
+    font-size: 0.74rem;
+}
+
+.admin-empty-state {
+    margin: 0;
+    padding: 12px 4px;
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    line-height: 1.45;
+}
+
+.task-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.task-form > .admin-field:nth-child(2),
+.task-assignee-fieldset,
+.task-form > .admin-form-actions {
+    grid-column: 1 / -1;
+}
+
+.task-list {
+    display: grid;
+    gap: 10px;
+}
+
+.task-card {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+
+.task-card.completed {
+    border-color: color-mix(in srgb, #27864d 35%, var(--border));
+}
+
+.task-card-main {
+    min-width: 0;
+    flex: 1;
+}
+
+.task-card-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.task-card-heading h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.task-due-date {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.task-card-main > p {
+    margin: 8px 0;
+    color: var(--text-muted);
+    font-size: 0.87rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+}
+
+.task-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px 14px;
+    margin-top: 9px;
+    color: var(--text-muted);
+    font-size: 0.76rem;
+}
+
+.task-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.task-card-actions button {
+    min-height: 36px;
+}
+
+.shopping-budget-card {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) minmax(220px, 0.8fr) minmax(250px, 1fr);
+    align-items: center;
+    gap: 18px;
+}
+
+.shopping-budget-form {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+.shopping-budget-form .admin-field {
+    flex: 1;
+}
+
+.shopping-budget-totals {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.shopping-budget-totals > div {
+    display: grid;
+    gap: 5px;
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--background);
+}
+
+.shopping-budget-totals span {
+    color: var(--text-muted);
+    font-size: 0.74rem;
+}
+
+.shopping-budget-totals strong {
+    font-size: 1.05rem;
+}
+
+.shopping-budget-totals .over-budget {
+    color: #ba3d35;
+}
+
+.shopping-item-form {
+    display: grid;
+    grid-template-columns: 1.1fr 1.4fr 0.7fr auto;
+    align-items: end;
+    gap: 10px;
+}
+
+.shopping-item-form > button {
+    white-space: nowrap;
+}
+
+.shopping-items-card {
+    min-width: 0;
+}
+
+.shopping-item-list {
+    display: grid;
+}
+
+.shopping-item {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-top: 1px solid var(--border);
+}
+
+.shopping-item.purchased .shopping-item-details {
+    opacity: 0.6;
+}
+
+.shopping-item.purchased .shopping-item-details a {
+    text-decoration: line-through;
+}
+
+.shopping-item-checkbox {
+    display: grid;
+    place-items: center;
+}
+
+.shopping-item-details {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+}
+
+.shopping-item-details a {
+    overflow: hidden;
+    color: var(--primary-dark);
+    font-weight: 750;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.shopping-item-details small {
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.shopping-item-price {
+    white-space: nowrap;
+}
+
+.shopping-item .admin-danger-button {
+    min-height: 34px;
+    padding: 6px 9px;
+    font-size: 0.74rem;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    clip-path: inset(50%);
+}
+
+@media (max-width: 860px) {
+    .booking-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .booking-sidebar {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .shopping-budget-card {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .shopping-budget-totals {
+        grid-column: 1 / -1;
+    }
+
+    .shopping-item-form {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 600px) {
+    .admin-app-shell {
+        width: min(100% - 20px, 1240px);
+        padding-top: 10px;
+    }
+
+    .admin-topbar {
+        align-items: flex-start;
+        padding: 15px;
+    }
+
+    .admin-back-link {
+        min-height: 36px;
+        padding: 7px 9px;
+        font-size: 0.75rem;
+    }
+
+    .admin-panel-tabs {
+        margin: 10px 0;
+    }
+
+    .admin-tab-button {
+        min-height: 38px;
+        padding: 8px 11px;
+        font-size: 0.77rem;
+    }
+
+    .admin-section-heading,
+    .admin-card-heading {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .admin-event-field,
+    .admin-search-field,
+    .booking-day-filter-field {
+        width: 100%;
+    }
+
+    .admin-card {
+        padding: 14px;
+    }
+
+    .booking-selected-user {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+    }
+
+    .booking-selected-user > div {
+        grid-column: 1 / -1;
+        grid-row: 1;
+    }
+
+    .booking-selected-user > .admin-secondary-button {
+        grid-column: 1;
+    }
+
+    .booking-charge-field {
+        grid-column: 2;
+        width: 100%;
+    }
+
+    .booking-sidebar,
+    .catalogue-management-grid,
+    .catalogue-current-items {
+        grid-template-columns: 1fr;
+    }
+
+    .catalogue-list-row {
+        align-items: flex-start;
+    }
+
+    .catalogue-row-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .booking-ledger-row {
+        grid-template-columns: 42px minmax(0, 1fr) auto;
+        gap: 7px;
+    }
+
+    .booking-ledger-row .admin-danger-button {
+        grid-column: 2 / -1;
+        justify-self: end;
+    }
+
+    .booking-ledger-price {
+        font-size: 0.82rem;
+    }
+
+    .task-form,
+    .shopping-budget-card,
+    .shopping-item-form {
+        grid-template-columns: 1fr;
+    }
+
+    .task-form > .admin-field:nth-child(2),
+    .task-assignee-fieldset,
+    .task-form > .admin-form-actions,
+    .shopping-budget-totals {
+        grid-column: auto;
+    }
+
+    .task-card {
+        flex-direction: column;
+        padding: 14px;
+    }
+
+    .task-card-actions {
+        justify-content: flex-start;
+    }
+
+    .shopping-budget-form {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .shopping-item {
+        grid-template-columns: 24px minmax(0, 1fr) auto;
+        gap: 8px;
+    }
+
+    .shopping-item .admin-danger-button {
+        grid-column: 2 / -1;
+        justify-self: end;
+    }
+}

@@ -1,69 +1,323 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="de" class="admin-checking">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin-Panel</title>
-    <script>
-    document.documentElement.dataset.design = 'forest';
-
-    const savedTheme = localStorage.getItem('huettenportal-theme');
-
-    if (
-        savedTheme === 'dark' ||
-        (!savedTheme && matchMedia('(prefers-color-scheme: dark)').matches)
-    ) {
-        document.documentElement.dataset.theme = 'dark';
-    } else {
-        document.documentElement.dataset.theme = 'light';
-    }
-
-    document.documentElement.classList.add('admin-checking');
-</script>
-    <script type="module" src="admin.js"></script>
-
-    <!-- CSS Dependencies -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-
-    <!-- Favicons (Relative Pfade für korrekte Auflösung) -->
-    <link rel="apple-touch-icon" sizes="180x180" href="favicon_io/apple-touch-icon.png">
-    <link rel="icon" type="image/png" sizes="32x32" href="favicon_io/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="favicon_io/favicon-16x16.png">
-    <link rel="icon" type="image/x-icon" href="favicon_io/favicon.ico">
-    
-
-    <link rel="manifest" href="manifest.json">
-
-    <!-- JS Dependencies -->
-    <script defer src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-    <script defer src="https://npmcdn.com/flatpickr/dist/l10n/de.js"></script>
-    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
+    <meta name="theme-color" content="#183c2b">
+    <title>Kasse &amp; Verwaltung | HüttenPortal</title>
     <link rel="stylesheet" href="style.css">
+    <script type="module" src="admin.js"></script>
 </head>
 <body>
-        <!-- Ladebildschirm -->
-    <div id="loading-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
+    <div id="loading-screen" role="status" aria-live="polite">
         <div class="loading-card">
             <div class="loading-spinner-wrap">
                 <div class="loading-ring" aria-hidden="true"></div>
-                <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m3 11 9-8 9 8"/>
-                    <path d="M5 10v10h14V10"/>
-                    <path d="M9 20v-6h6v6"/>
-                </svg>
+                <span aria-hidden="true">⌂</span>
             </div>
             <div>
                 <div class="loading-title">HüttenPortal</div>
-                <div id="loading-status-text" class="loading-subtitle">Session &amp; Daten werden geladen …</div>
+                <div class="loading-subtitle">Verwaltung wird geladen …</div>
             </div>
         </div>
     </div>
 
-    
-    <h1>Under Construction</h1>
-    <p>This page is currently under construction.</p>
-    <a href="index.html" class="back-to-home-link">Zurück zur Startseite</a>
+    <div class="admin-app-shell">
+        <header class="admin-topbar">
+            <div>
+                <p class="admin-eyebrow">HüttenPortal</p>
+                <h1 id="admin-panel-title">Kasse &amp; Verwaltung</h1>
+                <p id="admin-user-label" class="admin-user-label"></p>
+            </div>
+            <a class="admin-back-link" href="index.html">Zurück zur App</a>
+        </header>
+
+        <nav class="admin-panel-tabs" aria-label="Verwaltungsbereiche">
+            <button type="button" class="admin-tab-button active" data-panel-tab="cash">Kasse</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="shopping">Amazon-Einkaufsliste</button>
+        </nav>
+
+        <main class="admin-panel-main">
+            <section id="admin-view-cash" class="admin-panel-view">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Buchungssystem</p>
+                        <h2>Kasse</h2>
+                        <p>Person auswählen, Artikel buchen und Buchungen live nach Tag prüfen.</p>
+                    </div>
+                    <label class="admin-field admin-event-field">
+                        <span>Hüttenfest</span>
+                        <select id="booking-event-select">
+                            <option value="">Hüttenfest auswählen</option>
+                        </select>
+                    </label>
+                </div>
+
+                <p id="cash-status" class="admin-status" role="status" aria-live="polite"></p>
+
+                <div class="booking-step-nav" aria-label="Buchungsschritte">
+                    <button id="booking-names-step-button" type="button" class="booking-step-button active">
+                        <span>1</span> Namen
+                    </button>
+                    <button id="booking-products-step-button" type="button" class="booking-step-button" disabled>
+                        <span>2</span> Produkte &amp; Preise
+                    </button>
+                </div>
+
+                <section id="booking-names-step" class="booking-step-panel">
+                    <div class="admin-card">
+                        <div class="admin-card-heading">
+                            <div>
+                                <h3>Für wen wird gebucht?</h3>
+                                <p>Tippe einen Namen an, um zur Produktauswahl zu wechseln.</p>
+                            </div>
+                            <label class="admin-search-field">
+                                <span class="sr-only">Namen suchen</span>
+                                <input id="booking-user-search" type="search" placeholder="Namen suchen …" autocomplete="off">
+                            </label>
+                        </div>
+                        <div id="booking-user-list" class="booking-user-grid"></div>
+                    </div>
+                </section>
+
+                <section id="booking-products-step" class="booking-step-panel hidden">
+                    <div class="booking-selected-user">
+                        <button id="booking-change-user-button" type="button" class="admin-secondary-button">← Andere Person</button>
+                        <div>
+                            <p class="admin-eyebrow">Buchung für</p>
+                            <h3 id="booking-selected-user-name"></h3>
+                        </div>
+                        <label class="admin-field booking-charge-field">
+                            <span>Getränke-Buchung</span>
+                            <select id="booking-charge-mode">
+                                <option value="single">Einzelkauf</option>
+                                <option value="flatRate">Über Flatrate</option>
+                                <option value="gift">Ausgeben / Geschenk</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="booking-layout">
+                        <section class="admin-card booking-catalogue-card">
+                            <div class="admin-card-heading">
+                                <div>
+                                    <h3>Produkte &amp; Preise</h3>
+                                    <p>Tippe einen Artikel an, um ihn in den Warenkorb zu legen.</p>
+                                </div>
+                            </div>
+                            <div class="booking-catalogue-tabs" role="tablist" aria-label="Produktkategorie">
+                                <button type="button" class="booking-catalogue-tab active" data-catalogue="drinks">Getränke</button>
+                                <button type="button" class="booking-catalogue-tab" data-catalogue="flatRates">Flatrates</button>
+                            </div>
+                            <div id="booking-product-grid" class="booking-product-grid"></div>
+                            <div id="booking-flat-rate-grid" class="booking-product-grid hidden"></div>
+
+                            <details class="admin-tools-disclosure">
+                                <summary>Artikel und Preise verwalten</summary>
+                                <div class="catalogue-management-grid">
+                                    <form id="drink-form" class="admin-form-card">
+                                        <h4 id="drink-form-heading">Getränk hinzufügen</h4>
+                                        <label class="admin-field">
+                                            <span>Name</span>
+                                            <input id="drink-name-input" type="text" maxlength="100" required>
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Preis in Euro</span>
+                                            <input id="drink-price-input" type="number" min="0.01" step="0.01" required>
+                                        </label>
+                                        <div class="admin-form-actions">
+                                            <button id="save-drink-button" type="submit" class="admin-primary-button">Getränk speichern</button>
+                                            <button id="cancel-drink-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                                        </div>
+                                    </form>
+
+                                    <form id="flat-rate-form" class="admin-form-card">
+                                        <h4 id="flat-rate-form-heading">Flatrate hinzufügen</h4>
+                                        <label class="admin-field">
+                                            <span>Name</span>
+                                            <input id="flat-rate-name-input" type="text" maxlength="100" required>
+                                        </label>
+                                        <label class="admin-field">
+                                            <span>Festpreis in Euro</span>
+                                            <input id="flat-rate-price-input" type="number" min="0.01" step="0.01" required>
+                                        </label>
+                                        <fieldset class="admin-fieldset">
+                                            <legend>Enthaltene Getränke</legend>
+                                            <div id="flat-rate-drink-options" class="flat-rate-drink-options"></div>
+                                        </fieldset>
+                                        <div class="admin-form-actions">
+                                            <button id="save-flat-rate-button" type="submit" class="admin-primary-button">Flatrate speichern</button>
+                                            <button id="cancel-flat-rate-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                                        </div>
+                                    </form>
+                                </div>
+                                <div class="catalogue-current-items">
+                                    <div>
+                                        <h4>Getränke</h4>
+                                        <div id="drink-catalogue-list"></div>
+                                    </div>
+                                    <div>
+                                        <h4>Flatrates</h4>
+                                        <div id="flat-rate-catalogue-list"></div>
+                                    </div>
+                                </div>
+                            </details>
+                        </section>
+
+                        <aside class="booking-sidebar">
+                            <section class="admin-card">
+                                <div class="admin-card-heading">
+                                    <div>
+                                        <h3>Favoriten dieses Festes</h3>
+                                        <p>Aktualisiert sich mit jeder Buchung.</p>
+                                    </div>
+                                </div>
+                                <div id="booking-favorites" class="booking-favorites"></div>
+                            </section>
+
+                            <section class="admin-card booking-cart-card">
+                                <div class="admin-card-heading">
+                                    <div>
+                                        <h3>Warenkorb</h3>
+                                        <p id="booking-cart-count">Noch keine Artikel</p>
+                                    </div>
+                                </div>
+                                <div id="booking-cart-list" class="booking-cart-list"></div>
+                                <div class="booking-cart-total">
+                                    <span>Gesamt</span>
+                                    <strong id="booking-cart-total">0,00 €</strong>
+                                </div>
+                                <button id="confirm-booking-button" type="button" class="admin-primary-button admin-wide-button" disabled>
+                                    Buchung bestätigen
+                                </button>
+                            </section>
+                        </aside>
+                    </div>
+                </section>
+
+                <section class="admin-card booking-ledger-card">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3>Buchungen nach Tag</h3>
+                            <p>Live-Übersicht aller aktiven Buchungen für das ausgewählte Fest.</p>
+                        </div>
+                        <label class="admin-field booking-day-filter-field">
+                            <span>Tag anzeigen</span>
+                            <select id="booking-day-filter">
+                                <option value="">Alle Tage</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div id="booking-day-ledger" class="booking-day-ledger"></div>
+                </section>
+            </section>
+
+            <section id="admin-view-tasks" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Gemeinsam anpacken</p>
+                        <h2>Hütten-Aufgaben</h2>
+                        <p>Admins verwalten alle Aufgaben. Mitglieder sehen ihre Zuweisungen und können sie abhaken.</p>
+                    </div>
+                </div>
+                <p id="tasks-status" class="admin-status" role="status" aria-live="polite"></p>
+                <section id="task-admin-tools" class="admin-card hidden">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3 id="task-form-heading">Neue Aufgabe</h3>
+                            <p>Weise eine Aufgabe einer oder mehreren Personen zu.</p>
+                        </div>
+                    </div>
+                    <form id="task-form" class="task-form">
+                        <label class="admin-field">
+                            <span>Aufgabe</span>
+                            <input id="task-title-input" type="text" maxlength="200" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Beschreibung</span>
+                            <textarea id="task-description-input" rows="3" maxlength="2000"></textarea>
+                        </label>
+                        <label class="admin-field">
+                            <span>Fällig am (optional)</span>
+                            <input id="task-due-date-input" type="date">
+                        </label>
+                        <fieldset class="admin-fieldset task-assignee-fieldset">
+                            <legend>Zugewiesene Personen</legend>
+                            <div id="task-assignee-options" class="task-assignee-options"></div>
+                        </fieldset>
+                        <div class="admin-form-actions">
+                            <button id="save-task-button" type="submit" class="admin-primary-button">Aufgabe erstellen</button>
+                            <button id="cancel-task-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                        </div>
+                    </form>
+                </section>
+                <div id="task-list" class="task-list"></div>
+            </section>
+
+            <section id="admin-view-shopping" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Planen und budgetieren</p>
+                        <h2>Amazon-Einkaufsliste</h2>
+                        <p>Preise werden manuell eingetragen; der Link öffnet das Produkt bei Amazon.</p>
+                    </div>
+                </div>
+                <p id="shopping-status" class="admin-status" role="status" aria-live="polite"></p>
+
+                <section class="admin-card shopping-budget-card">
+                    <div>
+                        <h3>Budget</h3>
+                        <p>Gesamtsumme aller eingetragenen Produkte und verbleibendes Budget.</p>
+                    </div>
+                    <form id="shopping-budget-form" class="shopping-budget-form">
+                        <label class="admin-field">
+                            <span>Budget in Euro</span>
+                            <input id="shopping-budget-input" type="number" min="0" step="0.01" required>
+                        </label>
+                        <button type="submit" class="admin-primary-button">Budget speichern</button>
+                    </form>
+                    <div class="shopping-budget-totals">
+                        <div><span>Produkte gesamt</span><strong id="shopping-total">0,00 €</strong></div>
+                        <div><span>Übrig</span><strong id="shopping-remaining">0,00 €</strong></div>
+                    </div>
+                </section>
+
+                <section class="admin-card">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3>Produkt hinzufügen</h3>
+                            <p>Amazon-URL und Preis eintragen. Preise werden nicht automatisch von Amazon abgerufen.</p>
+                        </div>
+                    </div>
+                    <form id="shopping-item-form" class="shopping-item-form">
+                        <label class="admin-field">
+                            <span>Produktname</span>
+                            <input id="shopping-name-input" type="text" maxlength="200" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Amazon-Link</span>
+                            <input id="shopping-url-input" type="url" placeholder="https://www.amazon.de/…" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Preis in Euro</span>
+                            <input id="shopping-price-input" type="number" min="0" step="0.01" required>
+                        </label>
+                        <button type="submit" class="admin-primary-button">Zur Liste hinzufügen</button>
+                    </form>
+                </section>
+
+                <section class="admin-card shopping-items-card">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3>Einkaufsliste</h3>
+                            <p>Markiere bestellte Produkte, sobald sie gekauft wurden.</p>
+                        </div>
+                    </div>
+                    <div id="shopping-item-list" class="shopping-item-list"></div>
+                </section>
+            </section>
+        </main>
+    </div>
 </body>
 </html>

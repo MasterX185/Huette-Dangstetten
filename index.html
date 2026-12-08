@@ -194,6 +194,10 @@
                 </svg>
                 <span>Admin-Panel</span>
             </button>
+            <button class="menu-item" type="button" onclick="window.location.href='admin.html?view=tasks'">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>
+                <span>Hütten-Aufgaben</span>
+            </button>
             <div class="menu-divider"></div>
             <div class="menu-section-label">Extern</div>
             <a class="menu-item menu-link" href="https://hutte-dangstetten-2.jimdosite.com/" target="_blank" rel="noopener">
@@ -493,65 +497,9 @@
                 <div id="leaderboard-event" style="margin-top:14px;"></div>
             </section>
             <section id="leaderboard-admin-controls" class="card hidden">
-                <h3>Admin-Verwaltung</h3>
-                <p class="settings-hint">Hüttenfeste werden über Einladungen verwaltet. Nur Admins können Produkte und Buchungen verwalten.</p>
-                <div class="leaderboard-grid">
-                    <div class="settings-section">
-                        <h4 class="settings-title">Getränk erstellen / bearbeiten</h4>
-                        <div class="form-group"><label for="leaderboard-drink-name">Getränk</label><input id="leaderboard-drink-name" maxlength="100" placeholder="z. B. Wasser"></div>
-                        <div class="form-group"><label for="leaderboard-drink-price">Preis pro Getränk (€)</label><input id="leaderboard-drink-price" type="number" min="0.01" step="0.01" placeholder="2,50"></div>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                            <button id="leaderboard-save-drink" class="small-btn" type="button">Getränk speichern</button>
-                            <button id="leaderboard-cancel-drink-edit" class="small-btn btn-secondary hidden" type="button">Abbrechen</button>
-                        </div>
-                        <div id="leaderboard-drink-list" style="margin-top:10px;"></div>
-                    </div>
-                    <div class="settings-section">
-                        <h4 class="settings-title">Flatrate erstellen / bearbeiten</h4>
-                        <div class="form-group"><label for="leaderboard-flatrate-name">Name</label><input id="leaderboard-flatrate-name" maxlength="100" placeholder="z. B. Bier-Flatrate"></div>
-                        <div class="form-group"><label for="leaderboard-flatrate-price">Einmaliger Preis (€)</label><input id="leaderboard-flatrate-price" type="number" min="0.01" step="0.01" placeholder="15,00"></div>
-                        <div class="form-group">
-                            <label for="leaderboard-flatrate-drink-search">Enthaltene Getränke</label>
-                            <input id="leaderboard-flatrate-drink-search" type="search" placeholder="Getränke suchen..." autocomplete="off">
-                            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
-                                <button id="leaderboard-select-all-drinks" class="small-btn btn-secondary" type="button">Alle Treffer auswählen</button>
-                                <button id="leaderboard-clear-drinks" class="small-btn btn-secondary" type="button">Auswahl aufheben</button>
-                            </div>
-                            <div id="leaderboard-flatrate-drink-chips" class="chips-container" aria-label="Getränke für Flatrate auswählen"></div>
-                            <div id="leaderboard-flatrate-drink-selection-count" class="settings-hint" aria-live="polite"></div>
-                        </div>
-                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                            <button id="leaderboard-save-flatrate" class="small-btn" type="button">Flatrate speichern</button>
-                            <button id="leaderboard-cancel-flatrate-edit" class="small-btn btn-secondary hidden" type="button">Abbrechen</button>
-                        </div>
-                        <div id="leaderboard-flatrate-list" style="margin-top:10px;"></div>
-                    </div>
-                    <div class="settings-section">
-                        <h4 class="settings-title">Getränk erfassen</h4>
-                        <div class="form-group"><label for="leaderboard-drink-event">Hüttenfest / Einladung</label><select id="leaderboard-drink-event"></select></div>
-                        <div class="form-group"><label for="leaderboard-drink-user">Account</label><select id="leaderboard-drink-user"></select></div>
-                        <div class="form-group"><label for="leaderboard-drink-choice">Getränk</label><select id="leaderboard-drink-choice"></select></div>
-                        <div class="form-group"><label for="leaderboard-drink-type">Ausgabeart</label><select id="leaderboard-drink-type"><option value="single">Einzelkauf</option><option value="flatRate">Flatrate</option><option value="gift">Geschenk</option></select></div>
-                        <div id="leaderboard-flat-rate-entitlement-group" class="form-group hidden"><label for="leaderboard-flat-rate-entitlement">Gekaufte Flatrate</label><select id="leaderboard-flat-rate-entitlement"></select></div>
-                        <div id="leaderboard-drink-charge" class="settings-hint" aria-live="polite"></div>
-                        <button id="leaderboard-record-drink-issue" class="small-btn" type="button">Getränkeausgabe erfassen</button>
-                    </div>
-                    <div class="settings-section">
-                        <h4 class="settings-title">Flatrate-Kauf erfassen</h4>
-                        <div class="form-group"><label for="leaderboard-flat-purchase-event">Hüttenfest / Einladung</label><select id="leaderboard-flat-purchase-event"></select></div>
-                        <div class="form-group"><label for="leaderboard-flat-purchase-user">Account</label><select id="leaderboard-flat-purchase-user"></select></div>
-                        <div class="form-group"><label for="leaderboard-flat-purchase-choice">Flatrate</label><select id="leaderboard-flat-purchase-choice"></select></div>
-                        <button id="leaderboard-record-flat-purchase-new" class="small-btn" type="button">Flatrate-Kauf erfassen</button>
-                    </div>
-                    <div class="settings-section">
-                        <h4 class="settings-title">Letzte Buchungen</h4>
-                        <div id="leaderboard-recent-entries" style="max-height:420px; overflow:auto;"></div>
-                    </div>
-                    <div class="settings-section">
-                        <h4 class="settings-title">Produktänderungen</h4>
-                        <div id="leaderboard-audit-log"></div>
-                    </div>
-                </div>
+                <h3>Kasse &amp; Artikelverwaltung</h3>
+                <p class="settings-hint">Getränke, Flatrates und Buchungen werden jetzt zentral im neuen Admin-Panel verwaltet.</p>
+                <a class="small-btn" href="admin.html">Kassen- und Admin-Panel öffnen</a>
             </section>
         </div>
 

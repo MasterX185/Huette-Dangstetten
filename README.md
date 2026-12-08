@@ -51,6 +51,13 @@ A full-featured, mobile-first web application designed for group coordination, r
 * The rankings can be viewed overall or for one invitation and sorted by spending, drinks, single purchases, or flat rates. They show spending, all drink counts by issue type, gifts, and flat-rate purchases.
 * Drink issues and flat-rate purchases are immutable ledger records; removing a booking marks it voided, excludes it from rankings, and preserves its audit trail. Catalog edits, archiving, and deletion are also captured in an admin-only audit log. Firestore rules restrict catalog changes and ledger writes to admins.
 
+### Kasse & Verwaltung
+* The admin panel starts with person selection, then shows drinks, flat rates, the live cart, and event-specific favorites. Ledger entries are grouped and filterable by day.
+* Drink and flat-rate catalog management, purchases, and drink issues are handled in the admin panel instead of the leaderboard view.
+* Admins can assign hut tasks to one or more users and view all tasks; users can see only tasks assigned to them and mark their own assignments complete.
+* The Amazon shopping list stores HTTPS Amazon links and manually entered prices, totals all listed items against an admin-managed budget, and shows the remaining balance. Amazon prices are not fetched automatically.
+* New Firestore collections: `hutTasks` (with per-user `completions`), `amazonShoppingItems`, and `adminPanelConfig/shoppingBudget`. Rules restrict management to admins and task reads/completions to assignees.
+
 ### App Experience
 * **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
 * **Personal Start Page:** Shows unread chat messages, unanswered invitations, and upcoming confirmed dates.
