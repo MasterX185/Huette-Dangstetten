@@ -13,15 +13,23 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+function getScopedUrl(path) {
+    try {
+        return new URL(path || '.', self.registration.scope).href;
+    } catch {
+        return self.registration.scope;
+    }
+}
+
 messaging.onBackgroundMessage((payload) => {
     const title = payload?.notification?.title || payload?.data?.title || "HüttenPortal";
     const body = payload?.notification?.body || payload?.data?.body || "Neue Benachrichtigung";
-    const targetUrl = payload?.data?.url || "/";
+    const targetUrl = getScopedUrl(payload?.data?.url || ".");
 
     self.registration.showNotification(title, {
         body,
-        icon: "/favicon_io/android-chrome-192x192.png",
-        badge: "/favicon_io/favicon-32x32.png",
+        icon: getScopedUrl("favicon_io/android-chrome-192x192.png"),
+        badge: getScopedUrl("favicon_io/favicon-32x32.png"),
         tag: payload?.data?.tag || "huettenportal-notification",
         data: { url: targetUrl }
     });

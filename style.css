@@ -3200,9 +3200,12 @@
             bottom: 0;
             left: 0;
             display: grid;
-            grid-template-columns: repeat(6, minmax(0, 1fr));
+            grid-auto-columns: minmax(72px, 1fr);
+            grid-auto-flow: column;
+            grid-template-columns: none;
             gap: 4px;
             padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+            overflow-x: auto;
             border-top: 1px solid var(--border);
             background: color-mix(in srgb, var(--surface) 94%, transparent);
             box-shadow: 0 -8px 28px rgba(0, 0, 0, .1);
@@ -3268,6 +3271,35 @@
         :root[data-navigation="bottom"] #app-menu .menu-item { width: 100%; }
         :root[data-navigation="bottom"] #app-menu [data-menu-tab]:not(#menu-event-requests-btn):not(#menu-help-btn):not(#menu-Admin-Panel-btn) {
             display: none;
+        }
+        .navigation-option-list {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+            gap: 4px 12px;
+        }
+        .navigation-option-list .notification-option { margin: 0; }
+        .help-document-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+        .help-document-buttons,
+        .help-document-source-links {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .help-document-source-links {
+            margin-bottom: 16px;
+            font-size: .78rem;
+        }
+        .help-document-source-links a {
+            color: var(--primary-dark);
+            text-decoration: underline;
+            text-underline-offset: 2px;
         }
         @media (max-width: 640px) {
             .home-overview-grid { grid-template-columns: 1fr; }
@@ -3585,6 +3617,27 @@ html.admin-checking #loading-screen {
     padding: 4px 2px;
 }
 
+.cash-heading-actions {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.cash-fullscreen-button {
+    white-space: nowrap;
+}
+
+#admin-view-cash:fullscreen {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 100vh;
+    max-height: 100vh;
+    overflow-y: auto;
+    align-content: start;
+    padding: clamp(16px, 2vw, 32px);
+    background: var(--background);
+}
+
 .admin-section-heading h2 {
     font-size: clamp(1.45rem, 3vw, 2rem);
 }
@@ -3701,6 +3754,65 @@ html.admin-checking #loading-screen {
     gap: 9px;
 }
 
+.cash-guest-manager > p {
+    max-width: 760px;
+    margin: 10px 0 14px;
+    color: var(--text-muted);
+    font-size: 0.84rem;
+    line-height: 1.45;
+}
+
+.cash-guest-manager > div > h4 {
+    margin: 16px 0 8px;
+    font-size: 0.9rem;
+}
+
+.cash-guest-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+    max-width: 680px;
+}
+
+.cash-guest-list {
+    display: grid;
+    gap: 10px;
+}
+
+.cash-guest-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 0.8fr) minmax(0, 1.4fr);
+    align-items: center;
+    gap: 14px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+}
+
+.cash-guest-summary {
+    display: grid;
+    min-width: 0;
+    gap: 4px;
+}
+
+.cash-guest-summary small {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.cash-guest-link-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+}
+
+.cash-guest-link-controls > button {
+    min-height: 42px;
+}
+
 .admin-search-field {
     display: block;
     width: min(280px, 100%);
@@ -3740,6 +3852,27 @@ html.admin-checking #loading-screen {
     font-weight: 850;
 }
 
+.booking-user-avatar {
+    position: relative;
+    overflow: hidden;
+    border-radius: 50%;
+}
+
+.booking-avatar-initial {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+}
+
+.booking-user-avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 .booking-user-button > span:nth-child(2) {
     display: grid;
     min-width: 0;
@@ -3777,6 +3910,13 @@ html.admin-checking #loading-screen {
 
 .booking-selected-user > div {
     margin-right: auto;
+}
+
+.booking-selected-user-summary {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 12px;
 }
 
 .booking-selected-user h3 {
@@ -4323,15 +4463,33 @@ html.admin-checking #loading-screen {
     color: #ba3d35;
 }
 
-.shopping-item-form {
+.shopping-add-form {
     display: grid;
-    grid-template-columns: 1.1fr 1.4fr 0.7fr auto;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.3fr) minmax(120px, 0.6fr) auto auto;
     align-items: end;
     gap: 10px;
 }
 
-.shopping-item-form > button {
+.shopping-add-form > button {
     white-space: nowrap;
+}
+
+.shopping-item-price-wrap {
+    display: grid;
+    justify-items: end;
+    gap: 3px;
+}
+
+.shopping-item-price-wrap small {
+    color: var(--text-muted);
+    font-size: 0.68rem;
+    white-space: nowrap;
+}
+
+.shopping-price-note {
+    margin-top: 10px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
 }
 
 .shopping-items-card {
@@ -4344,7 +4502,7 @@ html.admin-checking #loading-screen {
 
 .shopping-item {
     display: grid;
-    grid-template-columns: 24px minmax(0, 1fr) auto auto;
+    grid-template-columns: 24px 56px minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 12px;
     padding: 12px 0;
@@ -4355,7 +4513,8 @@ html.admin-checking #loading-screen {
     opacity: 0.6;
 }
 
-.shopping-item.purchased .shopping-item-details a {
+.shopping-item.purchased .shopping-item-details a,
+.shopping-item.purchased .shopping-item-name {
     text-decoration: line-through;
 }
 
@@ -4364,13 +4523,27 @@ html.admin-checking #loading-screen {
     place-items: center;
 }
 
+.shopping-item-image,
+.shopping-item-image-placeholder {
+    width: 56px;
+    height: 56px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    background: var(--surface-container);
+    color: var(--text-muted);
+    font-size: 0.65rem;
+    object-fit: contain;
+}
+
 .shopping-item-details {
     display: grid;
     min-width: 0;
     gap: 4px;
 }
 
-.shopping-item-details a {
+.shopping-item-details a,
+.shopping-item-name {
     overflow: hidden;
     color: var(--primary-dark);
     font-weight: 750;
@@ -4388,6 +4561,20 @@ html.admin-checking #loading-screen {
 
 .shopping-item-price {
     white-space: nowrap;
+}
+
+.shopping-item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.shopping-item-actions .admin-secondary-button,
+.shopping-item-actions .admin-danger-button {
+    min-height: 34px;
+    padding: 6px 9px;
+    font-size: 0.74rem;
 }
 
 .shopping-item .admin-danger-button {
@@ -4423,9 +4610,6 @@ html.admin-checking #loading-screen {
         grid-column: 1 / -1;
     }
 
-    .shopping-item-form {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
 }
 
 @media (max-width: 600px) {
@@ -4464,6 +4648,28 @@ html.admin-checking #loading-screen {
     .admin-event-field,
     .admin-search-field,
     .booking-day-filter-field {
+        width: 100%;
+    }
+
+    .cash-heading-actions,
+    .cash-guest-form,
+    .cash-guest-row,
+    .cash-guest-link-controls {
+        width: 100%;
+        grid-template-columns: 1fr;
+    }
+
+    .cash-heading-actions {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .cash-fullscreen-button {
+        width: 100%;
+    }
+
+    .cash-guest-form > button,
+    .cash-guest-link-controls > button {
         width: 100%;
     }
 
@@ -4521,8 +4727,7 @@ html.admin-checking #loading-screen {
     }
 
     .task-form,
-    .shopping-budget-card,
-    .shopping-item-form {
+    .shopping-budget-card {
         grid-template-columns: 1fr;
     }
 
@@ -4548,12 +4753,28 @@ html.admin-checking #loading-screen {
     }
 
     .shopping-item {
-        grid-template-columns: 24px minmax(0, 1fr) auto;
+        grid-template-columns: 24px 44px minmax(0, 1fr);
         gap: 8px;
     }
 
-    .shopping-item .admin-danger-button {
-        grid-column: 2 / -1;
-        justify-self: end;
+    .shopping-item-image,
+    .shopping-item-image-placeholder {
+        width: 44px;
+        height: 44px;
+    }
+
+    .shopping-item-price-wrap {
+        grid-column: 3;
+        justify-self: start;
+        justify-items: start;
+    }
+
+    .shopping-item-actions {
+        grid-column: 3;
+        justify-content: flex-end;
+    }
+
+    .shopping-add-form {
+        grid-template-columns: 1fr;
     }
 }

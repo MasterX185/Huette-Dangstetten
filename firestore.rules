@@ -22,12 +22,21 @@ service cloud.firestore {
         (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
     }
 
+    function validCashGuestId(guestId) {
+      return guestId.matches('^guest_[a-f0-9-]{36}$');
+    }
+
     function validLedgerCommon(data) {
+      let userPath = /databases/$(database)/documents/users/$(data.userId);
+      let guestPath = /databases/$(database)/documents/cashGuests/$(data.userId);
       return data.invitationId is string &&
         exists(/databases/$(database)/documents/invitations/$(data.invitationId)) &&
         data.eventName is string &&
         data.userId is string &&
-        exists(/databases/$(database)/documents/users/$(data.userId)) &&
+        (exists(userPath) ||
+          (validCashGuestId(data.userId) &&
+            exists(guestPath) &&
+            !get(guestPath).data.keys().hasAny(['linkingTo']))) &&
         data.userName is string &&
         data.chargedCents is int &&
         data.chargedCents >= 0 &&
@@ -111,6 +120,23 @@ service cloud.firestore {
         request.resource.data.voidedByName is string;
     }
 
+    function validLedgerTransfer() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let guestPath = /databases/$(database)/documents/cashGuests/$(resource.data.userId);
+      let targetPath = /databases/$(database)/documents/users/$(request.resource.data.userId);
+      return isAdmin() &&
+        resource.data.userId is string &&
+        validCashGuestId(resource.data.userId) &&
+        changed.hasOnly(['userId', 'userName']) &&
+        changed.hasAny(['userId']) &&
+        exists(guestPath) &&
+        get(guestPath).data.linkingTo == request.resource.data.userId &&
+        request.resource.data.userId is string &&
+        exists(targetPath) &&
+        get(targetPath).data.name is string &&
+        request.resource.data.userName == get(targetPath).data.name;
+    }
+
     function validBeverageAudit(data) {
       return data.keys().hasOnly([
           'type', 'itemId', 'action', 'before', 'after', 'recordedBy',
@@ -118,7 +144,7 @@ service cloud.firestore {
         ]) &&
         data.type in ['drink', 'flatRate', 'ledger'] &&
         data.itemId is string &&
-        data.action in ['created', 'updated', 'archived', 'reactivated', 'deleted', 'voided'] &&
+        data.action in ['created', 'updated', 'archived', 'reactivated', 'deleted', 'voided', 'guestLinked'] &&
         data.recordedBy == request.auth.uid &&
         data.recordedByName is string &&
         data.createdAt is timestamp &&
@@ -152,21 +178,28 @@ service cloud.firestore {
         userId in get(taskPath).data.assignedUserIds;
     }
 
-    function validAmazonShoppingItem(data) {
+    function validShoppingItem(data) {
       return data.keys().hasOnly([
           'name', 'url', 'priceCents', 'purchased', 'createdAt', 'createdBy',
-          'updatedAt', 'updatedBy'
+          'updatedAt', 'updatedBy', 'asin'
         ]) &&
-        data.name is string &&
-        data.name.size() > 0 &&
-        data.name.size() <= 200 &&
-        data.url is string &&
-        data.url.matches('^https://.*') &&
-        data.priceCents is int &&
-        data.priceCents >= 0 &&
         data.purchased is bool &&
         data.createdAt is timestamp &&
         data.createdBy is string &&
+        (!data.keys().hasAny(['name']) ||
+          (data.name is string && data.name.size() > 0 && data.name.size() <= 200)) &&
+        (!data.keys().hasAny(['url']) ||
+          (data.url is string && data.url.matches('^https://.*'))) &&
+        (!data.keys().hasAny(['priceCents']) ||
+          (data.priceCents is int && data.priceCents >= 0)) &&
+        (!data.keys().hasAny(['asin']) ||
+          (data.asin is string && data.asin.matches('^[A-Z0-9]{10}$'))) &&
+        (data.keys().hasAny(['asin']) ||
+          (data.name is string &&
+            data.name.size() > 0 &&
+            data.name.size() <= 200 &&
+            data.priceCents is int &&
+            data.priceCents >= 0)) &&
         (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp) &&
         (!data.keys().hasAny(['updatedBy']) || data.updatedBy is string);
     }
@@ -205,10 +238,17 @@ service cloud.firestore {
         request.auth.uid == userId &&
         changedFields.hasOnly([
           'name', 'email', 'notificationPreferences', 'pushPreferences', 'pushTokens',
-          'photoURL', 'design', 'bottomNavigation'
+          'photoURL', 'design', 'bottomNavigation', 'bottomNavigationItems'
         ]) &&
         (!changedFields.hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
+        (!changedFields.hasAny(['bottomNavigationItems']) ||
+          (request.resource.data.keys().hasAny(['bottomNavigationItems']) &&
+            validBottomNavigationItems(request.resource.data.bottomNavigationItems) &&
+            (isAdmin() ||
+              !request.resource.data.bottomNavigationItems.toSet().hasAny([
+                'event-requests', 'admin-panel'
+              ])))) &&
         (!changedFields.hasAny(['design']) ||
           (request.resource.data.keys().hasAny(['design']) &&
             request.resource.data.design in [
@@ -221,6 +261,16 @@ service cloud.firestore {
             ]));
     }
 
+    function validBottomNavigationItems(items) {
+      return items is list &&
+        items.size() > 0 &&
+        items.size() <= 10 &&
+        items.toSet().hasOnly([
+          'home', 'invite', 'chat', 'blog', 'leaderboard', 'profile',
+          'hut-tasks', 'event-requests', 'admin-panel', 'help'
+        ]);
+    }
+
     match /users/{userId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
@@ -230,10 +280,15 @@ service cloud.firestore {
         request.resource.data.tags.size() == 0 &&
         request.resource.data.keys().hasOnly([
           'name', 'email', 'role', 'tags', 'design', 'notificationPreferences',
-          'pushPreferences', 'pushTokens', 'bottomNavigation'
+          'pushPreferences', 'pushTokens', 'bottomNavigation', 'bottomNavigationItems'
         ]) &&
         (!request.resource.data.keys().hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
+        (!request.resource.data.keys().hasAny(['bottomNavigationItems']) ||
+          (validBottomNavigationItems(request.resource.data.bottomNavigationItems) &&
+            !request.resource.data.bottomNavigationItems.toSet().hasAny([
+              'event-requests', 'admin-panel'
+            ]))) &&
         (!request.resource.data.keys().hasAny(['design']) ||
           request.resource.data.design in [
             'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
@@ -254,6 +309,46 @@ service cloud.firestore {
           request.resource.data.readAt is timestamp;
         allow delete: if false;
       }
+    }
+
+    function validCashGuest(data) {
+      return data.keys().hasOnly([
+          'name', 'createdAt', 'createdBy', 'createdByName',
+          'linkingTo', 'linkingAt', 'linkingBy'
+        ]) &&
+        data.name is string &&
+        data.name.size() > 0 &&
+        data.name.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.createdBy is string &&
+        data.createdByName is string &&
+        (data.keys().hasAny(['linkingTo'])
+          ? data.keys().hasAll(['linkingAt', 'linkingBy']) &&
+            data.linkingTo is string &&
+            exists(/databases/$(database)/documents/users/$(data.linkingTo)) &&
+            data.linkingAt is timestamp &&
+            data.linkingBy is string
+          : !data.keys().hasAny(['linkingAt', 'linkingBy']));
+    }
+
+    match /cashGuests/{guestId} {
+      allow read: if isAdmin() && validCashGuestId(guestId);
+      allow create: if isAdmin() &&
+        validCashGuestId(guestId) &&
+        validCashGuest(request.resource.data) &&
+        !request.resource.data.keys().hasAny(['linkingTo']) &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAdmin() &&
+        validCashGuestId(guestId) &&
+        validCashGuest(request.resource.data) &&
+        !resource.data.keys().hasAny(['linkingTo']) &&
+        request.resource.data.keys().hasAll(['linkingTo', 'linkingAt', 'linkingBy']) &&
+        request.resource.data.linkingBy == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['linkingTo', 'linkingAt', 'linkingBy']);
+      allow delete: if isAdmin() &&
+        validCashGuestId(guestId) &&
+        resource.data.keys().hasAny(['linkingTo']);
     }
 
     match /blogs/{blogId} {
@@ -284,7 +379,7 @@ service cloud.firestore {
         (request.resource.data.recordType == 'flatRatePurchase'
           ? validFlatRatePurchase(request.resource.data)
           : validDrinkIssue(request.resource.data));
-      allow update: if validLedgerVoid();
+      allow update: if validLedgerVoid() || validLedgerTransfer();
       allow delete: if false;
     }
 
@@ -332,7 +427,7 @@ service cloud.firestore {
 
     match /amazonShoppingItems/{itemId} {
       allow read: if isAdmin();
-      allow create, update: if isAdmin() && validAmazonShoppingItem(request.resource.data);
+      allow create, update: if isAdmin() && validShoppingItem(request.resource.data);
       allow delete: if isAdmin();
     }
 

@@ -42,10 +42,10 @@ function corsHeaders(request, env) {
     };
 }
 
-function json(data, status, request, env) {
+function json(data, status, request, env, extraHeaders = {}) {
     return new Response(JSON.stringify(data), {
         status,
-        headers: { "Content-Type": "application/json; charset=utf-8", ...corsHeaders(request, env) }
+        headers: { "Content-Type": "application/json; charset=utf-8", ...corsHeaders(request, env), ...extraHeaders }
     });
 }
 
@@ -148,6 +148,15 @@ async function getEmailEnabled(env) {
     if (response.status === 404) return false;
     if (!response.ok) throw new Error(data?.message || "E-Mail-Einstellung konnte nicht geladen werden");
     return String(data?.value).trim().toLowerCase() === "true";
+}
+
+function getEmailOverrideRecipients(env) {
+    return new Set(
+        String(env.EMAIL_ALWAYS_ALLOWED_RECIPIENTS || "")
+            .split(/[,;\n]+/)
+            .map(email => email.trim().toLowerCase())
+            .filter(Boolean)
+    );
 }
 
 async function setEmailEnabled(enabled, env) {
@@ -266,7 +275,13 @@ function slugify(value) {
 }
 
 async function archiveEmail(category, recipients, title, body, context, env, emailEnabled = null) {
-    if (emailEnabled === null ? !(await getEmailEnabled(env)) : !emailEnabled) return false;
+    const overrideRecipients = getEmailOverrideRecipients(env);
+    const hasOverrideRecipient = recipients.some(recipient =>
+        overrideRecipients.has(String(recipient?.email || "").trim().toLowerCase())
+    );
+    if (emailEnabled === null ? !(await getEmailEnabled(env)) && !hasOverrideRecipient : !emailEnabled && !hasOverrideRecipient) {
+        return false;
+    }
     const validRecipients = recipients.filter(recipient =>
         recipient?.email && /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(recipient.email)
     );
@@ -350,6 +365,7 @@ async function sendNotifications(request, env, user) {
     };
 
     const recipients = [];
+    const emailOverrideRecipients = getEmailOverrideRecipients(env);
     const pushTargets = [];
     let pushEnabledRecipients = 0;
     for (const uid of recipientUids) {
@@ -360,7 +376,8 @@ async function sendNotifications(request, env, user) {
             : payload.type === "test"
                 ? false
                 : notificationPreference(recipient, payload.type);
-        if (emailEnabled && shouldSendEmail && recipient.email) {
+        const hasEmailOverride = emailOverrideRecipients.has(String(recipient.email || "").trim().toLowerCase());
+        if (shouldSendEmail && recipient.email && (emailEnabled || hasEmailOverride)) {
             recipients.push({ email: recipient.email, name: recipient.name || "" });
         }
         const shouldSendPush = payload.type === "test"
@@ -426,7 +443,7 @@ async function sendNotifications(request, env, user) {
         email: archived ? recipients.length : 0,
         emailErrors,
         ...pushSummary,
-        emailEnabled: archived ? true : emailEnabled
+        emailEnabled
     };
 }
 

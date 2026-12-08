@@ -187,14 +187,14 @@
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 15h8M8 18h5"/></svg>
                 <span>Event-Anfragen</span>
             </button>
-            <button id="menu-Admin-Panel-btn" class="menu-item hidden" data-menu-tab="Admin-Panel" type="button" onclick="window.location.href='admin.html'">
+            <button id="menu-Admin-Panel-btn" class="menu-item hidden" data-menu-tab="Admin-Panel" data-navigation-href="admin.html" type="button">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                     <path d="m9 12 2 2 4-4"/>
                 </svg>
                 <span>Admin-Panel</span>
             </button>
-            <button class="menu-item" type="button" onclick="window.location.href='admin.html?view=tasks'">
+            <button class="menu-item" type="button" data-navigation-href="admin.html?view=tasks">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>
                 <span>Hütten-Aufgaben</span>
             </button>
@@ -275,31 +275,47 @@
         </header>
 
         <nav id="bottom-nav" class="bottom-nav" aria-label="Hauptnavigation">
-            <button class="bottom-nav-item active" type="button" data-menu-tab="home" aria-label="Startseite">
+            <button class="bottom-nav-item active" type="button" data-bottom-nav-item="home" data-menu-tab="home" aria-label="Startseite">
                 <svg class="icon" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg>
                 <span>Startseite</span>
             </button>
-            <button class="bottom-nav-item" type="button" data-menu-tab="invite" aria-label="Einladungen">
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="invite" data-menu-tab="invite" aria-label="Einladungen">
                 <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
                 <span>Einladungen</span>
                 <span id="bottom-invitation-badge" class="bottom-nav-badge hidden"></span>
             </button>
-            <button class="bottom-nav-item" type="button" data-menu-tab="chat" aria-label="Chat">
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="chat" data-menu-tab="chat" aria-label="Chat">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 <span>Chat</span>
                 <span id="bottom-chat-badge" class="bottom-nav-badge hidden"></span>
             </button>
-            <button class="bottom-nav-item" type="button" data-menu-tab="blog" aria-label="Blog">
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="blog" data-menu-tab="blog" aria-label="Blog">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
                 <span>Blog</span>
             </button>
-            <button class="bottom-nav-item" type="button" data-menu-tab="leaderboard" aria-label="Rangliste">
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="leaderboard" data-menu-tab="leaderboard" aria-label="Rangliste">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 0-4 4"/></svg>
                 <span>Rangliste</span>
             </button>
-            <button class="bottom-nav-item" type="button" data-menu-tab="profile" aria-label="Einstellungen">
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="profile" data-menu-tab="profile" aria-label="Einstellungen">
                 <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
                 <span>Einstellungen</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="event-requests" data-menu-tab="event-requests" data-admin-only="true" aria-label="Event-Anfragen">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 15h8M8 18h5"/></svg>
+                <span>Anfragen</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="admin-panel" data-navigation-href="admin.html" data-admin-only="true" aria-label="Admin-Panel">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                <span>Admin</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="hut-tasks" data-navigation-href="admin.html?view=tasks" aria-label="Hütten-Aufgaben">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>
+                <span>Aufgaben</span>
+            </button>
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="help" data-menu-tab="help" aria-label="Hilfe und Support">
+                <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span>Hilfe</span>
             </button>
         </nav>
 
@@ -580,6 +596,23 @@
                         <span>Untere Navigationsleiste verwenden</span>
                     </label>
                     <span id="bottom-navigation-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
+                    <div class="settings-section" style="margin-top:12px;">
+                        <h4 class="settings-title">Elemente der unteren Leiste</h4>
+                        <p class="settings-hint">Wähle die Bereiche aus, die in deiner unteren Navigationsleiste erscheinen sollen. Du kannst alle auswählen.</p>
+                        <div id="bottom-navigation-item-options" class="navigation-option-list">
+                            <label class="notification-option" data-bottom-navigation-option="home"><input type="checkbox" data-bottom-navigation-item="home"><span>Startseite</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="invite"><input type="checkbox" data-bottom-navigation-item="invite"><span>Einladungen</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="chat"><input type="checkbox" data-bottom-navigation-item="chat"><span>Chat</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="blog"><input type="checkbox" data-bottom-navigation-item="blog"><span>Blog</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="leaderboard"><input type="checkbox" data-bottom-navigation-item="leaderboard"><span>Rangliste</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="profile"><input type="checkbox" data-bottom-navigation-item="profile"><span>Einstellungen</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="hut-tasks"><input type="checkbox" data-bottom-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="admin-panel"><span>Admin-Panel</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="help"><input type="checkbox" data-bottom-navigation-item="help"><span>Hilfe &amp; Support</span></label>
+                        </div>
+                        <span id="bottom-navigation-items-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
+                    </div>
                 </div>
                 <h3 style="margin-top:20px;">Dein Profil</h3>
                 <div class="settings-section" style="margin-top:14px;">
@@ -711,15 +744,19 @@
 <!-- Tab: Hilfe & Support -->
 <div id="tab-help-content" class="container hidden">
     <div class="card">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 8px;">
+        <div class="help-document-heading">
             <h2 style="margin: 0;">Hilfe &amp; Anleitung</h2>
-            <a href="https://github.com/MasterX185/Huette-Dangstetten/blob/main/DOCUMENTATION/HELP.md" target="_blank" rel="noopener" class="small-btn btn-secondary" style="text-decoration: none;">
-                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                Auf GitHub öffnen
-            </a>
+            <div class="help-document-buttons" role="group" aria-label="Dokument auswählen">
+                <button id="show-user-help-button" class="small-btn btn-secondary active" type="button" data-support-document="help" aria-pressed="true">Benutzerhilfe (HELP.md)</button>
+                <button id="show-project-readme-button" class="small-btn btn-secondary" type="button" data-support-document="readme" aria-pressed="false">Projekt-README</button>
+            </div>
         </div>
         
-        <!-- Hier wird die HELP.md dynamisch gerendert -->
+        <div class="help-document-source-links">
+            <a href="https://github.com/MasterX185/Huette-Dangstetten/blob/main/DOCUMENTATION/HELP.md" target="_blank" rel="noopener">HELP.md auf GitHub öffnen</a>
+            <a href="https://github.com/MasterX185/Huette-Dangstetten/blob/main/README.md" target="_blank" rel="noopener">README auf GitHub öffnen</a>
+        </div>
+
         <div id="github-readme-container" class="blog-preview" style="margin-top: 0; border: none; padding: 0; background: transparent;">
             <span style="color: var(--text-muted); font-style: italic;">Anleitung wird geladen...</span>
         </div>

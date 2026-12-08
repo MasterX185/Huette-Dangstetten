@@ -1,175 +1,154 @@
-# Hütten-Manager (Firebase Chat & Event Platform)
+# HüttenPortal Dangstetten
 
-![GitHub Release](https://img.shields.io/github/v/release/MasterX185/Huette-Dangstetten)
+Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog, Benachrichtigungen, Getränkerangliste und einem Admin-Bereich.
 
+## Inhaltsverzeichnis
 
-A full-featured, mobile-first web application designed for group coordination, real-time communication, and invitation management. Built with **vanilla JavaScript**, **Firebase** (Authentication, Cloud Firestore), and **Leaflet maps**. The Cloudflare Worker archives email jobs in a private GitHub repository, where GitHub Actions sends them through SMTP.
+- [Für Mitglieder](#für-mitglieder)
+- [Für Administratoren](#für-administratoren)
+- [Hilfe und Support](#hilfe-und-support)
+- [Technischer Überblick](#technischer-überblick)
+- [Einrichtung und Deployment](#einrichtung-und-deployment)
+- [Benachrichtigungen und E-Mail-Versand](#benachrichtigungen-und-e-mail-versand)
+- [Einkaufsliste](#einkaufsliste)
+- [Sicherheit und Datenschutz](#sicherheit-und-datenschutz)
+- [Projektdateien](#projektdateien)
 
----
+## Für Mitglieder
 
-## User Guidelines & Support
+### Anmeldung und Profil
 
-* **General Support:** If you have any questions or need help navigating the platform, please reach out to one of the **Admins**.
-* **Account Deletion & Password Resets:** To delete your account or request a password reset, contact the **IT-Admin**.
-  > **Note:** For security reasons, Admins can manage or remove user accounts, but they cannot directly view or edit existing plain-text passwords. You can also change your password on your own by clicking the "Forgot Password" button.
+Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen Anmeldeanbieter. Über **Passwort vergessen?** kannst du einen Link zum Zurücksetzen anfordern. Im Profil kannst du unter anderem deinen Anzeigenamen, dein Profilbild, das Design und deine Benachrichtigungseinstellungen verwalten.
 
----
+### Navigation und Darstellung
 
-## Features
+Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet.
 
-### Real-Time Chat System
-* **Global Chat (`global`):** Public chat room accessible to all authenticated users.
-* **Tag-Based Group Channels (`#channel`):** Exclusive channels dynamically created by admins (e.g., `#Orga`, `#Küche`). Access is automatically restricted based on user tags.
-* **Direct Messages (DMs):** Private 1-on-1 messaging between registered users.
-* **Chat Media & Dictation:** Images can be uploaded through the authenticated image API; speech input uses the browser's speech-recognition feature where available.
-* **Chat presence & receipts:** Online/last-seen and typing indicators use Firebase Realtime Database; messages show read receipts.
-* **Chat polls:** Members can create polls with 2–6 options and change their vote; results update live. Admins can delete polls and their votes.
-* **Chat moderation:** Admins can delete chat messages; Firestore rules enforce the admin-only permission.
-* **Group Settings Panel:** In-chat admin panel for quick tag management, participant lookup, and channel deletion.
+Das Portal bietet einen hellen und dunklen Modus sowie mehrere persönliche Designs. Die Einstellungen werden für dein Konto gespeichert.
 
-### Event Invitations & RSVP
-* **Targeted Email Invitations:** Send customizable email invitations only to selected members; those same members are the only ones who can open the invitation in the portal.
-* **Interactive Maps:** Integrated Leaflet / OpenStreetMap controls to set precise location pins or select from pre-saved locations.
-* **URL & In-App RSVP:** Invited users can confirm (`Yes`) or decline (`No`) directly from email links or within the dashboard.
-* **Live Guest List:** Real-time visibility into current responses and guest attendance counts.
-* **Public Event Requests:** Visitors can submit an event request without an account. They receive a private key that grants access only to that request's status and its conversation with administrators. Admins can opt into emails for new requests; requesters receive emails when the team replies or changes the request status.
+### Startseite, Einladungen und Event-Anfragen
 
-### Role-Based Access Control (RBAC) & User Management
-* **User Roles:** Distinct privileges for standard `user` and `admin` roles.
-* **Custom Tagging System:** Admins can create custom tags and assign them to users to grant channel access.
-* **User Administration:** Admin tools to upgrade/downgrade roles, update tags, or permanently remove accounts.
+- Die Startseite fasst ungelesene Chats, offene Einladungen und kommende Termine zusammen.
+- Bei einer Einladung kannst du zu- oder absagen und die Teilnehmerübersicht ansehen.
+- Gäste können ohne Konto eine Event-Anfrage stellen. Mit ihrem Anfrage-Schlüssel können sie den Status und den Nachrichtenverlauf öffnen.
 
-### Blog & Profile Images
-* **Admin Blog Editor:** Markdown formatting, live preview, embedded images, and blog editing for admins.
-* **External Image Uploads:** Blog, profile, and chat images are uploaded through the Cloudflare Worker; the ImgBB key is never exposed to the browser.
-* **Chat Avatars:** Profile images appear in direct-chat lists and beside chat messages, with initials as fallback.
+### Chat und Blog
 
-### Getränkerangliste
-* Hüttenfeste are identified by their existing invitation documents; no separate festival record is created.
-* Admins can create, edit, archive, and delete drinks and flat rates, and record or void flat-rate purchases and individual drink issues for any account, including other admins.
-* Each drink issue is explicitly a single purchase, a drink covered by a previously purchased flat rate, or a gift. Flat rates are event-specific; each purchase snapshots its price and covered drinks, and later purchases never change earlier entries.
-* The rankings can be viewed overall or for one invitation and sorted by spending, drinks, single purchases, or flat rates. They show spending, all drink counts by issue type, gifts, and flat-rate purchases.
-* Drink issues and flat-rate purchases are immutable ledger records; removing a booking marks it voided, excludes it from rankings, and preserves its audit trail. Catalog edits, archiving, and deletion are also captured in an admin-only audit log. Firestore rules restrict catalog changes and ledger writes to admins.
+Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
 
-### Kasse & Verwaltung
-* The admin panel starts with person selection, then shows drinks, flat rates, the live cart, and event-specific favorites. Ledger entries are grouped and filterable by day.
-* Drink and flat-rate catalog management, purchases, and drink issues are handled in the admin panel instead of the leaderboard view.
-* Admins can assign hut tasks to one or more users and view all tasks; users can see only tasks assigned to them and mark their own assignments complete.
-* The Amazon shopping list stores HTTPS Amazon links and manually entered prices, totals all listed items against an admin-managed budget, and shows the remaining balance. Amazon prices are not fetched automatically.
-* New Firestore collections: `hutTasks` (with per-user `completions`), `amazonShoppingItems`, and `adminPanelConfig/shoppingBudget`. Rules restrict management to admins and task reads/completions to assignees.
+Im Blog veröffentlicht das Team Neuigkeiten. Beiträge werden in der App angezeigt; E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen.
 
-### App Experience
-* **Expressive App Shell:** Theme-aware app bar and drawer menu with a link to the HüttenPortal landing page.
-* **Personal Start Page:** Shows unread chat messages, unanswered invitations, and upcoming confirmed dates.
-* **Navigation Choice:** Each user can switch between the drawer and a compact fixed bottom navigation; the bottom navigation is enabled by default and the preference is stored in Firestore.
-* **Dark Mode:** Toggleable dark theme with system preference fallback and local persistence.
-* **Personal Designs:** Thirty themes with light and dark modes, including Liquid Glass, Frosted Glass, Material 3 Expressive, dashboard, newspaper, terminal, and 8-bit arcade layouts. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
-* **Performance:** Static lightweight backgrounds, reduced blur cost, deferred third-party scripts, and guarded Firebase listener initialization.
-* **Notifications:** Per-user email and push settings; configured web push notifications can appear while the app is closed, provided the device has an internet connection.
-* **Navigation:** The browser and mobile back actions return within the app instead of immediately closing it.
+### Rangliste und Aufgaben
 
----
+Die Rangliste zeigt erfasste Getränke- und Flatratebuchungen. Sie kann nach Hüttenfest und Kennzahl gefiltert werden. Aufgaben erscheinen im Aufgabenbereich; Mitglieder können ihnen zugewiesene Aufgaben abhaken.
 
-## Tech Stack
+## Für Administratoren
 
-| Domain | Technology |
-| :--- | :--- |
-| **Frontend** | HTML5, Modern CSS (Custom Properties / Flexbox / Grid), JavaScript ES6+ (Modules) |
-| **Database & Auth** | Firebase Web SDK v10 (Cloud Firestore, Authentication with Redirect/Popup handling) |
-| **Email Service** | GitHub REST API, GitHub Actions, SMTP |
-| **Maps & Routing** | Leaflet.js / OpenStreetMap |
-| **Date Pickers** | Flatpickr (German Localization) |
+### Admin-Panel und Buchungen
 
----
+Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort können Administratoren:
 
-## Project Structure
+- Personen und Hüttenfeste für Buchungen auswählen;
+- die Kasse im Vollbild öffnen und Gastkonten für Personen ohne Portal-Konto anlegen;
+- Getränke und Flatrates verwalten und Buchungen erfassen;
+- Buchungen nach Tag prüfen und Favoriten nach häufig gebuchten Artikeln ansehen;
+- Hütten-Aufgaben erstellen, mehreren Personen zuweisen und verwalten;
+- ein Budget und eine Einkaufsliste verwalten.
 
-```text
-├── index.html        # Main HTML structure, modal views, and CSS variables/styles
-├── app.js            # Main application logic, Firebase SDK setup, and real-time listeners
-├── firestore.rules  # Firestore access rules
-├── firebase.json    # Firebase CLI rules configuration
-├── image-worker/     # Cloudflare Worker for authenticated external image uploads
-├── CHANGELOG.md      # Chronological project changes
-└── README.md         # Technical documentation and user guide
-```
+Eine Buchung enthält einen Snapshot der damals gültigen Preise und Artikel. Gekaufte Flatrates machen die enthaltenen Getränke für dieselbe Person und dasselbe Fest automatisch kostenlos; die Getränke bleiben in der Statistik sichtbar. Stornierungen werden aus der Rangliste herausgerechnet; Auditdaten bleiben erhalten.
 
----
+Gastkonten sind reine Kassenprofile ohne Login. Sobald die Person ein echtes Portal-Konto hat, kann ein Admin alle Käufe auf dieses Konto übertragen. Nach erfolgreicher Übertragung wird das Gastprofil gelöscht und der Vorgang protokolliert.
 
-## Setup & Installation
+### Einladungen, Blog und Event-Anfragen
 
-### 1. Prerequisites
-* A [Firebase Project](https://console.firebase.google.com/) with **Authentication** (Email/Password and the desired Google, Apple, and/or Microsoft sign-in providers) and **Cloud Firestore** enabled.
-* A private `MasterX185/huette-dangstetten-email` repository with the SMTP GitHub Actions secrets configured.
+Administratoren können Einladungen erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Admin-Funktionen und Firestore-Regeln prüfen die Berechtigung unabhängig voneinander.
 
-### 2. Firebase Configuration
-Update `app.js` with your project's configuration credentials:
+## Hilfe und Support
 
-```javascript
-// Firebase Configuration (app.js)
-const firebaseConfig = {
-    apiKey: "YOUR_API_KEY",
-    authDomain: "YOUR_PROJECT.firebaseapp.com",
-    databaseURL: "https://YOUR_PROJECT-default-rtdb.REGION.firebasedatabase.app",
-    projectId: "YOUR_PROJECT_ID",
-    storageBucket: "YOUR_PROJECT.appspot.com",
-    appId: "YOUR_APP_ID"
-};
+Im Bereich **Hilfe & Support** kannst du zwischen der [Benutzerhilfe](DOCUMENTATION/HELP.md) und dieser Projekt-README wechseln. Beide Dokumente lassen sich dort anzeigen und zusätzlich auf GitHub öffnen.
 
-```
+Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Firebase-Schlüssel oder Worker-Secrets im Chat.
 
-Einladungen, Blog-, Chat- und Event-Benachrichtigungen werden über den Cloudflare Worker als Markdown-Dateien im privaten E-Mail-Archiv abgelegt. GitHub Actions übernimmt den SMTP-Versand; Empfängeradressen werden nicht in den E-Mail-Headern veröffentlicht und pro Empfänger personalisiert. Bei Einladungen entspricht die E-Mail-Empfängerauswahl dem Zugriff auf die Einladung im Portal.
+## Technischer Überblick
 
-### 3. Cloudflare Worker konfigurieren
-Der Worker ist unter `https://huettenportal-image-worker.j-s-schulze.workers.dev` deployed. Für den Versand müssen einmalig im Verzeichnis `image-worker/` folgende Werte gesetzt werden:
+- **Web-App:** HTML, CSS und JavaScript-Module
+- **Anmeldung und Daten:** Firebase Authentication, Cloud Firestore und Realtime Database
+- **Push-Mitteilungen:** Firebase Cloud Messaging und `firebase-messaging-sw.js`
+- **Datei-Uploads und E-Mail-Aufträge:** Cloudflare Worker
+- **E-Mail-Versand:** Privates Repository `MasterX185/huette-dangstetten-email`, GitHub Actions und SMTP
+- **Karten:** Leaflet und OpenStreetMap
 
-```bash
-npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
-npx wrangler secret put GITHUB_TOKEN
-```
+Die Web-App wird statisch gehostet. Der Cloudflare Worker verarbeitet authentifizierte Serveranfragen; Firebase-Zugangsdaten, SMTP-Passwörter und API-Secrets gehören nicht in die Web-App.
 
-`FIREBASE_SERVICE_ACCOUNT_JSON` ist der komplette JSON-Inhalt eines Firebase-Service-Accounts. `GITHUB_TOKEN` ist ein Fine-grained Personal Access Token mit Zugriff nur auf das Mail-Repository und den Berechtigungen `Contents: Read and write` sowie `Variables: Read and write`. Secrets niemals committen oder in `wrangler.toml` eintragen. Die Werte `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USER` und `SMTP_PASSWORD` müssen als Actions Secrets im Mail-Repository hinterlegt werden.
+## Einrichtung und Deployment
 
-Im Admin-Profil kann der globale E-Mail-Versand vorübergehend pausiert werden. Die Einstellung steuert die GitHub Actions Repository Variable `EMAIL_ENABLED` und wird vor dem SMTP-Versand im Workflow geprüft. Fehlt die Variable, bleibt der Versand aus Sicherheitsgründen deaktiviert. In-App-Inhalte bleiben während einer Pause verfügbar; bereits laufende SMTP-Versände werden nicht abgebrochen. Empfängeradressen werden im privaten E-Mail-Archiv gespeichert; halte dieses Repository privat.
+### Voraussetzungen
 
-Der Worker stellt außerdem `/event-request` bereit. Er speichert Event-Anfragen und die zugehörigen Gastnachrichten serverseitig mit dem vorhandenen Service-Account; hierfür sind keine öffentlichen Firestore-Regeln erforderlich. Nach Änderungen im Ordner `image-worker` neu deployen, z. B. mit `npx wrangler@3 deploy`.
+- Firebase-Projekt mit Authentication und Firestore;
+- Cloudflare-Konto und Wrangler für den Worker;
+- privates E-Mail-Repository mit konfigurierten GitHub-Actions-Secrets;
 
-### 4. Initializing the First Admin User
-By default, newly registered users receive the `user` role. To elevate an account to **Admin**:
+### Firebase
 
-1. Register an account through the app UI or Google Sign-In.
-2. Go to the **Firebase Console** $\rightarrow$ **Firestore Database** $\rightarrow$ `users` collection.
-3. Select your user document and edit the `role` field:
-   ```json
-   {
-     "role": "admin"
-   }
-   ```
-4. Reload the web app. The **Admin** interface elements and management utilities will now be visible.
+Die Web-Konfiguration befindet sich in `app.js`. Verwende dort die Konfiguration des eigenen Firebase-Projekts. Der `firebase.json`-Eintrag verweist auf `firestore.rules`.
 
----
-
-## Cloud Firestore Security Rules
-
-The canonical rules are in [firestore.rules](firestore.rules) and [database.rules.json](database.rules.json). Users may update their own email, notification preferences, profile photo, and one of the approved design IDs; roles and group assignments remain admin-only. New accounts start with the recommended `forest` design and bottom navigation; existing accounts without a navigation preference are migrated to bottom navigation.
-
-Deploy with Firebase CLI after selecting the correct project:
+Nach Änderungen an Firestore-Regeln:
 
 ```sh
-firebase deploy --only firestore:rules,database --project <project-id>
+firebase deploy --only firestore:rules --project <firebase-project-id>
 ```
 
-Alternatively, copy [firestore.rules](firestore.rules) into **Firebase Console > Firestore Database > Rules** and [database.rules.json](database.rules.json) into **Firebase Console > Realtime Database > Rules**.
+Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database` veröffentlicht, falls sie geändert wurden.
 
----
+### Cloudflare Worker
 
-## License
+Im Ordner `image-worker/` Abhängigkeiten installieren, bei Cloudflare anmelden und die Secrets setzen:
 
-This project is licensed under the **MIT License**.
+```sh
+cd image-worker
+npm install
+npx wrangler login
+npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
+npx wrangler secret put GITHUB_TOKEN
+npx wrangler secret put IMGBB_API_KEY
+npx wrangler deploy
+```
 
+Der Worker verwendet außerdem die in `image-worker/wrangler.toml` hinterlegte Firebase-Projekt-ID. Secrets werden bei Wrangler interaktiv eingegeben und nicht in die TOML-Datei oder den Quellcode geschrieben.
 
+### Push-Mitteilungen
 
+Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlicht werden. Der Client registriert sie relativ zur App-Adresse, damit auch GitHub-Pages-Projektpfade wie `/huette-dangstetten/` unterstützt werden. Ein Admin hinterlegt den öffentlichen VAPID-Schlüssel in der App-Konfiguration. Jeder Nutzer muss Push im Browser erlauben und in seinem Profil aktivieren.
 
+## Benachrichtigungen und E-Mail-Versand
 
+Mitglieder können E-Mail- und Push-Mitteilungen einzeln verwalten. Der globale E-Mail-Schalter im Admin-Profil pausiert den regulären E-Mail-Versand; Push und In-App-Mitteilungen sind davon unabhängig.
 
-<a href="https://www.flaticon.com/de/kostenlose-icons/hutte" title="hütte Icons">Hütte Icons erstellt von kurdanfell - Flaticon</a>
+Zwei ausdrücklich konfigurierte Empfänger können auch bei pausiertem globalem Versand E-Mails erhalten. Dafür muss `EMAIL_ALWAYS_ALLOWED_RECIPIENTS` sowohl als Cloudflare-Worker-Secret als auch als GitHub-Actions-Secret im privaten E-Mail-Repository gesetzt sein. Die Liste enthält ausschließlich die dafür vorgesehenen Adressen, getrennt durch Kommas oder Semikolons. Das E-Mail-Repository muss die Ausnahme beim Versand berücksichtigen; eine Worker-Änderung allein reicht dafür nicht.
+
+Der Worker benötigt für E-Mail-Aufträge ein Fine-grained GitHub-Token mit Zugriff nur auf das private E-Mail-Repository und den erforderlichen Contents-/Variables-Berechtigungen. SMTP-Zugangsdaten werden als GitHub-Actions-Secrets im E-Mail-Repository hinterlegt. Empfängeradressen stehen in den archivierten E-Mail-Aufträgen; das Repository muss daher privat bleiben.
+
+## Einkaufsliste
+
+Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eingetragenem Preis und optionalem Produktlink verwalten. Produkte ohne eingetragenen Preis werden nicht in die Gesamtsumme eingerechnet, bis der Preis ergänzt wurde.
+
+## Sicherheit und Datenschutz
+
+- Keine privaten Schlüssel, Passwörter oder Service-Account-Dateien committen.
+- Firestore-Regeln und Worker-Adminprüfungen sind Teil der Zugriffskontrolle; UI-Ausblendungen allein schützen keine Daten.
+- Das E-Mail-Archiv enthält personenbezogene Empfängerinformationen und bleibt privat.
+- Beim Veröffentlichen von Änderungen immer das richtige Firebase-Projekt und den richtigen Cloudflare-Worker prüfen.
+
+## Projektdateien
+
+- `index.html` – App-Struktur und Ansichten
+- `app.js` – Anmeldung, Navigation, Daten und Benachrichtigungen
+- `style.css` – Layouts, Designs und Dark Mode
+- `firebase-messaging-sw.js` – Hintergrundbehandlung von Web-Push
+- `admin.html`, `admin.js` – Admin-Panel und Buchungssystem
+- `firestore.rules` – Firestore-Zugriffsregeln
+- `image-worker/src/index.js` – Cloudflare Worker
+- `DOCUMENTATION/HELP.md` – ausführliche Benutzerhilfe
+- `image-worker/README.md` – Worker-Einrichtung
+
+Das Projekt steht unter der MIT-Lizenz; siehe [LICENSE](LICENSE).

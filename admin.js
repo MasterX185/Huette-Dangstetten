@@ -7,6 +7,7 @@ import {
     getFirestore,
     addDoc,
     collection,
+    deleteField,
     deleteDoc,
     doc,
     getDoc,
@@ -45,6 +46,7 @@ let currentUser;
 let currentUserData;
 let isAdmin = false;
 let users = [];
+let guestAccounts = [];
 let invitations = [];
 let drinks = [];
 let flatRates = [];
@@ -54,6 +56,7 @@ let taskCompletions = new Map();
 let taskCompletionUnsubscribers = new Map();
 let shoppingItems = [];
 let shoppingBudgetCents = 0;
+let editingShoppingItemId = '';
 let selectedUserId = '';
 let selectedEventId = '';
 let selectedCatalogue = 'drinks';
@@ -101,12 +104,51 @@ function userDisplayName(user) {
     return user?.name?.trim() || user?.displayName?.trim() || user?.email || 'Nutzer';
 }
 
+function bookingAvatarMarkup(user) {
+    const initial = escapeHtml(userDisplayName(user).slice(0, 1).toLocaleUpperCase('de'));
+    const photoUrl = typeof user?.photoURL === 'string' && /^https:\/\//i.test(user.photoURL)
+        ? user.photoURL
+        : '';
+    return `<span class="booking-avatar-initial" aria-hidden="true">${initial}</span>${photoUrl
+        ? `<img src="${escapeHtml(photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+        : ''}`;
+}
+
+function bindBookingAvatarFallbacks(container) {
+    container.querySelectorAll('.booking-user-avatar img').forEach(image => {
+        image.addEventListener('error', () => image.remove(), { once: true });
+    });
+}
+
+function renderSelectedBookingUser() {
+    const user = getBookingUser(selectedUserId);
+    const nameElement = byId('booking-selected-user-name');
+    const avatarElement = byId('booking-selected-user-avatar');
+    if (nameElement) {
+        nameElement.textContent = user
+            ? `${userDisplayName(user)}${user.isCashGuest ? ' · Gastkonto' : ''}`
+            : '';
+    }
+    if (!avatarElement) return;
+    avatarElement.setAttribute('aria-label', user ? `Profilbild von ${userDisplayName(user)}` : 'Profilbild');
+    avatarElement.innerHTML = user ? bookingAvatarMarkup(user) : '';
+    bindBookingAvatarFallbacks(avatarElement);
+}
+
 function currentUserName() {
     return userDisplayName({
         ...currentUserData,
         email: currentUserData?.email || currentUser?.email,
         displayName: currentUser?.displayName
     });
+}
+
+function getBookingUsers() {
+    return [...users, ...guestAccounts.filter(guest => !guest.linkingTo)];
+}
+
+function getBookingUser(userId) {
+    return getBookingUsers().find(user => user.id === userId);
 }
 
 function getInvitationName(invitation) {
@@ -199,15 +241,56 @@ function configurePanels() {
     });
 }
 
+function updateCashFullscreenButton() {
+    const button = byId('cash-fullscreen-button');
+    const cashView = byId('admin-view-cash');
+    if (!button || !cashView) return;
+    const isFullscreen = document.fullscreenElement === cashView;
+    button.textContent = isFullscreen ? 'Vollbild beenden' : 'Vollbild';
+    button.setAttribute('aria-pressed', String(isFullscreen));
+    button.disabled = typeof cashView.requestFullscreen !== 'function';
+    button.title = button.disabled ? 'Vollbild wird von diesem Browser nicht unterstützt.' : '';
+}
+
+async function toggleCashFullscreen() {
+    const cashView = byId('admin-view-cash');
+    try {
+        if (document.fullscreenElement === cashView) {
+            await document.exitFullscreen();
+        } else if (cashView?.requestFullscreen) {
+            await cashView.requestFullscreen();
+        } else {
+            throw new Error('Vollbild wird von diesem Browser nicht unterstützt.');
+        }
+    } catch (error) {
+        console.error('Kasse konnte nicht im Vollbild geöffnet werden:', error);
+        setStatus('cash-status', `Vollbild konnte nicht geändert werden: ${error.message}`, 'error');
+    }
+}
+
 function setupSubscriptions() {
     if (isAdmin) {
         onSnapshot(collection(db, 'users'), snapshot => {
             users = snapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
             users.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
             renderUserChoices();
+            renderCashGuests();
             renderTaskAssignees();
             renderTasks();
         }, error => setStatus('tasks-status', `Nutzer konnten nicht geladen werden: ${error.message}`, 'error'));
+
+        onSnapshot(collection(db, 'cashGuests'), snapshot => {
+            guestAccounts = snapshot.docs.map(guestDoc => ({ id: guestDoc.id, isCashGuest: true, ...guestDoc.data() }));
+            guestAccounts.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
+            if (selectedUserId && !getBookingUser(selectedUserId)) {
+                selectedUserId = '';
+                bookingCart.clear();
+                showNamesStep();
+            }
+            renderCashGuests();
+            renderUserChoices();
+            renderBookingViews();
+        }, error => setStatus('cash-status', `Gastkonten konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'invitations'), snapshot => {
             invitations = snapshot.docs.map(invitationDoc => ({ id: invitationDoc.id, ...invitationDoc.data() }));
@@ -232,6 +315,7 @@ function setupSubscriptions() {
         onSnapshot(collection(db, 'drinkEntries'), snapshot => {
             ledgerEntries = snapshot.docs.map(entryDoc => ({ id: entryDoc.id, ...entryDoc.data() }));
             renderBookingViews();
+            renderCashGuests();
         }, error => setStatus('cash-status', `Buchungen konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'amazonShoppingItems'), snapshot => {
@@ -262,11 +346,17 @@ function setupSubscriptions() {
 }
 
 function setupEventHandlers() {
+    byId('cash-fullscreen-button').addEventListener('click', toggleCashFullscreen);
+    document.addEventListener('fullscreenchange', updateCashFullscreenButton);
+    updateCashFullscreenButton();
+
     byId('booking-event-select').addEventListener('change', event => {
         selectedEventId = event.target.value;
         bookingCart.clear();
         renderBookingViews();
     });
+    byId('cash-guest-form').addEventListener('submit', createCashGuest);
+    byId('cash-guest-list').addEventListener('click', handleCashGuestAction);
     byId('booking-user-search').addEventListener('input', renderUserChoices);
     byId('booking-names-step-button').addEventListener('click', showNamesStep);
     byId('booking-products-step-button').addEventListener('click', () => {
@@ -334,7 +424,8 @@ function setupEventHandlers() {
     });
 
     byId('shopping-budget-form').addEventListener('submit', saveShoppingBudget);
-    byId('shopping-item-form').addEventListener('submit', addShoppingItem);
+    byId('shopping-item-form').addEventListener('submit', saveShoppingItem);
+    byId('cancel-shopping-item-edit-button').addEventListener('click', resetShoppingItemForm);
     byId('shopping-item-list').addEventListener('click', handleShoppingAction);
 }
 
@@ -363,31 +454,186 @@ function renderUserChoices() {
     const list = byId('booking-user-list');
     if (!list) return;
     const searchTerm = byId('booking-user-search').value.trim().toLocaleLowerCase('de');
-    const matchingUsers = users.filter(user =>
+    const matchingUsers = getBookingUsers().filter(user =>
         userDisplayName(user).toLocaleLowerCase('de').includes(searchTerm) ||
         String(user.email || '').toLocaleLowerCase('de').includes(searchTerm)
     );
     list.innerHTML = matchingUsers.length
         ? matchingUsers.map(user => `
             <button type="button" class="booking-user-button ${selectedUserId === user.id ? 'selected' : ''}" data-select-user="${escapeHtml(user.id)}">
-                <span class="booking-user-avatar">${escapeHtml(userDisplayName(user).slice(0, 1).toLocaleUpperCase('de'))}</span>
-                <span><strong>${escapeHtml(userDisplayName(user))}</strong><small>${escapeHtml(user.email || '')}</small></span>
+                <span class="booking-user-avatar" role="img" aria-label="Profilbild von ${escapeHtml(userDisplayName(user))}">${bookingAvatarMarkup(user)}</span>
+                <span><strong>${escapeHtml(userDisplayName(user))}</strong><small>${user.isCashGuest ? 'Gast · ohne Konto' : escapeHtml(user.email || '')}</small></span>
                 <span class="booking-user-arrow" aria-hidden="true">→</span>
             </button>
         `).join('')
         : '<p class="admin-empty-state">Keine passenden Personen gefunden.</p>';
+    bindBookingAvatarFallbacks(list);
+    renderSelectedBookingUser();
 
     list.onclick = event => {
         const button = event.target.closest('[data-select-user]');
         if (!button) return;
         selectedUserId = button.dataset.selectUser;
         bookingCart.clear();
-        byId('booking-selected-user-name').textContent = userDisplayName(users.find(user => user.id === selectedUserId));
         byId('booking-products-step-button').disabled = false;
         renderUserChoices();
         renderBookingViews();
         showProductsStep();
     };
+}
+
+function renderCashGuests() {
+    const list = byId('cash-guest-list');
+    if (!list) return;
+    list.innerHTML = guestAccounts.length
+        ? guestAccounts.map(guest => {
+            const purchaseCount = ledgerEntries.filter(entry => entry.userId === guest.id).length;
+            const linkedUser = users.find(user => user.id === guest.linkingTo);
+            const targetOptions = users.map(user => `
+                <option value="${escapeHtml(user.id)}" ${guest.linkingTo === user.id ? 'selected' : ''}>
+                    ${escapeHtml(userDisplayName(user))}
+                </option>
+            `).join('');
+            const missingTargetOption = guest.linkingTo && !linkedUser
+                ? `<option value="${escapeHtml(guest.linkingTo)}" selected>Verknüpftes Konto nicht gefunden</option>`
+                : '';
+            return `
+                <article class="cash-guest-row" data-guest-row="${escapeHtml(guest.id)}">
+                    <div class="cash-guest-summary">
+                        <strong>${escapeHtml(userDisplayName(guest))}</strong>
+                        <small>${purchaseCount} ${purchaseCount === 1 ? 'Buchung' : 'Buchungen'}${guest.linkingTo ? ' · Übertragung begonnen' : ' · ohne Portal-Konto'}</small>
+                    </div>
+                    <div class="cash-guest-link-controls">
+                        <label class="admin-field">
+                            <span>Richtiges Konto</span>
+                            <select data-guest-target aria-label="Richtiges Konto für ${escapeHtml(userDisplayName(guest))}" ${guest.linkingTo ? 'disabled' : ''}>
+                                <option value="" ${guest.linkingTo ? '' : 'selected'}>Konto auswählen</option>
+                                ${targetOptions}
+                                ${missingTargetOption}
+                            </select>
+                        </label>
+                        <button type="button" class="admin-secondary-button" data-link-guest="${escapeHtml(guest.id)}">
+                            ${guest.linkingTo ? 'Übertragung fortsetzen' : 'Verknüpfen & Käufe übertragen'}
+                        </button>
+                    </div>
+                </article>
+            `;
+        }).join('')
+        : '<p class="admin-empty-state">Noch keine Gastkonten angelegt.</p>';
+}
+
+async function createCashGuest(event) {
+    event.preventDefault();
+    const name = byId('cash-guest-name-input').value.trim();
+    if (!isAdmin || !name || name.length > 120) {
+        setStatus('cash-status', 'Gib einen gültigen Namen mit höchstens 120 Zeichen ein.', 'error');
+        return;
+    }
+
+    try {
+        const guestRef = doc(db, 'cashGuests', `guest_${crypto.randomUUID()}`);
+        await setDoc(guestRef, {
+            name,
+            createdAt: serverTimestamp(),
+            createdBy: currentUser.uid,
+            createdByName: currentUserName()
+        });
+        byId('cash-guest-form').reset();
+        setStatus('cash-status', `Gastkonto für „${name}“ wurde angelegt.`, 'success');
+    } catch (error) {
+        console.error('Gastkonto konnte nicht angelegt werden:', error);
+        setStatus('cash-status', `Gastkonto konnte nicht angelegt werden: ${error.message}`, 'error');
+    }
+}
+
+async function linkCashGuest(guest, targetUserId) {
+    if (!isAdmin || !guest) return;
+    const targetUser = users.find(user => user.id === targetUserId);
+    if (!targetUser) {
+        setStatus('cash-status', 'Wähle ein vorhandenes echtes Nutzerkonto aus.', 'error');
+        return;
+    }
+    if (typeof targetUser.name !== 'string' || !targetUser.name.trim()) {
+        setStatus('cash-status', 'Das ausgewählte Konto hat keinen gültigen Namen. Bitte korrigiere zuerst das Nutzerprofil.', 'error');
+        return;
+    }
+    const targetUserName = targetUser.name;
+    if (guest.linkingTo && guest.linkingTo !== targetUser.id) {
+        setStatus('cash-status', 'Die Übertragung wurde bereits für ein anderes Konto begonnen und kann nur dort fortgesetzt werden.', 'error');
+        return;
+    }
+
+    let transferStarted = Boolean(guest.linkingTo);
+    try {
+        const guestRef = doc(db, 'cashGuests', guest.id);
+        const existingEntries = await getDocs(query(collection(db, 'drinkEntries'), where('userId', '==', guest.id)));
+        const confirmation = guest.linkingTo
+            ? `Die Übertragung für „${userDisplayName(guest)}“ an „${userDisplayName(targetUser)}“ fortsetzen? Noch ${existingEntries.size} Buchungen werden übertragen.`
+            : `Alle ${existingEntries.size} Käufe von „${userDisplayName(guest)}“ an „${userDisplayName(targetUser)}“ übertragen und danach das Gastkonto löschen?`;
+        if (!window.confirm(confirmation)) return;
+
+        if (!guest.linkingTo) {
+            await updateDoc(guestRef, {
+                linkingTo: targetUser.id,
+                linkingAt: serverTimestamp(),
+                linkingBy: currentUser.uid
+            });
+            transferStarted = true;
+        }
+
+        const entries = await getDocs(query(collection(db, 'drinkEntries'), where('userId', '==', guest.id)));
+        for (let offset = 0; offset < entries.docs.length; offset += 400) {
+            const chunk = entries.docs.slice(offset, offset + 400);
+            const batch = writeBatch(db);
+            chunk.forEach(entry => batch.update(entry.ref, {
+                userId: targetUser.id,
+                userName: targetUserName
+            }));
+            await batch.commit();
+            setStatus('cash-status', `${Math.min(offset + chunk.length, entries.size)} von ${entries.size} Buchungen übertragen …`);
+        }
+
+        const remainingEntries = await getDocs(query(collection(db, 'drinkEntries'), where('userId', '==', guest.id)));
+        if (!remainingEntries.empty) {
+            throw new Error(`${remainingEntries.size} Buchungen sind noch nicht übertragen. Das Gastkonto bleibt gesperrt; setze die Übertragung erneut fort.`);
+        }
+
+        const auditRef = doc(collection(db, 'beverageAuditLogs'));
+        const finalBatch = writeBatch(db);
+        finalBatch.set(auditRef, {
+            type: 'ledger',
+            itemId: guest.id,
+            action: 'guestLinked',
+            before: { userId: guest.id, userName: userDisplayName(guest) },
+            after: { userId: targetUser.id, userName: targetUserName },
+            recordedBy: currentUser.uid,
+            recordedByName: currentUserName(),
+            createdAt: serverTimestamp()
+        });
+        finalBatch.delete(guestRef);
+        await finalBatch.commit();
+        setStatus('cash-status', `Käufe wurden auf „${userDisplayName(targetUser)}“ übertragen. Das Gastkonto wurde gelöscht.`, 'success');
+    } catch (error) {
+        console.error('Gastkonto konnte nicht verknüpft werden:', error);
+        const resumeNote = transferStarted
+            ? ' Das Gastkonto bleibt gesperrt; wähle dasselbe Zielkonto und setze die Übertragung fort.'
+            : '';
+        setStatus('cash-status', `Verknüpfung fehlgeschlagen: ${error.message}.${resumeNote}`, 'error');
+    }
+}
+
+async function handleCashGuestAction(event) {
+    const button = event.target.closest('[data-link-guest]');
+    if (!button) return;
+    const guest = guestAccounts.find(account => account.id === button.dataset.linkGuest);
+    const row = button.closest('[data-guest-row]');
+    const targetUserId = guest?.linkingTo || row?.querySelector('[data-guest-target]')?.value;
+    button.disabled = true;
+    try {
+        await linkCashGuest(guest, targetUserId);
+    } finally {
+        button.disabled = false;
+    }
 }
 
 function showNamesStep() {
@@ -425,11 +671,14 @@ function renderProductGrid() {
     const mode = byId('booking-charge-mode').value;
     byId('booking-product-grid').innerHTML = activeDrinks().length
         ? activeDrinks().map(drink => {
-            const unitPrice = mode === 'single' ? formatEuro(drink.priceCents) : '0,00 €';
-            const detail = mode === 'flatRate'
-                ? (findFlatRateEntitlement(drink.id) ? 'Flatrate verfügbar' : 'Keine passende Flatrate')
-                : mode === 'gift' ? 'Geschenk / gratis' : unitPrice;
-            const disabled = mode === 'flatRate' && !findFlatRateEntitlement(drink.id);
+            const entitlement = findFlatRateEntitlement(drink.id);
+            const unitPrice = formatEuro(drink.priceCents);
+            const detail = mode === 'gift'
+                ? 'Geschenk / gratis'
+                : mode === 'flatRate'
+                    ? (entitlement ? 'Kostenlos · Flatrate' : 'Keine passende Flatrate')
+                    : entitlement ? 'Kostenlos · Flatrate' : unitPrice;
+            const disabled = mode === 'flatRate' && !entitlement;
             return `
                 <button type="button" class="booking-product-button" data-add-drink="${escapeHtml(drink.id)}" ${disabled ? 'disabled' : ''}>
                     <span class="booking-product-name">${escapeHtml(drink.name)}</span>
@@ -492,9 +741,9 @@ function addToCart(kind, id) {
     let issueType = '';
     let purchaseId = '';
     if (kind === 'drink') {
-        issueType = mode;
-        if (mode === 'flatRate') {
-            const entitlement = findFlatRateEntitlement(id);
+        const entitlement = findFlatRateEntitlement(id);
+        issueType = mode === 'single' && entitlement ? 'flatRate' : mode;
+        if (issueType === 'flatRate') {
             if (!entitlement) {
                 setStatus('cash-status', 'Für dieses Getränk wurde bei dieser Person keine passende Flatrate gebucht.', 'error');
                 return;
@@ -709,7 +958,7 @@ function renderBookingViews() {
 async function confirmBooking() {
     if (!isAdmin || !selectedUserId || !selectedEventId || !bookingCart.size) return;
     const invitation = selectedInvitation();
-    const user = users.find(item => item.id === selectedUserId);
+    const user = getBookingUser(selectedUserId);
     if (!invitation || !user) {
         setStatus('cash-status', 'Das ausgewählte Fest oder die Person ist nicht mehr verfügbar.', 'error');
         return;
@@ -1267,30 +1516,54 @@ async function handleTaskAction(event) {
 function renderShoppingItems() {
     const container = byId('shopping-item-list');
     if (!container) return;
-    const totalCents = shoppingItems.reduce((sum, item) => sum + (Number(item.priceCents) || 0), 0);
+    const totalCents = shoppingItems.reduce((sum, item) =>
+        sum + (Number.isInteger(item.priceCents) ? item.priceCents : 0), 0);
     const remaining = shoppingBudgetCents - totalCents;
     byId('shopping-total').textContent = formatEuro(totalCents);
     byId('shopping-remaining').textContent = formatEuro(remaining);
     byId('shopping-remaining').classList.toggle('over-budget', remaining < 0);
+    const missingPriceCount = shoppingItems.filter(item => !Number.isInteger(item.priceCents)).length;
+    byId('shopping-price-status').textContent = missingPriceCount
+        ? missingPriceCount === 1
+            ? 'Für ein Produkt fehlt noch der Preis. Es wird nicht in die Gesamtsumme eingerechnet.'
+            : `Für ${missingPriceCount} Produkte fehlen noch Preise. Sie werden nicht in die Gesamtsumme eingerechnet.`
+        : '';
     const sortedItems = shoppingItems.slice().sort((first, second) =>
         Number(Boolean(first.purchased)) - Number(Boolean(second.purchased)) ||
         (toDate(second.createdAt)?.getTime() || 0) - (toDate(first.createdAt)?.getTime() || 0)
     );
     container.innerHTML = sortedItems.length
-        ? sortedItems.map(item => `
+        ? sortedItems.map(item => {
+            const name = item.name || (item.asin ? `Amazon-Produkt (${item.asin})` : 'Unbenanntes Produkt');
+            const url = item.url || (item.asin ? `https://www.amazon.de/dp/${encodeURIComponent(item.asin)}` : '');
+            const nameMarkup = url
+                ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(name)}</a>`
+                : `<span class="shopping-item-name">${escapeHtml(name)}</span>`;
+            const price = Number.isInteger(item.priceCents) ? formatEuro(item.priceCents) : 'Preis fehlt';
+            const detail = item.asin
+                ? `ASIN ${escapeHtml(item.asin)}`
+                : (url ? escapeHtml(url) : 'Manuell eingetragen');
+            return `
             <article class="shopping-item ${item.purchased ? 'purchased' : ''}">
                 <label class="shopping-item-checkbox">
                     <input type="checkbox" data-shopping-action="toggle" data-shopping-id="${escapeHtml(item.id)}" ${item.purchased ? 'checked' : ''}>
                     <span class="sr-only">${item.purchased ? 'Als nicht gekauft markieren' : 'Als gekauft markieren'}</span>
                 </label>
+                <span class="shopping-item-image-placeholder" aria-hidden="true">Artikel</span>
                 <div class="shopping-item-details">
-                    <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.name)}</a>
-                    <small>${escapeHtml(item.url)}</small>
+                    ${nameMarkup}
+                    <small>${detail}</small>
                 </div>
-                <strong class="shopping-item-price">${formatEuro(item.priceCents)}</strong>
-                <button type="button" class="admin-danger-button" data-shopping-action="delete" data-shopping-id="${escapeHtml(item.id)}">Entfernen</button>
+                <div class="shopping-item-price-wrap">
+                    <strong class="shopping-item-price">${escapeHtml(price)}</strong>
+                </div>
+                <div class="shopping-item-actions">
+                    <button type="button" class="admin-secondary-button" data-shopping-action="edit" data-shopping-id="${escapeHtml(item.id)}">Bearbeiten</button>
+                    <button type="button" class="admin-danger-button" data-shopping-action="delete" data-shopping-id="${escapeHtml(item.id)}">Entfernen</button>
+                </div>
             </article>
-        `).join('')
+        `;
+        }).join('')
         : '<p class="admin-empty-state">Die Einkaufsliste ist noch leer.</p>';
 }
 
@@ -1314,40 +1587,75 @@ async function saveShoppingBudget(event) {
     }
 }
 
-function isAmazonUrl(value) {
-    try {
-        const url = new URL(value);
-        return url.protocol === 'https:' &&
-            (/(^|\.)amazon\.[a-z.]+$/i.test(url.hostname) || /^amzn\.(eu|to)$/i.test(url.hostname));
-    } catch {
-        return false;
-    }
+function resetShoppingItemForm() {
+    editingShoppingItemId = '';
+    byId('shopping-item-form').reset();
+    byId('shopping-item-form-heading').textContent = 'Produkt hinzufügen';
+    byId('save-shopping-item-button').textContent = 'Produkt hinzufügen';
+    byId('cancel-shopping-item-edit-button').classList.add('hidden');
 }
 
-async function addShoppingItem(event) {
+function editShoppingItem(item) {
+    editingShoppingItemId = item.id;
+    byId('shopping-name-input').value = item.name || (item.asin ? `Amazon-Produkt (${item.asin})` : '');
+    byId('shopping-url-input').value = item.url || (item.asin ? `https://www.amazon.de/dp/${encodeURIComponent(item.asin)}` : '');
+    byId('shopping-price-input').value = Number.isInteger(item.priceCents)
+        ? (item.priceCents / 100).toFixed(2)
+        : '';
+    byId('shopping-item-form-heading').textContent = 'Produkt bearbeiten';
+    byId('save-shopping-item-button').textContent = 'Änderungen speichern';
+    byId('cancel-shopping-item-edit-button').classList.remove('hidden');
+    byId('shopping-item-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function saveShoppingItem(event) {
     event.preventDefault();
     const name = byId('shopping-name-input').value.trim();
-    let url = byId('shopping-url-input').value.trim();
-    const priceCents = parseEuroCents(byId('shopping-price-input').value);
-    if (!name || name.length > 200 || !isAmazonUrl(url) || !Number.isInteger(priceCents) || priceCents < 0) {
-        setStatus('shopping-status', 'Gib einen Produktnamen, einen gültigen HTTPS-Amazon-Link und einen Preis ab 0 € ein.', 'error');
+    const urlValue = byId('shopping-url-input').value.trim();
+    const priceValue = byId('shopping-price-input').value.trim();
+    const priceCents = parseEuroCents(priceValue);
+    if (!name || name.length > 200 || !priceValue || !Number.isInteger(priceCents) || priceCents < 0) {
+        setStatus('shopping-status', 'Gib einen Produktnamen und einen gültigen Preis ab 0 € ein.', 'error');
         return;
     }
-    url = new URL(url).href;
+
+    let url = '';
+    if (urlValue) {
+        try {
+            const parsedUrl = new URL(urlValue);
+            if (parsedUrl.protocol !== 'https:') throw new Error('Der Link muss mit https:// beginnen.');
+            url = parsedUrl.href;
+        } catch (error) {
+            setStatus('shopping-status', error.message || 'Gib einen gültigen HTTPS-Link ein.', 'error');
+            return;
+        }
+    }
+
     try {
-        await addDoc(collection(db, 'amazonShoppingItems'), {
-            name,
-            url,
-            priceCents,
-            purchased: false,
-            createdAt: serverTimestamp(),
-            createdBy: currentUser.uid
-        });
-        byId('shopping-item-form').reset();
-        setStatus('shopping-status', 'Produkt wurde zur Einkaufsliste hinzugefügt.', 'success');
+        if (editingShoppingItemId) {
+            await updateDoc(doc(db, 'amazonShoppingItems', editingShoppingItemId), {
+                name,
+                url: url || deleteField(),
+                priceCents,
+                updatedAt: serverTimestamp(),
+                updatedBy: currentUser.uid
+            });
+            setStatus('shopping-status', 'Produkt wurde aktualisiert.', 'success');
+        } else {
+            await addDoc(collection(db, 'amazonShoppingItems'), {
+                name,
+                ...(url ? { url } : {}),
+                priceCents,
+                purchased: false,
+                createdAt: serverTimestamp(),
+                createdBy: currentUser.uid
+            });
+            setStatus('shopping-status', 'Produkt wurde zur Einkaufsliste hinzugefügt.', 'success');
+        }
+        resetShoppingItemForm();
     } catch (error) {
-        console.error('Produkt konnte nicht hinzugefügt werden:', error);
-        setStatus('shopping-status', `Produkt konnte nicht hinzugefügt werden: ${error.message}`, 'error');
+        console.error('Einkaufslisteneintrag konnte nicht gespeichert werden:', error);
+        setStatus('shopping-status', `Produkt konnte nicht gespeichert werden: ${error.message}`, 'error');
     }
 }
 
@@ -1357,6 +1665,10 @@ async function handleShoppingAction(event) {
     const item = shoppingItems.find(entry => entry.id === inputOrButton.dataset.shoppingId);
     if (!item) return;
     try {
+        if (inputOrButton.dataset.shoppingAction === 'edit') {
+            editShoppingItem(item);
+            return;
+        }
         if (inputOrButton.dataset.shoppingAction === 'toggle') {
             await updateDoc(doc(db, 'amazonShoppingItems', item.id), {
                 purchased: inputOrButton.checked,
@@ -1366,7 +1678,7 @@ async function handleShoppingAction(event) {
             return;
         }
         if (inputOrButton.dataset.shoppingAction === 'delete') {
-            if (!window.confirm(`„${item.name}“ aus der Einkaufsliste entfernen?`)) return;
+            if (!window.confirm(`„${item.name || item.asin || 'Produkt'}“ aus der Einkaufsliste entfernen?`)) return;
             await deleteDoc(doc(db, 'amazonShoppingItems', item.id));
             setStatus('shopping-status', 'Produkt wurde entfernt.', 'success');
         }
