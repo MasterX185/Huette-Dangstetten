@@ -199,6 +199,13 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
                         notification: { title, body },
                         data: { title, body, ...stringData },
                         webpush: {
+                            headers: {
+                                Urgency: "high",
+                                TTL: "86400"
+                            },
+                            fcm_options: {
+                                link: "https://huette-dangstetten.vercel.app/"
+                            },
                             notification: {
                                 title,
                                 body,
