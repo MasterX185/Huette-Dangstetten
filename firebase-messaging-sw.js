@@ -15,7 +15,11 @@ const messaging = firebase.messaging();
 
 function getScopedUrl(path) {
     try {
-        return new URL(path || '.', self.registration.scope).href;
+        const scopeUrl = new URL(self.registration.scope);
+        const targetUrl = new URL(path || '.', scopeUrl);
+        return targetUrl.origin === scopeUrl.origin && targetUrl.pathname.startsWith(scopeUrl.pathname)
+            ? targetUrl.href
+            : scopeUrl.href;
     } catch {
         return self.registration.scope;
     }
@@ -39,11 +43,18 @@ self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     const targetUrl = event.notification?.data?.url || "/";
     event.waitUntil(
-        clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+        clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windowClients) => {
             for (const client of windowClients) {
-                if ("focus" in client) {
+                if (client.url === targetUrl && "focus" in client) {
                     return client.focus();
                 }
+            }
+            for (const client of windowClients) {
+                if ("navigate" in client) {
+                    const navigatedClient = await client.navigate(targetUrl);
+                    return navigatedClient?.focus();
+                }
+                if ("focus" in client) return client.focus();
             }
             if (clients.openWindow) {
                 return clients.openWindow(targetUrl);

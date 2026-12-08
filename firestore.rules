@@ -7,7 +7,7 @@ service cloud.firestore {
 
     function validCatalogItem(data, isFlatRate) {
       return data.keys().hasOnly([
-          'name', 'priceCents', 'active', 'drinkIds', 'createdAt', 'updatedAt'
+          'name', 'priceCents', 'costCents', 'alcoholFree', 'active', 'drinkIds', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string &&
         data.name.size() > 0 &&
@@ -16,8 +16,12 @@ service cloud.firestore {
         data.priceCents > 0 &&
         data.active is bool &&
         (isFlatRate
-          ? data.drinkIds is list && data.drinkIds.size() > 0
-          : !data.keys().hasAny(['drinkIds'])) &&
+          ? data.drinkIds is list && data.drinkIds.size() > 0 &&
+            !data.keys().hasAny(['costCents', 'alcoholFree'])
+          : !data.keys().hasAny(['drinkIds']) &&
+            (!data.keys().hasAny(['costCents']) ||
+              (data.costCents is int && data.costCents >= 0)) &&
+            (!data.keys().hasAny(['alcoholFree']) || data.alcoholFree is bool)) &&
         (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
         (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
     }
@@ -29,8 +33,10 @@ service cloud.firestore {
     function validLedgerCommon(data) {
       let userPath = /databases/$(database)/documents/users/$(data.userId);
       let guestPath = /databases/$(database)/documents/cashGuests/$(data.userId);
+      let invitationPath = /databases/$(database)/documents/invitations/$(data.invitationId);
       return data.invitationId is string &&
-        exists(/databases/$(database)/documents/invitations/$(data.invitationId)) &&
+        exists(invitationPath) &&
+        !get(invitationPath).data.keys().hasAny(['endedAt']) &&
         data.eventName is string &&
         data.userId is string &&
         (exists(userPath) ||
@@ -50,7 +56,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'recordType', 'invitationId', 'eventName', 'userId', 'userName',
           'flatRateId', 'flatRateName', 'flatRatePriceCents', 'coveredDrinkIds',
-          'chargedCents', 'createdAt', 'recordedBy', 'recordedByName'
+          'chargedCents', 'checkoutDiscountCents', 'createdAt', 'recordedBy', 'recordedByName'
         ]) &&
         validLedgerCommon(data) &&
         data.recordType == 'flatRatePurchase' &&
@@ -62,16 +68,21 @@ service cloud.firestore {
         get(ratePath).data.drinkIds == data.coveredDrinkIds &&
         data.flatRatePriceCents is int &&
         data.chargedCents == data.flatRatePriceCents &&
+        (!data.keys().hasAny(['checkoutDiscountCents']) ||
+          (data.checkoutDiscountCents is int &&
+            data.checkoutDiscountCents >= 0 &&
+            data.checkoutDiscountCents <= data.chargedCents)) &&
         data.coveredDrinkIds is list &&
         data.coveredDrinkIds.size() > 0;
     }
 
-    function validDrinkIssue(data) {
+    function validDrinkIssue(data, entryId) {
       let drinkPath = /databases/$(database)/documents/drinks/$(data.drinkId);
       return data.keys().hasOnly([
           'recordType', 'invitationId', 'eventName', 'userId', 'userName',
           'drinkId', 'drinkName', 'drinkPriceCents', 'issueType',
-          'flatRatePurchaseId', 'chargedCents', 'createdAt', 'recordedBy',
+          'drinkCostCents', 'drinkAlcoholFree', 'flatRatePurchaseId', 'chargedCents',
+          'checkoutDiscountCents', 'rewardVoucherId', 'registrationVoucherId', 'createdAt', 'recordedBy',
           'recordedByName'
         ]) &&
         validLedgerCommon(data) &&
@@ -82,6 +93,25 @@ service cloud.firestore {
         get(drinkPath).data.name == data.drinkName &&
         get(drinkPath).data.priceCents == data.drinkPriceCents &&
         data.drinkPriceCents is int &&
+        (!data.keys().hasAny(['drinkAlcoholFree']) ||
+          (data.drinkAlcoholFree is bool &&
+            data.drinkAlcoholFree == (get(drinkPath).data.alcoholFree == true))) &&
+        (!data.keys().hasAny(['checkoutDiscountCents']) ||
+          (data.checkoutDiscountCents is int &&
+            data.checkoutDiscountCents >= 0 &&
+            data.checkoutDiscountCents <= data.chargedCents)) &&
+        (!data.keys().hasAny(['rewardVoucherId']) ||
+          (data.issueType == 'single' &&
+            validVoucherRedemption(data, entryId))) &&
+        (!data.keys().hasAny(['registrationVoucherId']) ||
+          (data.issueType == 'single' &&
+            validRegistrationVoucherRedemption(data, entryId))) &&
+        !data.keys().hasAll(['rewardVoucherId', 'registrationVoucherId']) &&
+        (!data.keys().hasAny(['drinkCostCents']) ||
+          (data.drinkCostCents is int && data.drinkCostCents >= 0)) &&
+        (get(drinkPath).data.keys().hasAny(['costCents'])
+          ? data.drinkCostCents == get(drinkPath).data.costCents
+          : !data.keys().hasAny(['drinkCostCents'])) &&
         data.issueType in ['single', 'flatRate', 'gift'] &&
         (data.issueType == 'single'
           ? data.chargedCents == data.drinkPriceCents && data.flatRatePurchaseId == null
@@ -89,6 +119,169 @@ service cloud.firestore {
             (data.issueType == 'gift'
               ? data.flatRatePurchaseId == null
               : validFlatRateDrinkEntitlement(data)));
+    }
+
+    function validVoucherRedemption(data, entryId) {
+      let voucherPath = /databases/$(database)/documents/achievementVouchers/$(data.rewardVoucherId);
+      return data.rewardVoucherId is string &&
+        existsAfter(voucherPath) &&
+        getAfter(voucherPath).data.userId == data.userId &&
+        getAfter(voucherPath).data.status == 'redeemed' &&
+        getAfter(voucherPath).data.redeemedBy == request.auth.uid &&
+        getAfter(voucherPath).data.drinkId == data.drinkId &&
+        getAfter(voucherPath).data.redeemedEntryId == entryId &&
+        data.checkoutDiscountCents is int &&
+        data.checkoutDiscountCents > 0;
+    }
+
+    function validAchievement(data) {
+      return data.keys().hasOnly([
+          'name', 'description', 'drinkId', 'drinkName', 'targetCount',
+          'countIssueTypes', 'rewardType', 'voucherType', 'rewardDrinkId',
+          'rewardDrinkName', 'discountType', 'discountValue', 'discountValueCents',
+          'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.description is string && data.description.size() <= 240 &&
+        data.drinkId is string && data.drinkName is string &&
+        data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 100000 &&
+        data.countIssueTypes is list && data.countIssueTypes.size() > 0 &&
+        data.countIssueTypes.size() <= 3 &&
+        data.countIssueTypes.toSet().hasOnly(['single', 'gift', 'flatRate']) &&
+        data.rewardType in ['message', 'voucher'] &&
+        data.active is bool &&
+        (data.rewardType == 'message'
+          ? !data.keys().hasAny([
+              'voucherType', 'rewardDrinkId', 'rewardDrinkName',
+              'discountType', 'discountValue', 'discountValueCents'
+            ])
+          : data.voucherType in ['freeDrink', 'discount'] &&
+            data.rewardDrinkId is string && data.rewardDrinkName is string &&
+            (data.voucherType == 'freeDrink'
+              ? !data.keys().hasAny(['discountType', 'discountValue', 'discountValueCents'])
+              : data.discountType in ['percent', 'amount'] &&
+                (data.discountType == 'percent'
+                  ? data.discountValue is number &&
+                    data.discountValue > 0 && data.discountValue <= 100 &&
+                    !data.keys().hasAny(['discountValueCents'])
+                  : data.discountValueCents is int &&
+                    data.discountValueCents > 0 &&
+                    !data.keys().hasAny(['discountValue'])))) &&
+        (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
+        (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function validUserAchievement(data) {
+      return data.keys().hasOnly([
+          'userId', 'achievementId', 'achievementName', 'description', 'earnedAt', 'rewardType'
+        ]) &&
+        data.userId is string &&
+        data.achievementId is string &&
+        data.achievementName is string &&
+        data.description is string &&
+        data.earnedAt is timestamp &&
+        data.rewardType in ['message', 'voucher'];
+    }
+
+    function validAchievementVoucher(data) {
+      return data.keys().hasOnly([
+          'userId', 'achievementId', 'achievementName', 'rewardType',
+          'drinkId', 'drinkName', 'discountType', 'discountValue',
+          'discountValueCents', 'status', 'createdAt', 'redeemedAt',
+          'redeemedBy', 'redeemedEntryId'
+        ]) &&
+        data.userId is string &&
+        data.achievementId is string &&
+        data.achievementName is string &&
+        data.rewardType in ['freeDrink', 'discount'] &&
+        data.drinkId is string &&
+        data.drinkName is string &&
+        data.status in ['available', 'redeemed'] &&
+        data.createdAt is timestamp &&
+        (data.rewardType == 'freeDrink'
+          ? !data.keys().hasAny(['discountType', 'discountValue', 'discountValueCents'])
+          : data.discountType in ['percent', 'amount'] &&
+            (data.discountType == 'percent'
+              ? data.discountValue is number &&
+                data.discountValue > 0 && data.discountValue <= 100 &&
+                !data.keys().hasAny(['discountValueCents'])
+              : data.discountValueCents is int &&
+                data.discountValueCents > 0 &&
+                !data.keys().hasAny(['discountValue']))) &&
+        (data.status == 'available'
+          ? !data.keys().hasAny(['redeemedAt', 'redeemedBy', 'redeemedEntryId'])
+          : data.redeemedAt is timestamp &&
+            data.redeemedBy is string &&
+            data.redeemedEntryId is string);
+    }
+
+    function validVoucherRedemptionUpdate(voucherId) {
+      let entryPath = /databases/$(database)/documents/drinkEntries/$(request.resource.data.redeemedEntryId);
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isAdmin() &&
+        resource.data.status == 'available' &&
+        request.resource.data.status == 'redeemed' &&
+        changed.hasOnly(['status', 'redeemedAt', 'redeemedBy', 'redeemedEntryId']) &&
+        changed.hasAll(['status', 'redeemedAt', 'redeemedBy', 'redeemedEntryId']) &&
+        validAchievementVoucher(request.resource.data) &&
+        request.resource.data.redeemedBy == request.auth.uid &&
+        existsAfter(entryPath) &&
+        getAfter(entryPath).data.rewardVoucherId == voucherId &&
+        getAfter(entryPath).data.userId == resource.data.userId;
+    }
+
+    function validRegistrationVoucher(data, voucherId) {
+      return data.keys().hasOnly([
+          'userId', 'promoType', 'status', 'createdAt', 'redeemedAt',
+          'redeemedBy', 'redeemedEventId', 'redeemedEntryId'
+        ]) &&
+        data.userId == voucherId &&
+        data.promoType == 'signupBuyTenGetOne' &&
+        data.createdAt is timestamp &&
+        (data.status == 'available'
+          ? !data.keys().hasAny(['redeemedAt', 'redeemedBy', 'redeemedEventId', 'redeemedEntryId'])
+          : data.status == 'redeemed' &&
+            data.redeemedAt is timestamp &&
+            data.redeemedBy is string &&
+            data.redeemedEventId is string &&
+            data.redeemedEntryId is string);
+    }
+
+    function validRegistrationVoucherRedemption(data, entryId) {
+      let voucherPath = /databases/$(database)/documents/registrationVouchers/$(data.registrationVoucherId);
+      return data.registrationVoucherId is string &&
+        existsAfter(voucherPath) &&
+        getAfter(voucherPath).data.userId == data.userId &&
+        getAfter(voucherPath).data.status == 'redeemed' &&
+        getAfter(voucherPath).data.redeemedBy == request.auth.uid &&
+        getAfter(voucherPath).data.redeemedEventId == data.invitationId &&
+        getAfter(voucherPath).data.redeemedEntryId == entryId &&
+        data.recordType == 'drinkIssue' &&
+        data.issueType == 'single' &&
+        data.drinkAlcoholFree == true &&
+        data.chargedCents == data.drinkPriceCents &&
+        data.checkoutDiscountCents == data.drinkPriceCents;
+    }
+
+    function validRegistrationVoucherRedemptionUpdate(voucherId) {
+      let entryPath = /databases/$(database)/documents/drinkEntries/$(request.resource.data.redeemedEntryId);
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return isAdmin() &&
+        resource.data.status == 'available' &&
+        request.resource.data.status == 'redeemed' &&
+        changed.hasOnly(['status', 'redeemedAt', 'redeemedBy', 'redeemedEventId', 'redeemedEntryId']) &&
+        changed.hasAll(['status', 'redeemedAt', 'redeemedBy', 'redeemedEventId', 'redeemedEntryId']) &&
+        validRegistrationVoucher(request.resource.data, voucherId) &&
+        request.resource.data.redeemedBy == request.auth.uid &&
+        existsAfter(entryPath) &&
+        getAfter(entryPath).data.registrationVoucherId == voucherId &&
+        getAfter(entryPath).data.userId == resource.data.userId &&
+        getAfter(entryPath).data.invitationId == request.resource.data.redeemedEventId &&
+        getAfter(entryPath).data.recordType == 'drinkIssue' &&
+        getAfter(entryPath).data.issueType == 'single' &&
+        getAfter(entryPath).data.drinkAlcoholFree == true &&
+        getAfter(entryPath).data.chargedCents == getAfter(entryPath).data.drinkPriceCents &&
+        getAfter(entryPath).data.checkoutDiscountCents == getAfter(entryPath).data.drinkPriceCents;
     }
 
     function isAdmin() {
@@ -264,9 +457,9 @@ service cloud.firestore {
     function validBottomNavigationItems(items) {
       return items is list &&
         items.size() > 0 &&
-        items.size() <= 10 &&
+        items.size() <= 11 &&
         items.toSet().hasOnly([
-          'home', 'invite', 'chat', 'blog', 'leaderboard', 'profile',
+          'home', 'invite', 'chat', 'blog', 'leaderboard', 'members', 'profile',
           'hut-tasks', 'event-requests', 'admin-panel', 'help'
         ]);
     }
@@ -297,7 +490,10 @@ service cloud.firestore {
             'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
             'aurora', 'zen', 'retro', 'highcontrast', 'compact',
             'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
-          ]);
+          ]) &&
+        existsAfter(/databases/$(database)/documents/registrationVouchers/$(userId)) &&
+        getAfter(/databases/$(database)/documents/registrationVouchers/$(userId)).data.userId == userId &&
+        getAfter(/databases/$(database)/documents/registrationVouchers/$(userId)).data.status == 'available';
       allow update: if isAdmin() || canUpdateOwnProfile(userId);
       allow delete: if isAdmin();
 
@@ -368,6 +564,41 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    match /achievements/{achievementId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && validAchievement(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /userAchievements/{awardId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin() && validUserAchievement(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /achievementVouchers/{voucherId} {
+      allow read: if isAdmin() ||
+        (isAuthenticated() && request.auth.uid == resource.data.userId);
+      allow create: if isAdmin() && validAchievementVoucher(request.resource.data) &&
+        request.resource.data.status == 'available';
+      allow update: if validVoucherRedemptionUpdate(voucherId);
+      allow delete: if false;
+    }
+
+    match /registrationVouchers/{voucherId} {
+      allow read: if isAuthenticated() &&
+        (request.auth.uid == voucherId || isAdmin());
+      allow create: if isAuthenticated() &&
+        request.auth.uid == voucherId &&
+        !exists(/databases/$(database)/documents/users/$(voucherId)) &&
+        existsAfter(/databases/$(database)/documents/users/$(voucherId)) &&
+        getAfter(/databases/$(database)/documents/users/$(voucherId)).data.role == 'user' &&
+        validRegistrationVoucher(request.resource.data, voucherId) &&
+        request.resource.data.status == 'available';
+      allow update: if validRegistrationVoucherRedemptionUpdate(voucherId);
+      allow delete: if false;
+    }
+
     match /flatRates/{flatRateId} {
       allow read: if isAuthenticated();
       allow create, update: if isAdmin() && validCatalogItem(request.resource.data, true);
@@ -379,7 +610,7 @@ service cloud.firestore {
       allow create: if isAdmin() &&
         (request.resource.data.recordType == 'flatRatePurchase'
           ? validFlatRatePurchase(request.resource.data)
-          : validDrinkIssue(request.resource.data));
+          : validDrinkIssue(request.resource.data, entryId));
       allow update: if validLedgerVoid() || validLedgerTransfer();
       allow delete: if false;
     }

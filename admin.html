@@ -41,6 +41,8 @@
 
         <nav class="admin-panel-tabs" aria-label="Verwaltungsbereiche">
             <button type="button" class="admin-tab-button active" data-panel-tab="cash">Kasse</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="catalogue" data-admin-only="true">Produkte &amp; Preise</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="achievements" data-admin-only="true">Auszeichnungen</button>
             <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
             <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
         </nav>
@@ -62,10 +64,23 @@
                         </label>
                         <button id="cash-fullscreen-button" type="button" class="admin-secondary-button cash-fullscreen-button" aria-pressed="false">Vollbild</button>
                         <button id="cash-competence-mode-button" type="button" class="admin-primary-button competence-mode-button" aria-pressed="false" title="Einfache Kassenansicht im Vollbild öffnen">Kompetenzmodus</button>
+                        <button id="cash-catalogue-button" type="button" class="admin-secondary-button cash-catalogue-button">Produkte &amp; Flatrates verwalten</button>
+                        <button id="booking-end-event-button" type="button" class="admin-danger-button booking-event-end-button" disabled>Hüttenfest beenden &amp; Bericht senden</button>
                     </div>
                 </div>
 
                 <p id="cash-status" class="admin-status" role="status" aria-live="polite"></p>
+
+                <div class="cash-summary-grid" aria-label="Kassenstatistik">
+                    <section class="admin-card cash-summary-card">
+                        <h3>Gesamtzeitraum</h3>
+                        <div id="cash-all-time-summary" class="cash-summary-values"></div>
+                    </section>
+                    <section class="admin-card cash-summary-card">
+                        <h3 id="cash-event-summary-title">Ausgewähltes Hüttenfest</h3>
+                        <div id="cash-event-summary" class="cash-summary-values"></div>
+                    </section>
+                </div>
 
                 <div class="booking-step-nav" aria-label="Buchungsschritte">
                     <button id="booking-names-step-button" type="button" class="booking-step-button active">
@@ -89,6 +104,7 @@
                             </label>
                         </div>
                         <div id="booking-user-list" class="booking-user-grid"></div>
+                        <button id="competence-add-guest-button" type="button" class="admin-secondary-button competence-add-guest-button hidden">+ Gastkonto hinzufügen</button>
                         <details class="admin-tools-disclosure cash-guest-manager">
                             <summary>Gastkonten verwalten</summary>
                             <p>Für Personen ohne Portal-Konto ein Gastprofil anlegen. Sobald die Person ein richtiges Konto hat, kannst du die Käufe dorthin übertragen.</p>
@@ -104,6 +120,23 @@
                                 <div id="cash-guest-list" class="cash-guest-list"></div>
                             </div>
                         </details>
+                        <dialog id="competence-guest-dialog" class="admin-dialog">
+                            <form id="competence-cash-guest-form">
+                                <div class="admin-card-heading">
+                                    <h2>Gastkonto anlegen</h2>
+                                    <button id="competence-guest-dialog-close" type="button" class="admin-secondary-button" aria-label="Schließen">×</button>
+                                </div>
+                                <p>Trage Personen ohne Portal-Konto direkt für die Kasse ein.</p>
+                                <label class="admin-field">
+                                    <span>Name der Person</span>
+                                    <input id="competence-cash-guest-name-input" type="text" maxlength="120" autocomplete="off" required>
+                                </label>
+                                <div class="admin-form-actions">
+                                    <button type="button" id="competence-guest-dialog-cancel" class="admin-secondary-button">Abbrechen</button>
+                                    <button type="submit" class="admin-primary-button">Gastkonto erstellen</button>
+                                </div>
+                            </form>
+                        </dialog>
                     </div>
                 </section>
 
@@ -142,56 +175,6 @@
                             <div id="booking-product-grid" class="booking-product-grid"></div>
                             <div id="booking-flat-rate-grid" class="booking-product-grid hidden"></div>
 
-                            <details class="admin-tools-disclosure">
-                                <summary>Artikel und Preise verwalten</summary>
-                                <div class="catalogue-management-grid">
-                                    <form id="drink-form" class="admin-form-card">
-                                        <h4 id="drink-form-heading">Getränk hinzufügen</h4>
-                                        <label class="admin-field">
-                                            <span>Name</span>
-                                            <input id="drink-name-input" type="text" maxlength="100" required>
-                                        </label>
-                                        <label class="admin-field">
-                                            <span>Preis in Euro</span>
-                                            <input id="drink-price-input" type="number" min="0.01" step="0.01" required>
-                                        </label>
-                                        <div class="admin-form-actions">
-                                            <button id="save-drink-button" type="submit" class="admin-primary-button">Getränk speichern</button>
-                                            <button id="cancel-drink-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
-                                        </div>
-                                    </form>
-
-                                    <form id="flat-rate-form" class="admin-form-card">
-                                        <h4 id="flat-rate-form-heading">Flatrate hinzufügen</h4>
-                                        <label class="admin-field">
-                                            <span>Name</span>
-                                            <input id="flat-rate-name-input" type="text" maxlength="100" required>
-                                        </label>
-                                        <label class="admin-field">
-                                            <span>Festpreis in Euro</span>
-                                            <input id="flat-rate-price-input" type="number" min="0.01" step="0.01" required>
-                                        </label>
-                                        <fieldset class="admin-fieldset">
-                                            <legend>Enthaltene Getränke</legend>
-                                            <div id="flat-rate-drink-options" class="flat-rate-drink-options"></div>
-                                        </fieldset>
-                                        <div class="admin-form-actions">
-                                            <button id="save-flat-rate-button" type="submit" class="admin-primary-button">Flatrate speichern</button>
-                                            <button id="cancel-flat-rate-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
-                                        </div>
-                                    </form>
-                                </div>
-                                <div class="catalogue-current-items">
-                                    <div>
-                                        <h4>Getränke</h4>
-                                        <div id="drink-catalogue-list"></div>
-                                    </div>
-                                    <div>
-                                        <h4>Flatrates</h4>
-                                        <div id="flat-rate-catalogue-list"></div>
-                                    </div>
-                                </div>
-                            </details>
                         </section>
 
                         <aside class="booking-sidebar">
@@ -213,8 +196,42 @@
                                     </div>
                                 </div>
                                 <div id="booking-cart-list" class="booking-cart-list"></div>
+                                <div class="checkout-discount-fields">
+                                    <label class="admin-field">
+                                        <span>Rabattart</span>
+                                        <select id="booking-discount-type">
+                                            <option value="percent">Prozent</option>
+                                            <option value="amount">Euro</option>
+                                        </select>
+                                    </label>
+                                    <label class="admin-field">
+                                        <span id="booking-discount-value-label">Rabatt in Prozent</span>
+                                        <input id="booking-discount-value" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
+                                    </label>
+                                    <label class="admin-field checkout-discount-scope-field">
+                                        <span>Rabatt anwenden auf</span>
+                                        <select id="booking-discount-scope">
+                                            <option value="all">Gesamten Checkout</option>
+                                            <option value="selected">Ausgewählte Artikel</option>
+                                        </select>
+                                    </label>
+                                </div>
+                                <label class="admin-field">
+                                    <span>Auszeichnungsgutschein</span>
+                                    <select id="booking-reward-voucher">
+                                        <option value="">Keinen Gutschein verwenden</option>
+                                    </select>
+                                </label>
+                                <div id="registration-voucher-control" class="registration-voucher-control hidden">
+                                    <label id="registration-voucher-use-label" class="notification-option hidden">
+                                        <input id="booking-registration-voucher-use" type="checkbox">
+                                        <span>10+1 Registrierungsgutschein einlösen</span>
+                                    </label>
+                                    <p id="registration-voucher-progress" role="status" aria-live="polite"></p>
+                                </div>
+                                <p id="booking-discount-status" class="admin-status" role="status" aria-live="polite"></p>
                                 <div class="booking-cart-total">
-                                    <span>Gesamt</span>
+                                    <span id="booking-cart-total-label">Gesamt</span>
                                     <strong id="booking-cart-total">0,00 €</strong>
                                 </div>
                                 <button id="confirm-booking-button" type="button" class="admin-primary-button admin-wide-button" disabled>
@@ -239,6 +256,152 @@
                         </label>
                     </div>
                     <div id="booking-day-ledger" class="booking-day-ledger"></div>
+                </section>
+            </section>
+
+            <section id="admin-view-catalogue" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Kassenkatalog</p>
+                        <h2>Getränke &amp; Flatrates verwalten</h2>
+                        <p>Lege Artikel an, ändere Preise und verwalte enthaltene Getränke an einem zentralen Ort.</p>
+                    </div>
+                    <button type="button" class="admin-secondary-button" data-open-panel="cash">Zurück zur Kasse</button>
+                </div>
+                <p id="catalogue-status" class="admin-status" role="status" aria-live="polite"></p>
+                <div class="catalogue-management-grid">
+                    <form id="drink-form" class="admin-form-card">
+                        <h3 id="drink-form-heading">Getränk hinzufügen</h3>
+                        <label class="admin-field">
+                            <span>Name</span>
+                            <input id="drink-name-input" type="text" maxlength="100" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Preis in Euro</span>
+                            <input id="drink-price-input" type="number" min="0.01" step="0.01" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Einkaufs-/Herstellkosten pro Getränk (€), optional</span>
+                            <input id="drink-cost-input" type="number" min="0" step="0.01" inputmode="decimal">
+                        </label>
+                        <label class="notification-option">
+                            <input id="drink-alcohol-free-input" type="checkbox">
+                            <span>Alkoholfreies Getränk (für Auszeichnungen und Registrierungsgutschein)</span>
+                        </label>
+                        <div class="admin-form-actions">
+                            <button id="save-drink-button" type="submit" class="admin-primary-button">Getränk speichern</button>
+                            <button id="cancel-drink-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                        </div>
+                    </form>
+                    <form id="flat-rate-form" class="admin-form-card">
+                        <h3 id="flat-rate-form-heading">Flatrate hinzufügen</h3>
+                        <label class="admin-field">
+                            <span>Name</span>
+                            <input id="flat-rate-name-input" type="text" maxlength="100" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Festpreis in Euro</span>
+                            <input id="flat-rate-price-input" type="number" min="0.01" step="0.01" required>
+                        </label>
+                        <fieldset class="admin-fieldset">
+                            <legend>Enthaltene Getränke</legend>
+                            <div id="flat-rate-drink-options" class="flat-rate-drink-options"></div>
+                        </fieldset>
+                        <div class="admin-form-actions">
+                            <button id="save-flat-rate-button" type="submit" class="admin-primary-button">Flatrate speichern</button>
+                            <button id="cancel-flat-rate-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                        </div>
+                    </form>
+                </div>
+                <section class="admin-card catalogue-current-card">
+                    <h3>Vorhandene Artikel</h3>
+                    <div class="catalogue-current-items">
+                        <div>
+                            <h4>Getränke</h4>
+                            <div id="drink-catalogue-list"></div>
+                        </div>
+                        <div>
+                            <h4>Flatrates</h4>
+                            <div id="flat-rate-catalogue-list"></div>
+                        </div>
+                    </div>
+                </section>
+            </section>
+
+            <section id="admin-view-achievements" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Meilensteine</p>
+                        <h2>Auszeichnungen verwalten</h2>
+                        <p>Nur ausdrücklich als alkoholfrei markierte Getränke zählen. Flaschen, Geschenke und Flatrate-Getränke kannst du getrennt auswählen.</p>
+                    </div>
+                </div>
+                <p id="achievements-status" class="admin-status" role="status" aria-live="polite"></p>
+                <section class="admin-card">
+                    <h3 id="achievement-form-heading">Neue Auszeichnung</h3>
+                    <form id="achievement-form" class="achievement-form">
+                        <label class="admin-field">
+                            <span>Name</span>
+                            <input id="achievement-name-input" type="text" maxlength="100" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Beschreibung</span>
+                            <input id="achievement-description-input" type="text" maxlength="240" placeholder="z. B. 100 Spezi getrunken">
+                        </label>
+                        <label class="admin-field">
+                            <span>Alkoholfreies Getränk</span>
+                            <select id="achievement-drink-select" required></select>
+                        </label>
+                        <label class="admin-field">
+                            <span>Benötigte Anzahl</span>
+                            <input id="achievement-target-input" type="number" min="1" max="100000" step="1" required>
+                        </label>
+                        <fieldset class="admin-fieldset">
+                            <legend>Welche Buchungsarten zählen?</legend>
+                            <label class="notification-option"><input type="checkbox" data-achievement-issue-type="single" checked><span>Einzelkauf</span></label>
+                            <label class="notification-option"><input type="checkbox" data-achievement-issue-type="gift"><span>Geschenk</span></label>
+                            <label class="notification-option"><input type="checkbox" data-achievement-issue-type="flatRate"><span>Getränk über Flatrate</span></label>
+                        </fieldset>
+                        <label class="admin-field">
+                            <span>Bei Erreichen</span>
+                            <select id="achievement-reward-type">
+                                <option value="message">Nur Nachricht</option>
+                                <option value="voucher">Einmaliger Gutschein</option>
+                            </select>
+                        </label>
+                        <div id="achievement-voucher-fields" class="achievement-voucher-fields hidden">
+                            <label class="admin-field">
+                                <span>Gutscheinart</span>
+                                <select id="achievement-voucher-type">
+                                    <option value="freeDrink">Gratisgetränk</option>
+                                    <option value="discount">Rabatt auf ein Getränk</option>
+                                </select>
+                            </label>
+                            <label class="admin-field">
+                                <span>Alkoholfreies Getränk für den Gutschein</span>
+                                <select id="achievement-reward-drink-select"></select>
+                            </label>
+                            <label id="achievement-discount-type-field" class="admin-field hidden">
+                                <span>Rabattart</span>
+                                <select id="achievement-discount-type">
+                                    <option value="percent">Prozent</option>
+                                    <option value="amount">Euro</option>
+                                </select>
+                            </label>
+                            <label id="achievement-discount-value-field" class="admin-field hidden">
+                                <span id="achievement-discount-value-label">Rabatt in Prozent</span>
+                                <input id="achievement-discount-value" type="number" min="0.01" step="0.01">
+                            </label>
+                        </div>
+                        <div class="admin-form-actions">
+                            <button id="save-achievement-button" type="submit" class="admin-primary-button">Auszeichnung speichern</button>
+                            <button id="cancel-achievement-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                        </div>
+                    </form>
+                </section>
+                <section class="admin-card">
+                    <h3>Vorhandene Auszeichnungen</h3>
+                    <div id="achievement-list" class="achievement-list"></div>
                 </section>
             </section>
 

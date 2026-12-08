@@ -330,9 +330,11 @@
         .message-bubble-wrap { display: flex; align-items: flex-end; gap: 6px; max-width: 100%; }
         .chat-image { display: block; width: min(280px, 100%); max-height: 360px; margin-top: 8px; object-fit: cover; border-radius: 10px; background: var(--background); }
         .message-row.mine .message-bubble-wrap { flex-direction: row-reverse; }
-        .msg-react-btn, .msg-delete-btn { flex: 0 0 26px; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.8rem; line-height: 1; display: inline-grid; place-items: center; cursor: pointer; opacity: 0.72; transition: opacity 0.15s, border-color 0.15s, background 0.15s, color 0.15s; }
+        .msg-react-btn, .msg-delete-btn, .msg-reply-btn { flex: 0 0 26px; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.8rem; line-height: 1; display: inline-grid; place-items: center; cursor: pointer; opacity: 0.72; transition: opacity 0.15s, border-color 0.15s, background 0.15s, color 0.15s; }
         .msg-delete-btn .icon { display: block; }
-        .message-row:hover .msg-react-btn, .msg-react-btn:focus-visible, .msg-react-btn.active { opacity: 1; border-color: var(--primary); color: var(--primary); }
+        .msg-reply-btn .icon { display: block; }
+        .message-row:hover .msg-react-btn, .msg-react-btn:focus-visible, .msg-react-btn.active,
+        .message-row:hover .msg-reply-btn, .msg-reply-btn:focus-visible { opacity: 1; border-color: var(--primary); color: var(--primary); }
         .message-row:hover .msg-delete-btn, .msg-delete-btn:focus-visible { opacity: 1; }
         .msg-delete-btn:hover { opacity: 1; border-color: var(--danger); color: var(--danger); }
         .msg-reaction-picker { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding: 6px 8px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); z-index: 6; }
@@ -348,6 +350,13 @@
         .other-message { align-self: flex-start; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-bottom-left-radius: 4px; }
         .msg-sender { font-size: 0.75rem; font-weight: 600; color: var(--primary); margin-bottom: 3px; }
         .other-message .msg-sender { color: var(--text-muted); }
+        .message-reply-quote { display: grid; width: 100%; gap: 2px; margin: 0 0 7px; padding: 6px 8px; border: 0; border-left: 3px solid var(--primary); border-radius: 4px; background: color-mix(in srgb, var(--primary) 10%, transparent); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+        .message-reply-quote strong { font-size: .72rem; color: var(--primary); }
+        .message-reply-quote span { overflow: hidden; font-size: .76rem; opacity: .84; text-overflow: ellipsis; white-space: nowrap; }
+        .my-message .message-reply-quote { border-left-color: rgb(255 255 255 / 85%); background: rgb(255 255 255 / 14%); }
+        .my-message .message-reply-quote strong { color: #fff; }
+        .message-highlight .message-bubble { animation: chatReplyHighlight 1.4s ease-out; }
+        @keyframes chatReplyHighlight { 0%, 45% { outline: 3px solid var(--primary); outline-offset: 2px; } 100% { outline: 3px solid transparent; outline-offset: 2px; } }
         .msg-footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
         .msg-time { font-size: 0.65rem; opacity: 0.75; }
         .msg-read-state { font-size: 0.65rem; opacity: 0.9; font-weight: 600; }
@@ -381,6 +390,12 @@
         .chat-poll-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 0.74rem; color: var(--text-muted); }
 
         .chat-input-area { padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border-strong); display: flex; gap: 6px; align-items: center; }
+        .chat-reply-preview { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--border); background: var(--surface); }
+        .chat-reply-preview-content { display: grid; min-width: 0; gap: 2px; border-left: 3px solid var(--primary); padding-left: 8px; }
+        .chat-reply-preview-content strong { color: var(--primary); font-size: .76rem; }
+        .chat-reply-preview-content span { overflow: hidden; color: var(--text-muted); font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
+        .chat-reply-cancel-btn { flex: 0 0 30px; width: 30px; height: 30px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--background); color: var(--text-muted); font-size: 1.1rem; cursor: pointer; }
+        .chat-reply-cancel-btn:hover, .chat-reply-cancel-btn:focus-visible { border-color: var(--danger); color: var(--danger); }
         .chat-input-area input { min-width: 0; flex: 1; }
         .chat-tool-btn { flex: 0 0 38px; width: 38px; height: 38px; padding: 0; display: inline-grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: var(--text-muted); cursor: pointer; }
         .chat-tool-btn:hover, .chat-tool-btn.recording { color: white; border-color: var(--primary); background: var(--primary); }
@@ -3619,12 +3634,67 @@ html.admin-checking #loading-screen {
 
 .cash-heading-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 10px;
 }
 
 .cash-fullscreen-button {
     white-space: nowrap;
+}
+
+.booking-event-end-button {
+    white-space: nowrap;
+}
+
+.cash-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.cash-summary-card {
+    display: grid;
+    gap: 12px;
+}
+
+.cash-summary-card h3 {
+    margin: 0;
+    font-size: 0.95rem;
+}
+
+.cash-summary-values {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.cash-summary-metric {
+    display: grid;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    background: var(--background);
+}
+
+.cash-summary-metric strong {
+    font-size: 1.05rem;
+    overflow-wrap: anywhere;
+}
+
+.cash-summary-metric span,
+.cash-summary-metric small {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    line-height: 1.35;
+}
+
+#admin-view-cash .cash-cost-disclaimer {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.7rem;
 }
 
 #admin-view-cash:fullscreen {
@@ -3661,6 +3731,8 @@ html.admin-checking #loading-screen {
 #admin-view-cash.competence-mode:fullscreen .cash-fullscreen-button,
 #admin-view-cash.competence-mode:fullscreen .cash-guest-manager,
 #admin-view-cash.competence-mode:fullscreen .booking-ledger-card,
+#admin-view-cash.competence-mode:fullscreen .cash-summary-grid,
+#admin-view-cash.competence-mode:fullscreen .booking-event-end-button,
 #admin-view-cash.competence-mode:fullscreen #booking-favorites-card,
 #admin-view-cash.competence-mode:fullscreen .booking-catalogue-card > .admin-tools-disclosure {
     display: none;
@@ -4416,6 +4488,7 @@ html.admin-checking #loading-screen {
     background: var(--background);
 }
 
+.admin-form-card h3,
 .admin-form-card h4,
 .catalogue-current-items h4 {
     margin: 0;
@@ -4848,6 +4921,10 @@ html.admin-checking #loading-screen {
         grid-template-columns: 1fr;
     }
 
+    .cash-summary-values {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .booking-sidebar {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -4915,6 +4992,11 @@ html.admin-checking #loading-screen {
     }
 
     .cash-fullscreen-button {
+        width: 100%;
+    }
+
+    .competence-mode-button,
+    .booking-event-end-button {
         width: 100%;
     }
 
@@ -5026,5 +5108,323 @@ html.admin-checking #loading-screen {
 
     .shopping-add-form {
         grid-template-columns: 1fr;
+    }
+}
+
+.user-directory-grid,
+.user-statistics-grid,
+.user-achievements-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 10px;
+}
+
+.user-directory-grid {
+    margin-top: 14px;
+}
+
+.user-directory-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 68px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text);
+    background: var(--surface);
+    text-align: left;
+    cursor: pointer;
+}
+
+.user-directory-card:hover,
+.user-directory-card:focus-visible {
+    border-color: var(--primary);
+    background: var(--primary-light);
+}
+
+.user-directory-card > span:nth-child(2),
+.user-profile-heading > div,
+.user-achievement-card > div {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.user-directory-card small,
+.user-achievement-card small,
+.user-profile-heading span {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.user-directory-avatar {
+    display: grid;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 50%;
+    color: var(--on-primary, #fff);
+    background: var(--primary);
+    font-weight: 700;
+}
+
+.user-directory-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.user-directory-chevron {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: 1.4rem;
+}
+
+.user-profile-heading {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 14px;
+}
+
+.user-profile-heading .user-directory-avatar {
+    width: 58px;
+    height: 58px;
+    flex-basis: 58px;
+    font-size: 1.2rem;
+}
+
+.user-profile-heading h3,
+.user-profile-event-card h4 {
+    margin: 0;
+}
+
+.user-statistic-card {
+    display: grid;
+    gap: 5px;
+    min-height: 82px;
+    align-content: center;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--background);
+}
+
+.user-statistic-card strong {
+    font-size: 1.1rem;
+    overflow-wrap: anywhere;
+}
+
+.user-statistic-card span,
+.user-profile-event-metrics {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.user-achievement-card {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.user-achievement-card.earned {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.user-achievement-icon {
+    flex: 0 0 auto;
+    font-size: 1.25rem;
+}
+
+.user-profile-event-list {
+    display: grid;
+    gap: 10px;
+}
+
+.user-profile-event-card {
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.user-profile-event-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin-top: 8px;
+}
+
+.checkout-discount-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+    gap: 10px;
+}
+
+.booking-discount-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+.booking-discount-select input {
+    width: 16px;
+    height: 16px;
+}
+
+.achievement-form {
+    display: grid;
+    gap: 12px;
+}
+
+.achievement-list {
+    display: grid;
+    gap: 8px;
+}
+
+.achievement-management-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.achievement-management-row > div:first-child {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+.achievement-management-row small {
+    color: var(--text-muted);
+}
+
+.achievement-management-row.inactive {
+    opacity: 0.65;
+}
+
+@media (max-width: 620px) {
+    .achievement-management-row {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}
+
+.registration-voucher-control {
+    display: grid;
+    gap: 4px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+}
+
+.registration-voucher-control p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.registration-voucher-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 0.8fr);
+    align-items: center;
+    gap: 14px;
+    margin: 12px 0;
+}
+
+.registration-voucher-card img {
+    display: block;
+    width: 100%;
+    max-height: 260px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    object-fit: contain;
+    background: var(--background);
+}
+
+.registration-voucher-card p {
+    margin: 6px 0 0;
+    color: var(--text-muted);
+}
+
+.admin-dialog {
+    width: min(460px, calc(100% - 28px));
+    max-width: 100%;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: 0 20px 70px rgb(0 0 0 / 28%);
+}
+
+.admin-dialog::backdrop {
+    background: rgb(0 0 0 / 55%);
+    backdrop-filter: blur(2px);
+}
+
+.admin-dialog form {
+    display: grid;
+    gap: 14px;
+}
+
+.admin-dialog .admin-card-heading {
+    align-items: center;
+    margin: 0;
+}
+
+.admin-dialog h2 {
+    margin: 0;
+    font-size: 1.2rem;
+}
+
+.admin-dialog p {
+    margin: 0;
+    color: var(--text-muted);
+}
+
+.admin-dialog .admin-field {
+    display: grid;
+    gap: 6px;
+}
+
+.catalogue-current-card > h3 {
+    margin-top: 0;
+}
+
+#admin-view-cash.competence-mode:fullscreen .cash-catalogue-button {
+    display: none;
+}
+
+#admin-view-cash.competence-mode:fullscreen .competence-add-guest-button {
+    flex: 0 0 auto;
+    min-height: 48px;
+    margin-top: 8px;
+    font-size: 1rem;
+}
+
+@media (max-width: 620px) {
+    .registration-voucher-card {
+        grid-template-columns: 1fr;
+    }
+
+    .registration-voucher-card img {
+        max-height: 220px;
+    }
+
+    .achievement-management-row .catalogue-row-actions {
+        justify-content: flex-start;
     }
 }

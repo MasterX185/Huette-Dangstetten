@@ -5,6 +5,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore,
+    arrayUnion,
     addDoc,
     collection,
     deleteField,
@@ -14,12 +15,14 @@ import {
     getDocs,
     onSnapshot,
     query,
+    runTransaction,
     serverTimestamp,
     setDoc,
     updateDoc,
     where,
     writeBatch
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { dispatchNotifications } from "./notifications.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -52,6 +55,9 @@ let drinks = [];
 let flatRates = [];
 let ledgerEntries = [];
 let tasks = [];
+let achievements = [];
+let userAchievements = [];
+let achievementVouchers = [];
 let taskCompletions = new Map();
 let taskCompletionUnsubscribers = new Map();
 let shoppingItems = [];
@@ -63,12 +69,34 @@ let selectedCatalogue = 'drinks';
 let editingDrinkId = '';
 let editingFlatRateId = '';
 let editingTaskId = '';
+let editingAchievementId = '';
+let selectedRewardVoucherId = '';
+let achievementEvaluationRunning = false;
+let achievementEvaluationPending = false;
+let voucherUnsubscribe = null;
+let registrationVoucherUnsubscribe = null;
+let registrationVoucher = null;
+let useRegistrationVoucher = false;
 let excludedFlatRateDrinkIds = new Set();
 const bookingCart = new Map();
+const selectedDiscountLineKeys = new Set();
+const attemptedAchievementAwards = new Set();
 let competenceModeActive = false;
 
 function byId(id) {
     return document.getElementById(id);
+}
+
+function resetCheckoutOptions() {
+    selectedRewardVoucherId = '';
+    useRegistrationVoucher = false;
+    selectedDiscountLineKeys.clear();
+    byId('booking-discount-value').value = '';
+    byId('booking-discount-type').value = 'percent';
+    byId('booking-discount-scope').value = 'all';
+    const registrationCheckbox = byId('booking-registration-voucher-use');
+    if (registrationCheckbox) registrationCheckbox.checked = false;
+    updateDiscountInputLabel();
 }
 
 function escapeHtml(value) {
@@ -99,6 +127,11 @@ function setStatus(id, message, type = 'info') {
     element.textContent = message;
     element.dataset.type = type;
     element.classList.toggle('visible', Boolean(message));
+}
+
+function setCatalogueStatus(message, type = 'info') {
+    const catalogueView = byId('admin-view-catalogue');
+    setStatus(catalogueView && !catalogueView.classList.contains('hidden') ? 'catalogue-status' : 'cash-status', message, type);
 }
 
 function userDisplayName(user) {
@@ -222,23 +255,31 @@ function setActivePanel(panelName) {
     document.querySelectorAll('.admin-panel-view').forEach(panel => {
         panel.classList.toggle('hidden', panel.id !== `admin-view-${panelName}`);
     });
+    if (panelName !== 'catalogue') setStatus('catalogue-status', '');
 }
 
 function configurePanels() {
     const cashTab = document.querySelector('[data-panel-tab="cash"]');
+    const catalogueTab = document.querySelector('[data-panel-tab="catalogue"]');
+    const achievementsTab = document.querySelector('[data-panel-tab="achievements"]');
     const shoppingTab = document.querySelector('[data-panel-tab="shopping"]');
     if (!isAdmin) {
         cashTab?.classList.add('hidden');
+        catalogueTab?.classList.add('hidden');
+        achievementsTab?.classList.add('hidden');
         shoppingTab?.classList.add('hidden');
         setActivePanel('tasks');
         byId('admin-panel-title').textContent = 'Hütten-Aufgaben';
     } else {
         const requestedView = new URLSearchParams(window.location.search).get('view');
-        setActivePanel(['tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash');
+        setActivePanel(['catalogue', 'achievements', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash');
     }
 
     document.querySelectorAll('[data-panel-tab]').forEach(button => {
         button.addEventListener('click', () => setActivePanel(button.dataset.panelTab));
+    });
+    document.querySelectorAll('[data-open-panel]').forEach(button => {
+        button.addEventListener('click', () => setActivePanel(button.dataset.openPanel));
     });
 }
 
@@ -275,6 +316,7 @@ function handleCashFullscreenChange() {
     }
     updateCashFullscreenButton();
     updateCompetenceModeButton();
+    updateCompetenceGuestButton();
 }
 
 async function toggleCashFullscreen() {
@@ -301,6 +343,7 @@ async function toggleCompetenceMode() {
         competenceModeActive = false;
         cashView.classList.remove('competence-mode');
         updateCompetenceModeButton();
+        updateCompetenceGuestButton();
         if (document.fullscreenElement === cashView) {
             try {
                 await document.exitFullscreen();
@@ -321,6 +364,7 @@ async function toggleCompetenceMode() {
     competenceModeActive = true;
     cashView.classList.add('competence-mode');
     updateCompetenceModeButton();
+    updateCompetenceGuestButton();
     try {
         if (document.fullscreenElement !== cashView) {
             await cashView.requestFullscreen();
@@ -329,6 +373,7 @@ async function toggleCompetenceMode() {
         competenceModeActive = false;
         cashView.classList.remove('competence-mode');
         updateCompetenceModeButton();
+        updateCompetenceGuestButton();
         console.error('Kompetenzmodus konnte nicht geöffnet werden:', error);
         setStatus('cash-status', `Kompetenzmodus konnte nicht geöffnet werden: ${error.message}`, 'error');
     }
@@ -345,12 +390,33 @@ function setupSubscriptions() {
             renderTasks();
         }, error => setStatus('tasks-status', `Nutzer konnten nicht geladen werden: ${error.message}`, 'error'));
 
+        onSnapshot(collection(db, 'achievements'), snapshot => {
+            achievements = snapshot.docs.map(achievementDoc => ({ id: achievementDoc.id, ...achievementDoc.data() }));
+            renderAchievementDrinkOptions();
+            renderAchievementsManagement();
+            evaluateAchievementAwards();
+        }, error => setStatus('achievements-status', `Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error'));
+
+        onSnapshot(collection(db, 'userAchievements'), snapshot => {
+            userAchievements = snapshot.docs.map(awardDoc => ({ id: awardDoc.id, ...awardDoc.data() }));
+            renderAchievementsManagement();
+            evaluateAchievementAwards();
+        }, error => setStatus('achievements-status', `Erreichte Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error'));
+
         onSnapshot(collection(db, 'cashGuests'), snapshot => {
             guestAccounts = snapshot.docs.map(guestDoc => ({ id: guestDoc.id, isCashGuest: true, ...guestDoc.data() }));
             guestAccounts.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
             if (selectedUserId && !getBookingUser(selectedUserId)) {
                 selectedUserId = '';
                 bookingCart.clear();
+                resetCheckoutOptions();
+                voucherUnsubscribe?.();
+                voucherUnsubscribe = null;
+                registrationVoucherUnsubscribe?.();
+                registrationVoucherUnsubscribe = null;
+                achievementVouchers = [];
+                registrationVoucher = null;
+                renderAchievementVouchers();
                 showNamesStep();
             }
             renderCashGuests();
@@ -369,6 +435,8 @@ function setupSubscriptions() {
             renderBookingViews();
             renderFlatRateDrinkOptions();
             renderCatalogueManagement();
+            renderAchievementDrinkOptions();
+            evaluateAchievementAwards();
         }, error => setStatus('cash-status', `Getränke konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'flatRates'), snapshot => {
@@ -382,6 +450,7 @@ function setupSubscriptions() {
             ledgerEntries = snapshot.docs.map(entryDoc => ({ id: entryDoc.id, ...entryDoc.data() }));
             renderBookingViews();
             renderCashGuests();
+            evaluateAchievementAwards();
         }, error => setStatus('cash-status', `Buchungen konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'amazonShoppingItems'), snapshot => {
@@ -412,8 +481,17 @@ function setupSubscriptions() {
 }
 
 function setupEventHandlers() {
+    updateDiscountInputLabel();
+    updateAchievementRewardFields();
     byId('cash-fullscreen-button').addEventListener('click', toggleCashFullscreen);
     byId('cash-competence-mode-button').addEventListener('click', toggleCompetenceMode);
+    byId('cash-catalogue-button').addEventListener('click', () => setActivePanel('catalogue'));
+    byId('competence-add-guest-button').addEventListener('click', () => {
+        byId('competence-guest-dialog').showModal();
+        byId('competence-cash-guest-name-input').focus();
+    });
+    byId('competence-guest-dialog-close').addEventListener('click', () => byId('competence-guest-dialog').close());
+    byId('competence-guest-dialog-cancel').addEventListener('click', () => byId('competence-guest-dialog').close());
     document.addEventListener('fullscreenchange', handleCashFullscreenChange);
     updateCashFullscreenButton();
     updateCompetenceModeButton();
@@ -421,9 +499,13 @@ function setupEventHandlers() {
     byId('booking-event-select').addEventListener('change', event => {
         selectedEventId = event.target.value;
         bookingCart.clear();
+        resetCheckoutOptions();
+        updateEventEndButton();
         renderBookingViews();
     });
+    byId('booking-end-event-button').addEventListener('click', endSelectedEvent);
     byId('cash-guest-form').addEventListener('submit', createCashGuest);
+    byId('competence-cash-guest-form').addEventListener('submit', createCashGuest);
     byId('cash-guest-list').addEventListener('click', handleCashGuestAction);
     byId('booking-user-search').addEventListener('input', renderUserChoices);
     byId('booking-names-step-button').addEventListener('click', showNamesStep);
@@ -462,8 +544,37 @@ function setupEventHandlers() {
         if (!button) return;
         changeCartQuantity(button.dataset.cartKey, button.dataset.cartAction === 'add' ? 1 : -1);
     });
+    byId('booking-cart-list').addEventListener('change', event => {
+        const checkbox = event.target.closest('[data-discount-line]');
+        if (!checkbox) return;
+        if (checkbox.checked) selectedDiscountLineKeys.add(checkbox.dataset.discountLine);
+        else selectedDiscountLineKeys.delete(checkbox.dataset.discountLine);
+        renderCart();
+    });
+    byId('booking-discount-type').addEventListener('change', () => {
+        updateDiscountInputLabel();
+        renderCart();
+    });
+    byId('booking-discount-value').addEventListener('input', renderCart);
+    byId('booking-discount-scope').addEventListener('change', () => {
+        selectedDiscountLineKeys.clear();
+        if (byId('booking-discount-scope').value === 'selected') {
+            Array.from(bookingCart.values())
+                .filter(line => getCartLineDetails(line).priceCents > 0)
+                .forEach(line => selectedDiscountLineKeys.add(line.key));
+        }
+        renderCart();
+    });
+    byId('booking-reward-voucher').addEventListener('change', event => selectRewardVoucher(event.target.value));
+    byId('booking-registration-voucher-use').addEventListener('change', event => {
+        useRegistrationVoucher = event.target.checked;
+        renderCart();
+    });
     byId('confirm-booking-button').addEventListener('click', confirmBooking);
-    byId('booking-day-filter').addEventListener('change', renderDayLedger);
+    byId('booking-day-filter').addEventListener('change', () => {
+        renderCashSummaries();
+        renderDayLedger();
+    });
     byId('booking-day-ledger').addEventListener('click', event => {
         const button = event.target.closest('[data-void-entry]');
         if (button) voidLedgerEntry(button.dataset.voidEntry);
@@ -490,6 +601,12 @@ function setupEventHandlers() {
         if (!checkbox) return;
         checkbox.closest('.task-assignee-option')?.classList.toggle('selected', checkbox.checked);
     });
+    byId('achievement-form').addEventListener('submit', saveAchievement);
+    byId('cancel-achievement-edit-button').addEventListener('click', resetAchievementForm);
+    byId('achievement-list').addEventListener('click', handleAchievementAction);
+    byId('achievement-reward-type').addEventListener('change', updateAchievementRewardFields);
+    byId('achievement-voucher-type').addEventListener('change', updateAchievementRewardFields);
+    byId('achievement-discount-type').addEventListener('change', updateAchievementDiscountLabel);
 
     byId('shopping-budget-form').addEventListener('submit', saveShoppingBudget);
     byId('shopping-item-form').addEventListener('submit', saveShoppingItem);
@@ -509,13 +626,15 @@ function renderInvitationOptions() {
         sortedInvitations.map(invitation => {
             const date = getInvitationDate(invitation);
             const dateLabel = date ? ` · ${date.toLocaleDateString('de-DE')}` : '';
-            return `<option value="${escapeHtml(invitation.id)}">${escapeHtml(getInvitationName(invitation) + dateLabel)}</option>`;
+            const endedLabel = invitation.endedAt ? ' · beendet' : '';
+            return `<option value="${escapeHtml(invitation.id)}">${escapeHtml(getInvitationName(invitation) + dateLabel + endedLabel)}</option>`;
         }).join('');
 
     selectedEventId = sortedInvitations.some(invitation => invitation.id === previousValue)
         ? previousValue
         : sortedInvitations[0]?.id || '';
     select.value = selectedEventId;
+    updateEventEndButton();
 }
 
 function renderUserChoices() {
@@ -543,6 +662,9 @@ function renderUserChoices() {
         if (!button) return;
         selectedUserId = button.dataset.selectUser;
         bookingCart.clear();
+        resetCheckoutOptions();
+        subscribeAchievementVouchers();
+        subscribeRegistrationVoucher();
         byId('booking-products-step-button').disabled = false;
         renderUserChoices();
         renderBookingViews();
@@ -592,7 +714,11 @@ function renderCashGuests() {
 
 async function createCashGuest(event) {
     event.preventDefault();
-    const name = byId('cash-guest-name-input').value.trim();
+    const form = event.currentTarget;
+    const inputId = form.id === 'competence-cash-guest-form'
+        ? 'competence-cash-guest-name-input'
+        : 'cash-guest-name-input';
+    const name = byId(inputId).value.trim();
     if (!isAdmin || !name || name.length > 120) {
         setStatus('cash-status', 'Gib einen gültigen Namen mit höchstens 120 Zeichen ein.', 'error');
         return;
@@ -606,7 +732,8 @@ async function createCashGuest(event) {
             createdBy: currentUser.uid,
             createdByName: currentUserName()
         });
-        byId('cash-guest-form').reset();
+        form.reset();
+        if (form.id === 'competence-cash-guest-form') byId('competence-guest-dialog').close();
         setStatus('cash-status', `Gastkonto für „${name}“ wurde angelegt.`, 'success');
     } catch (error) {
         console.error('Gastkonto konnte nicht angelegt werden:', error);
@@ -707,6 +834,7 @@ async function handleCashGuestAction(event) {
 function showNamesStep() {
     byId('booking-names-step').classList.remove('hidden');
     byId('booking-products-step').classList.add('hidden');
+    updateCompetenceGuestButton();
     byId('booking-names-step-button').classList.add('active');
     byId('booking-products-step-button').classList.remove('active');
 }
@@ -715,12 +843,31 @@ function showProductsStep() {
     if (!selectedUserId) return;
     byId('booking-names-step').classList.add('hidden');
     byId('booking-products-step').classList.remove('hidden');
+    updateCompetenceGuestButton();
     byId('booking-names-step-button').classList.remove('active');
     byId('booking-products-step-button').classList.add('active');
 }
 
+function updateCompetenceGuestButton() {
+    const button = byId('competence-add-guest-button');
+    const namesStep = byId('booking-names-step');
+    if (button && namesStep) {
+        button.classList.toggle('hidden', !competenceModeActive || namesStep.classList.contains('hidden'));
+    }
+}
+
 function selectedInvitation() {
     return invitations.find(invitation => invitation.id === selectedEventId);
+}
+
+function updateEventEndButton() {
+    const button = byId('booking-end-event-button');
+    if (!button) return;
+    const invitation = selectedInvitation();
+    button.disabled = !invitation;
+    button.textContent = invitation?.endedAt
+        ? 'Offene Abschlussberichte senden'
+        : 'Hüttenfest beenden & Bericht senden';
 }
 
 function activeDrinks() {
@@ -737,16 +884,19 @@ function activeFlatRates() {
 
 function renderProductGrid() {
     const mode = byId('booking-charge-mode').value;
+    const eventEnded = Boolean(selectedInvitation()?.endedAt);
     byId('booking-product-grid').innerHTML = activeDrinks().length
         ? activeDrinks().map(drink => {
             const entitlement = findFlatRateEntitlement(drink.id);
             const unitPrice = formatEuro(drink.priceCents);
-            const detail = mode === 'gift'
-                ? 'Geschenk / gratis'
-                : mode === 'flatRate'
-                    ? (entitlement ? 'Kostenlos · Flatrate' : 'Keine passende Flatrate')
-                    : entitlement ? 'Kostenlos · Flatrate' : unitPrice;
-            const disabled = mode === 'flatRate' && !entitlement;
+            const detail = eventEnded
+                ? 'Hüttenfest beendet'
+                : mode === 'gift'
+                    ? 'Geschenk / gratis'
+                    : mode === 'flatRate'
+                        ? (entitlement ? 'Kostenlos · Flatrate' : 'Keine passende Flatrate')
+                        : entitlement ? 'Kostenlos · Flatrate' : unitPrice;
+            const disabled = eventEnded || (mode === 'flatRate' && !entitlement);
             return `
                 <button type="button" class="booking-product-button" data-add-drink="${escapeHtml(drink.id)}" ${disabled ? 'disabled' : ''}>
                     <span class="booking-product-name">${escapeHtml(drink.name)}</span>
@@ -759,7 +909,7 @@ function renderProductGrid() {
 
     byId('booking-flat-rate-grid').innerHTML = activeFlatRates().length
         ? activeFlatRates().map(rate => `
-            <button type="button" class="booking-product-button" data-add-flat-rate="${escapeHtml(rate.id)}">
+            <button type="button" class="booking-product-button" data-add-flat-rate="${escapeHtml(rate.id)}" ${eventEnded ? 'disabled' : ''}>
                 <span class="booking-product-name">${escapeHtml(rate.name)}</span>
                 <span class="booking-product-price">${formatEuro(rate.priceCents)}</span>
                 <span class="booking-product-add" aria-hidden="true">+</span>
@@ -796,6 +946,10 @@ function addToCart(kind, id) {
         setStatus('cash-status', 'Wähle zuerst ein Hüttenfest aus.', 'error');
         return;
     }
+    if (selectedInvitation()?.endedAt) {
+        setStatus('cash-status', 'Dieses Hüttenfest wurde bereits beendet. Neue Buchungen sind nicht mehr möglich.', 'error');
+        return;
+    }
 
     const mode = byId('booking-charge-mode').value;
     const product = kind === 'drink'
@@ -810,7 +964,12 @@ function addToCart(kind, id) {
     let purchaseId = '';
     if (kind === 'drink') {
         const entitlement = findFlatRateEntitlement(id);
-        issueType = mode === 'single' && entitlement ? 'flatRate' : mode;
+        const matchingVoucher = achievementVouchers.find(voucher =>
+            voucher.id === selectedRewardVoucherId &&
+            voucher.status === 'available' &&
+            voucher.drinkId === id
+        );
+        issueType = mode === 'single' && entitlement && !matchingVoucher ? 'flatRate' : mode;
         if (issueType === 'flatRate') {
             if (!entitlement) {
                 setStatus('cash-status', 'Für dieses Getränk wurde bei dieser Person keine passende Flatrate gebucht.', 'error');
@@ -835,6 +994,9 @@ function addToCart(kind, id) {
         purchaseId,
         quantity: (existing?.quantity || 0) + 1
     });
+    if (byId('booking-discount-scope').value === 'selected' && getCartLineDetails(bookingCart.get(key)).priceCents > 0) {
+        selectedDiscountLineKeys.add(key);
+    }
     setStatus('cash-status', '');
     renderCart();
 }
@@ -852,7 +1014,8 @@ function getCartLineDetails(line) {
     return {
         name: drink?.name || 'Getränk nicht mehr verfügbar',
         priceCents: line.issueType === 'single' ? drink?.priceCents || 0 : 0,
-        active: drink?.active !== false
+        active: drink?.active !== false,
+        alcoholFree: drink?.alcoholFree === true
     };
 }
 
@@ -860,28 +1023,323 @@ function changeCartQuantity(key, delta) {
     const line = bookingCart.get(key);
     if (!line) return;
     line.quantity += delta;
-    if (line.quantity <= 0) bookingCart.delete(key);
+    if (line.quantity <= 0) {
+        bookingCart.delete(key);
+        selectedDiscountLineKeys.delete(key);
+    }
     else bookingCart.set(key, line);
     renderCart();
 }
 
+function updateDiscountInputLabel() {
+    byId('booking-discount-value-label').textContent =
+        byId('booking-discount-type').value === 'percent' ? 'Rabatt in Prozent' : 'Rabatt in Euro';
+}
+
+function getRegistrationPromoState() {
+    if (!selectedUserId || selectedUserId.startsWith('guest_') || !registrationVoucher) {
+        return { available: false, message: '' };
+    }
+    if (registrationVoucher.status === 'redeemed') {
+        return { available: false, message: 'Der einmalige Registrierungsgutschein wurde bereits eingelöst.' };
+    }
+    if (registrationVoucher.status !== 'available') {
+        return { available: false, message: 'Der Registrierungsgutschein ist nicht verfügbar.' };
+    }
+    const invitation = selectedInvitation();
+    if (!invitation) return { available: false, message: 'Wähle ein Hüttenfest aus.' };
+    if (invitation.endedAt) return { available: false, message: 'Dieses Hüttenfest ist beendet; der Fortschritt ist verfallen.' };
+    const start = getInvitationDate(invitation);
+    if (!start) return { available: false, message: 'Für dieses Hüttenfest ist kein Startzeitpunkt hinterlegt.' };
+    if (start.getTime() > Date.now()) {
+        return { available: false, message: `Der Zähler startet am ${start.toLocaleString('de-DE')}.` };
+    }
+
+    const eventEntries = ledgerEntries.filter(entry =>
+        entry.userId === selectedUserId && entry.invitationId === selectedEventId && !isVoided(entry)
+    );
+    if (eventEntries.some(entry => entry.recordType === 'flatRatePurchase')) {
+        return { available: false, message: 'Eine Flatrate bei diesem Hüttenfest schließt den Gutschein aus.' };
+    }
+    const count = eventEntries.filter(entry => {
+        if (entry.recordType !== 'drinkIssue' ||
+            entry.issueType !== 'single' ||
+            entry.drinkAlcoholFree !== true ||
+            entry.rewardVoucherId ||
+            entry.registrationVoucherId ||
+            (Number(entry.chargedCents) || 0) <= (Number(entry.checkoutDiscountCents) || 0)) {
+            return false;
+        }
+        const createdAt = toDate(entry.createdAt);
+        return createdAt && createdAt.getTime() >= start.getTime();
+    }).length;
+    return count >= 10
+        ? { available: true, message: '10 von 10 bezahlten Einzelkäufen erreicht. Ein alkoholfreies Getränk kann jetzt gratis eingelöst werden.' }
+        : { available: false, message: `${count}/10 bezahlte Einzelkäufe alkoholfreier Getränke bei diesem Fest.` };
+}
+
+function renderRegistrationVoucher() {
+    const control = byId('registration-voucher-control');
+    const label = byId('registration-voucher-use-label');
+    const checkbox = byId('booking-registration-voucher-use');
+    const progress = byId('registration-voucher-progress');
+    if (!control || !label || !checkbox || !progress) return;
+    const state = getRegistrationPromoState();
+    const hasVoucher = Boolean(registrationVoucher && selectedUserId && !selectedUserId.startsWith('guest_'));
+    control.classList.toggle('hidden', !hasVoucher);
+    if (!hasVoucher) {
+        useRegistrationVoucher = false;
+        checkbox.checked = false;
+        return;
+    }
+    label.classList.toggle('hidden', !state.available);
+    progress.textContent = state.message;
+    if (!state.available) {
+        useRegistrationVoucher = false;
+        checkbox.checked = false;
+    } else {
+        checkbox.checked = useRegistrationVoucher;
+    }
+}
+
+function calculateCheckoutDiscounts() {
+    const lines = Array.from(bookingCart.values());
+    const units = lines.flatMap(line => {
+        const details = getCartLineDetails(line);
+        return Array.from({ length: line.quantity }, (_, index) => ({
+            lineKey: line.key,
+            index,
+            line,
+            details,
+            priceCents: details.priceCents
+        }));
+    });
+    const discounts = new Map(lines.map(line => [line.key, Array(line.quantity).fill(0)]));
+    const voucher = achievementVouchers.find(item => item.id === selectedRewardVoucherId && item.status === 'available');
+    let voucherUnit = null;
+    let voucherDiscountCents = 0;
+    let registrationVoucherUnit = null;
+    let error = '';
+
+    if (selectedRewardVoucherId && !voucher) {
+        error = 'Der ausgewählte Gutschein ist nicht mehr verfügbar.';
+    } else if (voucher) {
+        voucherUnit = units.find(unit =>
+            unit.line.kind === 'drink' &&
+            unit.line.issueType === 'single' &&
+            unit.line.id === voucher.drinkId &&
+            unit.priceCents > 0
+        ) || null;
+        if (!voucherUnit) {
+            error = `Lege ein Einzelkauf-Getränk „${drinks.find(drink => drink.id === voucher.drinkId)?.name || 'des Gutscheins'}“ in den Warenkorb.`;
+        } else if (voucher.rewardType === 'freeDrink') {
+            voucherDiscountCents = voucherUnit.priceCents;
+        } else if (voucher.rewardType === 'discount' && voucher.discountType === 'percent') {
+            voucherDiscountCents = Math.min(voucherUnit.priceCents, Math.round(voucherUnit.priceCents * Number(voucher.discountValue) / 100));
+        } else if (voucher.rewardType === 'discount' && voucher.discountType === 'amount') {
+            voucherDiscountCents = Math.min(voucherUnit.priceCents, Number(voucher.discountValueCents) || 0);
+        } else {
+            error = 'Der Gutschein enthält ungültige Rabattdaten.';
+        }
+        if (voucherDiscountCents <= 0 && !error) error = 'Der Gutschein kann auf dieses Getränk nicht angewendet werden.';
+    }
+
+    const registrationPromo = getRegistrationPromoState();
+    if (useRegistrationVoucher && !registrationPromo.available) {
+        error ||= registrationPromo.message || 'Der Registrierungsgutschein ist nicht verfügbar.';
+    } else if (useRegistrationVoucher) {
+        registrationVoucherUnit = units.find(unit =>
+            unit.line.kind === 'drink' &&
+            unit.line.issueType === 'single' &&
+            unit.details.alcoholFree &&
+            unit.priceCents > 0 &&
+            !(voucherUnit && unit.lineKey === voucherUnit.lineKey && unit.index === voucherUnit.index)
+        ) || null;
+        if (!registrationVoucherUnit) {
+            error ||= 'Lege ein kostenpflichtiges Einzelkauf-Getränk, das als alkoholfrei markiert ist, in den Warenkorb.';
+        }
+    }
+
+    if (voucherUnit && voucherDiscountCents > 0) {
+        discounts.get(voucherUnit.lineKey)[voucherUnit.index] += voucherDiscountCents;
+    }
+    if (registrationVoucherUnit) {
+        discounts.get(registrationVoucherUnit.lineKey)[registrationVoucherUnit.index] += registrationVoucherUnit.priceCents;
+    }
+
+    const scope = byId('booking-discount-scope').value;
+    const manualUnits = units.filter(unit =>
+        unit.priceCents > 0 &&
+        (scope !== 'selected' || selectedDiscountLineKeys.has(unit.lineKey)) &&
+        !(voucherUnit && unit.lineKey === voucherUnit.lineKey && unit.index === voucherUnit.index) &&
+        !(registrationVoucherUnit && unit.lineKey === registrationVoucherUnit.lineKey && unit.index === registrationVoucherUnit.index)
+    );
+    const eligibleCents = manualUnits.reduce((sum, unit) => sum + unit.priceCents, 0);
+    const rawValue = byId('booking-discount-value').value.trim();
+    let manualDiscountCents = 0;
+    if (rawValue && eligibleCents > 0) {
+        if (byId('booking-discount-type').value === 'percent') {
+            const percent = Number(rawValue.replace(',', '.'));
+            if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+                error ||= 'Der prozentuale Rabatt muss zwischen 0 und 100 liegen.';
+            } else {
+                manualDiscountCents = Math.round(eligibleCents * percent / 100);
+            }
+        } else {
+            const amountCents = parseEuroCents(rawValue);
+            if (!Number.isInteger(amountCents) || amountCents < 0) {
+                error ||= 'Gib einen gültigen Rabatt in Euro ein.';
+            } else {
+                manualDiscountCents = Math.min(eligibleCents, amountCents);
+            }
+        }
+    } else if (rawValue && !eligibleCents && Number(rawValue.replace(',', '.')) > 0) {
+        error ||= 'Für den Rabatt gibt es keine kostenpflichtigen ausgewählten Artikel.';
+    }
+
+    if (manualDiscountCents > 0 && manualUnits.length) {
+        const allocation = manualUnits.map(unit => {
+            const exact = manualDiscountCents * unit.priceCents / eligibleCents;
+            return { ...unit, discountCents: Math.floor(exact), remainder: exact % 1 };
+        });
+        let centsLeft = manualDiscountCents - allocation.reduce((sum, unit) => sum + unit.discountCents, 0);
+        allocation.sort((first, second) => second.remainder - first.remainder);
+        for (let index = 0; centsLeft > 0; index += 1, centsLeft -= 1) {
+            allocation[index % allocation.length].discountCents += 1;
+        }
+        allocation.forEach(unit => {
+            discounts.get(unit.lineKey)[unit.index] += unit.discountCents;
+        });
+    }
+
+    const subtotalCents = units.reduce((sum, unit) => sum + unit.priceCents, 0);
+    const discountCents = Array.from(discounts.values()).flat().reduce((sum, value) => sum + value, 0);
+    return {
+        discounts,
+        subtotalCents,
+        discountCents,
+        totalCents: Math.max(0, subtotalCents - discountCents),
+        voucher,
+        voucherUnit,
+        voucherDiscountCents,
+        registrationVoucher: useRegistrationVoucher ? registrationVoucher : null,
+        registrationVoucherUnit,
+        error
+    };
+}
+
+function renderAchievementVouchers() {
+    const select = byId('booking-reward-voucher');
+    if (!select) return;
+    const available = achievementVouchers.filter(voucher => voucher.status === 'available');
+    const previous = selectedRewardVoucherId;
+    select.innerHTML = '<option value="">Keinen Gutschein verwenden</option>' + available.map(voucher => {
+        const drinkName = drinks.find(drink => drink.id === voucher.drinkId)?.name || 'Getränk';
+        const reward = voucher.rewardType === 'freeDrink'
+            ? `Gratis: ${drinkName}`
+            : voucher.discountType === 'percent'
+                ? `${voucher.discountValue}% auf ${drinkName}`
+                : `${formatEuro(voucher.discountValueCents)} Rabatt auf ${drinkName}`;
+        return `<option value="${escapeHtml(voucher.id)}">${escapeHtml(voucher.achievementName || 'Auszeichnung')} · ${escapeHtml(reward)}</option>`;
+    }).join('');
+    selectedRewardVoucherId = available.some(voucher => voucher.id === previous) ? previous : '';
+    select.value = selectedRewardVoucherId;
+}
+
+function subscribeAchievementVouchers() {
+    voucherUnsubscribe?.();
+    voucherUnsubscribe = null;
+    achievementVouchers = [];
+    if (!isAdmin || !selectedUserId || selectedUserId.startsWith('guest_')) {
+        renderAchievementVouchers();
+        renderCart();
+        return;
+    }
+    voucherUnsubscribe = onSnapshot(
+        query(collection(db, 'achievementVouchers'), where('userId', '==', selectedUserId)),
+        snapshot => {
+            achievementVouchers = snapshot.docs.map(voucherDoc => ({ id: voucherDoc.id, ...voucherDoc.data() }));
+            renderAchievementVouchers();
+            renderCart();
+        },
+        error => {
+            console.error('Gutscheine konnten nicht geladen werden:', error);
+            setStatus('booking-discount-status', `Gutscheine konnten nicht geladen werden: ${error.message}`, 'error');
+        }
+    );
+}
+
+function subscribeRegistrationVoucher() {
+    registrationVoucherUnsubscribe?.();
+    registrationVoucherUnsubscribe = null;
+    registrationVoucher = null;
+    useRegistrationVoucher = false;
+    if (!isAdmin || !selectedUserId || selectedUserId.startsWith('guest_')) {
+        renderRegistrationVoucher();
+        renderCart();
+        return;
+    }
+    registrationVoucherUnsubscribe = onSnapshot(
+        doc(db, 'registrationVouchers', selectedUserId),
+        snapshot => {
+            registrationVoucher = snapshot.exists()
+                ? { id: snapshot.id, ...snapshot.data() }
+                : null;
+            renderRegistrationVoucher();
+            renderCart();
+        },
+        error => {
+            console.error('Registrierungsbonus konnte nicht geladen werden:', error);
+            setStatus('booking-discount-status', `Registrierungsbonus konnte nicht geladen werden: ${error.message}`, 'error');
+        }
+    );
+}
+
+function selectRewardVoucher(voucherId) {
+    selectedRewardVoucherId = voucherId;
+    const voucher = achievementVouchers.find(item => item.id === voucherId && item.status === 'available');
+    if (voucher) {
+        Array.from(bookingCart.values())
+            .filter(line => line.kind === 'drink' && line.id === voucher.drinkId && line.issueType === 'flatRate')
+            .forEach(line => {
+                bookingCart.delete(line.key);
+                selectedDiscountLineKeys.delete(line.key);
+                const replacement = { ...line, key: ['drink', line.id, 'single', ''].join(':'), issueType: 'single', purchaseId: '' };
+                const existing = bookingCart.get(replacement.key);
+                replacement.quantity += existing?.quantity || 0;
+                bookingCart.set(replacement.key, replacement);
+            });
+    }
+    renderCart();
+}
+
 function renderCart() {
+    renderRegistrationVoucher();
     const lines = Array.from(bookingCart.values());
     const totalQuantity = lines.reduce((sum, line) => sum + line.quantity, 0);
-    const totalCents = lines.reduce((sum, line) =>
-        sum + getCartLineDetails(line).priceCents * line.quantity, 0
-    );
+    const checkout = calculateCheckoutDiscounts();
+    const activeLineKeys = new Set(lines.map(line => line.key));
+    Array.from(selectedDiscountLineKeys).forEach(key => {
+        if (!activeLineKeys.has(key)) selectedDiscountLineKeys.delete(key);
+    });
     byId('booking-cart-list').innerHTML = lines.length
         ? lines.map(line => {
             const details = getCartLineDetails(line);
             const typeLabel = line.kind === 'flatRate'
                 ? 'Flatrate'
                 : ({ single: 'Einzelkauf', flatRate: 'Flatrate', gift: 'Geschenk' }[line.issueType]);
+            const lineDiscounts = checkout.discounts.get(line.key) || [];
+            const discountLineCents = lineDiscounts.reduce((sum, value) => sum + value, 0);
+            const unitLabel = details.priceCents > 0 && byId('booking-discount-scope').value === 'selected'
+                ? `<label class="booking-discount-select"><input type="checkbox" data-discount-line="${escapeHtml(line.key)}" ${selectedDiscountLineKeys.has(line.key) ? 'checked' : ''}> Rabatt anwenden</label>`
+                : '';
             return `
                 <div class="booking-cart-item ${details.active ? '' : 'unavailable'}">
                     <div class="booking-cart-item-details">
                         <strong>${escapeHtml(details.name)}</strong>
                         <small>${escapeHtml(typeLabel)} · ${formatEuro(details.priceCents)} pro Stück</small>
+                        ${discountLineCents ? `<small>Rabatt: −${formatEuro(discountLineCents)}</small>` : ''}
+                        ${unitLabel}
                     </div>
                     <div class="booking-cart-quantity">
                         <button type="button" data-cart-action="remove" data-cart-key="${escapeHtml(line.key)}" aria-label="Menge verringern">−</button>
@@ -895,8 +1353,10 @@ function renderCart() {
     byId('booking-cart-count').textContent = totalQuantity
         ? `${totalQuantity} ${totalQuantity === 1 ? 'Artikel' : 'Artikel'}`
         : 'Noch keine Artikel';
-    byId('booking-cart-total').textContent = formatEuro(totalCents);
-    byId('confirm-booking-button').disabled = !lines.length || !selectedEventId || !selectedUserId;
+    byId('booking-cart-total-label').textContent = checkout.discountCents ? 'Zu zahlen' : 'Gesamt';
+    byId('booking-cart-total').textContent = formatEuro(checkout.totalCents);
+    setStatus('booking-discount-status', checkout.error, 'error');
+    byId('confirm-booking-button').disabled = !lines.length || !selectedEventId || !selectedUserId || Boolean(checkout.error);
 }
 
 function renderFavorites() {
@@ -947,6 +1407,56 @@ function renderDayFilter() {
         return `<option value="${day}">${new Date(year, month - 1, date).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</option>`;
     }).join('');
     select.value = days.includes(previousValue) ? previousValue : '';
+}
+
+function renderCashSummaryValues(entries) {
+    const activeEntries = entries.filter(entry => !isVoided(entry));
+    const drinksSold = activeEntries.filter(entry => entry.recordType === 'drinkIssue');
+    const flatRatesSold = activeEntries.filter(entry => entry.recordType === 'flatRatePurchase');
+    const discountCents = activeEntries.reduce((sum, entry) => sum + (Number(entry.checkoutDiscountCents) || 0), 0);
+    const incomeCents = activeEntries.reduce((sum, entry) =>
+        sum + Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)), 0
+    );
+    const costedDrinks = drinksSold.filter(entry => Number.isInteger(entry.drinkCostCents));
+    const knownCostCents = costedDrinks.reduce((sum, entry) => sum + entry.drinkCostCents, 0);
+    const missingCosts = drinksSold.length - costedDrinks.length;
+    const netCents = incomeCents - knownCostCents;
+
+    return `
+        <div class="cash-summary-metric"><strong>${formatEuro(incomeCents)}</strong><span>Einnahmen nach Rabatten</span></div>
+        <div class="cash-summary-metric"><strong>${formatEuro(discountCents)}</strong><span>Rabatte</span></div>
+        <div class="cash-summary-metric"><strong>${drinksSold.length}</strong><span>Getränke ausgegeben</span></div>
+        <div class="cash-summary-metric"><strong>${flatRatesSold.length}</strong><span>Flatrates verkauft</span></div>
+        <div class="cash-summary-metric">
+            <strong>${formatEuro(netCents)}</strong>
+            <span>Überschuss nach bekannten Getränkekosten</span>
+            <small>${missingCosts ? `${missingCosts} Getränke ohne hinterlegte Kosten` : 'Kosten für alle Getränke hinterlegt'}</small>
+        </div>
+        <p class="cash-cost-disclaimer">Überschuss = Einnahmen minus bekannte Getränkekosten; Steuern und sonstige Kosten sind nicht berücksichtigt.</p>
+    `;
+}
+
+function renderCashSummaries() {
+    byId('cash-all-time-summary').innerHTML = renderCashSummaryValues(ledgerEntries);
+
+    const invitation = selectedInvitation();
+    const title = byId('cash-event-summary-title');
+    const summary = byId('cash-event-summary');
+    if (!invitation) {
+        title.textContent = 'Ausgewähltes Hüttenfest';
+        summary.innerHTML = '<p class="admin-empty-state">Wähle ein Hüttenfest aus.</p>';
+        return;
+    }
+
+    const selectedDay = byId('booking-day-filter').value;
+    const entries = ledgerEntries
+        .filter(entry => entry.invitationId === invitation.id)
+        .filter(entry => !selectedDay || (toDate(entry.createdAt) && dateKey(toDate(entry.createdAt)) === selectedDay));
+    const dayLabel = selectedDay
+        ? new Date(`${selectedDay}T00:00:00`).toLocaleDateString('de-DE')
+        : 'Alle Tage';
+    title.textContent = `${getInvitationName(invitation)} · ${dayLabel}`;
+    summary.innerHTML = renderCashSummaryValues(entries);
 }
 
 function renderDayLedger() {
@@ -1003,7 +1513,7 @@ function renderDayLedger() {
                                     <strong>${escapeHtml(entry.userName || 'Nutzer')} · ${escapeHtml(itemName || 'Artikel')}</strong>
                                     <small>${escapeHtml(detail)}${isVoided(entry) ? ' · Storniert' : ''}</small>
                                 </div>
-                                <strong class="booking-ledger-price">${formatEuro(entry.chargedCents)}</strong>
+                                <strong class="booking-ledger-price">${formatEuro(Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)))}</strong>
                                 ${!isVoided(entry) ? `<button type="button" class="admin-danger-button" data-void-entry="${escapeHtml(entry.id)}">Stornieren</button>` : ''}
                             </article>
                         `;
@@ -1014,12 +1524,139 @@ function renderDayLedger() {
     }).join('');
 }
 
+function buildPersonalEventSummary(userId, invitation, eventEntries) {
+    const userEntries = eventEntries.filter(entry => entry.userId === userId && !isVoided(entry));
+    const drinksIssued = userEntries.filter(entry => entry.recordType === 'drinkIssue');
+    const flatRatesBought = userEntries.filter(entry => entry.recordType === 'flatRatePurchase');
+    const spentCents = userEntries.reduce((sum, entry) =>
+        sum + Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)), 0
+    );
+    const itemCounts = new Map();
+    userEntries.forEach(entry => {
+        const name = entry.recordType === 'flatRatePurchase' ? entry.flatRateName : entry.drinkName;
+        if (name) itemCounts.set(name, (itemCounts.get(name) || 0) + 1);
+    });
+    const items = Array.from(itemCounts, ([name, count]) => `${count}× ${name}`);
+    const itemSummary = items.length
+        ? `${items.slice(0, 6).join(', ')}${items.length > 6 ? ` und ${items.length - 6} weitere Artikel` : ''}`
+        : 'Keine Artikel gebucht';
+    const body = `Deine Fest-Statistik: ${drinksIssued.length} Getränke, ${flatRatesBought.length} Flatrates. ${itemSummary}. Ausgegeben: ${formatEuro(spentCents)}.`;
+    return {
+        title: `Hüttenfest beendet: ${getInvitationName(invitation)}`,
+        body: body.slice(0, 500)
+    };
+}
+
+async function endSelectedEvent() {
+    if (!isAdmin) return;
+    const invitation = selectedInvitation();
+    if (!invitation) {
+        setStatus('cash-status', 'Wähle zuerst ein Hüttenfest aus.', 'error');
+        return;
+    }
+
+    const invitationRef = doc(db, 'invitations', invitation.id);
+    const isAlreadyEnded = Boolean(invitation.endedAt);
+    const confirmation = isAlreadyEnded
+        ? `Nicht versendete Abschlussberichte für „${getInvitationName(invitation)}“ erneut prüfen und senden? Bereits bestätigte Empfänger werden übersprungen.`
+        : `„${getInvitationName(invitation)}“ beenden? Danach sind keine neuen Kassenbuchungen mehr möglich. Teilnehmende mit Zusage erhalten ihre Artikel- und Ausgabenstatistik.`;
+    if (!window.confirm(confirmation)) return;
+
+    const button = byId('booking-end-event-button');
+    button.disabled = true;
+    try {
+        if (!isAlreadyEnded) {
+            await updateDoc(invitationRef, {
+                endedAt: serverTimestamp(),
+                endedBy: currentUser.uid
+            });
+            invitations = invitations.map(item =>
+                item.id === invitation.id ? { ...item, endedAt: new Date() } : item
+            );
+            renderInvitationOptions();
+            renderBookingViews();
+        }
+
+        const [responsesSnapshot, entriesSnapshot] = await Promise.all([
+            getDocs(collection(db, 'invitations', invitation.id, 'responses')),
+            getDocs(query(collection(db, 'drinkEntries'), where('invitationId', '==', invitation.id)))
+        ]);
+        const latestInvitationSnapshot = await getDoc(invitationRef);
+        if (!latestInvitationSnapshot.exists()) {
+            throw new Error('Das Hüttenfest wurde nicht gefunden.');
+        }
+        const attendeeIds = responsesSnapshot.docs
+            .filter(response => response.data().status === 'yes')
+            .map(response => response.id);
+        const alreadySent = new Set(Array.isArray(latestInvitationSnapshot.data().summarySentTo)
+            ? latestInvitationSnapshot.data().summarySentTo
+            : []);
+        const pendingIds = attendeeIds.filter(uid => !alreadySent.has(uid));
+        if (!pendingIds.length) {
+            setStatus('cash-status', attendeeIds.length
+                ? 'Hüttenfest beendet. Alle Abschlussberichte für Zusagen wurden bereits übermittelt.'
+                : 'Hüttenfest beendet. Es gab keine Zusagen, daher wurde kein Abschlussbericht versendet.',
+            'success');
+            return;
+        }
+
+        const eventEntries = entriesSnapshot.docs.map(entry => ({ id: entry.id, ...entry.data() }));
+        let sentCount = 0;
+        let skippedCount = 0;
+        const deliveryErrors = [];
+        for (const [index, uid] of pendingIds.entries()) {
+            const report = buildPersonalEventSummary(uid, invitation, eventEntries);
+            setStatus('cash-status', `Hüttenfest beendet · Abschlussberichte: ${index + 1}/${pendingIds.length} …`);
+            try {
+                const result = await dispatchNotifications(
+                    currentUser,
+                    'eventSummary',
+                    [uid],
+                    report.title,
+                    report.body,
+                    { invitationId: invitation.id }
+                );
+                const recipientErrors = [...(result?.emailErrors || []), ...(result?.pushErrors || [])];
+                const delivered = Number(result?.email) > 0 || Number(result?.push) > 0;
+                if (delivered) {
+                    await updateDoc(invitationRef, {
+                        summarySentTo: arrayUnion(uid),
+                        summaryLastSentAt: serverTimestamp()
+                    });
+                    alreadySent.add(uid);
+                    sentCount += 1;
+                } else {
+                    skippedCount += 1;
+                }
+                recipientErrors.forEach(error => {
+                    deliveryErrors.push(typeof error === 'string' ? error : error.message || error.code || 'Unbekannter Versandfehler');
+                });
+            } catch (error) {
+                deliveryErrors.push(`${users.find(user => user.id === uid)?.name || uid}: ${error.message}`);
+            }
+        }
+
+        if (deliveryErrors.length) {
+            setStatus('cash-status', `Hüttenfest beendet. ${sentCount} Bericht(e) über mindestens einen Kanal übermittelt; ${deliveryErrors.length} Versand-/Protokollfehler. Nicht übermittelte Berichte kannst du erneut anstoßen.`, 'error');
+        } else {
+            setStatus('cash-status', `Hüttenfest beendet. ${sentCount} Bericht(e) übermittelt${skippedCount ? `, ${skippedCount} ohne verfügbaren Kanal übersprungen` : ''}.`, sentCount || skippedCount ? 'success' : 'info');
+        }
+    } catch (error) {
+        console.error('Hüttenfest konnte nicht abgeschlossen werden:', error);
+        setStatus('cash-status', `Hüttenfest konnte nicht abgeschlossen werden: ${error.message}`, 'error');
+    } finally {
+        button.disabled = false;
+        updateEventEndButton();
+    }
+}
+
 function renderBookingViews() {
     if (!isAdmin) return;
     renderProductGrid();
     renderCart();
     renderFavorites();
     renderDayFilter();
+    renderCashSummaries();
     renderDayLedger();
 }
 
@@ -1031,41 +1668,58 @@ async function confirmBooking() {
         setStatus('cash-status', 'Das ausgewählte Fest oder die Person ist nicht mehr verfügbar.', 'error');
         return;
     }
+    if (invitation.endedAt) {
+        setStatus('cash-status', 'Dieses Hüttenfest wurde bereits beendet. Neue Buchungen sind nicht mehr möglich.', 'error');
+        bookingCart.clear();
+        renderCart();
+        return;
+    }
+
+    const checkout = calculateCheckoutDiscounts();
+    if (checkout.error) {
+        setStatus('cash-status', checkout.error, 'error');
+        return;
+    }
 
     const totalQuantity = Array.from(bookingCart.values()).reduce((sum, line) => sum + line.quantity, 0);
     if (totalQuantity > 450) {
         setStatus('cash-status', 'Eine einzelne Buchung kann höchstens 450 Artikel enthalten.', 'error');
         return;
     }
-    const batch = writeBatch(db);
     const eventName = getInvitationName(invitation);
     const personName = userDisplayName(user);
     const recordedByName = currentUserName();
     const entriesCollection = collection(db, 'drinkEntries');
+    const entriesToWrite = [];
 
     for (const line of bookingCart.values()) {
         for (let index = 0; index < line.quantity; index += 1) {
             const entryRef = doc(entriesCollection);
+            const checkoutDiscountCents = checkout.discounts.get(line.key)?.[index] || 0;
             if (line.kind === 'flatRate') {
                 const rate = flatRates.find(item => item.id === line.id && item.active !== false);
                 if (!rate) {
                     setStatus('cash-status', 'Eine Flatrate im Warenkorb ist nicht mehr aktiv.', 'error');
                     return;
                 }
-                batch.set(entryRef, {
-                    recordType: 'flatRatePurchase',
-                    invitationId: selectedEventId,
-                    eventName,
-                    userId: user.id,
-                    userName: personName,
-                    flatRateId: rate.id,
-                    flatRateName: rate.name,
-                    flatRatePriceCents: rate.priceCents,
-                    coveredDrinkIds: Array.isArray(rate.drinkIds) ? rate.drinkIds : [],
-                    chargedCents: rate.priceCents,
-                    createdAt: serverTimestamp(),
-                    recordedBy: currentUser.uid,
-                    recordedByName
+                entriesToWrite.push({
+                    ref: entryRef,
+                    data: {
+                        recordType: 'flatRatePurchase',
+                        invitationId: selectedEventId,
+                        eventName,
+                        userId: user.id,
+                        userName: personName,
+                        flatRateId: rate.id,
+                        flatRateName: rate.name,
+                        flatRatePriceCents: rate.priceCents,
+                        coveredDrinkIds: Array.isArray(rate.drinkIds) ? rate.drinkIds : [],
+                        chargedCents: rate.priceCents,
+                        checkoutDiscountCents,
+                        createdAt: serverTimestamp(),
+                        recordedBy: currentUser.uid,
+                        recordedByName
+                    }
                 });
             } else {
                 const drink = drinks.find(item => item.id === line.id && item.active !== false);
@@ -1073,21 +1727,34 @@ async function confirmBooking() {
                     setStatus('cash-status', 'Ein Getränk im Warenkorb ist nicht mehr aktiv.', 'error');
                     return;
                 }
-                batch.set(entryRef, {
-                    recordType: 'drinkIssue',
-                    invitationId: selectedEventId,
-                    eventName,
-                    userId: user.id,
-                    userName: personName,
-                    drinkId: drink.id,
-                    drinkName: drink.name,
-                    drinkPriceCents: drink.priceCents,
-                    issueType: line.issueType,
-                    flatRatePurchaseId: line.issueType === 'flatRate' ? line.purchaseId : null,
-                    chargedCents: line.issueType === 'single' ? drink.priceCents : 0,
-                    createdAt: serverTimestamp(),
-                    recordedBy: currentUser.uid,
-                    recordedByName
+                const isVoucherUnit = checkout.voucherUnit?.lineKey === line.key && checkout.voucherUnit.index === index;
+                const isRegistrationVoucherUnit = checkout.registrationVoucherUnit?.lineKey === line.key &&
+                    checkout.registrationVoucherUnit.index === index;
+                entriesToWrite.push({
+                    ref: entryRef,
+                    data: {
+                        recordType: 'drinkIssue',
+                        invitationId: selectedEventId,
+                        eventName,
+                        userId: user.id,
+                        userName: personName,
+                        drinkId: drink.id,
+                        drinkName: drink.name,
+                        drinkPriceCents: drink.priceCents,
+                        drinkAlcoholFree: drink.alcoholFree === true,
+                        ...(Number.isInteger(drink.costCents) ? { drinkCostCents: drink.costCents } : {}),
+                        issueType: line.issueType,
+                        flatRatePurchaseId: line.issueType === 'flatRate' ? line.purchaseId : null,
+                        chargedCents: line.issueType === 'single' ? drink.priceCents : 0,
+                        checkoutDiscountCents,
+                        ...(isVoucherUnit ? { rewardVoucherId: checkout.voucher.id } : {}),
+                        ...(isRegistrationVoucherUnit
+                            ? { registrationVoucherId: checkout.registrationVoucher.id }
+                            : {}),
+                        createdAt: serverTimestamp(),
+                        recordedBy: currentUser.uid,
+                        recordedByName
+                    }
                 });
             }
         }
@@ -1095,10 +1762,91 @@ async function confirmBooking() {
 
     byId('confirm-booking-button').disabled = true;
     try {
-        await batch.commit();
+        await runTransaction(db, async transaction => {
+            let voucherRef = null;
+            let registrationVoucherRef = null;
+            if (checkout.voucher) {
+                voucherRef = doc(db, 'achievementVouchers', checkout.voucher.id);
+                const voucherSnapshot = await transaction.get(voucherRef);
+                if (!voucherSnapshot.exists() || voucherSnapshot.data().userId !== user.id ||
+                    voucherSnapshot.data().status !== 'available') {
+                    throw new Error('Der Gutschein wurde bereits eingelöst oder ist nicht mehr verfügbar.');
+                }
+            }
+
+            if (checkout.registrationVoucher && checkout.registrationVoucherUnit) {
+                registrationVoucherRef = doc(db, 'registrationVouchers', user.id);
+                const registrationSnapshot = await transaction.get(registrationVoucherRef);
+                const invitationRef = doc(db, 'invitations', selectedEventId);
+                const invitationSnapshot = await transaction.get(invitationRef);
+                const userEntriesSnapshot = await transaction.get(
+                    query(collection(db, 'drinkEntries'), where('userId', '==', user.id))
+                );
+                const registrationData = registrationSnapshot.data();
+                const currentInvitation = invitationSnapshot.data();
+                const currentStart = getInvitationDate(currentInvitation || {});
+                const currentEventEntries = userEntriesSnapshot.docs
+                    .map(entrySnapshot => entrySnapshot.data())
+                    .filter(entry => entry.invitationId === selectedEventId && !isVoided(entry));
+                const currentCount = currentEventEntries.filter(entry => {
+                    if (entry.recordType !== 'drinkIssue' ||
+                        entry.issueType !== 'single' ||
+                        entry.drinkAlcoholFree !== true ||
+                        entry.rewardVoucherId ||
+                        entry.registrationVoucherId ||
+                        (Number(entry.chargedCents) || 0) <= (Number(entry.checkoutDiscountCents) || 0)) {
+                        return false;
+                    }
+                    const createdAt = toDate(entry.createdAt);
+                    return createdAt && currentStart && createdAt.getTime() >= currentStart.getTime();
+                }).length;
+                const existingFlatRate = currentEventEntries.some(entry => entry.recordType === 'flatRatePurchase');
+                if (!registrationSnapshot.exists() ||
+                    registrationData?.userId !== user.id ||
+                    registrationData?.status !== 'available' ||
+                    !currentInvitation ||
+                    currentInvitation.endedAt ||
+                    !currentStart ||
+                    currentStart.getTime() > Date.now() ||
+                    existingFlatRate ||
+                    currentCount < 10) {
+                    throw new Error('Der Registrierungsgutschein ist für dieses Hüttenfest nicht mehr verfügbar.');
+                }
+            }
+
+            entriesToWrite.forEach(entry => transaction.set(entry.ref, entry.data));
+            if (voucherRef && checkout.voucherUnit) {
+                const voucherEntry = entriesToWrite.find((entry, index) =>
+                    entry.data.rewardVoucherId === checkout.voucher.id
+                );
+                if (!voucherEntry) throw new Error('Die Gutscheineinlösung konnte keinem Getränk zugeordnet werden.');
+                transaction.update(voucherRef, {
+                    status: 'redeemed',
+                    redeemedAt: serverTimestamp(),
+                    redeemedBy: currentUser.uid,
+                    redeemedEntryId: voucherEntry.ref.id
+                });
+            }
+            if (registrationVoucherRef && checkout.registrationVoucherUnit) {
+                const promoEntry = entriesToWrite.find(entry =>
+                    entry.data.registrationVoucherId === user.id
+                );
+                if (!promoEntry) throw new Error('Die Registrierungsgutschein-Einlösung konnte keinem Getränk zugeordnet werden.');
+                transaction.update(registrationVoucherRef, {
+                    status: 'redeemed',
+                    redeemedAt: serverTimestamp(),
+                    redeemedBy: currentUser.uid,
+                    redeemedEventId: selectedEventId,
+                    redeemedEntryId: promoEntry.ref.id
+                });
+            }
+        });
         bookingCart.clear();
+        resetCheckoutOptions();
+        renderAchievementVouchers();
+        renderRegistrationVoucher();
         renderCart();
-        setStatus('cash-status', `${totalQuantity} ${totalQuantity === 1 ? 'Artikel wurde' : 'Artikel wurden'} gebucht.`, 'success');
+        setStatus('cash-status', `${totalQuantity} ${totalQuantity === 1 ? 'Artikel wurde' : 'Artikel wurden'} gebucht. Zu zahlen: ${formatEuro(checkout.totalCents)}.`, 'success');
     } catch (error) {
         console.error('Buchung fehlgeschlagen:', error);
         setStatus('cash-status', `Buchung fehlgeschlagen: ${error.message}`, 'error');
@@ -1118,7 +1866,8 @@ async function voidLedgerEntry(entryId) {
         setStatus('cash-status', 'Diese Flatrate hat noch erfasste Getränke. Storniere zuerst die zugehörigen Getränkeausgaben.', 'error');
         return;
     }
-    if (!window.confirm(`Buchung von ${entry.userName || 'Nutzer'} über ${formatEuro(entry.chargedCents)} wirklich stornieren?`)) return;
+    const paidCents = Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0));
+    if (!window.confirm(`Buchung von ${entry.userName || 'Nutzer'} über ${formatEuro(paidCents)} wirklich stornieren?`)) return;
     const batch = writeBatch(db);
     const auditRef = doc(collection(db, 'beverageAuditLogs'));
     const before = {
@@ -1132,7 +1881,10 @@ async function voidLedgerEntry(entryId) {
         flatRateId: entry.flatRateId || null,
         flatRateName: entry.flatRateName || null,
         issueType: entry.issueType || null,
-        chargedCents: entry.chargedCents
+        chargedCents: entry.chargedCents,
+        checkoutDiscountCents: entry.checkoutDiscountCents || 0,
+        drinkAlcoholFree: entry.drinkAlcoholFree === true,
+        rewardVoucherId: entry.rewardVoucherId || null
     };
     batch.update(doc(db, 'drinkEntries', entryId), {
         voidedAt: serverTimestamp(),
@@ -1158,9 +1910,13 @@ async function voidLedgerEntry(entryId) {
     }
 }
 
-function catalogueSnapshot(type, id, name, priceCents, active, drinkIds) {
+function catalogueSnapshot(type, id, name, priceCents, active, drinkIds, costCents = null, alcoholFree = false) {
     const snapshot = { name, priceCents, active };
     if (type === 'flatRate') snapshot.drinkIds = drinkIds;
+    if (type === 'drink') {
+        snapshot.costCents = Number.isInteger(costCents) ? costCents : null;
+        snapshot.alcoholFree = alcoholFree === true;
+    }
     return snapshot;
 }
 
@@ -1182,31 +1938,50 @@ async function saveDrink(event) {
     event.preventDefault();
     const name = byId('drink-name-input').value.trim();
     const priceCents = parseEuroCents(byId('drink-price-input').value);
+    const rawCost = byId('drink-cost-input').value.trim();
+    const costCents = rawCost ? parseEuroCents(rawCost) : null;
+    const alcoholFree = byId('drink-alcohol-free-input').checked;
     if (!name || name.length > 100 || !Number.isInteger(priceCents) || priceCents <= 0) {
-        setStatus('cash-status', 'Gib einen Namen und einen Preis größer als 0 € ein.', 'error');
+        setCatalogueStatus('Gib einen Namen und einen Preis größer als 0 € ein.', 'error');
+        return;
+    }
+    if (costCents !== null && (!Number.isInteger(costCents) || costCents < 0)) {
+        setCatalogueStatus('Gib gültige optionale Einkaufskosten ab 0 € ein.', 'error');
         return;
     }
     const existing = drinks.find(drink => drink.id === editingDrinkId);
     const drinkRef = existing ? doc(db, 'drinks', existing.id) : doc(collection(db, 'drinks'));
-    const after = catalogueSnapshot('drink', drinkRef.id, name, priceCents, existing?.active !== false);
+    const after = catalogueSnapshot('drink', drinkRef.id, name, priceCents, existing?.active !== false, [], costCents, alcoholFree);
     const batch = writeBatch(db);
     if (existing) {
-        batch.update(drinkRef, { name, priceCents, updatedAt: serverTimestamp() });
+        batch.update(drinkRef, {
+            name,
+            priceCents,
+            costCents: costCents === null ? deleteField() : costCents,
+            alcoholFree,
+            updatedAt: serverTimestamp()
+        });
         addCatalogueAudit(batch, 'drink', drinkRef.id, 'updated',
-            catalogueSnapshot('drink', existing.id, existing.name, existing.priceCents, existing.active !== false),
+            catalogueSnapshot('drink', existing.id, existing.name, existing.priceCents, existing.active !== false, [], existing.costCents, existing.alcoholFree),
             after);
     } else {
-        batch.set(drinkRef, { name, priceCents, active: true, createdAt: serverTimestamp() });
-        addCatalogueAudit(batch, 'drink', drinkRef.id, 'created', null,
-            catalogueSnapshot('drink', drinkRef.id, name, priceCents, true));
+        batch.set(drinkRef, {
+            name,
+            priceCents,
+            ...(costCents === null ? {} : { costCents }),
+            alcoholFree,
+            active: true,
+            createdAt: serverTimestamp()
+        });
+        addCatalogueAudit(batch, 'drink', drinkRef.id, 'created', null, after);
     }
     try {
         await batch.commit();
         resetDrinkForm();
-        setStatus('cash-status', existing ? 'Getränk wurde aktualisiert.' : 'Getränk wurde hinzugefügt.', 'success');
+        setCatalogueStatus(existing ? 'Getränk wurde aktualisiert.' : 'Getränk wurde hinzugefügt.', 'success');
     } catch (error) {
         console.error('Getränk konnte nicht gespeichert werden:', error);
-        setStatus('cash-status', `Getränk konnte nicht gespeichert werden: ${error.message}`, 'error');
+        setCatalogueStatus(`Getränk konnte nicht gespeichert werden: ${error.message}`, 'error');
     }
 }
 
@@ -1218,7 +1993,7 @@ async function saveFlatRate(event) {
         .filter(drink => !excludedFlatRateDrinkIds.has(drink.id))
         .map(drink => drink.id);
     if (!name || name.length > 100 || !Number.isInteger(priceCents) || priceCents <= 0 || !drinkIds.length) {
-        setStatus('cash-status', 'Gib Name und Preis ein und wähle mindestens ein enthaltenes Getränk.', 'error');
+        setCatalogueStatus('Gib Name und Preis ein und wähle mindestens ein enthaltenes Getränk.', 'error');
         return;
     }
     const existing = flatRates.find(rate => rate.id === editingFlatRateId);
@@ -1238,10 +2013,10 @@ async function saveFlatRate(event) {
     try {
         await batch.commit();
         resetFlatRateForm();
-        setStatus('cash-status', existing ? 'Flatrate wurde aktualisiert.' : 'Flatrate wurde hinzugefügt.', 'success');
+        setCatalogueStatus(existing ? 'Flatrate wurde aktualisiert.' : 'Flatrate wurde hinzugefügt.', 'success');
     } catch (error) {
         console.error('Flatrate konnte nicht gespeichert werden:', error);
-        setStatus('cash-status', `Flatrate konnte nicht gespeichert werden: ${error.message}`, 'error');
+        setCatalogueStatus(`Flatrate konnte nicht gespeichert werden: ${error.message}`, 'error');
     }
 }
 
@@ -1263,7 +2038,7 @@ function renderCatalogueManagement() {
     byId('drink-catalogue-list').innerHTML = drinks.length
         ? drinks.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de')).map(drink => `
             <div class="catalogue-list-row ${drink.active === false ? 'inactive' : ''}">
-                <span><strong>${escapeHtml(drink.name)}</strong><small>${formatEuro(drink.priceCents)}${drink.active === false ? ' · archiviert' : ''}</small></span>
+                <span><strong>${escapeHtml(drink.name)}</strong><small>${formatEuro(drink.priceCents)} · Kosten ${Number.isInteger(drink.costCents) ? formatEuro(drink.costCents) : 'nicht hinterlegt'}${drink.alcoholFree === true ? ' · alkoholfrei' : ''}${drink.active === false ? ' · archiviert' : ''}</small></span>
                 <span class="catalogue-row-actions">
                     <button type="button" class="admin-secondary-button" data-catalogue-action="edit-drink" data-catalogue-id="${escapeHtml(drink.id)}">Bearbeiten</button>
                     <button type="button" class="admin-secondary-button" data-catalogue-action="toggle-drink" data-catalogue-id="${escapeHtml(drink.id)}">${drink.active === false ? 'Aktivieren' : 'Archivieren'}</button>
@@ -1290,6 +2065,8 @@ function editDrink(drink) {
     editingDrinkId = drink.id;
     byId('drink-name-input').value = drink.name || '';
     byId('drink-price-input').value = (Number(drink.priceCents) / 100).toFixed(2);
+    byId('drink-cost-input').value = Number.isInteger(drink.costCents) ? (drink.costCents / 100).toFixed(2) : '';
+    byId('drink-alcohol-free-input').checked = drink.alcoholFree === true;
     byId('drink-form-heading').textContent = 'Getränk bearbeiten';
     byId('save-drink-button').textContent = 'Änderungen speichern';
     byId('cancel-drink-edit-button').classList.remove('hidden');
@@ -1302,6 +2079,333 @@ function resetDrinkForm() {
     byId('drink-form-heading').textContent = 'Getränk hinzufügen';
     byId('save-drink-button').textContent = 'Getränk speichern';
     byId('cancel-drink-edit-button').classList.add('hidden');
+}
+
+function updateAchievementDiscountLabel() {
+    byId('achievement-discount-value-label').textContent =
+        byId('achievement-discount-type').value === 'percent' ? 'Rabatt in Prozent' : 'Rabatt in Euro';
+}
+
+function updateAchievementRewardFields() {
+    const wantsVoucher = byId('achievement-reward-type').value === 'voucher';
+    const wantsDiscount = wantsVoucher && byId('achievement-voucher-type').value === 'discount';
+    byId('achievement-voucher-fields').classList.toggle('hidden', !wantsVoucher);
+    byId('achievement-discount-type-field').classList.toggle('hidden', !wantsDiscount);
+    byId('achievement-discount-value-field').classList.toggle('hidden', !wantsDiscount);
+    byId('achievement-reward-drink-select').required = wantsVoucher;
+    byId('achievement-discount-value').required = wantsDiscount;
+    updateAchievementDiscountLabel();
+}
+
+function renderAchievementDrinkOptions() {
+    const eligibleDrinks = drinks.filter(drink => drink.alcoholFree === true);
+    const drinkSelect = byId('achievement-drink-select');
+    const rewardSelect = byId('achievement-reward-drink-select');
+    if (!drinkSelect || !rewardSelect) return;
+    const previousDrink = drinkSelect.value || achievements.find(item => item.id === editingAchievementId)?.drinkId || '';
+    const previousReward = rewardSelect.value || achievements.find(item => item.id === editingAchievementId)?.rewardDrinkId || '';
+    const options = eligibleDrinks.slice().sort((first, second) =>
+        (first.name || '').localeCompare(second.name || '', 'de')
+    ).map(drink =>
+        `<option value="${escapeHtml(drink.id)}" ${drink.active === false ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : ''}</option>`
+    ).join('');
+    const placeholder = '<option value="">Alkoholfreies Getränk auswählen</option>';
+    drinkSelect.innerHTML = placeholder + options;
+    rewardSelect.innerHTML = placeholder + options;
+    drinkSelect.value = eligibleDrinks.some(drink => drink.id === previousDrink) ? previousDrink : '';
+    rewardSelect.value = eligibleDrinks.some(drink => drink.id === previousReward) ? previousReward : '';
+}
+
+function renderAchievementsManagement() {
+    const container = byId('achievement-list');
+    if (!container) return;
+    container.innerHTML = achievements.length
+        ? achievements.slice().sort((first, second) =>
+            (first.name || '').localeCompare(second.name || '', 'de')
+        ).map(achievement => {
+            const awards = userAchievements.filter(award => award.achievementId === achievement.id);
+            const drink = drinks.find(item => item.id === achievement.drinkId);
+            const reward = achievement.rewardType === 'voucher'
+                ? achievement.voucherType === 'freeDrink'
+                    ? `Gutschein: Gratisgetränk`
+                    : `Gutschein: ${achievement.discountType === 'percent' ? `${achievement.discountValue}%` : formatEuro(achievement.discountValueCents)} Rabatt`
+                : 'Nur Nachricht';
+            return `
+                <article class="achievement-management-row ${achievement.active === false ? 'inactive' : ''}">
+                    <div>
+                        <strong>${escapeHtml(achievement.name || 'Auszeichnung')}${achievement.active === false ? ' · archiviert' : ''}</strong>
+                        <small>${escapeHtml(drink?.name || achievement.drinkName || 'Getränk')} · Ziel ${Number(achievement.targetCount) || 1} · ${awards.length} erhalten · ${escapeHtml(reward)}</small>
+                    </div>
+                    <div class="catalogue-row-actions">
+                        <button type="button" class="admin-secondary-button" data-achievement-action="edit" data-achievement-id="${escapeHtml(achievement.id)}">Bearbeiten</button>
+                        <button type="button" class="admin-secondary-button" data-achievement-action="toggle" data-achievement-id="${escapeHtml(achievement.id)}">${achievement.active === false ? 'Aktivieren' : 'Archivieren'}</button>
+                    </div>
+                </article>
+            `;
+        }).join('')
+        : '<p class="admin-empty-state">Noch keine Auszeichnungen angelegt.</p>';
+}
+
+function getNonAlcoholicAchievementCount(userId, achievement) {
+    const allowedIssueTypes = new Set(achievement.countIssueTypes || []);
+    return ledgerEntries.filter(entry =>
+        entry.userId === userId &&
+        entry.recordType === 'drinkIssue' &&
+        !isVoided(entry) &&
+        !entry.rewardVoucherId &&
+        entry.drinkId === achievement.drinkId &&
+        entry.drinkAlcoholFree === true &&
+        allowedIssueTypes.has(entry.issueType)
+    ).length;
+}
+
+function resetAchievementForm() {
+    editingAchievementId = '';
+    byId('achievement-form').reset();
+    byId('achievement-form-heading').textContent = 'Neue Auszeichnung';
+    byId('save-achievement-button').textContent = 'Auszeichnung speichern';
+    byId('cancel-achievement-edit-button').classList.add('hidden');
+    updateAchievementRewardFields();
+    renderAchievementDrinkOptions();
+}
+
+function editAchievement(achievement) {
+    editingAchievementId = achievement.id;
+    byId('achievement-name-input').value = achievement.name || '';
+    byId('achievement-description-input').value = achievement.description || '';
+    byId('achievement-target-input').value = Number(achievement.targetCount) || 1;
+    document.querySelectorAll('[data-achievement-issue-type]').forEach(input => {
+        input.checked = (achievement.countIssueTypes || []).includes(input.dataset.achievementIssueType);
+    });
+    byId('achievement-reward-type').value = achievement.rewardType || 'message';
+    byId('achievement-voucher-type').value = achievement.voucherType || 'freeDrink';
+    byId('achievement-discount-type').value = achievement.discountType || 'percent';
+    byId('achievement-discount-value').value = achievement.discountType === 'amount'
+        ? ((Number(achievement.discountValueCents) || 0) / 100).toFixed(2)
+        : achievement.discountValue || '';
+    renderAchievementDrinkOptions();
+    byId('achievement-drink-select').value = achievement.drinkId || '';
+    byId('achievement-reward-drink-select').value = achievement.rewardDrinkId || '';
+    byId('achievement-form-heading').textContent = 'Auszeichnung bearbeiten';
+    byId('save-achievement-button').textContent = 'Änderungen speichern';
+    byId('cancel-achievement-edit-button').classList.remove('hidden');
+    updateAchievementRewardFields();
+    byId('achievement-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function saveAchievement(event) {
+    event.preventDefault();
+    if (!isAdmin) return;
+    const name = byId('achievement-name-input').value.trim();
+    const description = byId('achievement-description-input').value.trim();
+    const drink = drinks.find(item => item.id === byId('achievement-drink-select').value && item.active !== false && item.alcoholFree === true);
+    const targetCount = Number(byId('achievement-target-input').value);
+    const countIssueTypes = Array.from(document.querySelectorAll('[data-achievement-issue-type]:checked'))
+        .map(input => input.dataset.achievementIssueType);
+    const rewardType = byId('achievement-reward-type').value;
+    const voucherType = byId('achievement-voucher-type').value;
+    const rewardDrink = drinks.find(item => item.id === byId('achievement-reward-drink-select').value && item.active !== false && item.alcoholFree === true);
+    if (!name || name.length > 100 || !drink || !Number.isInteger(targetCount) || targetCount < 1 ||
+        targetCount > 100000 || !countIssueTypes.length) {
+        setStatus('achievements-status', 'Gib Name und Ziel ein, wähle ein aktives alkoholfreies Getränk und mindestens eine Buchungsart.', 'error');
+        return;
+    }
+    if (!['message', 'voucher'].includes(rewardType) ||
+        (rewardType === 'voucher' && (!rewardDrink || !['freeDrink', 'discount'].includes(voucherType)))) {
+        setStatus('achievements-status', 'Wähle für den Gutschein ein aktives alkoholfreies Getränk und eine gültige Gutscheinart.', 'error');
+        return;
+    }
+    const discountType = byId('achievement-discount-type').value;
+    const rawDiscount = byId('achievement-discount-value').value.trim();
+    let discountValue = null;
+    let discountValueCents = null;
+    if (rewardType === 'voucher' && voucherType === 'discount') {
+        if (discountType === 'percent') {
+            discountValue = Number(rawDiscount.replace(',', '.'));
+            if (!Number.isFinite(discountValue) || discountValue <= 0 || discountValue > 100) {
+                setStatus('achievements-status', 'Der Gutsche Rabatt muss größer als 0 und höchstens 100 Prozent sein.', 'error');
+                return;
+            }
+        } else {
+            discountValueCents = parseEuroCents(rawDiscount);
+            if (!Number.isInteger(discountValueCents) || discountValueCents <= 0) {
+                setStatus('achievements-status', 'Gib einen gültigen Gutscheinrabatt in Euro ein.', 'error');
+                return;
+            }
+        }
+    }
+
+    const existing = achievements.find(item => item.id === editingAchievementId);
+    const achievementRef = existing
+        ? doc(db, 'achievements', existing.id)
+        : doc(collection(db, 'achievements'));
+    const data = {
+        name,
+        description,
+        drinkId: drink.id,
+        drinkName: drink.name,
+        targetCount,
+        countIssueTypes,
+        rewardType,
+        active: existing?.active !== false,
+        updatedAt: serverTimestamp()
+    };
+    if (rewardType === 'voucher') {
+        Object.assign(data, {
+            voucherType,
+            rewardDrinkId: rewardDrink.id,
+            rewardDrinkName: rewardDrink.name
+        });
+        if (voucherType === 'discount') {
+            data.discountType = discountType;
+            if (discountType === 'percent') data.discountValue = discountValue;
+            else data.discountValueCents = discountValueCents;
+        }
+    }
+    try {
+        if (existing) {
+            await updateDoc(achievementRef, {
+                ...data,
+                voucherType: rewardType === 'voucher' ? voucherType : deleteField(),
+                rewardDrinkId: rewardType === 'voucher' ? rewardDrink.id : deleteField(),
+                rewardDrinkName: rewardType === 'voucher' ? rewardDrink.name : deleteField(),
+                discountType: rewardType === 'voucher' && voucherType === 'discount' ? discountType : deleteField(),
+                discountValue: rewardType === 'voucher' && voucherType === 'discount' && discountType === 'percent'
+                    ? discountValue
+                    : deleteField(),
+                discountValueCents: rewardType === 'voucher' && voucherType === 'discount' && discountType === 'amount'
+                    ? discountValueCents
+                    : deleteField()
+            });
+        } else {
+            await setDoc(achievementRef, { ...data, createdAt: serverTimestamp() });
+        }
+        resetAchievementForm();
+        setStatus('achievements-status', existing ? 'Auszeichnung wurde aktualisiert.' : 'Auszeichnung wurde erstellt.', 'success');
+    } catch (error) {
+        console.error('Auszeichnung konnte nicht gespeichert werden:', error);
+        setStatus('achievements-status', `Auszeichnung konnte nicht gespeichert werden: ${error.message}`, 'error');
+    }
+}
+
+async function handleAchievementAction(event) {
+    const button = event.target.closest('[data-achievement-action]');
+    if (!button || !isAdmin) return;
+    const achievement = achievements.find(item => item.id === button.dataset.achievementId);
+    if (!achievement) return;
+    if (button.dataset.achievementAction === 'edit') {
+        editAchievement(achievement);
+        return;
+    }
+    const active = achievement.active === false;
+    try {
+        await updateDoc(doc(db, 'achievements', achievement.id), {
+            active,
+            updatedAt: serverTimestamp()
+        });
+        setStatus('achievements-status', `Auszeichnung wurde ${active ? 'aktiviert' : 'archiviert'}.`, 'success');
+    } catch (error) {
+        console.error('Auszeichnung konnte nicht geändert werden:', error);
+        setStatus('achievements-status', `Auszeichnung konnte nicht geändert werden: ${error.message}`, 'error');
+    }
+}
+
+async function evaluateAchievementAwards() {
+    if (!isAdmin || !users.length || !achievements.length) return;
+    if (achievementEvaluationRunning) {
+        achievementEvaluationPending = true;
+        return;
+    }
+    achievementEvaluationRunning = true;
+    try {
+        do {
+            achievementEvaluationPending = false;
+            for (const achievement of achievements.filter(item => item.active !== false)) {
+                const goalDrink = drinks.find(drink => drink.id === achievement.drinkId && drink.active !== false && drink.alcoholFree === true);
+                const rewardDrink = achievement.rewardType === 'voucher'
+                    ? drinks.find(drink => drink.id === achievement.rewardDrinkId && drink.active !== false && drink.alcoholFree === true)
+                    : true;
+                if (!goalDrink || !rewardDrink) continue;
+                const targetCount = Number(achievement.targetCount) || 1;
+                for (const user of users) {
+                    const awardId = `${user.id}_${achievement.id}`;
+                    if (userAchievements.some(award => award.id === awardId || (award.userId === user.id && award.achievementId === achievement.id)) ||
+                        attemptedAchievementAwards.has(awardId) ||
+                        getNonAlcoholicAchievementCount(user.id, achievement) < targetCount) {
+                        continue;
+                    }
+                    attemptedAchievementAwards.add(awardId);
+                    const awardRef = doc(db, 'userAchievements', awardId);
+                    const voucherRef = doc(db, 'achievementVouchers', awardId);
+                    try {
+                        const created = await runTransaction(db, async transaction => {
+                            const existingAward = await transaction.get(awardRef);
+                            if (existingAward.exists()) return false;
+                            const awardData = {
+                                userId: user.id,
+                                achievementId: achievement.id,
+                                achievementName: achievement.name,
+                                description: achievement.description || '',
+                                earnedAt: serverTimestamp(),
+                                rewardType: achievement.rewardType || 'message'
+                            };
+                            transaction.set(awardRef, awardData);
+                            if (achievement.rewardType === 'voucher') {
+                                const voucherData = {
+                                    userId: user.id,
+                                    achievementId: achievement.id,
+                                    achievementName: achievement.name,
+                                    rewardType: achievement.voucherType,
+                                    drinkId: achievement.rewardDrinkId,
+                                    drinkName: achievement.rewardDrinkName,
+                                    status: 'available',
+                                    createdAt: serverTimestamp()
+                                };
+                                if (achievement.voucherType === 'discount') {
+                                    voucherData.discountType = achievement.discountType;
+                                    if (achievement.discountType === 'percent') {
+                                        voucherData.discountValue = achievement.discountValue;
+                                    } else {
+                                        voucherData.discountValueCents = achievement.discountValueCents;
+                                    }
+                                }
+                                transaction.set(voucherRef, voucherData);
+                            }
+                            return true;
+                        });
+                        if (!created) continue;
+                        try {
+                            const result = await dispatchNotifications(
+                                currentUser,
+                                'achievementAwards',
+                                [user.id],
+                                `Neue Auszeichnung: ${achievement.name}`,
+                                achievement.rewardType === 'voucher'
+                                    ? `Du hast „${achievement.name}“ erhalten. Dein Gutschein ist beim nächsten Kassenbesuch einlösbar.`
+                                    : `Du hast die Auszeichnung „${achievement.name}“ erhalten.`,
+                                { url: new URL('index.html', document.baseURI).href }
+                            );
+                            const deliveryErrors = [...(result?.emailErrors || []), ...(result?.pushErrors || [])];
+                            if (deliveryErrors.length) {
+                                setStatus('achievements-status', `„${achievement.name}“ wurde vergeben, aber die Benachrichtigung meldet Versandfehler.`, 'error');
+                            } else if (!Number(result?.email) && !Number(result?.push)) {
+                                setStatus('achievements-status', `„${achievement.name}“ wurde vergeben; für ${userDisplayName(user)} war kein Benachrichtigungskanal verfügbar.`, 'info');
+                            }
+                        } catch (error) {
+                            console.error('Auszeichnungsbenachrichtigung konnte nicht gesendet werden:', error);
+                            setStatus('achievements-status', `„${achievement.name}“ wurde vergeben, aber die Benachrichtigung schlug fehl: ${error.message}`, 'error');
+                        }
+                    } catch (error) {
+                        attemptedAchievementAwards.delete(awardId);
+                        console.error('Auszeichnung konnte nicht vergeben werden:', error);
+                        setStatus('achievements-status', `Auszeichnung für ${userDisplayName(user)} konnte nicht vergeben werden: ${error.message}`, 'error');
+                    }
+                }
+            }
+        } while (achievementEvaluationPending);
+    } finally {
+        achievementEvaluationRunning = false;
+    }
 }
 
 function editFlatRate(rate) {
@@ -1346,21 +2450,21 @@ async function handleCatalogueAction(event) {
         if (isDrink && flatRates.some(rate =>
             rate.active !== false && (rate.drinkIds || []).includes(item.id)
         )) {
-            setStatus('cash-status', 'Dieses Getränk ist in einer aktiven Flatrate enthalten. Entferne es zuerst aus allen Flatrates.', 'error');
+            setCatalogueStatus('Dieses Getränk ist in einer aktiven Flatrate enthalten. Entferne es zuerst aus allen Flatrates.', 'error');
             return;
         }
         if (!window.confirm(`„${item.name}“ wirklich endgültig aus dem Katalog löschen?`)) return;
         const batch = writeBatch(db);
         batch.delete(doc(db, collectionName, item.id));
         addCatalogueAudit(batch, type, item.id, 'deleted',
-            catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || []),
+            catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || [], item.costCents, item.alcoholFree),
             null);
         try {
             await batch.commit();
-            setStatus('cash-status', `${item.name} wurde gelöscht.`, 'success');
+            setCatalogueStatus(`${item.name} wurde gelöscht.`, 'success');
         } catch (error) {
             console.error('Artikel konnte nicht gelöscht werden:', error);
-            setStatus('cash-status', `Artikel konnte nicht gelöscht werden: ${error.message}`, 'error');
+            setCatalogueStatus(`Artikel konnte nicht gelöscht werden: ${error.message}`, 'error');
         }
         return;
     }
@@ -1368,26 +2472,26 @@ async function handleCatalogueAction(event) {
     if (isDrink && item.active !== false && flatRates.some(rate =>
         rate.active !== false && (rate.drinkIds || []).includes(item.id)
     )) {
-        setStatus('cash-status', 'Dieses Getränk ist in einer aktiven Flatrate enthalten. Entferne es zuerst aus allen Flatrates.', 'error');
+        setCatalogueStatus('Dieses Getränk ist in einer aktiven Flatrate enthalten. Entferne es zuerst aus allen Flatrates.', 'error');
         return;
     }
     if (!isDrink && nextActive && (item.drinkIds || []).some(id =>
         !activeDrinks().some(drink => drink.id === id)
     )) {
-        setStatus('cash-status', 'Diese Flatrate enthält archivierte Getränke. Bearbeite sie zuerst und wähle aktive Getränke aus.', 'error');
+        setCatalogueStatus('Diese Flatrate enthält archivierte Getränke. Bearbeite sie zuerst und wähle aktive Getränke aus.', 'error');
         return;
     }
-    const before = catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || []);
-    const after = catalogueSnapshot(type, item.id, item.name, item.priceCents, nextActive, item.drinkIds || []);
+    const before = catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || [], item.costCents, item.alcoholFree);
+    const after = catalogueSnapshot(type, item.id, item.name, item.priceCents, nextActive, item.drinkIds || [], item.costCents, item.alcoholFree);
     const batch = writeBatch(db);
     batch.update(doc(db, collectionName, item.id), { active: nextActive, updatedAt: serverTimestamp() });
     addCatalogueAudit(batch, type, item.id, nextActive ? 'reactivated' : 'archived', before, after);
     try {
         await batch.commit();
-        setStatus('cash-status', `${item.name} wurde ${nextActive ? 'aktiviert' : 'archiviert'}.`, 'success');
+        setCatalogueStatus(`${item.name} wurde ${nextActive ? 'aktiviert' : 'archiviert'}.`, 'success');
     } catch (error) {
         console.error('Katalogstatus konnte nicht geändert werden:', error);
-        setStatus('cash-status', `Katalogstatus konnte nicht geändert werden: ${error.message}`, 'error');
+        setCatalogueStatus(`Katalogstatus konnte nicht geändert werden: ${error.message}`, 'error');
     }
 }
 
@@ -1483,6 +2587,10 @@ async function saveTask(event) {
     const dueDate = byId('task-due-date-input').value;
     const assignedUserIds = Array.from(document.querySelectorAll('[data-task-assignee]:checked'))
         .map(input => input.value);
+    const previousAssigneeIds = editingTaskId
+        ? tasks.find(task => task.id === editingTaskId)?.assignedUserIds || []
+        : [];
+    const newlyAssignedUserIds = assignedUserIds.filter(uid => !previousAssigneeIds.includes(uid));
     if (!title || !assignedUserIds.length) {
         setStatus('tasks-status', 'Gib einen Aufgabentitel ein und wähle mindestens eine Person aus.', 'error');
         return;
@@ -1514,6 +2622,35 @@ async function saveTask(event) {
     } catch (error) {
         console.error('Aufgabe konnte nicht gespeichert werden:', error);
         setStatus('tasks-status', `Aufgabe konnte nicht gespeichert werden: ${error.message}`, 'error');
+        return;
+    }
+
+    if (newlyAssignedUserIds.length) {
+        try {
+            const result = await dispatchNotifications(
+                currentUser,
+                'taskAssignments',
+                newlyAssignedUserIds,
+                'Du wurdest einer Hütten-Aufgabe zugewiesen',
+                `Aufgabe: ${title}${dueDate ? ` · Fällig am ${new Date(`${dueDate}T00:00:00`).toLocaleDateString('de-DE')}` : ''}`,
+                { url: new URL('admin.html?view=tasks', document.baseURI).href }
+            );
+            const deliveryErrors = [...(result?.emailErrors || []), ...(result?.pushErrors || [])];
+            if (deliveryErrors.length) {
+                const firstError = deliveryErrors[0];
+                const errorMessage = typeof firstError === 'string'
+                    ? firstError
+                    : firstError.message || firstError.code || 'Unbekannter Fehler';
+                setStatus('tasks-status', `Aufgabe gespeichert, aber bei Benachrichtigungen gab es Fehler: ${errorMessage}`, 'error');
+            } else if (!result?.email && !result?.push) {
+                setStatus('tasks-status', 'Aufgabe gespeichert. Für die neu Zugewiesenen war kein Benachrichtigungskanal aktiviert oder verfügbar.', 'info');
+            } else {
+                setStatus('tasks-status', `Aufgabe gespeichert; Benachrichtigungen wurden versendet (E-Mail: ${result.email}, Push: ${result.push}).`, 'success');
+            }
+        } catch (error) {
+            console.error('Benachrichtigung für Aufgaben-Zuweisung fehlgeschlagen:', error);
+            setStatus('tasks-status', `Aufgabe gespeichert, aber Benachrichtigungen konnten nicht versendet werden: ${error.message}`, 'error');
+        }
     }
 }
 
