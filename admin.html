@@ -43,6 +43,8 @@
             <button type="button" class="admin-tab-button active" data-panel-tab="cash">Kasse</button>
             <button type="button" class="admin-tab-button" data-panel-tab="catalogue" data-admin-only="true">Produkte &amp; Preise</button>
             <button type="button" class="admin-tab-button" data-panel-tab="achievements" data-admin-only="true">Auszeichnungen</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="inventory" data-admin-only="true">Lagerverwaltung</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="finance" data-admin-only="true">Finanzübersicht</button>
             <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
             <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
         </nav>
@@ -393,6 +395,7 @@
                                 <input id="achievement-discount-value" type="number" min="0.01" step="0.01">
                             </label>
                         </div>
+                        <p id="achievement-drink-hint" class="settings-hint" role="status" aria-live="polite"></p>
                         <div class="admin-form-actions">
                             <button id="save-achievement-button" type="submit" class="admin-primary-button">Auszeichnung speichern</button>
                             <button id="cancel-achievement-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
@@ -402,6 +405,57 @@
                 <section class="admin-card">
                     <h3>Vorhandene Auszeichnungen</h3>
                     <div id="achievement-list" class="achievement-list"></div>
+                </section>
+            </section>
+
+            <section id="admin-view-inventory" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Bestand im Blick</p>
+                        <h2>Lagerverwaltung</h2>
+                        <p>Erfasse den gezählten Bestand. Ausgaben seit der letzten Inventur werden automatisch abgezogen.</p>
+                    </div>
+                </div>
+                <p id="inventory-status" class="admin-status" role="status" aria-live="polite"></p>
+                <section class="admin-card">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3>Getränkebestand &amp; Reichweite</h3>
+                            <p>Die Reichweite ist eine Schätzung anhand der ausgegebenen Getränke der letzten 90 Tage.</p>
+                        </div>
+                    </div>
+                    <div id="inventory-list" class="inventory-list"></div>
+                </section>
+            </section>
+
+            <section id="admin-view-finance" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Einnahmen &amp; Kosten</p>
+                        <h2>Finanzübersicht</h2>
+                        <p>Übersicht aus den erfassten Kassenbuchungen und hinterlegten Getränkekosten.</p>
+                    </div>
+                </div>
+                <section class="admin-card cash-summary-card">
+                    <h3>Gesamtzeitraum</h3>
+                    <div id="finance-all-time-summary" class="cash-summary-values"></div>
+                </section>
+                <section class="admin-card cash-summary-card">
+                    <div class="admin-card-heading">
+                        <h3>Hüttenfest</h3>
+                        <label class="admin-field finance-event-filter">
+                            <span>Auswertung</span>
+                            <select id="finance-event-select">
+                                <option value="">Alle Hüttenfeste</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div id="finance-event-summary" class="cash-summary-values"></div>
+                </section>
+                <section class="admin-card cash-summary-card">
+                    <h3>Einkaufsliste &amp; erfasster Lagerwert</h3>
+                    <div id="finance-purchases-summary" class="cash-summary-values"></div>
+                    <p class="cash-cost-disclaimer">Einkaufslistenwerte sind Planungsschätzungen und werden nicht zusätzlich vom Kassenüberschuss abgezogen. Es werden nur hinterlegte Getränkekosten berücksichtigt; Steuern und sonstige Ausgaben sind nicht enthalten.</p>
                 </section>
             </section>
 

@@ -10,7 +10,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Passwort vergessen:** Gib deine E-Mail-Adresse im Anmeldefeld ein und klicke auf **Passwort vergessen?**. Du erhältst umgehend einen Link zum Zurücksetzen per E-Mail.
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Darstellung (Dark Mode):** Über das Hauptmenü (oben links) kannst du jederzeit zwischen hellem und dunklem Design umschalten.
-* **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
+* **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
 
 ---
 
@@ -60,13 +60,18 @@ Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte un
 * **Artikel lesen:** Neue Beiträge erscheinen chronologisch sortiert mit Erstelldatum und Autor.
 * **Benachrichtigungen:** Du wirst per E-Mail informiert, sobald ein neuer Blogbeitrag oder ein Update veröffentlicht wird (einstellbar im Profil).
 
+## Fotoalbum
+
+Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos zu einem Fest oder Highlight hochladen. Neue Albumfotos sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können das Foto löschen. Neue App-Bilder werden im privaten GitHub-Repository gespeichert und nur über den angemeldeten Worker ausgeliefert; ältere ImgBB-Bilder werden nicht automatisch migriert.
+
 ---
 
 ## 6. Einstellungen & Benachrichtigungen
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
-* **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; du kannst alle verfügbaren Bereiche hinzufügen. Deine Auswahl wird für dein Konto gespeichert.
+* **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Deine Auswahl wird für dein Konto gespeichert.
+* **Zurück navigieren:** Der Zurück-Pfeil im Browser oder die Zurück-Taste auf Android führt durch zuvor geöffnete Bereiche. Im Chat führt Zurück zuerst von einem geöffneten Chatraum zur Chatliste; ein geöffnetes Seitenmenü wird zuerst geschlossen. Am Anfang des Verlaufs greift die normale Browsernavigation.
 * **Profilbild:** Lade ein eigenes Profilbild hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
@@ -98,6 +103,7 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
 * Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
 * Über **Produkte & Preise** im Admin-Panel oder **Produkte & Flatrates verwalten** in der Kasse öffnest du die zentrale Katalogverwaltung.
+* Damit ein Getränk für Auszeichnungen oder den Registrierungsgutschein zählt, muss es im Katalog ausdrücklich als **alkoholfrei** markiert sein. In der Auszeichnungsverwaltung bleiben nicht markierte und archivierte Getränke sichtbar, sind aber nicht auswählbar.
 * Beim Flatrate-Kauf werden Hüttenfest, Mitglied, Preis und enthaltene Getränke als Snapshot gespeichert. Eine Flatrate gilt ausschließlich für dieses Fest.
 * Getränke, die von einer für dieses Mitglied und Hüttenfest gekauften Flatrate abgedeckt sind, werden in der Kasse automatisch als kostenlos angezeigt und als Flatrate-Getränk gebucht. Sie zählen weiterhin in der Getränkestatistik.
 * Für nicht abgedeckte Getränke wählst du Einzelkauf oder Geschenk; eine passende gekaufte Flatrate wird automatisch angewendet:
@@ -111,6 +117,8 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Im Warenkorb kannst du einen prozentualen oder festen Rabatt auf alle kostenpflichtigen Positionen oder nur auf ausgewählte Artikel anwenden. Gutscheine aus Auszeichnungen gelten für das hinterlegte alkoholfreie Getränk und lassen sich nur einmal einlösen.
 * Die Kassenübersicht zeigt Einnahmen nach Rabatten, gewährte Rabatte, ausgegebene Getränke und verkaufte Flatrates für den gesamten Zeitraum sowie für das ausgewählte Hüttenfest und den gewählten Tag.
 * Beim Bearbeiten eines Getränks kannst du optionale Einkaufskosten pro Getränk eintragen. Der angezeigte Überschuss zieht nur bekannte Getränkekosten ab; Steuern und sonstige Kosten sind nicht berücksichtigt. Alte Buchungen ohne Kostensnapshot und Getränke ohne eingetragene Kosten werden als fehlende Kosten ausgewiesen.
+* Im Tab **Lagerverwaltung** erfasst du den gezählten Bestand und die Einheit eines Getränks. Danach werden nicht stornierte Getränkeausgaben automatisch vom gezählten Bestand abgezogen. Die Reichweite ist eine Schätzung auf Basis des durchschnittlichen Verbrauchs der letzten 90 Tage; ohne Inventur oder Verbrauchsdaten wird keine Reichweite behauptet.
+* Die **Finanzübersicht** zeigt die Kassenwerte für den Gesamtzeitraum und je Hüttenfest. Einkaufskosten und Einkaufsliste sind getrennt ausgewiesen; Einkaufslistenwerte werden nicht zusätzlich vom Überschuss abgezogen, um eine mögliche Doppelzählung zu vermeiden.
 * Über **Hüttenfest beenden & Bericht senden** sperrst du weitere Buchungen für dieses Fest. Mitglieder mit Zusage erhalten ihre Artikel- und Ausgabenstatistik über ihre aktivierten Benachrichtigungskanäle. Berichte, die über keinen Kanal angenommen wurden, können erneut angestoßen werden; bereits übermittelte Empfänger werden übersprungen.
 * Neue Aufgaben-Zuweisungen lösen ebenfalls eine Benachrichtigung gemäß den persönlichen E-Mail- und Push-Einstellungen aus.
 * Das Portal zeigt keine Promille-Schätzung an: Eine Berechnung aus erfassten Käufen wäre keine verlässliche Messung des Blutalkoholspiegels.
@@ -118,13 +126,14 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Sobald die Person ein richtiges Konto erstellt hat, wähle dieses beim Gastprofil aus und bestätige **Verknüpfen & Käufe übertragen**. Alle Buchungen einschließlich Stornos werden dem echten Konto zugeordnet; Buchungsdaten und Zeitpunkte bleiben erhalten. Danach wird das Gastprofil gelöscht und die Verknüpfung im Auditprotokoll festgehalten. Bei einem unterbrochenen Transfer kann ein Admin ihn für dasselbe Zielkonto fortsetzen.
 
 ### Registrierungsgutschein
-* Bei einem neu erstellten Konto wird automatisch ein persönlicher Gutschein **10 kaufen + 1 gratis** angelegt und im eigenen Nutzerprofil angezeigt.
-* Für den Fortschritt zählen ab Beginn desselben Hüttenfests nur bezahlte Einzelkäufe von Getränken, die als alkoholfrei markiert sind. Geschenke, Flatrate-Getränke, stornierte Buchungen und der Gutschein-Drink selbst zählen nicht.
+* Bei einem neu erstellten Konto wird automatisch ein persönlicher Gutschein **10 kaufen + 1 gratis** angelegt. Nach der Registrierung erscheint ein Popup; der Gutschein und sein Fortschritt stehen auf der Startseite.
+* Für den Fortschritt zählen ab Beginn eines Hüttenfests zehn bezahlte Einzelkäufe von Getränken, die als alkoholfrei markiert sind. Alle zehn müssen beim selben Fest gekauft werden; Käufe über mehrere Feste werden nicht zusammengerechnet. Geschenke, Flatrate-Getränke, stornierte Buchungen und der Gutschein-Drink selbst zählen nicht.
 * Eine gekaufte Flatrate bei diesem Hüttenfest schließt den Gutschein für genau dieses Fest aus. Beim Beenden des Hüttenfests verfällt der dortige Fortschritt.
-* Sobald 10 Käufe erreicht sind, kann ein Admin im Checkout den Gutschein für ein alkoholfreies Einzelkauf-Getränk auswählen. Die Einlösung ist einmalig und wird atomar mit der Buchung gespeichert.
+* Sobald 10 Käufe erreicht sind, kann ein Admin beim selben Fest den Gutschein für ein alkoholfreies Einzelkauf-Getränk auswählen. Die Einlösung ist einmalig und wird atomar mit der Buchung gespeichert; danach verschwindet der Gutschein aus den aktiven Gutscheinen.
 
 ### Nutzerprofile und Auszeichnungen
 * Unter **Nutzer** kannst du Mitglieder öffnen und deren Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichte Auszeichnungen ansehen.
+* Die Feststatistik lässt sich als Balken-, Säulen- oder Kuchendiagramm darstellen. Wähle dafür zuerst eine Kennzahl wie Ausgaben, Rabatte oder Getränke; das Diagramm vergleicht diese Kennzahl über die Hüttenfeste.
 * Admins richten Auszeichnungen im Admin-Panel ein. Wähle ein Getränk, die benötigte Anzahl und die Buchungsarten, die zählen sollen: Einzelkäufe, Geschenke und/oder Flatrate-Getränke.
 * Nur Getränke, die beim Buchen ausdrücklich als alkoholfrei markiert wurden, zählen. Frühere Buchungen ohne gespeicherten Alkoholfrei-Snapshot werden nicht nachträglich angerechnet.
 * Bei Erreichen gibt es eine Nachricht oder einen Einmalgutschein für ein alkoholfreies Gratisgetränk beziehungsweise einen Rabatt. Push und E-Mail richten sich nach den Benachrichtigungseinstellungen der Person. Auszeichnungen werden ausgewertet, sobald ein Admin das Admin-Panel geöffnet hat; bei geschlossenem Panel erfolgt die Vergabe beim nächsten Öffnen.

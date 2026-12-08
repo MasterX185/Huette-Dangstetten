@@ -3284,9 +3284,6 @@
         }
         :root[data-navigation="bottom"] #open-app-menu-btn { display: inline-flex; }
         :root[data-navigation="bottom"] #app-menu .menu-item { width: 100%; }
-        :root[data-navigation="bottom"] #app-menu [data-menu-tab]:not(#menu-event-requests-btn):not(#menu-help-btn):not(#menu-Admin-Panel-btn) {
-            display: none;
-        }
         .navigation-option-list {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
@@ -4588,6 +4585,139 @@ html.admin-checking #loading-screen {
     font-size: 0.72rem;
 }
 
+.inventory-list {
+    display: grid;
+    gap: 12px;
+}
+
+.inventory-stock-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 1.15fr);
+    align-items: center;
+    gap: 18px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.inventory-stock-row.inactive {
+    opacity: 0.7;
+}
+
+.inventory-stock-details {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+
+.inventory-stock-details h4 {
+    margin: 0;
+}
+
+.inventory-stock-details small {
+    color: var(--text-muted);
+}
+
+.inventory-stock-controls {
+    display: grid;
+    grid-template-columns: minmax(90px, 1fr) minmax(90px, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+}
+
+.inventory-stock-controls > .admin-primary-button {
+    min-height: 42px;
+    padding: 8px 11px;
+    white-space: nowrap;
+}
+
+.finance-event-filter {
+    min-width: min(260px, 100%);
+}
+
+.gallery-page {
+    display: grid;
+    gap: 16px;
+}
+
+.gallery-heading p {
+    margin-top: 6px;
+    color: var(--text-muted);
+}
+
+.gallery-upload-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+}
+
+.gallery-upload-form .form-group {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.gallery-upload-form .form-group input {
+    width: 100%;
+}
+
+.gallery-upload-form > button,
+.gallery-upload-form > .gallery-status {
+    grid-column: 1 / -1;
+    justify-self: start;
+}
+
+.gallery-status {
+    min-height: 1.2em;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.gallery-status[data-type="error"] {
+    color: var(--danger);
+}
+
+.gallery-status[data-type="success"] {
+    color: var(--success);
+}
+
+.gallery-photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+    gap: 14px;
+    margin-top: 12px;
+}
+
+.gallery-photo-card {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--background);
+}
+
+.gallery-photo-image {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    background: var(--surface-container);
+}
+
+.gallery-photo-details {
+    display: grid;
+    gap: 7px;
+    padding: 12px;
+}
+
+.gallery-photo-details small,
+.gallery-empty-state {
+    color: var(--text-muted);
+}
+
+.gallery-delete-button {
+    justify-self: start;
+}
+
 .booking-ledger-card {
     min-width: 0;
 }
@@ -5035,6 +5165,25 @@ html.admin-checking #loading-screen {
         grid-template-columns: 1fr;
     }
 
+    .inventory-stock-row,
+    .inventory-stock-controls {
+        grid-template-columns: 1fr;
+    }
+
+    .inventory-stock-controls > .admin-primary-button {
+        width: 100%;
+    }
+
+    .gallery-upload-form {
+        grid-template-columns: 1fr;
+    }
+
+    .gallery-upload-form > button,
+    .gallery-upload-form > .gallery-status {
+        grid-column: auto;
+        width: 100%;
+    }
+
     .catalogue-list-row {
         align-items: flex-start;
     }
@@ -5223,6 +5372,68 @@ html.admin-checking #loading-screen {
 .user-profile-event-metrics {
     color: var(--text-muted);
     font-size: 0.78rem;
+}
+
+.user-statistics-chart-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 10px;
+    margin: 12px 0;
+}
+
+.user-statistics-chart-controls label {
+    display: grid;
+    gap: 5px;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+}
+
+.user-statistics-chart-controls select {
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text);
+    background: var(--surface);
+}
+
+.user-statistics-chart {
+    max-width: 100%;
+    margin-bottom: 14px;
+    overflow-x: auto;
+}
+
+.user-statistics-chart svg {
+    display: block;
+    max-width: none;
+    height: auto;
+}
+
+.user-statistics-chart .user-chart-label,
+.user-statistics-chart .user-chart-value,
+.user-statistics-chart .user-chart-legend-label {
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.user-statistics-chart .user-chart-label,
+.user-statistics-chart .user-chart-legend-label {
+    fill: var(--text);
+}
+
+.user-statistics-chart .user-chart-value {
+    fill: var(--text-muted);
+}
+
+.user-statistics-chart .user-chart-bar {
+    fill: var(--primary);
+}
+
+.user-statistics-chart-empty {
+    margin: 8px 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
 }
 
 .user-achievement-card {

@@ -171,6 +171,10 @@
                 <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
                 <span>Blog</span>
             </button>
+            <button class="menu-item" data-menu-tab="gallery" type="button">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                <span>Fotoalbum</span>
+            </button>
             <button class="menu-item" data-menu-tab="leaderboard" type="button">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg>
                 <span>Rangliste</span>
@@ -191,14 +195,14 @@
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 15h8M8 18h5"/></svg>
                 <span>Event-Anfragen</span>
             </button>
-            <button id="menu-Admin-Panel-btn" class="menu-item hidden" data-menu-tab="Admin-Panel" data-navigation-href="admin.html" type="button">
+            <button id="menu-Admin-Panel-btn" class="menu-item hidden" data-menu-tab="Admin-Panel" data-menu-navigation-item="admin-panel" data-navigation-href="admin.html" type="button">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                     <path d="m9 12 2 2 4-4"/>
                 </svg>
                 <span>Admin-Panel</span>
             </button>
-            <button class="menu-item" type="button" data-navigation-href="admin.html?view=tasks">
+            <button class="menu-item" type="button" data-menu-navigation-item="hut-tasks" data-navigation-href="admin.html?view=tasks">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>
                 <span>Hütten-Aufgaben</span>
             </button>
@@ -297,6 +301,10 @@
                 <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
                 <span>Blog</span>
             </button>
+            <button class="bottom-nav-item" type="button" data-bottom-nav-item="gallery" data-menu-tab="gallery" aria-label="Fotoalbum">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                <span>Fotoalbum</span>
+            </button>
             <button class="bottom-nav-item" type="button" data-bottom-nav-item="leaderboard" data-menu-tab="leaderboard" aria-label="Rangliste">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 0-4 4"/></svg>
                 <span>Rangliste</span>
@@ -355,6 +363,10 @@
                         Anstehende Termine <span id="home-upcoming-count" class="badge-user">0</span>
                     </h3>
                     <div id="home-upcoming-list" class="home-overview-list"><span class="home-overview-empty">Termine werden geladen …</span></div>
+                </section>
+                <section class="card home-overview-card">
+                    <h3>Deine Gutscheine</h3>
+                    <div id="home-vouchers-list" class="home-overview-list"><span class="home-overview-empty">Gutscheine werden geladen …</span></div>
                 </section>
             </div>
         </div>
@@ -486,7 +498,7 @@
                     </div>
 
                     <div class="chat-input-area">
-                        <input type="file" id="chat-image-file-input" accept="image/*" hidden>
+                        <input type="file" id="chat-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
                         <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild hochladen" aria-label="Bild hochladen"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
                         <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
                         <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
@@ -565,6 +577,29 @@
                 </section>
                 <section class="card">
                     <h3>Statistik je Hüttenfest</h3>
+                    <div class="user-statistics-chart-controls">
+                        <label>
+                            <span>Kennzahl</span>
+                            <select id="user-profile-chart-metric">
+                                <option value="spentCents">Ausgaben nach Rabatten</option>
+                                <option value="discountCents">Rabatte</option>
+                                <option value="drinkCount">Getränke insgesamt</option>
+                                <option value="singleCount">Einzelkäufe</option>
+                                <option value="flatRateDrinkCount">Getränke über Flatrate</option>
+                                <option value="giftCount">Geschenke</option>
+                                <option value="flatRatePurchaseCount">Flatrates gekauft</option>
+                            </select>
+                        </label>
+                        <label>
+                            <span>Diagrammtyp</span>
+                            <select id="user-profile-chart-type">
+                                <option value="bar">Balkendiagramm</option>
+                                <option value="pie">Kuchendiagramm</option>
+                                <option value="column">Säulendiagramm</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div id="user-profile-statistics-chart" class="user-statistics-chart"></div>
                     <div id="user-profile-events" class="user-profile-event-list"></div>
                 </section>
             </section>
@@ -610,7 +645,7 @@
                                     <button id="blog-add-image-btn" type="button" class="small-btn">URL einfügen</button>
                                 </div>
                                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                                    <input type="file" id="blog-image-file-input" accept="image/*" style="flex:1; min-width:180px;">
+                                    <input type="file" id="blog-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" style="flex:1; min-width:180px;">
                                     <button id="blog-upload-image-btn" type="button" class="small-btn">Upload</button>
                                 </div>
                             </div>
@@ -631,6 +666,37 @@
             </div>
         </div>
 
+        <div id="tab-gallery-content" class="container hidden">
+            <section class="card gallery-page">
+                <header class="gallery-heading">
+                    <div>
+                        <h2>Fotoalbum</h2>
+                        <p>Teile Fotos von Hüttenfesten und gemeinsamen Highlights. Bilder sehen nur angemeldete Mitglieder.</p>
+                    </div>
+                </header>
+                <form id="gallery-upload-form" class="gallery-upload-form">
+                    <label class="form-group">
+                        <span>Fest oder Anlass</span>
+                        <input id="gallery-event-input" type="text" maxlength="120" placeholder="z. B. Hüttenfest 2026">
+                    </label>
+                    <label class="form-group">
+                        <span>Bildunterschrift</span>
+                        <input id="gallery-caption-input" type="text" maxlength="300" placeholder="Was war dein Highlight?">
+                    </label>
+                    <label class="form-group">
+                        <span>Foto (JPEG, PNG, WebP, GIF oder AVIF; maximal 10 MB)</span>
+                        <input id="gallery-image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" required>
+                    </label>
+                    <button id="gallery-upload-button" type="submit" class="btn-primary">Foto hochladen</button>
+                    <p id="gallery-upload-status" class="gallery-status" role="status" aria-live="polite"></p>
+                </form>
+            </section>
+            <section class="card">
+                <h3>Fotos der Mitglieder</h3>
+                <div id="gallery-photo-list" class="gallery-photo-grid"></div>
+            </section>
+        </div>
+
         <!-- Tab 4: Profil & Admin -->
         <div id="tab-event-requests-content" class="container hidden">
             <div class="card"><h2>Event-Anfragen</h2><p class="settings-hint">Anfragen von Gästen verwalten und direkt antworten.</p><div class="event-request-admin-grid"><div id="admin-event-request-list" style="display:grid; gap:8px;"></div><div id="admin-event-request-detail"><em>Wähle eine Anfrage aus.</em></div></div></div>
@@ -649,12 +715,13 @@
                     <span id="bottom-navigation-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                     <div class="settings-section" style="margin-top:12px;">
                         <h4 class="settings-title">Elemente der unteren Leiste</h4>
-                        <p class="settings-hint">Wähle die Bereiche aus, die in deiner unteren Navigationsleiste erscheinen sollen. Du kannst alle auswählen.</p>
+                        <p class="settings-hint">Wähle die Bereiche für die untere Navigationsleiste aus. Nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar.</p>
                         <div id="bottom-navigation-item-options" class="navigation-option-list">
                             <label class="notification-option" data-bottom-navigation-option="home"><input type="checkbox" data-bottom-navigation-item="home"><span>Startseite</span></label>
                             <label class="notification-option" data-bottom-navigation-option="invite"><input type="checkbox" data-bottom-navigation-item="invite"><span>Einladungen</span></label>
                             <label class="notification-option" data-bottom-navigation-option="chat"><input type="checkbox" data-bottom-navigation-item="chat"><span>Chat</span></label>
                             <label class="notification-option" data-bottom-navigation-option="blog"><input type="checkbox" data-bottom-navigation-item="blog"><span>Blog</span></label>
+                            <label class="notification-option" data-bottom-navigation-option="gallery"><input type="checkbox" data-bottom-navigation-item="gallery"><span>Fotoalbum</span></label>
                             <label class="notification-option" data-bottom-navigation-option="leaderboard"><input type="checkbox" data-bottom-navigation-item="leaderboard"><span>Rangliste</span></label>
                             <label class="notification-option" data-bottom-navigation-option="members"><input type="checkbox" data-bottom-navigation-item="members"><span>Nutzer</span></label>
                             <label class="notification-option" data-bottom-navigation-option="profile"><input type="checkbox" data-bottom-navigation-item="profile"><span>Einstellungen</span></label>
@@ -678,7 +745,7 @@
                     </div>
                 </div>
                 <div class="settings-row" style="margin-top:12px;">
-                    <input type="file" id="profile-image-file-input" accept="image/*" style="flex:1; min-width:190px;">
+                    <input type="file" id="profile-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" style="flex:1; min-width:190px;">
                     <button id="upload-profile-image-btn" class="small-btn" type="button">Profilbild hochladen</button>
                 </div></div>
                 <p style="margin-top: 10px; font-size: 0.9rem; color: var(--text-muted);">Angemeldet als: <strong id="header-user-badge" style="color: var(--text);"></strong></p>
@@ -893,7 +960,7 @@
             </div>
             <div class="form-group">
                 <label>Bild (optional)</label>
-                <input type="file" id="chat-poll-image-input" accept="image/*" hidden>
+                <input type="file" id="chat-poll-image-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
                 <div class="settings-row">
                     <button id="chat-poll-image-btn" class="small-btn btn-secondary" type="button">Bild auswählen</button>
                 </div>
@@ -932,6 +999,20 @@
         </div>
     </div>
 </div>
+
+<dialog id="registration-voucher-dialog" class="admin-dialog registration-voucher-dialog" aria-labelledby="registration-voucher-dialog-title">
+    <h2 id="registration-voucher-dialog-title">Dein Registrierungsgeschenk ist da!</h2>
+    <div class="registration-voucher-card">
+        <img src="registration-voucher.jpeg" alt="Gutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten">
+        <div>
+            <strong>10 kaufen + 1 gratis</strong>
+            <p>Bei einem Hüttenfest zehn alkoholfreie Getränke als Einzelkäufe bezahlen und danach einmalig ein alkoholfreies Getränk gratis erhalten. Flatrates zählen nicht; der Fortschritt gilt nur für dieses Fest und verfällt mit dessen Ende.</p>
+        </div>
+    </div>
+    <form method="dialog" style="display:flex; justify-content:flex-end; margin-top:16px;">
+        <button class="btn-primary" type="submit">Alles klar</button>
+    </form>
+</dialog>
 
 <!-- Nicht-blockierendes Toast-Feedback -->
     <div id="rsvp-toast" role="status" aria-live="polite" class="hidden" style="position:fixed; right:16px; bottom:calc(76px + env(safe-area-inset-bottom, 0px)); z-index:2500; max-width:min(92vw, 420px); padding:12px 16px; border-radius:var(--radius-md); background:var(--surface); color:var(--text); border:1px solid var(--border-strong); box-shadow:var(--shadow); font-size:0.88rem; font-weight:600;"></div>

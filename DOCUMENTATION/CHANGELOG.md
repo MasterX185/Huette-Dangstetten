@@ -12,11 +12,20 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - Umschaltbare kompakte Bottom-Navigation; die Einstellung wird pro Nutzer in Firestore gespeichert.
 - 30 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
 - Ausnahmeliste für den E-Mail-Versand: ausdrücklich konfigurierte Empfänger können auch bei global pausiertem Versand E-Mails erhalten.
+- Kennzahlenauswahl und Balken-, Säulen- oder Kuchendiagramm für persönliche Statistiken je Hüttenfest.
+- Lagerverwaltung mit manueller Inventur, automatischem Abzug nicht stornierter Getränkeausgaben und 90-Tage-Verbrauchsprognose.
+- Finanzübersicht für Kassenumsätze, bekannte Getränkekosten und getrennt ausgewiesene Einkaufslistenwerte.
+- Fotoalbum für angemeldete Mitglieder mit sofortiger Veröffentlichung und Löschrecht für Uploader oder Admins.
+- Registrierungsgutschein mit Bestätigungs-Popup und Anzeige aktiver Gutscheine samt Fortschritt auf der Startseite.
 
 ### Geändert
 
 - Chat-Lesestatus wird getrennt vom Profil in der privaten Sammlung `users/{uid}/chatReads` gespeichert.
 - Cloudflare Worker und privates E-Mail-Repository verwenden dieselbe `EMAIL_ALWAYS_ALLOWED_RECIPIENTS`-Liste; bei pausiertem Versand werden ausschließlich passende Empfänger versendet.
+- Nicht in der unteren Navigationsleiste ausgewählte Bereiche bleiben im Seitenmenü erreichbar.
+- Browser- und Android-Zurücknavigation durchläuft die App-Bereiche sowie Menü- und mobile Chat-Ansichten über den History-Stack.
+- Neue Profil-, Blog-, Chat- und Albumfotos werden im privaten GitHub-Repository gespeichert und nur über Firebase-authentifizierte Worker-Anfragen ausgeliefert.
+- Die Auszeichnungsverwaltung zeigt auch Getränke an, die nicht als alkoholfrei markiert oder archiviert sind, und kennzeichnet, warum sie nicht auswählbar sind.
 
 ### Behoben
 

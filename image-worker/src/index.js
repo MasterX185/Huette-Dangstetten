@@ -35,7 +35,7 @@ function corsHeaders(request, env) {
     const allowed = (origin && isOriginAllowed(request, env)) ? origin : (origin || "*");
     return {
         "Access-Control-Allow-Origin": allowed,
-        "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
+        "Access-Control-Allow-Methods": "POST, OPTIONS, GET, DELETE",
         "Access-Control-Allow-Headers": "Authorization, Content-Type",
         "Access-Control-Max-Age": "86400",
         "Vary": "Origin"
@@ -85,6 +85,149 @@ function firestoreValue(value) {
 
 function firestoreDocument(document) {
     return Object.fromEntries(Object.entries(document?.fields || {}).map(([key, value]) => [key, firestoreValue(value)]));
+}
+
+const PRIVATE_IMAGE_TYPES = new Map([
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+    ["image/webp", "webp"],
+    ["image/gif", "gif"],
+    ["image/avif", "avif"]
+]);
+
+function bytesToBase64(bytes) {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    return btoa(binary);
+}
+
+function getPhotosRepository(env) {
+    const repository = env.GITHUB_PHOTOS_REPO || "MasterX185/huette-dangstetten-fotos";
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+        throw new Error("GITHUB_PHOTOS_REPO muss als owner/repository konfiguriert sein");
+    }
+    return repository;
+}
+
+async function githubPhotosApi(path, options, env, raw = false) {
+    if (!env.GITHUB_PHOTOS_TOKEN) throw new Error("GITHUB_PHOTOS_TOKEN ist im Worker nicht konfiguriert");
+    const repository = getPhotosRepository(env).split("/").map(encodeURIComponent).join("/");
+    const response = await fetch(`https://api.github.com/repos/${repository}${path}`, {
+        ...options,
+        headers: {
+            Authorization: `Bearer ${env.GITHUB_PHOTOS_TOKEN}`,
+            "User-Agent": "HuetteDangstetten-Cloudflare-Worker",
+            Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            ...(!raw && options.method !== "GET" ? { "Content-Type": "application/json" } : {}),
+            ...(options.headers || {})
+        }
+    });
+    if (raw) return { response, data: null };
+    const text = await response.text();
+    let data = null;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch {
+            data = { message: text };
+        }
+    }
+    return { response, data };
+}
+
+function privatePhotoPath(path) {
+    if (!/^\/photo\/(?:profile|blog|chat|album)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/.test(path)) {
+        throw new Error("Ungültiger Bildpfad");
+    }
+    return path.slice("/photo/".length);
+}
+
+async function servePrivatePhoto(request, env, user, imagePath) {
+    if (imagePath.startsWith("album/")) {
+        const photoId = imagePath.split("/")[1].split(".")[0];
+        const photoDocumentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${photoId}`;
+        const photoDocumentResponse = await fetch(photoDocumentUrl, {
+            headers: { Authorization: `Bearer ${user.token}` }
+        });
+        if (photoDocumentResponse.status === 404) {
+            return json({ error: "Foto nicht gefunden" }, 404, request, env);
+        }
+        if (!photoDocumentResponse.ok) {
+            return json({ error: "Foto-Freigabe konnte nicht geprüft werden" }, 502, request, env);
+        }
+        const photo = firestoreDocument(await photoDocumentResponse.json());
+        const expectedUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
+        if (photo.uploadStatus !== "ready" || photo.imageUrl !== expectedUrl) {
+            return json({ error: "Foto ist nicht freigegeben" }, 404, request, env);
+        }
+    }
+
+    const { response } = await githubPhotosApi(
+        `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(env.GITHUB_PHOTOS_BRANCH || "main")}`,
+        { method: "GET" },
+        env,
+        true
+    );
+    if (!response.ok) {
+        return json({ error: response.status === 404 ? "Bild nicht gefunden" : "Privates Bild konnte nicht geladen werden" },
+            response.status === 404 ? 404 : 502, request, env);
+    }
+    const extension = imagePath.split(".").pop();
+    const contentType = [...PRIVATE_IMAGE_TYPES.entries()].find(([, allowedExtension]) => allowedExtension === extension)?.[0];
+    if (!contentType) return json({ error: "Ungültiger Bildtyp" }, 415, request, env);
+    return new Response(response.body, {
+        status: 200,
+        headers: {
+            ...corsHeaders(request, env),
+            "Content-Type": contentType,
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff"
+        }
+    });
+}
+
+async function deletePrivatePhoto(request, env, user, imagePath) {
+    const match = imagePath.match(/^album\/([0-9a-f-]{36})\.(?:jpg|png|webp|gif|avif)$/);
+    if (!match) return json({ error: "Nur Albumfotos können hier gelöscht werden" }, 400, request, env);
+    const photoId = match[1];
+    const photoUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
+    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${photoId}`;
+    const documentResponse = await fetch(documentUrl, {
+        headers: { Authorization: `Bearer ${user.token}` }
+    });
+    if (documentResponse.status === 404) return json({ error: "Foto nicht gefunden" }, 404, request, env);
+    if (!documentResponse.ok) return json({ error: "Foto-Berechtigung konnte nicht geprüft werden" }, 502, request, env);
+    const photo = firestoreDocument(await documentResponse.json());
+    const isPendingUpload = photo.uploadStatus === "pending" && !photo.imageUrl;
+    if (photo.imageUrl !== photoUrl && !isPendingUpload) {
+        return json({ error: "Bild und Albumeintrag stimmen nicht überein" }, 409, request, env);
+    }
+    if (photo.uploadedBy !== user.payload.sub && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        return json({ error: "Nur die hochladende Person oder ein Admin darf dieses Foto löschen" }, 403, request, env);
+    }
+
+    const contentPath = `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`;
+    const ref = encodeURIComponent(env.GITHUB_PHOTOS_BRANCH || "main");
+    const { response: fileResponse, data: file } = await githubPhotosApi(`${contentPath}?ref=${ref}`, { method: "GET" }, env);
+    if (fileResponse.status === 404) return json({ error: "Bilddatei wurde nicht gefunden" }, 404, request, env);
+    if (!fileResponse.ok || !file?.sha) return json({ error: "GitHub-Bilddatei konnte nicht geprüft werden" }, 502, request, env);
+
+    const { response: deleteResponse, data } = await githubPhotosApi(contentPath, {
+        method: "DELETE",
+        body: JSON.stringify({
+            message: "Remove private gallery photo",
+            sha: file.sha,
+            branch: env.GITHUB_PHOTOS_BRANCH || "main"
+        })
+    }, env);
+    if (!deleteResponse.ok) {
+        return json({ error: data?.message || "Foto konnte im privaten Repository nicht gelöscht werden" }, 502, request, env);
+    }
+    return json({ deleted: true }, 200, request, env);
 }
 
 async function getGoogleAccessToken(env) {
@@ -699,9 +842,12 @@ export default {
 
         const url = new URL(request.url);
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", notify: "/notify", emailSettings: "/email-settings", eventRequest: "/event-request" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", notify: "/notify", emailSettings: "/email-settings", eventRequest: "/event-request" }, 200, request, env);
         }
-        if (!["/upload", "/notify", "/email-settings", "/event-request"].includes(url.pathname) || request.method !== "POST") {
+        const photoRoute = url.pathname.startsWith("/photo/");
+        if (photoRoute
+            ? !["GET", "DELETE"].includes(request.method)
+            : (!["/upload", "/notify", "/email-settings", "/event-request"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -720,6 +866,18 @@ export default {
             return json({ error: "Authentifizierung fehlgeschlagen" }, 401, request, env);
         }
 
+        if (photoRoute) {
+            try {
+                const imagePath = privatePhotoPath(url.pathname);
+                return request.method === "GET"
+                    ? await servePrivatePhoto(request, env, user, imagePath)
+                    : await deletePrivatePhoto(request, env, user, imagePath);
+            } catch (error) {
+                const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 400;
+                return json({ error: error.message || "Privates Bild konnte nicht verarbeitet werden" }, status, request, env);
+            }
+        }
+
         if (url.pathname === "/notify") {
             try {
                 return json(await sendNotifications(request, env, user), 200, request, env);
@@ -736,33 +894,51 @@ export default {
             }
         }
 
-        const formData = await request.formData();
-        const image = formData.get("image");
-        const purpose = formData.get("purpose");
+        try {
+            const formData = await request.formData();
+            const image = formData.get("image");
+            const purpose = formData.get("purpose");
+            if (!["profile", "blog", "chat", "album"].includes(purpose)) {
+                return json({ error: "Ungültiger Bildzweck" }, 400, request, env);
+            }
+            if (!(image instanceof File) || !PRIVATE_IMAGE_TYPES.has(image.type)) {
+                return json({ error: "Erlaubt sind JPEG-, PNG-, WebP-, GIF- und AVIF-Bilder" }, 400, request, env);
+            }
+            if (image.size > 10 * 1024 * 1024) {
+                return json({ error: "Das Bild darf höchstens 10 MB groß sein" }, 413, request, env);
+            }
+            if (purpose === "blog" && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+                return json({ error: "Nur Admins dürfen Blogbilder hochladen" }, 403, request, env);
+            }
+            const suppliedId = formData.get("assetId");
+            if (purpose === "album" && (typeof suppliedId !== "string" || !/^[0-9a-f-]{36}$/.test(suppliedId))) {
+                return json({ error: "Die Foto-ID ist ungültig" }, 400, request, env);
+            }
 
-        if (!(image instanceof File) || !image.type.startsWith("image/")) {
-            return json({ error: "Es muss eine Bilddatei hochgeladen werden" }, 400, request, env);
+            const assetId = purpose === "album" ? suppliedId : crypto.randomUUID();
+            const fileName = `${assetId}.${PRIVATE_IMAGE_TYPES.get(image.type)}`;
+            const imagePath = `${purpose}/${fileName}`;
+            const imageBytes = new Uint8Array(await image.arrayBuffer());
+            const { response, data } = await githubPhotosApi(
+                `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`,
+                {
+                    method: "PUT",
+                    body: JSON.stringify({
+                        message: `Upload private ${purpose} image`,
+                        content: bytesToBase64(imageBytes),
+                        branch: env.GITHUB_PHOTOS_BRANCH || "main"
+                    })
+                },
+                env
+            );
+            if (!response.ok || !data?.content?.path) {
+                return json({ error: data?.message || "Upload in das private Foto-Repository fehlgeschlagen" }, 502, request, env);
+            }
+            const photoUrl = `${url.origin}/photo/${imagePath}`;
+            return json({ url: photoUrl, path: imagePath }, 200, request, env);
+        } catch (error) {
+            const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 502;
+            return json({ error: error.message || "Bild-Upload fehlgeschlagen" }, status, request, env);
         }
-        if (image.size > 10 * 1024 * 1024) {
-            return json({ error: "Das Bild darf höchstens 10 MB groß sein" }, 413, request, env);
-        }
-        if (purpose === "blog" && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
-            return json({ error: "Nur Admins dürfen Blogbilder hochladen" }, 403, request, env);
-        }
-        if (!env.IMGBB_API_KEY) {
-            return json({ error: "IMGBB_API_KEY ist im Worker nicht konfiguriert" }, 500, request, env);
-        }
-
-        const upload = new FormData();
-        upload.append("key", env.IMGBB_API_KEY);
-        upload.append("image", image, image.name || "upload-image");
-
-        const response = await fetch("https://api.imgbb.com/1/upload", { method: "POST", body: upload });
-        const result = await response.json();
-        if (!response.ok || !result?.data?.url) {
-            return json({ error: result?.error?.message || "ImgBB-Upload fehlgeschlagen" }, 502, request, env);
-        }
-
-        return json({ url: result.data.url, display_url: result.data.display_url || result.data.url }, 200, request, env);
     }
 };
