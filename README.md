@@ -49,7 +49,7 @@ Die Rangliste zeigt erfasste Getränke- und Flatratebuchungen. Sie kann nach Hü
 Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort können Administratoren:
 
 - Personen und Hüttenfeste für Buchungen auswählen;
-- die Kasse im Vollbild öffnen und Gastkonten für Personen ohne Portal-Konto anlegen;
+- die Kasse im Vollbild oder im vereinfachten Kompetenzmodus öffnen und Gastkonten für Personen ohne Portal-Konto anlegen;
 - Getränke und Flatrates verwalten und Buchungen erfassen;
 - Buchungen nach Tag prüfen und Favoriten nach häufig gebuchten Artikeln ansehen;
 - Hütten-Aufgaben erstellen, mehreren Personen zuweisen und verwalten;
