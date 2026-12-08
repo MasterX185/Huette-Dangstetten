@@ -132,6 +132,38 @@ function getEffectiveVapidKey() {
 }
 const DEFAULT_DESIGN = 'forest';
 const DEFAULT_BOTTOM_NAVIGATION = true;
+const BOTTOM_NAV_ITEMS = [
+    { id: 'home', adminOnly: false },
+    { id: 'invite', adminOnly: false },
+    { id: 'chat', adminOnly: false },
+    { id: 'blog', adminOnly: false },
+    { id: 'leaderboard', adminOnly: false },
+    { id: 'profile', adminOnly: false },
+    { id: 'hut-tasks', adminOnly: false },
+    { id: 'event-requests', adminOnly: true },
+    { id: 'admin-panel', adminOnly: true },
+    { id: 'help', adminOnly: false }
+];
+const DEFAULT_BOTTOM_NAVIGATION_ITEMS = [
+    'home', 'invite', 'chat', 'blog', 'leaderboard', 'profile'
+];
+
+function isValidBottomNavigationItems(items) {
+    return Array.isArray(items) &&
+        items.length > 0 &&
+        items.length <= BOTTOM_NAV_ITEMS.length &&
+        new Set(items).size === items.length &&
+        items.every(item => BOTTOM_NAV_ITEMS.some(option => option.id === item));
+}
+
+function normalizeBottomNavigationItems(items) {
+    if (!Array.isArray(items)) return [...DEFAULT_BOTTOM_NAVIGATION_ITEMS];
+    const validItems = [...new Set(items.filter(item =>
+        BOTTOM_NAV_ITEMS.some(option => option.id === item)
+    ))];
+    return validItems.length ? validItems : [...DEFAULT_BOTTOM_NAVIGATION_ITEMS];
+}
+
 const AVAILABLE_DESIGNS = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
     'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
@@ -387,6 +419,7 @@ async function ensureUserDocument(user) {
             tags: [],
             design: DEFAULT_DESIGN,
             bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
+            bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
             notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
             pushPreferences: { ...DEFAULT_PUSH_PREFERENCES }
         };
@@ -423,6 +456,10 @@ async function ensureUserDocument(user) {
     if (typeof data.bottomNavigation !== 'boolean') {
         await updateDoc(userRef, { bottomNavigation: DEFAULT_BOTTOM_NAVIGATION });
         data.bottomNavigation = DEFAULT_BOTTOM_NAVIGATION;
+    }
+    if (!isValidBottomNavigationItems(data.bottomNavigationItems)) {
+        data.bottomNavigationItems = normalizeBottomNavigationItems(data.bottomNavigationItems);
+        await updateDoc(userRef, { bottomNavigationItems: data.bottomNavigationItems });
     }
     return data;
 }
@@ -1233,10 +1270,33 @@ const designSelect = document.getElementById('design-select');
 const designSaveStatus = document.getElementById('design-save-status');
 const bottomNavigationCheckbox = document.getElementById('bottom-navigation-enabled');
 const bottomNavigationStatus = document.getElementById('bottom-navigation-status');
+const bottomNavigationItemsStatus = document.getElementById('bottom-navigation-items-status');
+const bottomNavigationItemCheckboxes = document.querySelectorAll('[data-bottom-navigation-item]');
 
 function applyNavigationMode(useBottomNavigation) {
     document.documentElement.dataset.navigation = useBottomNavigation ? 'bottom' : 'menu';
     if (bottomNavigationCheckbox) bottomNavigationCheckbox.checked = useBottomNavigation;
+    applyBottomNavigationItems();
+}
+
+function applyBottomNavigationItems() {
+    const selectedItems = normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems);
+    const isAdmin = currentUserData?.role === 'admin';
+
+    document.querySelectorAll('[data-bottom-nav-item]').forEach(item => {
+        const itemId = item.dataset.bottomNavItem;
+        const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
+        const isVisible = selectedItems.includes(itemId) && (!itemConfig?.adminOnly || isAdmin);
+        item.classList.toggle('hidden', !isVisible);
+    });
+
+    document.querySelectorAll('[data-bottom-navigation-option]').forEach(option => {
+        const itemId = option.dataset.bottomNavigationOption;
+        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === itemId);
+        const input = option.querySelector('input');
+        option.classList.toggle('hidden', Boolean(itemConfig?.adminOnly && !isAdmin));
+        if (input) input.checked = selectedItems.includes(itemId);
+    });
 }
 
 async function saveNavigationPreference() {
@@ -1258,6 +1318,43 @@ async function saveNavigationPreference() {
         console.error('Navigationseinstellung konnte nicht gespeichert werden:', error);
     } finally {
         bottomNavigationCheckbox.disabled = false;
+    }
+}
+
+async function saveBottomNavigationItems() {
+    const isAdmin = currentUserData?.role === 'admin';
+    const selectedItems = [...bottomNavigationItemCheckboxes]
+        .filter(checkbox => checkbox.checked)
+        .map(checkbox => checkbox.dataset.bottomNavigationItem)
+        .filter(itemId => isAdmin || !BOTTOM_NAV_ITEMS.find(item => item.id === itemId)?.adminOnly);
+
+    if (!selectedItems.length) {
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Wähle mindestens einen Bereich aus.';
+        applyBottomNavigationItems();
+        return;
+    }
+    if (!auth.currentUser || !currentUserData) {
+        applyBottomNavigationItems();
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Bitte erneut anmelden, um die Auswahl zu speichern.';
+        return;
+    }
+
+    bottomNavigationItemCheckboxes.forEach(checkbox => {
+        checkbox.disabled = true;
+    });
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { bottomNavigationItems: selectedItems });
+        currentUserData.bottomNavigationItems = selectedItems;
+        applyBottomNavigationItems();
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Auswahl gespeichert.';
+    } catch (error) {
+        applyBottomNavigationItems();
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+        console.error('Auswahl der unteren Navigation konnte nicht gespeichert werden:', error);
+    } finally {
+        bottomNavigationItemCheckboxes.forEach(checkbox => {
+            checkbox.disabled = false;
+        });
     }
 }
 
@@ -1307,6 +1404,9 @@ themeToggleBtn?.addEventListener('click', () => {
 });
 designSelect?.addEventListener('change', saveDesignPreference);
 bottomNavigationCheckbox?.addEventListener('change', saveNavigationPreference);
+bottomNavigationItemCheckboxes.forEach(checkbox => {
+    checkbox.addEventListener('change', saveBottomNavigationItems);
+});
 
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
@@ -1403,6 +1503,11 @@ menuScrim?.addEventListener('click', () => setAppMenuOpen(false));
 document.querySelectorAll('[data-menu-tab]').forEach(item => {
     item.addEventListener('click', () => selectAppMenuTab(item.dataset.menuTab));
 });
+document.querySelectorAll('[data-navigation-href]').forEach(item => {
+    item.addEventListener('click', () => {
+        window.location.href = item.dataset.navigationHref;
+    });
+});
 
 function markVisibleChatRoomRead() {
     if (!isChatRoomVisible() || !latestChatMessageTimestamp) return;
@@ -1434,27 +1539,50 @@ document.getElementById('mobile-back-btn')?.addEventListener('click', () => {
 });
 
 
-// Dynamisches Laden der HELP.md für beliebige Container
-async function loadGitHubReadme(containerId = 'github-readme-container') {
+const SUPPORT_DOCUMENTS = {
+    help: {
+        path: 'DOCUMENTATION/HELP.md',
+        label: 'Benutzerhilfe'
+    },
+    readme: {
+        path: 'README.md',
+        label: 'Projekt-README'
+    }
+};
+
+async function loadGitHubReadme(containerId = 'github-readme-container', documentKey = 'help') {
     const container = document.getElementById(containerId);
     if (!container) return;
+    const documentInfo = SUPPORT_DOCUMENTS[documentKey] || SUPPORT_DOCUMENTS.help;
+    const rawUrl = `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/${documentInfo.path}`;
+    const githubUrl = `https://github.com/MasterX185/Huette-Dangstetten/blob/main/${documentInfo.path}`;
 
-    container.innerHTML = '<span style="color: var(--text-muted); font-style: italic;">Anleitung wird geladen...</span>';
+    container.innerHTML = `<span style="color: var(--text-muted); font-style: italic;">${escapeHtml(documentInfo.label)} wird geladen...</span>`;
 
     try {
-        const response = await fetch('https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/DOCUMENTATION/HELP.md');
-        if (!response.ok) throw new Error('Anleitung konnte nicht geladen werden.');
-        
+        const response = await fetch(rawUrl);
+        if (!response.ok) throw new Error(`${documentInfo.label} konnte nicht geladen werden.`);
         const markdownText = await response.text();
         container.innerHTML = renderMarkdownToHtml(markdownText);
     } catch (err) {
         container.innerHTML = `
-            <p style="color: var(--danger);">Fehler beim Laden der Anleitung: ${escapeHtml(err.message)}</p>
-            <p><a href="https://github.com/MasterX185/Huette-Dangstetten/blob/main/DOCUMENTATION/HELP.md" target="_blank" rel="noopener" style="color: var(--primary); font-weight: 600;">Direkt auf GitHub lesen</a></p>
+            <p style="color: var(--danger);">Fehler beim Laden von ${escapeHtml(documentInfo.label)}: ${escapeHtml(err.message)}</p>
+            <p><a href="${githubUrl}" target="_blank" rel="noopener" style="color: var(--primary); font-weight: 600;">Direkt auf GitHub lesen</a></p>
         `;
     }
 }
 
+document.querySelectorAll('[data-support-document]').forEach(button => {
+    button.addEventListener('click', () => {
+        const documentKey = button.dataset.supportDocument;
+        document.querySelectorAll('[data-support-document]').forEach(documentButton => {
+            const isSelected = documentButton === button;
+            documentButton.classList.toggle('active', isSelected);
+            documentButton.setAttribute('aria-pressed', String(isSelected));
+        });
+        loadGitHubReadme('github-readme-container', documentKey);
+    });
+});
 
 // 1. "Status öffnen"-Button auf der Login-Seite aktivieren
 document.getElementById('open-event-status-btn')?.addEventListener('click', async () => {
@@ -1563,6 +1691,7 @@ authSubmitBtn?.addEventListener('click', async () => {
                 tags: [],
                 design: DEFAULT_DESIGN,
                 bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
+                bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
                 notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
             }, { merge: true });
             await sendEmailVerification(cred.user);
@@ -2150,7 +2279,7 @@ async function saveNotificationPreferences() {
     }
 }
 
-async function savePushPreferences() {
+async function savePushPreferences({ showSuccess = true } = {}) {
     if (!auth.currentUser) return;
     const pushPreferences = {};
     Object.entries(pushPreferenceFields).forEach(([key, id]) => {
@@ -2160,7 +2289,7 @@ async function savePushPreferences() {
     try {
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushPreferences });
         currentUserData.pushPreferences = pushPreferences;
-        if (status) status.innerText = 'Push-Einstellungen gespeichert.';
+        if (status && showSuccess) status.innerText = 'Push-Einstellungen gespeichert.';
     } catch (error) {
         if (status) status.innerText = `Push-Einstellungen konnten nicht gespeichert werden: ${error.message}`;
         console.error('Push-Benachrichtigungen konnten nicht gespeichert werden:', error);
@@ -2168,15 +2297,13 @@ async function savePushPreferences() {
 }
 
 async function registerPushServiceWorker() {
-    if (!('serviceWorker' in navigator)) return null;
-    if (pushServiceWorkerRegistration) return pushServiceWorkerRegistration;
-    try {
-        pushServiceWorkerRegistration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
-        return pushServiceWorkerRegistration;
-    } catch (error) {
-        console.warn('Service Worker für Push konnte nicht registriert werden:', error);
-        return null;
+    if (!('serviceWorker' in navigator)) {
+        throw new Error('Dieser Browser unterstützt keine Service Worker.');
     }
+    if (pushServiceWorkerRegistration) return pushServiceWorkerRegistration;
+    const serviceWorkerUrl = new URL('firebase-messaging-sw.js', document.baseURI);
+    pushServiceWorkerRegistration = await navigator.serviceWorker.register(serviceWorkerUrl.href);
+    return pushServiceWorkerRegistration;
 }
 
 async function showLocalWebNotification(title, body, data = {}) {
@@ -2255,7 +2382,7 @@ async function enableWebPushNotifications() {
         const messaging = getMessaging(app);
         const fcmToken = await getToken(messaging, {
             vapidKey,
-            serviceWorkerRegistration: registration || undefined
+            serviceWorkerRegistration: registration
         });
         if (!fcmToken || !auth.currentUser) {
             throw new Error('Firebase hat keinen Geräte-Token zurückgegeben.');
@@ -2322,7 +2449,7 @@ async function loadPushConfig() {
             if (await isMessagingSupported()) {
                 const fcmToken = await getToken(getMessaging(app), {
                     vapidKey: getEffectiveVapidKey(),
-                    serviceWorkerRegistration: registration || undefined
+                    serviceWorkerRegistration: registration
                 });
                 if (fcmToken && auth.currentUser && !(currentUserData?.pushTokens || []).includes(fcmToken)) {
                     const nextTokens = Array.from(new Set([fcmToken, ...(currentUserData?.pushTokens || [])])).slice(0, 10);
@@ -2392,7 +2519,7 @@ document.getElementById('notify-push-enabled')?.addEventListener('change', async
         if (!activated) {
             event.target.checked = false;
             setPushNotificationOptionsEnabled(false);
-            await savePushPreferences();
+            await savePushPreferences({ showSuccess: false });
         }
         return;
     }
@@ -3758,7 +3885,7 @@ function calculateLeaderboard(entries) {
         flatRatePurchaseCount: 0
     }]));
     entries.forEach(entry => {
-        if (!entry.userId) return;
+        if (!entry.userId || entry.voidedAt) return;
         const total = totals.get(entry.userId) || {
             userId: entry.userId,
             name: entry.userName || 'Unbekannt',

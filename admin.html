@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#183c2b">
     <title>Kasse &amp; Verwaltung | HüttenPortal</title>
+    <script>
+        const savedTheme = localStorage.getItem('huettenportal-theme');
+        document.documentElement.dataset.theme = savedTheme === 'dark' ||
+            (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)
+            ? 'dark'
+            : 'light';
+    </script>
     <link rel="stylesheet" href="style.css">
     <script type="module" src="admin.js"></script>
 </head>
@@ -35,7 +42,7 @@
         <nav class="admin-panel-tabs" aria-label="Verwaltungsbereiche">
             <button type="button" class="admin-tab-button active" data-panel-tab="cash">Kasse</button>
             <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="shopping">Amazon-Einkaufsliste</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
         </nav>
 
         <main class="admin-panel-main">
@@ -46,12 +53,15 @@
                         <h2>Kasse</h2>
                         <p>Person auswählen, Artikel buchen und Buchungen live nach Tag prüfen.</p>
                     </div>
-                    <label class="admin-field admin-event-field">
-                        <span>Hüttenfest</span>
-                        <select id="booking-event-select">
-                            <option value="">Hüttenfest auswählen</option>
-                        </select>
-                    </label>
+                    <div class="cash-heading-actions">
+                        <label class="admin-field admin-event-field">
+                            <span>Hüttenfest</span>
+                            <select id="booking-event-select">
+                                <option value="">Hüttenfest auswählen</option>
+                            </select>
+                        </label>
+                        <button id="cash-fullscreen-button" type="button" class="admin-secondary-button cash-fullscreen-button" aria-pressed="false">Vollbild</button>
+                    </div>
                 </div>
 
                 <p id="cash-status" class="admin-status" role="status" aria-live="polite"></p>
@@ -78,15 +88,33 @@
                             </label>
                         </div>
                         <div id="booking-user-list" class="booking-user-grid"></div>
+                        <details class="admin-tools-disclosure cash-guest-manager">
+                            <summary>Gastkonten verwalten</summary>
+                            <p>Für Personen ohne Portal-Konto ein Gastprofil anlegen. Sobald die Person ein richtiges Konto hat, kannst du die Käufe dorthin übertragen.</p>
+                            <form id="cash-guest-form" class="cash-guest-form">
+                                <label class="admin-field">
+                                    <span>Name der Person</span>
+                                    <input id="cash-guest-name-input" type="text" maxlength="120" autocomplete="off" required>
+                                </label>
+                                <button type="submit" class="admin-primary-button">Gastkonto anlegen</button>
+                            </form>
+                            <div>
+                                <h4>Gastkonten ohne Verknüpfung</h4>
+                                <div id="cash-guest-list" class="cash-guest-list"></div>
+                            </div>
+                        </details>
                     </div>
                 </section>
 
                 <section id="booking-products-step" class="booking-step-panel hidden">
                     <div class="booking-selected-user">
                         <button id="booking-change-user-button" type="button" class="admin-secondary-button">← Andere Person</button>
-                        <div>
-                            <p class="admin-eyebrow">Buchung für</p>
-                            <h3 id="booking-selected-user-name"></h3>
+                        <div class="booking-selected-user-summary">
+                            <span id="booking-selected-user-avatar" class="booking-user-avatar" role="img" aria-label="Profilbild"></span>
+                            <div>
+                                <p class="admin-eyebrow">Buchung für</p>
+                                <h3 id="booking-selected-user-name"></h3>
+                            </div>
                         </div>
                         <label class="admin-field booking-charge-field">
                             <span>Getränke-Buchung</span>
@@ -259,8 +287,8 @@
                 <div class="admin-section-heading">
                     <div>
                         <p class="admin-eyebrow">Planen und budgetieren</p>
-                        <h2>Amazon-Einkaufsliste</h2>
-                        <p>Preise werden manuell eingetragen; der Link öffnet das Produkt bei Amazon.</p>
+                        <h2>Einkaufsliste</h2>
+                        <p>Artikel, Links und Preise manuell eintragen und das Budget im Blick behalten.</p>
                     </div>
                 </div>
                 <p id="shopping-status" class="admin-status" role="status" aria-live="polite"></p>
@@ -286,25 +314,27 @@
                 <section class="admin-card">
                     <div class="admin-card-heading">
                         <div>
-                            <h3>Produkt hinzufügen</h3>
-                            <p>Amazon-URL und Preis eintragen. Preise werden nicht automatisch von Amazon abgerufen.</p>
+                            <h3 id="shopping-item-form-heading">Produkt hinzufügen</h3>
+                            <p>Trage den Preis selbst ein; ein Produktlink ist optional.</p>
                         </div>
                     </div>
-                    <form id="shopping-item-form" class="shopping-item-form">
+                    <form id="shopping-item-form" class="shopping-add-form">
                         <label class="admin-field">
                             <span>Produktname</span>
-                            <input id="shopping-name-input" type="text" maxlength="200" required>
+                            <input id="shopping-name-input" type="text" maxlength="200" placeholder="z. B. LED-Lichterkette" autocomplete="off" required>
                         </label>
                         <label class="admin-field">
-                            <span>Amazon-Link</span>
-                            <input id="shopping-url-input" type="url" placeholder="https://www.amazon.de/…" required>
+                            <span>Produktlink (optional)</span>
+                            <input id="shopping-url-input" type="url" placeholder="https://…" autocomplete="url">
                         </label>
                         <label class="admin-field">
                             <span>Preis in Euro</span>
-                            <input id="shopping-price-input" type="number" min="0" step="0.01" required>
+                            <input id="shopping-price-input" type="number" min="0" step="0.01" placeholder="0,00" required>
                         </label>
-                        <button type="submit" class="admin-primary-button">Zur Liste hinzufügen</button>
+                        <button id="save-shopping-item-button" type="submit" class="admin-primary-button">Produkt hinzufügen</button>
+                        <button id="cancel-shopping-item-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
                     </form>
+                    <p id="shopping-price-status" class="shopping-price-note" aria-live="polite"></p>
                 </section>
 
                 <section class="admin-card shopping-items-card">

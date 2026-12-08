@@ -65,7 +65,7 @@ Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte un
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
-* **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Die Einstellung wird für dein Konto gespeichert.
+* **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; du kannst alle verfügbaren Bereiche hinzufügen. Deine Auswahl wird für dein Konto gespeichert.
 * **Profilbild:** Lade ein eigenes Profilbild hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
@@ -93,12 +93,16 @@ Angezeigt werden Gesamtausgaben, alle ausgegebenen Getränke, Einzelkäufe, Flat
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
 * Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
 * Beim Flatrate-Kauf werden Hüttenfest, Mitglied, Preis und enthaltene Getränke als Snapshot gespeichert. Eine Flatrate gilt ausschließlich für dieses Fest.
-* Bei jeder Getränkeausgabe muss die Ausgabeart angegeben werden:
+* Getränke, die von einer für dieses Mitglied und Hüttenfest gekauften Flatrate abgedeckt sind, werden in der Kasse automatisch als kostenlos angezeigt und als Flatrate-Getränk gebucht. Sie zählen weiterhin in der Getränkestatistik.
+* Für nicht abgedeckte Getränke wählst du Einzelkauf oder Geschenk; eine passende gekaufte Flatrate wird automatisch angewendet:
   - **Einzelkauf:** der Getränkepreis wird berechnet.
   - **Flatrate:** kostenlos, aber nur mit einer vorher für dasselbe Mitglied und Fest gekauften Flatrate, die das Getränk enthält.
   - **Geschenk:** kostenlos und getrennt von bezahltem Konsum ausgewiesen.
 * Frühere Einzelkäufe bleiben Einzelkäufe, wenn später eine Flatrate gekauft wird. Admins können auch sich selbst Getränke zuteilen oder Flatrates buchen.
 * Admins können fehlerhafte Buchungen aus der Liste der letzten Buchungen löschen. Sie werden aus den Ranglisten entfernt, aber als stornierte Buchung im Auditprotokoll erhalten. Kataloglöschungen entfernen nur die Vorlage; bereits erfasste Buchungen enthalten weiterhin ihre gespeicherten Snapshots.
+* Mit **Vollbild** kannst du die Kassenansicht vergrößern. Beende den Vollbildmodus über den Button oder die Escape-Taste.
+* Unter **Gastkonten verwalten** kann ein Admin für eine Person ohne Portal-Konto ein Kassenprofil anlegen. Es ist kein Login und taucht nicht als registrierter Nutzer in Chats oder Aufgaben auf.
+* Sobald die Person ein richtiges Konto erstellt hat, wähle dieses beim Gastprofil aus und bestätige **Verknüpfen & Käufe übertragen**. Alle Buchungen einschließlich Stornos werden dem echten Konto zugeordnet; Buchungsdaten und Zeitpunkte bleiben erhalten. Danach wird das Gastprofil gelöscht und die Verknüpfung im Auditprotokoll festgehalten. Bei einem unterbrochenen Transfer kann ein Admin ihn für dasselbe Zielkonto fortsetzen.
 
 ---
 
