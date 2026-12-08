@@ -3638,6 +3638,256 @@ html.admin-checking #loading-screen {
     background: var(--background);
 }
 
+#admin-view-cash.competence-mode:fullscreen {
+    display: flex;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    max-height: 100dvh;
+    flex-direction: column;
+    gap: clamp(6px, 0.9vh, 12px);
+    overflow: hidden;
+    padding: clamp(8px, 1.4vw, 18px);
+}
+
+#admin-view-cash.competence-mode:fullscreen > .admin-section-heading {
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 10px;
+    padding: 0;
+}
+
+#admin-view-cash.competence-mode:fullscreen .cash-fullscreen-button,
+#admin-view-cash.competence-mode:fullscreen .cash-guest-manager,
+#admin-view-cash.competence-mode:fullscreen .booking-ledger-card,
+#admin-view-cash.competence-mode:fullscreen #booking-favorites-card,
+#admin-view-cash.competence-mode:fullscreen .booking-catalogue-card > .admin-tools-disclosure {
+    display: none;
+}
+
+#admin-view-cash.competence-mode:fullscreen > .admin-section-heading .admin-eyebrow,
+#admin-view-cash.competence-mode:fullscreen > .admin-section-heading > div:first-child > p:not(.admin-eyebrow) {
+    display: none;
+}
+
+#admin-view-cash.competence-mode:fullscreen .admin-section-heading h2 {
+    font-size: 1.25rem;
+}
+
+#admin-view-cash.competence-mode:fullscreen .cash-heading-actions {
+    width: 100%;
+    align-items: flex-end;
+    justify-content: flex-end;
+}
+
+#admin-view-cash.competence-mode:fullscreen .admin-event-field {
+    width: min(340px, 100%);
+}
+
+#admin-view-cash.competence-mode:fullscreen .competence-mode-button {
+    min-height: 46px;
+    white-space: nowrap;
+}
+
+#admin-view-cash.competence-mode:fullscreen > .admin-status,
+#admin-view-cash.competence-mode:fullscreen > .booking-step-nav {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-step-nav {
+    gap: 8px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-step-button {
+    min-height: 48px;
+    flex: 1 1 0;
+    font-size: 1rem;
+}
+
+#admin-view-cash.competence-mode:fullscreen > .booking-step-panel {
+    min-height: 0;
+    flex: 1 1 0;
+    overflow: hidden;
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-names-step:not(.hidden) {
+    display: flex;
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-names-step > .admin-card {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: hidden;
+    padding: clamp(10px, 1.4vw, 18px);
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-names-step .admin-card-heading {
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-names-step .admin-card-heading p {
+    display: none;
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-names-step .admin-search-field {
+    width: min(360px, 100%);
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-user-list {
+    min-height: 0;
+    flex: 1 1 auto;
+    align-content: start;
+    overflow-y: auto;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-user-button {
+    min-height: 54px;
+    padding: 8px 10px;
+}
+
+#admin-view-cash.competence-mode:fullscreen #booking-products-step:not(.hidden) {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(6px, 0.9vh, 12px);
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-selected-user {
+    min-height: 58px;
+    flex: 0 0 auto;
+    gap: 10px;
+    padding: 7px 10px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-layout {
+    min-height: 0;
+    flex: 1 1 auto;
+    align-items: stretch;
+    grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.8fr);
+    gap: 10px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-catalogue-card {
+    min-height: 0;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 8px;
+    overflow: hidden;
+    padding: 12px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-catalogue-card > .admin-card-heading {
+    flex: 0 0 auto;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-catalogue-card > .admin-card-heading p {
+    display: none;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-catalogue-tabs {
+    flex: 0 0 auto;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-product-grid {
+    min-height: 0;
+    align-content: start;
+    overflow-y: auto;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+    gap: 7px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-product-button {
+    min-height: 60px;
+    padding: 9px 36px 9px 10px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-sidebar {
+    display: block;
+    min-height: 0;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-cart-card {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    gap: 7px;
+    overflow: hidden;
+    padding: 12px;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-cart-list {
+    min-height: 0;
+    align-content: start;
+    overflow-y: auto;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-cart-item {
+    padding: 6px 0;
+}
+
+#admin-view-cash.competence-mode:fullscreen .booking-cart-quantity button {
+    width: 34px;
+    height: 34px;
+}
+
+#admin-view-cash.competence-mode:fullscreen #confirm-booking-button {
+    min-height: 50px;
+    font-size: 1rem;
+}
+
+@media (max-width: 860px) {
+    #admin-view-cash.competence-mode:fullscreen .booking-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1.15fr) minmax(140px, 0.85fr);
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-sidebar {
+        height: 100%;
+    }
+}
+
+@media (max-width: 600px) {
+    #admin-view-cash.competence-mode:fullscreen .cash-heading-actions {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .admin-event-field {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen #booking-names-step .admin-card-heading {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen #booking-names-step .admin-search-field {
+        width: 100%;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen #booking-user-list {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-product-grid {
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-step-button {
+        gap: 5px;
+        padding: 6px;
+        font-size: 0.9rem;
+    }
+}
+
 .admin-section-heading h2 {
     font-size: clamp(1.45rem, 3vw, 2rem);
 }

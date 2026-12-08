@@ -65,6 +65,7 @@ let editingFlatRateId = '';
 let editingTaskId = '';
 let excludedFlatRateDrinkIds = new Set();
 const bookingCart = new Map();
+let competenceModeActive = false;
 
 function byId(id) {
     return document.getElementById(id);
@@ -252,6 +253,30 @@ function updateCashFullscreenButton() {
     button.title = button.disabled ? 'Vollbild wird von diesem Browser nicht unterstützt.' : '';
 }
 
+function updateCompetenceModeButton() {
+    const button = byId('cash-competence-mode-button');
+    const cashView = byId('admin-view-cash');
+    if (!button || !cashView) return;
+    button.textContent = competenceModeActive ? 'Kompetenzmodus beenden' : 'Kompetenzmodus';
+    button.setAttribute('aria-pressed', String(competenceModeActive));
+    button.disabled = !competenceModeActive && typeof cashView.requestFullscreen !== 'function';
+    button.title = button.disabled
+        ? 'Der Kompetenzmodus benötigt Vollbild-Unterstützung in diesem Browser.'
+        : competenceModeActive
+            ? 'Zum normalen Admin-Panel zurückkehren'
+            : 'Einfache Kassenansicht im Vollbild öffnen';
+}
+
+function handleCashFullscreenChange() {
+    const cashView = byId('admin-view-cash');
+    if (competenceModeActive && document.fullscreenElement !== cashView) {
+        competenceModeActive = false;
+        cashView?.classList.remove('competence-mode');
+    }
+    updateCashFullscreenButton();
+    updateCompetenceModeButton();
+}
+
 async function toggleCashFullscreen() {
     const cashView = byId('admin-view-cash');
     try {
@@ -265,6 +290,47 @@ async function toggleCashFullscreen() {
     } catch (error) {
         console.error('Kasse konnte nicht im Vollbild geöffnet werden:', error);
         setStatus('cash-status', `Vollbild konnte nicht geändert werden: ${error.message}`, 'error');
+    }
+}
+
+async function toggleCompetenceMode() {
+    const cashView = byId('admin-view-cash');
+    if (!cashView) return;
+
+    if (competenceModeActive) {
+        competenceModeActive = false;
+        cashView.classList.remove('competence-mode');
+        updateCompetenceModeButton();
+        if (document.fullscreenElement === cashView) {
+            try {
+                await document.exitFullscreen();
+            } catch (error) {
+                console.error('Kompetenzmodus konnte nicht beendet werden:', error);
+                setStatus('cash-status', `Vollbild konnte nicht beendet werden: ${error.message}`, 'error');
+            }
+        }
+        return;
+    }
+
+    if (typeof cashView.requestFullscreen !== 'function') {
+        setStatus('cash-status', 'Der Kompetenzmodus benötigt Vollbild-Unterstützung in diesem Browser.', 'error');
+        return;
+    }
+
+    setActivePanel('cash');
+    competenceModeActive = true;
+    cashView.classList.add('competence-mode');
+    updateCompetenceModeButton();
+    try {
+        if (document.fullscreenElement !== cashView) {
+            await cashView.requestFullscreen();
+        }
+    } catch (error) {
+        competenceModeActive = false;
+        cashView.classList.remove('competence-mode');
+        updateCompetenceModeButton();
+        console.error('Kompetenzmodus konnte nicht geöffnet werden:', error);
+        setStatus('cash-status', `Kompetenzmodus konnte nicht geöffnet werden: ${error.message}`, 'error');
     }
 }
 
@@ -347,8 +413,10 @@ function setupSubscriptions() {
 
 function setupEventHandlers() {
     byId('cash-fullscreen-button').addEventListener('click', toggleCashFullscreen);
-    document.addEventListener('fullscreenchange', updateCashFullscreenButton);
+    byId('cash-competence-mode-button').addEventListener('click', toggleCompetenceMode);
+    document.addEventListener('fullscreenchange', handleCashFullscreenChange);
     updateCashFullscreenButton();
+    updateCompetenceModeButton();
 
     byId('booking-event-select').addEventListener('change', event => {
         selectedEventId = event.target.value;

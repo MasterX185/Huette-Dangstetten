@@ -332,7 +332,8 @@ service cloud.firestore {
     }
 
     match /cashGuests/{guestId} {
-      allow read: if isAdmin() && validCashGuestId(guestId);
+      // Collection queries cannot prove a per-document ID pattern.
+      allow read: if isAdmin();
       allow create: if isAdmin() &&
         validCashGuestId(guestId) &&
         validCashGuest(request.resource.data) &&
