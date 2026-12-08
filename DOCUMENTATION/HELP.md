@@ -10,7 +10,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Passwort vergessen:** Gib deine E-Mail-Adresse im Anmeldefeld ein und klicke auf **Passwort vergessen?**. Du erhältst umgehend einen Link zum Zurücksetzen per E-Mail.
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Darstellung (Dark Mode):** Über das Hauptmenü (oben links) kannst du jederzeit zwischen hellem und dunklem Design umschalten.
-* **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
+* **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
 
 ---
 
@@ -126,10 +126,10 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Sobald die Person ein richtiges Konto erstellt hat, wähle dieses beim Gastprofil aus und bestätige **Verknüpfen & Käufe übertragen**. Alle Buchungen einschließlich Stornos werden dem echten Konto zugeordnet; Buchungsdaten und Zeitpunkte bleiben erhalten. Danach wird das Gastprofil gelöscht und die Verknüpfung im Auditprotokoll festgehalten. Bei einem unterbrochenen Transfer kann ein Admin ihn für dasselbe Zielkonto fortsetzen.
 
 ### Registrierungsgutschein
-* Bei einem neu erstellten Konto wird automatisch ein persönlicher Gutschein **10 kaufen + 1 gratis** angelegt und im eigenen Nutzerprofil angezeigt.
-* Für den Fortschritt zählen ab Beginn desselben Hüttenfests nur bezahlte Einzelkäufe von Getränken, die als alkoholfrei markiert sind. Geschenke, Flatrate-Getränke, stornierte Buchungen und der Gutschein-Drink selbst zählen nicht.
+* Bei einem neu erstellten Konto wird automatisch ein persönlicher Gutschein **10 kaufen + 1 gratis** angelegt. Nach der Registrierung erscheint ein Popup; der Gutschein und sein Fortschritt stehen auf der Startseite.
+* Für den Fortschritt zählen ab Beginn eines Hüttenfests zehn bezahlte Einzelkäufe von Getränken, die als alkoholfrei markiert sind. Alle zehn müssen beim selben Fest gekauft werden; Käufe über mehrere Feste werden nicht zusammengerechnet. Geschenke, Flatrate-Getränke, stornierte Buchungen und der Gutschein-Drink selbst zählen nicht.
 * Eine gekaufte Flatrate bei diesem Hüttenfest schließt den Gutschein für genau dieses Fest aus. Beim Beenden des Hüttenfests verfällt der dortige Fortschritt.
-* Sobald 10 Käufe erreicht sind, kann ein Admin im Checkout den Gutschein für ein alkoholfreies Einzelkauf-Getränk auswählen. Die Einlösung ist einmalig und wird atomar mit der Buchung gespeichert.
+* Sobald 10 Käufe erreicht sind, kann ein Admin beim selben Fest den Gutschein für ein alkoholfreies Einzelkauf-Getränk auswählen. Die Einlösung ist einmalig und wird atomar mit der Buchung gespeichert; danach verschwindet der Gutschein aus den aktiven Gutscheinen.
 
 ### Nutzerprofile und Auszeichnungen
 * Unter **Nutzer** kannst du Mitglieder öffnen und deren Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichte Auszeichnungen ansehen.

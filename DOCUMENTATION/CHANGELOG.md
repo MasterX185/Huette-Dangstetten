@@ -16,6 +16,7 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - Lagerverwaltung mit manueller Inventur, automatischem Abzug nicht stornierter Getränkeausgaben und 90-Tage-Verbrauchsprognose.
 - Finanzübersicht für Kassenumsätze, bekannte Getränkekosten und getrennt ausgewiesene Einkaufslistenwerte.
 - Fotoalbum für angemeldete Mitglieder mit sofortiger Veröffentlichung und Löschrecht für Uploader oder Admins.
+- Registrierungsgutschein mit Bestätigungs-Popup und Anzeige aktiver Gutscheine samt Fortschritt auf der Startseite.
 
 ### Geändert
 

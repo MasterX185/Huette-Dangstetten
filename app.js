@@ -430,7 +430,7 @@ if (ok) {
 async function ensureUserDocument(user, profileDetails = {}) {
     if (!user) return null;
     const userRef = doc(db, "users", user.uid);
-    const data = await runTransaction(db, async transaction => {
+    const { data, created } = await runTransaction(db, async transaction => {
         const userSnapshot = await transaction.get(userRef);
         if (!userSnapshot.exists()) {
             const voucherRef = doc(db, 'registrationVouchers', user.uid);
@@ -456,7 +456,7 @@ async function ensureUserDocument(user, profileDetails = {}) {
                 status: 'available',
                 createdAt: serverTimestamp()
             });
-            return newUserData;
+            return { data: newUserData, created: true };
         }
 
         const existingData = userSnapshot.data();
@@ -465,7 +465,7 @@ async function ensureUserDocument(user, profileDetails = {}) {
             transaction.update(userRef, { name: requestedName });
             existingData.name = requestedName;
         }
-        return existingData;
+        return { data: existingData, created: false };
     });
 
     // Synchronisiert geänderte/bestätigte E-Mail-Adresse mit Firestore
@@ -500,7 +500,13 @@ async function ensureUserDocument(user, profileDetails = {}) {
         data.bottomNavigationItems = normalizeBottomNavigationItems(data.bottomNavigationItems);
         await updateDoc(userRef, { bottomNavigationItems: data.bottomNavigationItems });
     }
+    if (created) showRegistrationVoucherPopup();
     return data;
+}
+
+function showRegistrationVoucherPopup() {
+    const dialog = document.getElementById('registration-voucher-dialog');
+    if (dialog && !dialog.open) dialog.showModal();
 }
 
 // Hilfsfunktion zur Anzeige des Verifizierungs-Status
@@ -4234,16 +4240,7 @@ function getRegistrationPromoProgress(userId, event, start) {
     return { count, hasFlatRate };
 }
 
-function renderRegistrationPromoCard(userId) {
-    const container = document.getElementById('user-profile-registration-promo');
-    if (!container) return;
-    if (userId !== auth.currentUser?.uid || !ownRegistrationVoucher) {
-        container.classList.add('hidden');
-        container.innerHTML = '';
-        return;
-    }
-
-    container.classList.remove('hidden');
+function getRegistrationPromoStatusText(userId) {
     const selection = getRegistrationPromoEvent();
     let status = 'Der Gutschein kann beim nächsten Hüttenfest eingesetzt werden.';
     if (ownRegistrationVoucher.status === 'redeemed') {
@@ -4264,13 +4261,53 @@ function renderRegistrationPromoCard(userId) {
             status = `${eventName}: ${progress.count}/10 bezahlte Einzelkäufe alkoholfreier Getränke. Der Fortschritt verfällt am Festende.`;
         }
     }
-    container.innerHTML = `
-        <img src="registration-voucher.jpeg" alt="Registrierungsgutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten" loading="lazy">
-        <div>
-            <strong>Dein Registrierungsgeschenk</strong>
-            <p>${escapeHtml(status)}</p>
-        </div>
+    return status;
+}
+
+function registrationPromoCardMarkup(userId) {
+    if (userId !== auth.currentUser?.uid ||
+        ownRegistrationVoucher?.status !== 'available') return '';
+    return `
+        <article class="registration-voucher-card">
+            <img src="registration-voucher.jpeg" alt="Registrierungsgutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten" loading="lazy">
+            <div>
+                <strong>Dein Registrierungsgutschein</strong>
+                <p>${escapeHtml(getRegistrationPromoStatusText(userId))}</p>
+            </div>
+        </article>
     `;
+}
+
+function renderRegistrationPromoCard(userId) {
+    const container = document.getElementById('user-profile-registration-promo');
+    if (!container) return;
+    const markup = registrationPromoCardMarkup(userId);
+    container.classList.toggle('hidden', !markup);
+    container.innerHTML = markup;
+}
+
+function achievementVoucherCardMarkup(voucher) {
+    const drink = drinkCatalog.find(item => item.id === voucher.drinkId);
+    const reward = voucher.rewardType === 'freeDrink'
+        ? `Gratisgetränk: ${drink?.name || 'Getränk'}`
+        : voucher.discountType === 'percent'
+            ? `${voucher.discountValue}% Rabatt auf ${drink?.name || 'alkoholfreies Getränk'}`
+            : `${formatEuro(voucher.discountValueCents)} Rabatt auf ${drink?.name || 'alkoholfreies Getränk'}`;
+    return `<article class="user-achievement-card"><span class="user-achievement-icon" aria-hidden="true">🎁</span><div><strong>${escapeHtml(voucher.achievementName || 'Auszeichnungs-Gutschein')}</strong><small>${escapeHtml(reward)}</small><small>Einmalig an der Kasse einlösbar</small></div></article>`;
+}
+
+function renderHomeVouchers() {
+    const container = document.getElementById('home-vouchers-list');
+    if (!container) return;
+    const cards = [
+        registrationPromoCardMarkup(auth.currentUser?.uid || ''),
+        ...ownAchievementVouchers
+            .filter(voucher => voucher.status === 'available')
+            .map(achievementVoucherCardMarkup)
+    ].filter(Boolean);
+    container.innerHTML = cards.length
+        ? cards.join('')
+        : '<span class="home-overview-empty">Keine aktiven Gutscheine.</span>';
 }
 
 function userAvatarMarkup(user) {
@@ -4417,6 +4454,7 @@ function renderUserProfileEventChart(events) {
 }
 
 function renderUserDirectory() {
+    renderHomeVouchers();
     const directory = document.getElementById('user-directory-list');
     const detail = document.getElementById('user-profile-panel');
     const directoryPanel = document.getElementById('user-directory-panel');
@@ -4507,15 +4545,7 @@ function renderUserProfile(user) {
         renderRegistrationPromoCard(user.id);
         const availableVouchers = ownAchievementVouchers.filter(voucher => voucher.status === 'available');
         document.getElementById('user-profile-voucher-list').innerHTML = availableVouchers.length
-            ? availableVouchers.map(voucher => {
-                const drink = drinkCatalog.find(item => item.id === voucher.drinkId);
-                const reward = voucher.rewardType === 'freeDrink'
-                    ? `Gratisgetränk: ${drink?.name || 'Getränk'}`
-                    : voucher.discountType === 'percent'
-                        ? `${voucher.discountValue}% Rabatt auf ${drink?.name || 'alkoholfreies Getränk'}`
-                        : `${formatEuro(voucher.discountValueCents)} Rabatt auf ${drink?.name || 'alkoholfreies Getränk'}`;
-                return `<article class="user-achievement-card"><span class="user-achievement-icon" aria-hidden="true">🎁</span><div><strong>${escapeHtml(voucher.achievementName || 'Auszeichnungs-Gutschein')}</strong><small>${escapeHtml(reward)}</small><small>Einmalig an der Kasse einlösbar</small></div></article>`;
-            }).join('')
+            ? availableVouchers.map(achievementVoucherCardMarkup).join('')
             : '<p class="home-overview-empty">Keine offenen Gutscheine.</p>';
     } else {
         voucherSection.classList.add('hidden');
