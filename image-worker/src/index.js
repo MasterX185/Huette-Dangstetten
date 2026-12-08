@@ -91,7 +91,9 @@ async function getGoogleAccessToken(env) {
     if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON fehlt");
     const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
     const privateKey = await importPKCS8(serviceAccount.private_key, "RS256");
-    const assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/datastore" })
+    const assertion = await new SignJWT({
+        scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging"
+    })
         .setProtectedHeader({ alg: "RS256", typ: "JWT" })
         .setIssuer(serviceAccount.client_email)
         .setAudience("https://oauth2.googleapis.com/token")
@@ -168,6 +170,61 @@ function notificationPreference(user, type) {
     return preferences[type] !== false && preferences.emailEnabled !== false;
 }
 
+function pushPreference(user, type) {
+    const preferences = user.pushPreferences || {};
+    return preferences.pushEnabled === true && preferences[type] !== false;
+}
+
+async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) {
+    if (!tokens.length || !env.FIREBASE_PROJECT_ID) return { sent: 0, invalidTokens: [] };
+    const url = `https://fcm.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/messages:send`;
+    const stringData = Object.fromEntries(
+        Object.entries(data || {})
+            .filter(([, value]) => value !== undefined && value !== null)
+            .map(([key, value]) => [key, String(value)])
+    );
+    let sent = 0;
+    const invalidTokens = [];
+    for (const token of tokens) {
+        try {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${accessToken}`,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    message: {
+                        token,
+                        notification: { title, body },
+                        data: { title, body, ...stringData },
+                        webpush: {
+                            notification: {
+                                title,
+                                body,
+                                icon: "/favicon_io/android-chrome-192x192.png",
+                                badge: "/favicon_io/favicon-32x32.png"
+                            }
+                        }
+                    }
+                })
+            });
+            if (response.ok) {
+                sent += 1;
+            } else {
+                const errData = await response.json().catch(() => null);
+                const errCode = errData?.error?.details?.find(d => d.errorCode)?.errorCode || errData?.error?.status;
+                if (errCode === "UNREGISTERED" || response.status === 404) {
+                    invalidTokens.push(token);
+                }
+            }
+        } catch (err) {
+            console.warn("FCM-Push fehlgeschlagen:", err);
+        }
+    }
+    return { sent, invalidTokens };
+}
+
 function base64Utf8(value) {
     const bytes = new TextEncoder().encode(value);
     let binary = "";
@@ -239,8 +296,7 @@ async function sendNotifications(request, env, user) {
     if ((payload.type === "blog" || payload.type === "invitations") && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
-    if (!(await getEmailEnabled(env))) return { email: 0, emailEnabled: false };
-
+    const emailEnabled = await getEmailEnabled(env);
     const { token: accessToken } = await getGoogleAccessToken(env);
     const senderUser = await getUserDocument(user.payload.sub, accessToken, env);
     const senderName = senderUser?.name || senderUser?.email || "Dein Hütten-Team";
@@ -261,13 +317,36 @@ async function sendNotifications(request, env, user) {
     };
 
     const recipients = [];
+    const pushTargets = [];
     for (const uid of recipientUids) {
         const recipient = await getUserDocument(uid, accessToken, env);
         if (!recipient) continue;
-        const shouldSend = (payload.type === "invitations" || payload.type === "test") ? true : notificationPreference(recipient, payload.type);
-        if (shouldSend && recipient.email) recipients.push({ email: recipient.email, name: recipient.name || "" });
+        const shouldSendEmail = (payload.type === "invitations" || payload.type === "test") ? true : notificationPreference(recipient, payload.type);
+        if (emailEnabled && shouldSendEmail && recipient.email) {
+            recipients.push({ email: recipient.email, name: recipient.name || "" });
+        }
+        const shouldSendPush = payload.type === "test"
+            ? recipient.pushPreferences?.pushEnabled === true
+            : pushPreference(recipient, payload.type);
+        if (shouldSendPush && Array.isArray(recipient.pushTokens) && recipient.pushTokens.length) {
+            pushTargets.push({ uid, tokens: recipient.pushTokens.filter(t => typeof t === "string" && t) });
+        }
     }
-    if (!recipients.length) return { email: 0, emailEnabled: true };
+
+    let pushSent = 0;
+    for (const target of pushTargets) {
+        const pushResult = await sendFcmPushToTokens(target.tokens, title, body, { type: payload.type, ...extraParams }, accessToken, env);
+        pushSent += pushResult.sent;
+        if (pushResult.invalidTokens.length) {
+            const remainingTokens = target.tokens.filter(t => !pushResult.invalidTokens.includes(t));
+            await firestoreApi(`/users/${encodeURIComponent(target.uid)}?updateMask.fieldPaths=pushTokens`, {
+                method: "PATCH",
+                body: JSON.stringify({ fields: firestoreFields({ pushTokens: remainingTokens }) })
+            }, accessToken, env).catch(() => {});
+        }
+    }
+
+    if (!recipients.length) return { email: 0, push: pushSent, emailEnabled };
 
     const category = {
         blog: "Blogpost",
@@ -287,7 +366,8 @@ async function sendNotifications(request, env, user) {
     const archived = await archiveEmail(category, recipients, title, body, context, env);
     return {
         email: archived ? recipients.length : 0,
-        emailEnabled: archived ? true : await getEmailEnabled(env)
+        push: pushSent,
+        emailEnabled: archived ? true : emailEnabled
     };
 }
 
@@ -391,6 +471,11 @@ async function notifyEventAdmins(eventRequest, accessToken, env) {
             .filter(admin => admin.email && admin.notificationPreferences?.eventRequests !== false)
             .map(admin => ({ email: admin.email, name: admin.name || "" }));
         await archiveEmail("Event-Anfrage", recipients, subject, body, extraParams, env);
+        for (const admin of admins) {
+            if (pushPreference(admin, "eventRequests") && Array.isArray(admin.pushTokens) && admin.pushTokens.length) {
+                await sendFcmPushToTokens(admin.pushTokens.filter(t => typeof t === "string" && t), subject, body, { type: "eventRequests", requestId: eventRequest.id }, accessToken, env);
+            }
+        }
     } catch (error) {
         console.warn("E-Mail-Archiv für Event-Anfrage fehlgeschlagen:", error);
     }

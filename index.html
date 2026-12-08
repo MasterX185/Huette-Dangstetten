@@ -652,6 +652,26 @@
                 <div class="settings-section" style="font-size: 0.9rem;"><h4 class="settings-title">Deine Gruppen</h4><div id="user-profile-tags" style="margin-top: 6px;"></div></div>
 
                 <div class="settings-section notification-settings">
+                    <h4 class="settings-title">Push-Benachrichtigungen (Web-App)</h4>
+                    <p class="settings-hint">Erhalte direkte Browser- und App-Benachrichtigungen und lege fest, wofür sie ausgelöst werden.</p>
+                    <div class="settings-row" style="margin-bottom:10px;">
+                        <button id="enable-push-btn" class="small-btn" type="button">Push-Benachrichtigungen aktivieren</button>
+                        <button id="test-push-btn" class="small-btn btn-secondary" type="button">Test-Push</button>
+                        <span id="push-permission-status" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                    </div>
+                    <div class="notification-settings-grid">
+                        <label class="notification-option"><input type="checkbox" id="notify-push-enabled"><span>Push-Benachrichtigungen</span></label>
+                    </div>
+                    <div id="push-notification-options" class="notification-settings-grid" style="margin-top:8px;">
+                        <label class="notification-option"><input type="checkbox" id="notify-push-blog"><span>Neue und geänderte Blogbeiträge</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-chat"><span>Neue Chatnachrichten</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-invitations"><span>Neue und geänderte Einladungen</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
+                    </div>
+                    <span id="push-notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
+                </div>
+
+                <div class="settings-section notification-settings">
                     <h4 class="settings-title">E-Mail-Benachrichtigungen</h4>
                     <p class="settings-hint">Lege fest, welche Informationen du per E-Mail erhalten möchtest.</p>
                     <div class="notification-settings-grid">

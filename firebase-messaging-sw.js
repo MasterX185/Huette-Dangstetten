@@ -1,0 +1,46 @@
+importScripts("https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js");
+importScripts("https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging-compat.js");
+
+firebase.initializeApp({
+    apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
+    authDomain: "huette-dangstetten-3a737.firebaseapp.com",
+    databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "huette-dangstetten-3a737",
+    storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
+    messagingSenderId: "700971650309",
+    appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
+});
+
+const messaging = firebase.messaging();
+
+messaging.onBackgroundMessage((payload) => {
+    const title = payload?.notification?.title || payload?.data?.title || "HüttenPortal";
+    const body = payload?.notification?.body || payload?.data?.body || "Neue Benachrichtigung";
+    const targetUrl = payload?.data?.url || "/";
+
+    self.registration.showNotification(title, {
+        body,
+        icon: "/favicon_io/android-chrome-192x192.png",
+        badge: "/favicon_io/favicon-32x32.png",
+        tag: payload?.data?.tag || "huettenportal-notification",
+        data: { url: targetUrl }
+    });
+});
+
+self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    const targetUrl = event.notification?.data?.url || "/";
+    event.waitUntil(
+        clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+            for (const client of windowClients) {
+                if ("focus" in client) {
+                    return client.focus();
+                }
+            }
+            if (clients.openWindow) {
+                return clients.openWindow(targetUrl);
+            }
+            return undefined;
+        })
+    );
+});

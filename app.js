@@ -14,6 +14,9 @@ import {
     getDatabase, ref, set, remove, onDisconnect, onValue, push,
     serverTimestamp as realtimeServerTimestamp
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+import {
+    getMessaging, getToken, onMessage, isSupported as isMessagingSupported
+} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -71,6 +74,9 @@ let activeChatPolls = [];
 let roomReadReceiptsByUid = new Map();
 let messageReadByReaders = new Map();
 let activeMessageReadByUnsubscribes = new Map();
+let messageReactionsByMessageId = new Map();
+let activeMessageReactionsUnsubscribes = new Map();
+let openReactionPickerMessageId = null;
 let pollVotesById = new Map();
 let presenceByUid = new Map();
 let typingUserIds = new Set();
@@ -107,6 +113,16 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     invitations: true,
     eventRequests: true
 };
+const DEFAULT_PUSH_PREFERENCES = {
+    pushEnabled: false,
+    blog: true,
+    chat: true,
+    invitations: true,
+    eventRequests: true
+};
+const FCM_VAPID_KEY = window.FCM_VAPID_KEY || '';
+let pushServiceWorkerRegistration = null;
+let foregroundPushInitialized = false;
 const DEFAULT_DESIGN = 'forest';
 const DEFAULT_BOTTOM_NAVIGATION = true;
 const AVAILABLE_DESIGNS = [
@@ -364,7 +380,8 @@ async function ensureUserDocument(user) {
             tags: [],
             design: DEFAULT_DESIGN,
             bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
-            notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES }
+            notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
+            pushPreferences: { ...DEFAULT_PUSH_PREFERENCES }
         };
         await setDoc(userRef, newUserData);
         return newUserData;
@@ -381,6 +398,15 @@ async function ensureUserDocument(user) {
     if (!data.notificationPreferences) {
         await updateDoc(userRef, { notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES } });
         data.notificationPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES };
+    }
+
+    if (!data.pushPreferences) {
+        try {
+            await updateDoc(userRef, { pushPreferences: { ...DEFAULT_PUSH_PREFERENCES } });
+        } catch (err) {
+            console.warn('Push-Einstellungen konnten noch nicht initialisiert werden:', err?.message || err);
+        }
+        data.pushPreferences = { ...DEFAULT_PUSH_PREFERENCES };
     }
 
     if (!AVAILABLE_DESIGNS.includes(data.design)) {
@@ -496,6 +522,8 @@ function stopAllListeners() {
     activePollVoteUnsubscribes.clear();
     activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
     activeMessageReadByUnsubscribes.clear();
+    activeMessageReactionsUnsubscribes.forEach(unsubscribe => unsubscribe());
+    activeMessageReactionsUnsubscribes.clear();
     stopPresenceTracking();
     currentChatRoom = 'global';
     latestChatMessageTimestamp = null;
@@ -503,6 +531,8 @@ function stopAllListeners() {
     activeChatPolls = [];
     roomReadReceiptsByUid.clear();
     messageReadByReaders.clear();
+    messageReactionsByMessageId.clear();
+    openReactionPickerMessageId = null;
     pollVotesById.clear();
     lastAcknowledgedReadKeyByRoom.clear();
     acknowledgedLegacyReadByKeys.clear();
@@ -1945,6 +1975,35 @@ const notificationPreferenceFields = {
     eventRequests: 'notify-event-requests'
 };
 
+const pushPreferenceFields = {
+    pushEnabled: 'notify-push-enabled',
+    blog: 'notify-push-blog',
+    chat: 'notify-push-chat',
+    invitations: 'notify-push-invitations',
+    eventRequests: 'notify-push-event-requests'
+};
+
+function updatePushPermissionUI() {
+    const statusEl = document.getElementById('push-permission-status');
+    const enableBtn = document.getElementById('enable-push-btn');
+    if (!statusEl) return;
+    if (!('Notification' in window)) {
+        statusEl.innerText = 'Dieser Browser unterstützt keine Push-Benachrichtigungen.';
+        if (enableBtn) enableBtn.disabled = true;
+        return;
+    }
+    if (Notification.permission === 'granted') {
+        statusEl.style.color = 'var(--success)';
+        statusEl.innerText = 'Browser-Berechtigung erteilt ✓';
+    } else if (Notification.permission === 'denied') {
+        statusEl.style.color = 'var(--danger)';
+        statusEl.innerText = 'In Browser-Einstellungen blockiert';
+    } else {
+        statusEl.style.color = 'var(--text-muted)';
+        statusEl.innerText = 'Noch nicht aktiviert';
+    }
+}
+
 function renderNotificationSettings() {
     const preferences = { ...DEFAULT_NOTIFICATION_PREFERENCES, ...(currentUserData?.notificationPreferences || {}) };
     Object.entries(notificationPreferenceFields).forEach(([key, id]) => {
@@ -1952,6 +2011,14 @@ function renderNotificationSettings() {
         if (checkbox) checkbox.checked = Boolean(preferences[key]);
     });
     setEmailNotificationOptionsEnabled(preferences.emailEnabled);
+
+    const pushPrefs = { ...DEFAULT_PUSH_PREFERENCES, ...(currentUserData?.pushPreferences || {}) };
+    Object.entries(pushPreferenceFields).forEach(([key, id]) => {
+        const checkbox = document.getElementById(id);
+        if (checkbox) checkbox.checked = Boolean(pushPrefs[key]);
+    });
+    setPushNotificationOptionsEnabled(pushPrefs.pushEnabled);
+    updatePushPermissionUI();
 }
 
 function setEmailNotificationOptionsEnabled(enabled) {
@@ -1961,6 +2028,18 @@ function setEmailNotificationOptionsEnabled(enabled) {
         options.setAttribute('aria-disabled', String(!enabled));
     }
     ['notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
+        const checkbox = document.getElementById(id);
+        if (checkbox) checkbox.disabled = !enabled;
+    });
+}
+
+function setPushNotificationOptionsEnabled(enabled) {
+    const options = document.getElementById('push-notification-options');
+    if (options) {
+        options.classList.toggle('notification-options-disabled', !enabled);
+        options.setAttribute('aria-disabled', String(!enabled));
+    }
+    ['notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -1976,10 +2055,136 @@ async function saveNotificationPreferences() {
     try {
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { notificationPreferences });
         currentUserData.notificationPreferences = notificationPreferences;
-        if (status) status.innerText = 'Einstellungen gespeichert.';
+        if (status) status.innerText = 'E-Mail-Einstellungen gespeichert.';
     } catch (error) {
         if (status) status.innerText = `Einstellungen konnten nicht gespeichert werden: ${error.message}`;
         console.error('E-Mail-Benachrichtigungen konnten nicht gespeichert werden:', error);
+    }
+}
+
+async function savePushPreferences() {
+    if (!auth.currentUser) return;
+    const pushPreferences = {};
+    Object.entries(pushPreferenceFields).forEach(([key, id]) => {
+        pushPreferences[key] = Boolean(document.getElementById(id)?.checked);
+    });
+    const status = document.getElementById('push-notification-status');
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushPreferences });
+        currentUserData.pushPreferences = pushPreferences;
+        if (status) status.innerText = 'Push-Einstellungen gespeichert.';
+    } catch (error) {
+        if (status) status.innerText = `Push-Einstellungen konnten nicht gespeichert werden: ${error.message}`;
+        console.error('Push-Benachrichtigungen konnten nicht gespeichert werden:', error);
+    }
+}
+
+async function registerPushServiceWorker() {
+    if (!('serviceWorker' in navigator)) return null;
+    if (pushServiceWorkerRegistration) return pushServiceWorkerRegistration;
+    try {
+        pushServiceWorkerRegistration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
+        return pushServiceWorkerRegistration;
+    } catch (error) {
+        console.warn('Service Worker für Push konnte nicht registriert werden:', error);
+        return null;
+    }
+}
+
+async function showLocalWebNotification(title, body, data = {}) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+        const registration = await registerPushServiceWorker();
+        if (registration && typeof registration.showNotification === 'function') {
+            await registration.showNotification(title, {
+                body,
+                icon: '/favicon_io/android-chrome-192x192.png',
+                badge: '/favicon_io/favicon-32x32.png',
+                tag: data.tag || 'huettenportal-notification',
+                data
+            });
+            return;
+        }
+        new Notification(title, {
+            body,
+            icon: '/favicon_io/android-chrome-192x192.png'
+        });
+    } catch (error) {
+        console.warn('Lokale Browser-Benachrichtigung fehlgeschlagen:', error);
+    }
+}
+
+async function initForegroundPushListener() {
+    if (foregroundPushInitialized) return;
+    try {
+        if (!(await isMessagingSupported())) return;
+        const messaging = getMessaging(app);
+        foregroundPushInitialized = true;
+        onMessage(messaging, (payload) => {
+            const title = payload?.notification?.title || payload?.data?.title || 'HüttenPortal';
+            const body = payload?.notification?.body || payload?.data?.body || 'Neue Benachrichtigung';
+            showRsvpToast(`${title}: ${body}`, 'info');
+            if (document.visibilityState !== 'visible' || !document.hasFocus()) {
+                showLocalWebNotification(title, body, payload?.data || {});
+            }
+        });
+    } catch (error) {
+        console.warn('Foreground-Push-Listener nicht aktiv:', error);
+    }
+}
+
+async function enableWebPushNotifications() {
+    const status = document.getElementById('push-notification-status');
+    if (!('Notification' in window)) {
+        if (status) status.innerText = 'Dieser Browser unterstützt keine Push-Benachrichtigungen.';
+        return false;
+    }
+    try {
+        const permission = await Notification.requestPermission();
+        updatePushPermissionUI();
+        if (permission !== 'granted') {
+            if (status) status.innerText = 'Push-Berechtigung wurde nicht erteilt.';
+            const masterCheckbox = document.getElementById('notify-push-enabled');
+            if (masterCheckbox) {
+                masterCheckbox.checked = false;
+                setPushNotificationOptionsEnabled(false);
+            }
+            return false;
+        }
+
+        const registration = await registerPushServiceWorker();
+        let savedToken = '';
+        if (FCM_VAPID_KEY && await isMessagingSupported()) {
+            const messaging = getMessaging(app);
+            const fcmToken = await getToken(messaging, {
+                vapidKey: FCM_VAPID_KEY,
+                serviceWorkerRegistration: registration || undefined
+            });
+            if (fcmToken && auth.currentUser) {
+                savedToken = fcmToken;
+                const existingTokens = Array.isArray(currentUserData?.pushTokens) ? currentUserData.pushTokens : [];
+                const nextTokens = Array.from(new Set([fcmToken, ...existingTokens])).slice(0, 10);
+                await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushTokens: nextTokens });
+                currentUserData.pushTokens = nextTokens;
+            }
+        }
+        await initForegroundPushListener();
+
+        const masterCheckbox = document.getElementById('notify-push-enabled');
+        if (masterCheckbox) masterCheckbox.checked = true;
+        setPushNotificationOptionsEnabled(true);
+        await savePushPreferences();
+
+        if (status) {
+            status.innerText = savedToken
+                ? 'Push-Benachrichtigungen aktiv (Hintergrund-Push + Browser-Mitteilungen).'
+                : 'Push-Benachrichtigungen aktiv (Browser-Mitteilungen bei geöffneter Web-App; für geschlossene App FCM_VAPID_KEY hinterlegen).';
+        }
+        return true;
+    } catch (error) {
+        console.error('Push-Aktivierung fehlgeschlagen:', error);
+        if (status) status.innerText = `Push-Aktivierung fehlgeschlagen: ${error.message}`;
+        return false;
     }
 }
 
@@ -2031,6 +2236,37 @@ async function loadAdminEmailSetting() {
 document.getElementById('notify-email-enabled')?.addEventListener('change', (event) => {
     setEmailNotificationOptionsEnabled(event.target.checked);
     saveNotificationPreferences();
+});
+
+['notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-event-requests'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', savePushPreferences);
+});
+document.getElementById('notify-push-enabled')?.addEventListener('change', async (event) => {
+    const enabled = event.target.checked;
+    setPushNotificationOptionsEnabled(enabled);
+    if (enabled && 'Notification' in window && Notification.permission !== 'granted') {
+        await enableWebPushNotifications();
+        return;
+    }
+    if (enabled) {
+        await registerPushServiceWorker();
+        await initForegroundPushListener();
+    }
+    await savePushPreferences();
+});
+document.getElementById('enable-push-btn')?.addEventListener('click', enableWebPushNotifications);
+document.getElementById('test-push-btn')?.addEventListener('click', async () => {
+    const status = document.getElementById('push-notification-status');
+    if (!('Notification' in window)) {
+        if (status) status.innerText = 'Dieser Browser unterstützt keine Push-Benachrichtigungen.';
+        return;
+    }
+    if (Notification.permission !== 'granted') {
+        const granted = await enableWebPushNotifications();
+        if (!granted) return;
+    }
+    await showLocalWebNotification('HüttenPortal Test-Push', 'Push-Benachrichtigungen sind aktiv!', { tag: 'test-push' });
+    if (status) status.innerText = 'Test-Push wurde ausgelöst.';
 });
 
 document.getElementById('admin-email-enabled')?.addEventListener('change', async (event) => {
@@ -2123,6 +2359,9 @@ function initApp() {
     loadInvitations();
     loadBlogs();
     loadDrinkLeaderboardData();
+    if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
+        registerPushServiceWorker().then(() => initForegroundPushListener());
+    }
     selectAppMenuTab('home');
 }
 
@@ -3933,7 +4172,21 @@ window.updateAndResendInvitation = async (invId) => {
         });
         invitationSaved = true;
 
-        const result = await dispatchNotifications('invitations', selectedUsers.map(user => user.id), subjectTemplate || 'Einladung aktualisiert', messageTemplate || datetime, { invitationId: invId, datetime, mapsUrl });
+        const portalUrl = "https://huette-dangstetten.vercel.app/";
+        const result = await dispatchNotifications(
+            'invitations',
+            selectedUsers.map(user => user.id),
+            subjectTemplate || 'Einladung aktualisiert',
+            messageTemplate || datetime,
+            {
+                invitationId: invId,
+                datetime,
+                maps_url: mapsUrl,
+                portal_url: portalUrl,
+                rsvp_yes_url: `${portalUrl}?rsvp_inv=${invId}&rsvp_status=yes`,
+                rsvp_no_url: `${portalUrl}?rsvp_inv=${invId}&rsvp_status=no`
+            }
+        );
 
         resetSendButtonToCreate();
         alert(result?.emailEnabled === false
@@ -4161,6 +4414,7 @@ function subscribeHomeUnreadRoom(room) {
                 collection(db, `chats/${room.id}/messages`),
                 where('createdAt', '>', readAt)
             );
+            let isInitialUnreadSnapshot = true;
             const unsubscribe = onSnapshot(messagesQuery, snapshot => {
                 if (auth.currentUser?.uid !== uid) return;
                 const latestReadAt = homeUnreadReadAt.get(room.id) || readAt;
@@ -4170,6 +4424,20 @@ function subscribeHomeUnreadRoom(room) {
                         && data.createdAt
                         && isTimestampAfter(data.createdAt, latestReadAt);
                 }).length;
+                if (!isInitialUnreadSnapshot
+                    && currentUserData?.pushPreferences?.pushEnabled
+                    && currentUserData?.pushPreferences?.chat !== false
+                    && (document.visibilityState !== 'visible' || !document.hasFocus() || currentChatRoom !== room.id || tabChatContent?.classList.contains('hidden'))) {
+                    snapshot.docChanges().forEach(change => {
+                        if (change.type !== 'added') return;
+                        const data = change.doc.data();
+                        if (data?.senderUid === uid || data?.senderEmail === auth.currentUser?.email) return;
+                        const senderName = data?.senderName || data?.senderEmail || 'Neue Nachricht';
+                        const preview = data?.text || 'hat ein Bild geteilt.';
+                        showLocalWebNotification(room.title || 'Neue Chatnachricht', `${senderName}: ${preview}`, { tag: `chat-${room.id}` });
+                    });
+                }
+                isInitialUnreadSnapshot = false;
                 homeUnreadErrors.delete(room.id);
                 homeUnreadCounts.set(room.id, unreadCount);
                 renderHomeOverview();
@@ -4756,6 +5024,94 @@ function buildPollCardElement(poll) {
     return card;
 }
 
+const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏'];
+
+function clearMessageReactionsListeners() {
+    activeMessageReactionsUnsubscribes.forEach(unsubscribe => unsubscribe());
+    activeMessageReactionsUnsubscribes.clear();
+    messageReactionsByMessageId.clear();
+    openReactionPickerMessageId = null;
+}
+
+function syncMessageReactionsListeners(roomId) {
+    if (currentChatRoom !== roomId || !auth.currentUser) return;
+    const watchedMessages = activeChatMessages
+        .filter(message => !message.hasPendingWrites)
+        .slice(-50);
+    const targetIds = new Set(watchedMessages.map(message => message.id));
+
+    activeMessageReactionsUnsubscribes.forEach((unsubscribe, messageId) => {
+        if (!targetIds.has(messageId)) {
+            unsubscribe();
+            activeMessageReactionsUnsubscribes.delete(messageId);
+            messageReactionsByMessageId.delete(messageId);
+        }
+    });
+
+    watchedMessages.forEach(message => {
+        if (activeMessageReactionsUnsubscribes.has(message.id)) return;
+        const unsubscribe = onSnapshot(
+            collection(db, `chats/${roomId}/messages/${message.id}/reactions`),
+            snapshot => {
+                if (currentChatRoom !== roomId) return;
+                const byUser = new Map();
+                snapshot.forEach(docSnap => {
+                    byUser.set(docSnap.id, docSnap.data());
+                });
+                messageReactionsByMessageId.set(message.id, byUser);
+                renderActiveChatTimeline();
+            },
+            error => {
+                console.error(`Reaktionen für Nachricht ${message.id} konnten nicht geladen werden:`, error);
+            }
+        );
+        activeMessageReactionsUnsubscribes.set(message.id, unsubscribe);
+    });
+}
+
+async function toggleMessageReaction(messageId, emoji) {
+    if (!auth.currentUser || !messageId || !emoji) return;
+    const uid = auth.currentUser.uid;
+    const roomId = currentChatRoom;
+    const byUser = messageReactionsByMessageId.get(messageId) || new Map();
+    const existing = byUser.get(uid)?.emojis;
+    const currentEmojis = Array.isArray(existing) ? existing.slice() : [];
+    const nextEmojis = currentEmojis.includes(emoji)
+        ? currentEmojis.filter(item => item !== emoji)
+        : [...currentEmojis, emoji].slice(0, 10);
+
+    openReactionPickerMessageId = null;
+    const reactionRef = doc(db, `chats/${roomId}/messages/${messageId}/reactions`, uid);
+    try {
+        if (!nextEmojis.length) {
+            await deleteDoc(reactionRef);
+        } else {
+            await setDoc(reactionRef, {
+                roomId,
+                emojis: nextEmojis,
+                userName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
+                updatedAt: serverTimestamp()
+            });
+        }
+    } catch (error) {
+        if (error?.code === 'permission-denied') {
+            setChatInputStatus('Reaktion konnte nicht gespeichert werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
+            return;
+        }
+        console.error('Reaktion konnte nicht gespeichert werden:', error);
+        setChatInputStatus(`Reaktion konnte nicht gespeichert werden: ${error.message}`);
+    }
+}
+
+document.addEventListener('click', (event) => {
+    if (!openReactionPickerMessageId) return;
+    if (event.target instanceof Element && (event.target.closest('.msg-reaction-picker') || event.target.closest('.msg-react-btn'))) {
+        return;
+    }
+    openReactionPickerMessageId = null;
+    renderActiveChatTimeline();
+});
+
 function renderActiveChatTimeline() {
     const container = document.getElementById('chat-messages');
     if (!container) return;
@@ -4832,12 +5188,80 @@ function renderActiveChatTimeline() {
         const avatar = document.createElement('div');
         avatar.className = 'message-avatar';
         avatar.innerHTML = getAvatarMarkup(sender);
+
+        const contentCol = document.createElement('div');
+        contentCol.className = 'message-content-col';
+        const bubbleWrap = document.createElement('div');
+        bubbleWrap.className = 'message-bubble-wrap';
+        bubbleWrap.appendChild(msgDiv);
+
+        if (!message.hasPendingWrites) {
+            const reactBtn = document.createElement('button');
+            reactBtn.type = 'button';
+            reactBtn.className = `msg-react-btn${openReactionPickerMessageId === message.id ? ' active' : ''}`;
+            reactBtn.title = 'Auf Nachricht reagieren';
+            reactBtn.setAttribute('aria-label', 'Auf Nachricht reagieren');
+            reactBtn.textContent = '☺';
+            reactBtn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                openReactionPickerMessageId = openReactionPickerMessageId === message.id ? null : message.id;
+                renderActiveChatTimeline();
+            });
+            bubbleWrap.appendChild(reactBtn);
+        }
+        contentCol.appendChild(bubbleWrap);
+
+        const reactionsForMsg = messageReactionsByMessageId.get(message.id);
+        const myEmojis = new Set(reactionsForMsg?.get(auth.currentUser?.uid)?.emojis || []);
+        if (reactionsForMsg && reactionsForMsg.size > 0) {
+            const counts = new Map();
+            reactionsForMsg.forEach((reactionData, reactorUid) => {
+                const user = usersList.find(u => u.id === reactorUid);
+                const reactorName = user?.name || reactionData?.userName || user?.email || 'Nutzer';
+                (reactionData?.emojis || []).forEach(emoji => {
+                    if (!counts.has(emoji)) counts.set(emoji, []);
+                    counts.get(emoji).push(reactorName);
+                });
+            });
+            if (counts.size > 0) {
+                const reactionsBar = document.createElement('div');
+                reactionsBar.className = 'msg-reactions';
+                counts.forEach((names, emoji) => {
+                    const pill = document.createElement('button');
+                    pill.type = 'button';
+                    pill.className = `msg-reaction-pill${myEmojis.has(emoji) ? ' reacted' : ''}`;
+                    pill.title = names.join(', ');
+                    pill.innerHTML = `<span>${escapeHtml(emoji)}</span><span>${names.length}</span>`;
+                    pill.addEventListener('click', () => toggleMessageReaction(message.id, emoji));
+                    reactionsBar.appendChild(pill);
+                });
+                contentCol.appendChild(reactionsBar);
+            }
+        }
+
+        if (openReactionPickerMessageId === message.id) {
+            const picker = document.createElement('div');
+            picker.className = 'msg-reaction-picker';
+            QUICK_REACTION_EMOJIS.forEach(emoji => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `msg-reaction-emoji-btn${myEmojis.has(emoji) ? ' reacted' : ''}`;
+                btn.textContent = emoji;
+                btn.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    toggleMessageReaction(message.id, emoji);
+                });
+                picker.appendChild(btn);
+            });
+            contentCol.appendChild(picker);
+        }
+
         if (isMe) {
-            row.appendChild(msgDiv);
+            row.appendChild(contentCol);
             row.appendChild(avatar);
         } else {
             row.appendChild(avatar);
-            row.appendChild(msgDiv);
+            row.appendChild(contentCol);
         }
         container.appendChild(row);
     });
@@ -4976,6 +5400,7 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     activeChatMessages = [];
     activeChatPolls = [];
     roomReadReceiptsByUid = new Map();
+    clearMessageReactionsListeners();
     hasLoadedActiveChatMessages = false;
     const messagesContainer = document.getElementById('chat-messages');
     if (messagesContainer) messagesContainer.innerHTML = '<em>Nachrichten werden geladen …</em>';
@@ -5033,6 +5458,7 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
             if (readReceiptsPermissionDenied) {
                 syncPerMessageReadByListeners(roomId);
             }
+            syncMessageReactionsListeners(roomId);
             renderActiveChatTimeline();
         },
         error => {
