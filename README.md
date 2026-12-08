@@ -1,6 +1,6 @@
 # HüttenPortal Dangstetten
 
-Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog, Benachrichtigungen, Getränkerangliste und einem Admin-Bereich.
+Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog, Fotoalbum, Benachrichtigungen, Getränkerangliste und einem Admin-Bereich.
 
 ## Inhaltsverzeichnis
 
@@ -22,7 +22,7 @@ Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen
 
 ### Navigation und Darstellung
 
-Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet.
+Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
 
 Das Portal bietet einen hellen und dunklen Modus sowie mehrere persönliche Designs. Die Einstellungen werden für dein Konto gespeichert.
 
@@ -37,6 +37,8 @@ Das Portal bietet einen hellen und dunklen Modus sowie mehrere persönliche Desi
 Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Auf einzelne Nachrichten kann mit einem Antwort-Zitat geantwortet werden; ein Klick auf das Zitat springt zur ursprünglichen Nachricht. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
 
 Im Blog veröffentlicht das Team Neuigkeiten. Beiträge werden in der App angezeigt; E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen.
+
+Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Neue Profil-, Chat-, Blog- und Albumfotos liegen im privaten GitHub-Repository und werden über den authentifizierten Cloudflare Worker geladen. Nur angemeldete Mitglieder sehen diese Bilder; die hochladende Person und Admins können Albumfotos löschen. Bereits vorhandene ImgBB-Bilder werden nicht automatisch migriert und bleiben bis zum erneuten Hochladen beim bisherigen Anbieter.
 
 ### Rangliste und Aufgaben
 
@@ -54,6 +56,8 @@ Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort könne
 - Buchungen nach Tag prüfen und Favoriten nach häufig gebuchten Artikeln ansehen;
 - Hütten-Aufgaben erstellen, mehreren Personen zuweisen und verwalten;
 - ein Budget und eine Einkaufsliste verwalten;
+- im Tab **Lagerverwaltung** gezählte Getränkebestände erfassen und den voraussichtlichen Verbrauch berechnen;
+- in der **Finanzübersicht** Kassenumsätze, bekannte Getränkekosten und Einkaufslistenwerte getrennt prüfen;
 - Kassenrabatte für den gesamten Warenkorb oder ausgewählte Artikel in Prozent oder Euro vergeben;
 - Auszeichnungen für ausdrücklich als alkoholfrei markierte Getränke einrichten und zwischen Nachricht, Gratisgetränk oder Einmalrabatt als Belohnung wählen.
 
@@ -61,7 +65,9 @@ Eine Buchung enthält einen Snapshot der damals gültigen Preise und Artikel. Ge
 
 Die Kassenstatistik zeigt Einnahmen nach Rabatten, Rabattbeträge, ausgegebene Getränke und verkaufte Flatrates für den Gesamtzeitraum sowie das ausgewählte Fest und den ausgewählten Tag. Rabatte werden als unveränderliche Buchungsdaten gespeichert; Profilstatistiken und Ranglisten berücksichtigen den tatsächlich zu zahlenden Betrag. Für Getränke können optionale Stückkosten gepflegt werden; der ausgewiesene Überschuss zieht nur bekannte Getränkekosten ab und ist keine steuerliche Gewinnberechnung. Ältere Buchungen ohne Kostensnapshot sind darin als fehlende Kosten markiert. Admins können ein Fest beenden und die Artikel- und Ausgabenstatistik an Personen mit Zusage über deren aktivierte E-Mail- und Push-Kanäle übermitteln. Eine Promille-Schätzung wird nicht angezeigt, weil Buchungsdaten keine verlässliche Messung des Blutalkoholspiegels ermöglichen.
 
-Im **Nutzer**-Bereich können alle Mitglieder Profile mit Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichten Auszeichnungen öffnen. Admins legen Auszeichnungen nach Getränk, Zielmenge und zählenden Buchungsarten (Einzelkauf, Geschenk, Flatrate-Getränk) fest. Es zählen ausschließlich Buchungen mit gespeichertem Alkoholfrei-Snapshot; historische Buchungen ohne diese Kennzeichnung werden nicht nachträglich als alkoholfrei gewertet. Eine Auszeichnung wird einmalig vergeben und löst eine Mitteilung gemäß den persönlichen Benachrichtigungseinstellungen aus. Die Auswertung läuft, wenn ein Admin das Admin-Panel geöffnet hat; wird der Schwellwert bei geschlossenem Panel erreicht, erfolgt die Vergabe beim nächsten Öffnen.
+Die Lagerverwaltung benötigt eine manuelle Anfangsinventur je Getränk. Anschließend zieht sie nicht stornierte Ausgaben automatisch ab und schätzt die Reichweite anhand des durchschnittlichen Verbrauchs im verfügbaren Zeitraum der letzten 90 Tage. Das ist eine Orientierung, keine Liefer- oder Verbrauchsgarantie. Einkaufslistenwerte sind Planungswerte und werden nicht zusätzlich vom Kassenüberschuss abgezogen.
+
+Im **Nutzer**-Bereich können alle Mitglieder Profile mit Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichten Auszeichnungen öffnen. Die Feststatistik kann eine ausgewählte Kennzahl über mehrere Hüttenfeste als Balken-, Säulen- oder Kuchendiagramm vergleichen. Admins legen Auszeichnungen nach Getränk, Zielmenge und zählenden Buchungsarten (Einzelkauf, Geschenk, Flatrate-Getränk) fest. Es zählen ausschließlich Getränke, die im Produktkatalog als alkoholfrei markiert sind, und Buchungen mit gespeichertem Alkoholfrei-Snapshot; historische Buchungen ohne diese Kennzeichnung werden nicht nachträglich als alkoholfrei gewertet. Die Auszeichnungs-Auswahl zeigt auch nicht markierte oder archivierte Getränke, weist aber darauf hin, warum sie nicht auswählbar sind. Eine Auszeichnung wird einmalig vergeben und löst eine Mitteilung gemäß den persönlichen Benachrichtigungseinstellungen aus. Die Auswertung läuft, wenn ein Admin das Admin-Panel geöffnet hat; wird der Schwellwert bei geschlossenem Panel erreicht, erfolgt die Vergabe beim nächsten Öffnen.
 
 Eine Auszeichnung kann einen Einmalgutschein für ein alkoholfreies Gratisgetränk oder einen Rabattgutschein enthalten. Admins lösen ihn im Kassen-Checkout ein; der Gutschein wird zusammen mit der Buchung atomar als verwendet markiert und kann nicht ein zweites Mal eingesetzt werden. Manuelle Checkout-Rabatte und Gutscheine werden als getrennte Rabatte auf die betreffenden Positionen gespeichert.
 
@@ -122,11 +128,11 @@ npm install
 npx wrangler login
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GITHUB_TOKEN
-npx wrangler secret put IMGBB_API_KEY
+npx wrangler secret put GITHUB_PHOTOS_TOKEN
 npx wrangler deploy
 ```
 
-Der Worker verwendet außerdem die in `image-worker/wrangler.toml` hinterlegte Firebase-Projekt-ID. Secrets werden bei Wrangler interaktiv eingegeben und nicht in die TOML-Datei oder den Quellcode geschrieben.
+Erstelle zuvor das private Repository `MasterX185/huette-dangstetten-fotos`. `GITHUB_PHOTOS_TOKEN` muss ein Fine-grained Personal Access Token mit `Contents: Read and write` sein, das ausschließlich dieses Foto-Repository erreicht. Das bestehende `GITHUB_TOKEN` bleibt separat für das private E-Mail-Repository. Der Worker verwendet außerdem die in `image-worker/wrangler.toml` hinterlegte Repository- und Firebase-Projekt-Konfiguration. Secrets werden bei Wrangler interaktiv eingegeben und niemals in die TOML-Datei oder den Quellcode geschrieben. Alte Bilder bei ImgBB werden nicht automatisch migriert.
 
 ### Push-Mitteilungen
 

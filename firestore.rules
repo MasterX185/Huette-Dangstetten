@@ -7,7 +7,8 @@ service cloud.firestore {
 
     function validCatalogItem(data, isFlatRate) {
       return data.keys().hasOnly([
-          'name', 'priceCents', 'costCents', 'alcoholFree', 'active', 'drinkIds', 'createdAt', 'updatedAt'
+          'name', 'priceCents', 'costCents', 'alcoholFree', 'stockQuantity', 'stockUnit',
+          'stockCountedAt', 'active', 'drinkIds', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string &&
         data.name.size() > 0 &&
@@ -17,11 +18,28 @@ service cloud.firestore {
         data.active is bool &&
         (isFlatRate
           ? data.drinkIds is list && data.drinkIds.size() > 0 &&
-            !data.keys().hasAny(['costCents', 'alcoholFree'])
+            !data.keys().hasAny(['costCents', 'alcoholFree', 'stockQuantity', 'stockUnit', 'stockCountedAt'])
           : !data.keys().hasAny(['drinkIds']) &&
             (!data.keys().hasAny(['costCents']) ||
               (data.costCents is int && data.costCents >= 0)) &&
-            (!data.keys().hasAny(['alcoholFree']) || data.alcoholFree is bool)) &&
+            (!data.keys().hasAny(['alcoholFree']) || data.alcoholFree is bool) &&
+            (!data.keys().hasAny(['stockQuantity']) ||
+              (data.stockQuantity is int &&
+                data.stockQuantity >= 0 &&
+                data.stockQuantity <= 1000000 &&
+                data.keys().hasAll(['stockUnit', 'stockCountedAt']) &&
+                data.stockUnit is string &&
+                data.stockUnit.size() > 0 &&
+                data.stockUnit.size() <= 32 &&
+                data.stockCountedAt is timestamp)) &&
+            (!data.keys().hasAny(['stockUnit']) ||
+              (data.stockUnit is string &&
+                data.stockUnit.size() > 0 &&
+                data.stockUnit.size() <= 32 &&
+                data.keys().hasAny(['stockQuantity']))) &&
+            (!data.keys().hasAny(['stockCountedAt']) ||
+              (data.stockCountedAt is timestamp &&
+                data.keys().hasAny(['stockQuantity'])))) &&
         (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
         (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
     }
@@ -794,6 +812,40 @@ service cloud.firestore {
           );
         allow delete: if isAdmin() || (canAccessChatRoom(roomId) && request.auth.uid == voterId);
       }
+    }
+
+    match /galleryPhotos/{photoId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.uploadStatus == 'ready' ||
+          request.auth.uid == resource.data.uploadedBy ||
+          isAdmin());
+      allow create: if isAuthenticated() &&
+        photoId.matches('^[0-9a-f-]{36}$') &&
+        request.resource.data.keys().hasOnly([
+          'caption', 'eventName', 'uploadedBy', 'uploadedByName', 'uploadStatus', 'createdAt'
+        ]) &&
+        request.resource.data.uploadedBy == request.auth.uid &&
+        request.resource.data.uploadedByName is string &&
+        request.resource.data.uploadedByName.size() <= 120 &&
+        request.resource.data.caption is string &&
+        request.resource.data.caption.size() <= 300 &&
+        request.resource.data.eventName is string &&
+        request.resource.data.eventName.size() <= 120 &&
+        request.resource.data.uploadStatus == 'pending' &&
+        request.resource.data.createdAt is timestamp;
+      allow update: if isAuthenticated() &&
+        resource.data.uploadedBy == request.auth.uid &&
+        resource.data.uploadStatus == 'pending' &&
+        request.resource.data.uploadStatus == 'ready' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['imageUrl', 'uploadStatus']) &&
+        request.resource.data.imageUrl is string &&
+        request.resource.data.imageUrl.matches(
+          '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/photo/album/' +
+          photoId +
+          '\\.(jpg|png|webp|gif|avif)$'
+        );
+      allow delete: if isAuthenticated() &&
+        (isAdmin() || request.auth.uid == resource.data.uploadedBy);
     }
   }
 }

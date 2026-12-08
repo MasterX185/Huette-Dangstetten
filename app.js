@@ -19,6 +19,10 @@ import {
     getMessaging, getToken, onMessage, isSupported as isMessagingSupported
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging.js";
 import { dispatchNotifications } from "./notifications.js";
+import {
+    IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
+    initializePrivateImageLoader, isPrivateImageUrl
+} from "./private-images.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -30,7 +34,6 @@ const firebaseConfig = {
     appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
 };
 
-const IMAGE_UPLOAD_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/upload";
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 
@@ -70,6 +73,7 @@ let activeUnsubscribes = [];
 let invitationsCache = {};
 let appInitialized = false;
 let appBackNavigationInitialized = false;
+let currentAppTab = 'home';
 let guestRequestSession = null;
 let adminEventRequests = [];
 let activeAdminEventRequest = null;
@@ -77,6 +81,7 @@ let homePendingInvitations = [];
 let homeUpcomingEvents = [];
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
+let galleryPhotos = [];
 let activeChatMessages = [];
 let activeChatPolls = [];
 let replyingToChatMessage = null;
@@ -150,6 +155,7 @@ const BOTTOM_NAV_ITEMS = [
     { id: 'invite', adminOnly: false },
     { id: 'chat', adminOnly: false },
     { id: 'blog', adminOnly: false },
+    { id: 'gallery', adminOnly: false },
     { id: 'leaderboard', adminOnly: false },
     { id: 'members', adminOnly: false },
     { id: 'profile', adminOnly: false },
@@ -161,6 +167,7 @@ const BOTTOM_NAV_ITEMS = [
 const DEFAULT_BOTTOM_NAVIGATION_ITEMS = [
     'home', 'invite', 'chat', 'blog', 'leaderboard', 'members', 'profile'
 ];
+const APP_HISTORY_TABS = ['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help'];
 
 function isValidBottomNavigationItems(items) {
     return Array.isArray(items) &&
@@ -200,7 +207,7 @@ function escapeHtml(value) {
 function getAvatarMarkup(user, fallback = 'U') {
     const photoUrl = typeof user?.photoURL === 'string' && /^https:\/\//i.test(user.photoURL) ? user.photoURL : '';
     return photoUrl
-        ? `<img src="${escapeHtml(photoUrl)}" alt="" style="width:100%; height:100%; object-fit:cover; border-radius:50%; display:block;">`
+        ? `<img ${imageSourceAttribute(photoUrl)} alt="" style="width:100%; height:100%; object-fit:cover; border-radius:50%; display:block;">`
         : escapeHtml((user?.name || fallback).slice(0, 1).toUpperCase());
 }
 
@@ -1267,6 +1274,7 @@ const menuHelpBtn = document.getElementById('menu-help-btn');
 const tabHomeContent = document.getElementById('tab-home-content');
 const tabInviteContent = document.getElementById('tab-invite-content');
 const tabBlogContent = document.getElementById('tab-blog-content');
+const tabGalleryContent = document.getElementById('tab-gallery-content');
 const tabLeaderboardContent = document.getElementById('tab-leaderboard-content');
 const tabMembersContent = document.getElementById('tab-members-content');
 const tabChatContent = document.getElementById('tab-chat-content');
@@ -1277,7 +1285,8 @@ const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
 
 function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('[data-menu-tab]').forEach(button => button.classList.remove('active'));
-    [tabHomeContent, tabInviteContent, tabBlogContent, tabLeaderboardContent, tabMembersContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
+    document.querySelectorAll('.nav-btn').forEach(button => button.classList.remove('active'));
+    [tabHomeContent, tabInviteContent, tabBlogContent, tabGalleryContent, tabLeaderboardContent, tabMembersContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
     if (activeContent) activeContent.classList.remove('hidden');
     if (activeContent === tabInviteContent && map) {
@@ -1285,14 +1294,11 @@ function switchTab(activeBtn, activeContent) {
     }
 }
 
-navInviteBtn?.addEventListener('click', () => switchTab(navInviteBtn, tabInviteContent));
-navBlogBtn?.addEventListener('click', () => switchTab(navBlogBtn, tabBlogContent));
-navLeaderboardBtn?.addEventListener('click', () => switchTab(navLeaderboardBtn, tabLeaderboardContent));
+navInviteBtn?.addEventListener('click', () => selectAppMenuTab('invite'));
+navBlogBtn?.addEventListener('click', () => selectAppMenuTab('blog'));
+navLeaderboardBtn?.addEventListener('click', () => selectAppMenuTab('leaderboard'));
 navChatBtn?.addEventListener('click', () => selectAppMenuTab('chat'));
-navProfileBtn?.addEventListener('click', () => {
-    switchTab(navProfileBtn, tabProfileContent);
-    renderProfileTags();
-});
+navProfileBtn?.addEventListener('click', () => selectAppMenuTab('profile'));
 
 const appMenu = document.getElementById('app-menu');
 const menuScrim = document.getElementById('menu-scrim');
@@ -1317,12 +1323,21 @@ function applyNavigationMode(useBottomNavigation) {
 function applyBottomNavigationItems() {
     const selectedItems = normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems);
     const isAdmin = currentUserData?.role === 'admin';
+    const useBottomNavigation = Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION);
 
     document.querySelectorAll('[data-bottom-nav-item]').forEach(item => {
         const itemId = item.dataset.bottomNavItem;
         const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
         const isVisible = selectedItems.includes(itemId) && (!itemConfig?.adminOnly || isAdmin);
         item.classList.toggle('hidden', !isVisible);
+    });
+
+    document.querySelectorAll('#app-menu [data-menu-tab], #app-menu [data-menu-navigation-item]').forEach(item => {
+        const itemId = item.dataset.menuNavigationItem || item.dataset.menuTab?.toLowerCase();
+        const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
+        const isAvailable = !itemConfig?.adminOnly || isAdmin;
+        const isOnBottomNavigation = useBottomNavigation && selectedItems.includes(itemId);
+        item.classList.toggle('hidden', !isAvailable || isOnBottomNavigation);
     });
 
     document.querySelectorAll('[data-bottom-navigation-option]').forEach(option => {
@@ -1449,28 +1464,50 @@ function setAppMenuOpen(isOpen) {
     openAppMenuBtn?.setAttribute('aria-expanded', String(isOpen));
 }
 
+function openAppMenuWithHistory() {
+    if (appSection && !appSection.classList.contains('hidden')) {
+        const state = history.state;
+        if (state?.huettenPortal && state.overlay !== 'menu') {
+            history.pushState({ ...state, overlay: 'menu' }, '', location.href);
+        }
+    }
+    setAppMenuOpen(true);
+}
+
+function closeAppMenuWithHistory() {
+    const shouldGoBack = history.state?.huettenPortal && history.state.overlay === 'menu';
+    setAppMenuOpen(false);
+    if (shouldGoBack) history.back();
+}
+
 function setMobileChatOpen(isOpen) {
     document.getElementById('chat-container')?.classList.toggle('mobile-chat-open', Boolean(isOpen));
 }
 
-function keepAppOpenOnBackNavigation() {
+function initializeAppHistoryNavigation() {
     if (!appBackNavigationInitialized) {
-        window.addEventListener('popstate', () => {
+        window.addEventListener('popstate', event => {
             if (!appSection || appSection.classList.contains('hidden')) return;
-
-            if (window.innerWidth < 768 && tabChatContent && !tabChatContent.classList.contains('hidden')
-                && document.getElementById('chat-container')?.classList.contains('mobile-chat-open')) {
+            const state = event.state;
+            if (!state?.huettenPortal) {
+                setAppMenuOpen(false);
                 setMobileChatOpen(false);
-            } else {
-                const activeTab = document.querySelector('[data-menu-tab].active')?.dataset.menuTab;
-                if (activeTab && activeTab !== 'home') selectAppMenuTab('home');
+                return;
             }
-
-            history.pushState({ huettenPortal: true }, '', location.href);
+            const tabName = APP_HISTORY_TABS.includes(state.tab)
+                ? state.tab
+                : 'home';
+            selectAppMenuTab(tabName, false, 'restore');
+            setAppMenuOpen(state.overlay === 'menu');
+            setMobileChatOpen(tabName === 'chat' && state.overlay === 'chat-room');
         });
         appBackNavigationInitialized = true;
     }
-    history.pushState({ huettenPortal: true }, '', location.href);
+    const savedState = history.state;
+    currentAppTab = savedState?.huettenPortal && APP_HISTORY_TABS.includes(savedState.tab)
+        ? savedState.tab
+        : 'home';
+    history.replaceState({ ...(history.state || {}), huettenPortal: true, tab: currentAppTab, overlay: null }, '', location.href);
 }
 
 function isChatRoomVisible() {
@@ -1484,11 +1521,12 @@ function isChatRoomVisible() {
     );
 }
 
-function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
+function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = 'push') {
     const tabMap = {
         home: [navHomeBtn, tabHomeContent, 'Startseite'],
         invite: [navInviteBtn, tabInviteContent, 'Einladungen'],
         blog: [navBlogBtn, tabBlogContent, 'Blog'],
+        gallery: [document.querySelector('#app-menu [data-menu-tab="gallery"]'), tabGalleryContent, 'Fotoalbum'],
         leaderboard: [document.querySelector('#app-menu [data-menu-tab="leaderboard"]'), tabLeaderboardContent, 'Rangliste'],
         members: [document.querySelector('#app-menu [data-menu-tab="members"]'), tabMembersContent, 'Nutzer'],
         chat: [navChatBtn, tabChatContent, 'Chat'],
@@ -1499,6 +1537,18 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
     const target = tabMap[tabName];
     if (!target) return;
 
+    if (historyMode === 'push') {
+        const previousState = history.state;
+        const nextState = { ...(previousState || {}), huettenPortal: true, tab: tabName, overlay: null };
+        if (previousState?.huettenPortal && previousState.overlay === 'menu') {
+            history.replaceState(nextState, '', location.href);
+        } else if (previousState?.huettenPortal && previousState.overlay === 'chat-room' && tabName === 'chat') {
+            history.replaceState(nextState, '', location.href);
+        } else if (!previousState?.huettenPortal || previousState.tab !== tabName || previousState.overlay) {
+            history.pushState(nextState, '', location.href);
+        }
+    }
+    currentAppTab = tabName;
     switchTab(target[0], target[1]);
     if (tabName === 'home') renderHomeOverview();
     if (tabName === 'profile') renderProfileTags();
@@ -1534,14 +1584,18 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true) {
     setAppMenuOpen(false);
 }
 
-openAppMenuBtn?.addEventListener('click', () => setAppMenuOpen(true));
-closeAppMenuBtn?.addEventListener('click', () => setAppMenuOpen(false));
-menuScrim?.addEventListener('click', () => setAppMenuOpen(false));
+openAppMenuBtn?.addEventListener('click', openAppMenuWithHistory);
+closeAppMenuBtn?.addEventListener('click', closeAppMenuWithHistory);
+menuScrim?.addEventListener('click', closeAppMenuWithHistory);
 document.querySelectorAll('[data-menu-tab]').forEach(item => {
     item.addEventListener('click', () => selectAppMenuTab(item.dataset.menuTab));
 });
 document.querySelectorAll('[data-navigation-href]').forEach(item => {
     item.addEventListener('click', () => {
+        const state = history.state;
+        if (state?.huettenPortal && state.overlay === 'menu') {
+            history.replaceState({ ...state, overlay: null }, '', location.href);
+        }
         window.location.href = item.dataset.navigationHref;
     });
 });
@@ -2662,7 +2716,11 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
 function initApp() {
     if (appInitialized) return;
     appInitialized = true;
-    keepAppOpenOnBackNavigation();
+    initializeAppHistoryNavigation();
+    initializePrivateImageLoader(() => {
+        if (!auth.currentUser) throw new Error('Du musst angemeldet sein, um private Bilder zu laden.');
+        return auth.currentUser.getIdToken();
+    });
     if (currentUserData && currentUserData.role === 'admin') {
         initMap();
         initFlatpickr();
@@ -2673,11 +2731,12 @@ function initApp() {
     loadLocations();
     loadInvitations();
     loadBlogs();
+    loadGalleryPhotos();
     loadDrinkLeaderboardData();
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
-    selectAppMenuTab('home');
+    selectAppMenuTab(currentAppTab, false, 'restore');
 }
 
 function initMap() {
@@ -2884,8 +2943,13 @@ function replaceBlogTokens(value) {
 }
 
 function formatBlogInline(value) {
-    return escapeHtml(value)
-        .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi, '<img src="$2" alt="$1" loading="lazy">')
+    const privateImageMarkup = [];
+    const withImagePlaceholders = String(value || '').replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi, (match, alt, url) => {
+        const placeholder = `%%HUETTEPRIVIMG${privateImageMarkup.length}TOKEN%%`;
+        privateImageMarkup.push(`<img ${imageSourceAttribute(url)} alt="${escapeHtml(alt)}" loading="lazy">`);
+        return placeholder;
+    });
+    return escapeHtml(withImagePlaceholders)
         .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, '<a href="$2" target="_blank" rel="noopener">$1</a>')
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/__(.+?)__/g, '<strong>$1</strong>')
@@ -2893,7 +2957,8 @@ function formatBlogInline(value) {
         .replace(/_([^_\n]+)_/g, '<em>$1</em>')
         .replace(/~~(.+?)~~/g, '<del>$1</del>')
         .replace(/`([^`]+)`/g, '<code>$1</code>')
-        .replace(/\n/g, '<br>');
+        .replace(/\n/g, '<br>')
+        .replace(/%%HUETTEPRIVIMG(\d+)TOKEN%%/g, (match, index) => privateImageMarkup[Number(index)] || '');
 }
 
 function renderMarkdownToHtml(markdownText) {
@@ -3028,6 +3093,150 @@ function loadBlogs() {
     activeUnsubscribes.push(unsub);
 }
 
+function setGalleryStatus(message, type = 'info') {
+    const status = document.getElementById('gallery-upload-status');
+    if (!status) return;
+    status.textContent = message;
+    status.dataset.type = type;
+}
+
+function renderGalleryPhotos() {
+    const container = document.getElementById('gallery-photo-list');
+    if (!container) return;
+    const visiblePhotos = galleryPhotos.filter(photo => photo.uploadStatus === 'ready');
+    if (!visiblePhotos.length) {
+        container.innerHTML = '<p class="gallery-empty-state">Noch keine Fotos. Teile das erste Fest-Highlight!</p>';
+        return;
+    }
+
+    container.innerHTML = visiblePhotos.map(photo => {
+        const uploadedAt = photo.createdAt?.toDate?.();
+        const canDelete = currentUserData?.role === 'admin' || photo.uploadedBy === auth.currentUser?.uid;
+        const imageSource = isPrivateImageUrl(photo.imageUrl) ? imageSourceAttribute(photo.imageUrl) : '';
+        return `
+            <article class="gallery-photo-card">
+                <img class="gallery-photo-image" ${imageSource} alt="${escapeHtml(photo.caption || 'Foto aus dem HüttenPortal')}" loading="lazy">
+                <div class="gallery-photo-details">
+                    <strong>${escapeHtml(photo.caption || 'Ohne Bildunterschrift')}</strong>
+                    <small>${escapeHtml(photo.eventName || 'Highlight')} · ${escapeHtml(photo.uploadedByName || 'Mitglied')}${uploadedAt ? ` · ${uploadedAt.toLocaleDateString('de-DE')}` : ''}</small>
+                    ${canDelete ? `<button type="button" class="btn-secondary gallery-delete-button" data-gallery-delete="${escapeHtml(photo.id)}">Foto löschen</button>` : ''}
+                </div>
+            </article>
+        `;
+    }).join('');
+}
+
+function loadGalleryPhotos() {
+    const photosQuery = query(
+        collection(db, 'galleryPhotos'),
+        where('uploadStatus', '==', 'ready')
+    );
+    const unsubscribe = onSnapshot(photosQuery, snapshot => {
+        galleryPhotos = snapshot.docs
+            .map(photoDoc => ({ id: photoDoc.id, ...photoDoc.data() }))
+            .sort((first, second) =>
+                (second.createdAt?.toDate?.().getTime() || 0) - (first.createdAt?.toDate?.().getTime() || 0)
+            )
+            .slice(0, 100);
+        renderGalleryPhotos();
+    }, error => {
+        setGalleryStatus(`Fotoalbum konnte nicht geladen werden: ${error.message}`, 'error');
+        console.error('Fotoalbum konnte nicht geladen werden:', error);
+    });
+    activeUnsubscribes.push(unsubscribe);
+}
+
+async function uploadGalleryPhoto(event) {
+    event.preventDefault();
+    const fileInput = document.getElementById('gallery-image-input');
+    const uploadButton = document.getElementById('gallery-upload-button');
+    const file = fileInput?.files?.[0];
+    if (!file || !auth.currentUser) {
+        setGalleryStatus('Melde dich an und wähle ein Bild aus.', 'error');
+        return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+        setGalleryStatus('Das Foto darf höchstens 10 MB groß sein.', 'error');
+        return;
+    }
+
+    const photoId = crypto.randomUUID();
+    const photoRef = doc(db, 'galleryPhotos', photoId);
+    const eventName = document.getElementById('gallery-event-input').value.trim().slice(0, 120);
+    const caption = document.getElementById('gallery-caption-input').value.trim().slice(0, 300);
+    const uploadedByName = currentUserData?.name || auth.currentUser.displayName || auth.currentUser.email || 'Mitglied';
+    let pendingCreated = false;
+    let uploadedImageUrl = '';
+    uploadButton.disabled = true;
+    setGalleryStatus('Foto wird privat hochgeladen …');
+    try {
+        await setDoc(photoRef, {
+            caption,
+            eventName,
+            uploadedBy: auth.currentUser.uid,
+            uploadedByName,
+            uploadStatus: 'pending',
+            createdAt: serverTimestamp()
+        });
+        pendingCreated = true;
+        const result = await uploadImageToWorker(file, 'album', photoId);
+        uploadedImageUrl = result.url;
+        await updateDoc(photoRef, { imageUrl: uploadedImageUrl, uploadStatus: 'ready' });
+        document.getElementById('gallery-upload-form').reset();
+        setGalleryStatus('Foto wurde für alle angemeldeten Mitglieder veröffentlicht.', 'success');
+    } catch (error) {
+        console.error('Foto konnte nicht hochgeladen werden:', error);
+        if (uploadedImageUrl) {
+            try {
+                await deletePrivateImage(uploadedImageUrl);
+            } catch (cleanupError) {
+                console.error('Unvollständiger Foto-Upload konnte nicht bereinigt werden:', cleanupError);
+                setGalleryStatus(`Fotoeintrag konnte nicht abgeschlossen werden. Die private Bilddatei muss noch bereinigt werden: ${cleanupError.message}`, 'error');
+                return;
+            }
+        }
+        if (pendingCreated) {
+            try {
+                await deleteDoc(photoRef);
+            } catch (cleanupError) {
+                console.error('Unvollständiger Albumeintrag konnte nicht entfernt werden:', cleanupError);
+            }
+        }
+        setGalleryStatus(`Foto-Upload fehlgeschlagen: ${error.message}`, 'error');
+    } finally {
+        uploadButton.disabled = false;
+    }
+}
+
+async function deletePrivateImage(imageUrl) {
+    if (!isPrivateImageUrl(imageUrl) || !auth.currentUser) {
+        throw new Error('Das private Bild oder die Anmeldung ist ungültig.');
+    }
+    const token = await auth.currentUser.getIdToken();
+    const imagePath = new URL(imageUrl).pathname;
+    const response = await fetch(`${IMAGE_WORKER_BASE_URL}${imagePath}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    const result = await response.json();
+    if (!response.ok || result?.deleted !== true) {
+        throw new Error(result?.error || 'Private Bilddatei konnte nicht gelöscht werden.');
+    }
+}
+
+async function deleteGalleryPhoto(photoId) {
+    const photo = galleryPhotos.find(item => item.id === photoId);
+    if (!photo || !isPrivateImageUrl(photo.imageUrl)) return;
+    if (!window.confirm(`Foto „${photo.caption || photo.eventName || 'Highlight'}“ wirklich löschen?`)) return;
+    try {
+        await deletePrivateImage(photo.imageUrl);
+        await deleteDoc(doc(db, 'galleryPhotos', photo.id));
+    } catch (error) {
+        setGalleryStatus(`Foto konnte nicht gelöscht werden: ${error.message}`, 'error');
+        console.error('Albumfoto konnte nicht gelöscht werden:', error);
+    }
+}
+
 window.editBlog = async (blogId) => {
     if (!currentUserData || currentUserData.role !== 'admin') return;
 
@@ -3126,7 +3335,7 @@ window.uploadBlogImageToExternalApi = async () => {
     }
 };
 
-async function uploadImageToWorker(file, purpose) {
+async function uploadImageToWorker(file, purpose, assetId = '') {
     if (IMAGE_UPLOAD_WORKER_URL.includes('YOUR_ACCOUNT')) {
         throw new Error('IMAGE_UPLOAD_WORKER_URL wurde in app.js noch nicht konfiguriert.');
     }
@@ -3135,6 +3344,7 @@ async function uploadImageToWorker(file, purpose) {
     const formData = new FormData();
     formData.append('image', file);
     formData.append('purpose', purpose);
+    if (assetId) formData.append('assetId', assetId);
     const token = await auth.currentUser.getIdToken();
     const response = await fetch(IMAGE_UPLOAD_WORKER_URL, {
         method: 'POST',
@@ -3163,6 +3373,11 @@ document.querySelectorAll('.blog-toolbar-btn').forEach(button => {
 
 document.getElementById('blog-add-image-btn')?.addEventListener('click', window.insertBlogImageUrl);
 document.getElementById('blog-upload-image-btn')?.addEventListener('click', window.uploadBlogImageToExternalApi);
+document.getElementById('gallery-upload-form')?.addEventListener('submit', uploadGalleryPhoto);
+document.getElementById('gallery-photo-list')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-gallery-delete]');
+    if (button) deleteGalleryPhoto(button.dataset.galleryDelete);
+});
 
 document.getElementById('blog-content-input')?.addEventListener('input', updateBlogPreview);
 document.getElementById('cancel-blog-edit-btn')?.addEventListener('click', resetBlogForm);
@@ -4065,8 +4280,140 @@ function userAvatarMarkup(user) {
         ? user.photoURL
         : '';
     return `<span class="user-directory-avatar">${photoUrl
-        ? `<img src="${escapeHtml(photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+        ? `<img ${imageSourceAttribute(photoUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
         : initial}</span>`;
+}
+
+function formatUserProfileChartValue(metric, value) {
+    return metric === 'spentCents' || metric === 'discountCents'
+        ? formatEuro(value)
+        : Math.round(value).toLocaleString('de-DE');
+}
+
+function renderUserProfileEventChart(events) {
+    const container = document.getElementById('user-profile-statistics-chart');
+    const metricSelect = document.getElementById('user-profile-chart-metric');
+    const typeSelect = document.getElementById('user-profile-chart-type');
+    if (!container || !metricSelect || !typeSelect) return;
+
+    const metrics = {
+        spentCents: 'Ausgaben nach Rabatten',
+        discountCents: 'Rabatte',
+        drinkCount: 'Getränke insgesamt',
+        singleCount: 'Einzelkäufe',
+        flatRateDrinkCount: 'Getränke über Flatrate',
+        giftCount: 'Geschenke',
+        flatRatePurchaseCount: 'Flatrates gekauft'
+    };
+    const metric = metrics[metricSelect.value] ? metricSelect.value : 'spentCents';
+    const metricLabel = metrics[metric];
+    const values = events.map(event => ({
+        name: event.name || 'Hüttenfest',
+        value: Number(event[metric]) || 0
+    }));
+
+    if (!values.length) {
+        container.innerHTML = '<p class="user-statistics-chart-empty">Für diesen Nutzer gibt es noch keine Feststatistiken.</p>';
+        return;
+    }
+
+    const maxValue = Math.max(...values.map(item => item.value));
+    const chartType = typeSelect.value;
+    const palette = ['#1976d2', '#e87928', '#31936b', '#a653b7', '#d04f59', '#739323', '#397d91', '#b98919'];
+    const ariaLabel = `${metricLabel} je Hüttenfest`;
+    const chartTitle = `<title>${escapeHtml(ariaLabel)}</title>`;
+
+    if (chartType === 'pie') {
+        const total = values.reduce((sum, item) => sum + item.value, 0);
+        if (total <= 0) {
+            container.innerHTML = `<p class="user-statistics-chart-empty">Für „${escapeHtml(metricLabel)}“ gibt es keine positiven Werte für ein Kuchendiagramm.</p>`;
+            return;
+        }
+
+        const height = Math.max(260, 34 * values.length + 32);
+        const centerX = 128;
+        const centerY = height / 2;
+        const radius = Math.min(104, (height - 24) / 2);
+        let currentAngle = -Math.PI / 2;
+        const slices = values.map((item, index) => {
+            if (item.value <= 0) return '';
+            const sliceAngle = item.value / total * Math.PI * 2;
+            const startX = centerX + radius * Math.cos(currentAngle);
+            const startY = centerY + radius * Math.sin(currentAngle);
+            const endAngle = currentAngle + sliceAngle;
+            const endX = centerX + radius * Math.cos(endAngle);
+            const endY = centerY + radius * Math.sin(endAngle);
+            currentAngle = endAngle;
+            if (item.value === total) {
+                return `<circle cx="${centerX}" cy="${centerY}" r="${radius}" fill="${palette[index % palette.length]}"><title>${escapeHtml(item.name)}: ${formatUserProfileChartValue(metric, item.value)}</title></circle>`;
+            }
+            const largeArc = sliceAngle > Math.PI ? 1 : 0;
+            const path = `M ${centerX} ${centerY} L ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY} Z`;
+            return `<path d="${path}" fill="${palette[index % palette.length]}"><title>${escapeHtml(item.name)}: ${formatUserProfileChartValue(metric, item.value)}</title></path>`;
+        }).join('');
+        const legend = values.map((item, index) => {
+            const y = 24 + index * 34;
+            const percent = item.value / total * 100;
+            const legendName = item.name.length > 38 ? `${item.name.slice(0, 37)}…` : item.name;
+            return `<g>
+                <rect x="270" y="${y - 12}" width="14" height="14" rx="3" fill="${palette[index % palette.length]}"></rect>
+                <text x="294" y="${y}" class="user-chart-legend-label">
+                    <title>${escapeHtml(item.name)}: ${formatUserProfileChartValue(metric, item.value)} (${percent.toFixed(1)}%)</title>
+                    ${escapeHtml(legendName)} — ${formatUserProfileChartValue(metric, item.value)} (${percent.toFixed(1)}%)
+                </text>
+            </g>`;
+        }).join('');
+        container.innerHTML = `<svg width="760" height="${height}" viewBox="0 0 760 ${height}" role="img" aria-label="${escapeHtml(ariaLabel)}">${chartTitle}${slices}${legend}</svg>`;
+        return;
+    }
+
+    if (maxValue <= 0) {
+        container.innerHTML = `<p class="user-statistics-chart-empty">Für „${escapeHtml(metricLabel)}“ gibt es noch keine Werte.</p>`;
+        return;
+    }
+
+    if (chartType === 'column') {
+        const top = 24;
+        const baseline = 238;
+        const chartHeight = baseline - top;
+        const spacing = 96;
+        const width = Math.max(560, values.length * spacing + 48);
+        const columns = values.map((item, index) => {
+            const x = 24 + index * spacing + 18;
+            const barHeight = item.value / maxValue * (chartHeight - 28);
+            const y = baseline - barHeight;
+            const label = item.name.length > 12 ? `${item.name.slice(0, 11)}…` : item.name;
+            return `<g>
+                <rect class="user-chart-bar" x="${x}" y="${y}" width="54" height="${barHeight}" rx="5">
+                    <title>${escapeHtml(item.name)}: ${formatUserProfileChartValue(metric, item.value)}</title>
+                </rect>
+                <text x="${x + 27}" y="${Math.max(14, y - 7)}" text-anchor="middle" class="user-chart-value">${formatUserProfileChartValue(metric, item.value)}</text>
+                <text x="${x + 27}" y="${baseline + 22}" text-anchor="middle" class="user-chart-label">
+                    <title>${escapeHtml(item.name)}</title>${escapeHtml(label)}
+                </text>
+            </g>`;
+        }).join('');
+        container.innerHTML = `<svg width="${width}" height="280" viewBox="0 0 ${width} 280" role="img" aria-label="${escapeHtml(ariaLabel)}">${chartTitle}<line x1="14" y1="${baseline}" x2="${width - 10}" y2="${baseline}" stroke="currentColor" opacity=".25"></line>${columns}</svg>`;
+        return;
+    }
+
+    const width = 800;
+    const labelWidth = 210;
+    const barWidth = 470;
+    const rowHeight = 44;
+    const rows = values.map((item, index) => {
+        const y = 22 + index * rowHeight;
+        const renderedWidth = Math.max(0, item.value / maxValue * barWidth);
+        return `<g>
+            <text x="4" y="${y + 16}" class="user-chart-label">
+                <title>${escapeHtml(item.name)}</title>${escapeHtml(item.name.length > 28 ? `${item.name.slice(0, 27)}…` : item.name)}
+            </text>
+            <rect class="user-chart-bar" x="${labelWidth}" y="${y}" width="${renderedWidth}" height="22" rx="5"></rect>
+            <text x="${labelWidth + barWidth + 12}" y="${y + 16}" class="user-chart-value">${formatUserProfileChartValue(metric, item.value)}</text>
+        </g>`;
+    }).join('');
+    const height = values.length * rowHeight + 20;
+    container.innerHTML = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(ariaLabel)}">${chartTitle}${rows}</svg>`;
 }
 
 function renderUserDirectory() {
@@ -4178,6 +4525,7 @@ function renderUserProfile(user) {
     const events = Array.from(stats.events.values()).sort((first, second) =>
         first.name.localeCompare(second.name, 'de-DE')
     );
+    renderUserProfileEventChart(events);
     document.getElementById('user-profile-events').innerHTML = events.length
         ? events.map(event => `
             <article class="user-profile-event-card">
@@ -4206,6 +4554,12 @@ document.getElementById('user-directory-list')?.addEventListener('click', event 
 document.getElementById('user-profile-back')?.addEventListener('click', () => {
     selectedUserProfileId = '';
     renderUserDirectory();
+});
+['user-profile-chart-metric', 'user-profile-chart-type'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', () => {
+        const user = usersList.find(item => item.id === selectedUserProfileId);
+        if (user) renderUserProfileEventChart(Array.from(getUserCashStatistics(user.id).events.values()));
+    });
 });
 
 function calculateLeaderboard(entries) {
@@ -5675,7 +6029,7 @@ function buildPollCardElement(poll) {
         </div>
         ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
-        ${imageUrl ? `<a href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-poll-image" src="${escapeHtml(imageUrl)}" alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
+        ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-poll-image" ${imageSourceAttribute(imageUrl)} alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
         ${optionsHtml}
         <div class="chat-poll-footer">
             <span>${countSummary} · ${hintText}</span>
@@ -5910,7 +6264,7 @@ function renderActiveChatTimeline() {
                 </button>
             ` : ''}
             ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
-            ${imageUrl ? `<a href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"><img class="chat-image" src="${escapeHtml(imageUrl)}" alt="Geteiltes Bild" loading="lazy"></a>` : ''}
+            ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
             <div class="msg-footer">
                 ${timeStr ? `<span class="msg-time">${timeStr}</span>` : ''}
                 ${readStateHtml}
@@ -6155,6 +6509,13 @@ async function voteInChatPoll(poll, optionIndex) {
 }
 
 window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
+    const chatContainer = document.getElementById('chat-container');
+    if (window.innerWidth < 768 && currentAppTab === 'chat' && !chatContainer?.classList.contains('mobile-chat-open')) {
+        const state = history.state;
+        if (state?.huettenPortal && state.tab === 'chat' && state.overlay !== 'chat-room') {
+            history.pushState({ ...state, overlay: 'chat-room' }, '', location.href);
+        }
+    }
     currentChatRoom = roomId;
     latestChatMessageTimestamp = null;
     activeChatMessages = [];

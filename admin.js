@@ -23,6 +23,7 @@ import {
     writeBatch
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { dispatchNotifications } from "./notifications.js";
+import { imageSourceAttribute, initializePrivateImageLoader } from "./private-images.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -144,7 +145,7 @@ function bookingAvatarMarkup(user) {
         ? user.photoURL
         : '';
     return `<span class="booking-avatar-initial" aria-hidden="true">${initial}</span>${photoUrl
-        ? `<img src="${escapeHtml(photoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+        ? `<img ${imageSourceAttribute(photoUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
         : ''}`;
 }
 
@@ -248,7 +249,18 @@ function showAccessDenied(message) {
     document.documentElement.classList.remove('admin-checking');
 }
 
-function setActivePanel(panelName) {
+function setActivePanel(panelName, historyMode = 'push') {
+    const panel = document.getElementById(`admin-view-${panelName}`);
+    if (!panel) return;
+    if (historyMode === 'push') {
+        const state = history.state;
+        if (state?.huettenPortalAdmin && state.panel !== panelName) {
+            history.pushState({ ...state, panel: panelName }, '', location.href);
+        }
+    } else if (historyMode === 'replace') {
+        history.replaceState({ ...(history.state || {}), huettenPortalAdmin: true, panel: panelName }, '', location.href);
+    }
+
     document.querySelectorAll('[data-panel-tab]').forEach(button => {
         button.classList.toggle('active', button.dataset.panelTab === panelName);
     });
@@ -262,18 +274,29 @@ function configurePanels() {
     const cashTab = document.querySelector('[data-panel-tab="cash"]');
     const catalogueTab = document.querySelector('[data-panel-tab="catalogue"]');
     const achievementsTab = document.querySelector('[data-panel-tab="achievements"]');
+    const inventoryTab = document.querySelector('[data-panel-tab="inventory"]');
+    const financeTab = document.querySelector('[data-panel-tab="finance"]');
     const shoppingTab = document.querySelector('[data-panel-tab="shopping"]');
     if (!isAdmin) {
         cashTab?.classList.add('hidden');
         catalogueTab?.classList.add('hidden');
         achievementsTab?.classList.add('hidden');
+        inventoryTab?.classList.add('hidden');
+        financeTab?.classList.add('hidden');
         shoppingTab?.classList.add('hidden');
-        setActivePanel('tasks');
+        setActivePanel('tasks', 'replace');
         byId('admin-panel-title').textContent = 'Hütten-Aufgaben';
     } else {
         const requestedView = new URLSearchParams(window.location.search).get('view');
-        setActivePanel(['catalogue', 'achievements', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash');
+        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
     }
+
+    window.addEventListener('popstate', event => {
+        const state = event.state;
+        if (!state?.huettenPortalAdmin) return;
+        const panel = document.getElementById(`admin-view-${state.panel}`);
+        if (panel) setActivePanel(state.panel, 'restore');
+    });
 
     document.querySelectorAll('[data-panel-tab]').forEach(button => {
         button.addEventListener('click', () => setActivePanel(button.dataset.panelTab));
@@ -427,7 +450,9 @@ function setupSubscriptions() {
         onSnapshot(collection(db, 'invitations'), snapshot => {
             invitations = snapshot.docs.map(invitationDoc => ({ id: invitationDoc.id, ...invitationDoc.data() }));
             renderInvitationOptions();
+            renderFinanceEventOptions();
             renderBookingViews();
+            renderFinancialOverview();
         }, error => setStatus('cash-status', `Hüttenfeste konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'drinks'), snapshot => {
@@ -435,9 +460,15 @@ function setupSubscriptions() {
             renderBookingViews();
             renderFlatRateDrinkOptions();
             renderCatalogueManagement();
+            renderInventoryManagement();
+            renderFinancialOverview();
             renderAchievementDrinkOptions();
             evaluateAchievementAwards();
-        }, error => setStatus('cash-status', `Getränke konnten nicht geladen werden: ${error.message}`, 'error'));
+        }, error => {
+            const message = `Getränke konnten nicht geladen werden: ${error.message}`;
+            setStatus('cash-status', message, 'error');
+            setStatus('achievements-status', message, 'error');
+        });
 
         onSnapshot(collection(db, 'flatRates'), snapshot => {
             flatRates = snapshot.docs.map(rateDoc => ({ id: rateDoc.id, ...rateDoc.data() }));
@@ -450,12 +481,15 @@ function setupSubscriptions() {
             ledgerEntries = snapshot.docs.map(entryDoc => ({ id: entryDoc.id, ...entryDoc.data() }));
             renderBookingViews();
             renderCashGuests();
+            renderInventoryManagement();
+            renderFinancialOverview();
             evaluateAchievementAwards();
         }, error => setStatus('cash-status', `Buchungen konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'amazonShoppingItems'), snapshot => {
             shoppingItems = snapshot.docs.map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() }));
             renderShoppingItems();
+            renderFinancialOverview();
         }, error => setStatus('shopping-status', `Einkaufsliste konnte nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(doc(db, 'adminPanelConfig', 'shoppingBudget'), snapshot => {
@@ -486,6 +520,8 @@ function setupEventHandlers() {
     byId('cash-fullscreen-button').addEventListener('click', toggleCashFullscreen);
     byId('cash-competence-mode-button').addEventListener('click', toggleCompetenceMode);
     byId('cash-catalogue-button').addEventListener('click', () => setActivePanel('catalogue'));
+    byId('inventory-list').addEventListener('click', handleInventoryAction);
+    byId('finance-event-select').addEventListener('change', renderFinancialOverview);
     byId('competence-add-guest-button').addEventListener('click', () => {
         byId('competence-guest-dialog').showModal();
         byId('competence-cash-guest-name-input').focus();
@@ -1436,6 +1472,181 @@ function renderCashSummaryValues(entries) {
     `;
 }
 
+function getDrinkInventorySummary(drink, now = Date.now()) {
+    const stockQuantity = Number(drink.stockQuantity);
+    const countedAt = toDate(drink.stockCountedAt);
+    if (!Number.isInteger(stockQuantity) || stockQuantity < 0 || !countedAt) {
+        return { counted: false, currentStock: null, usedInForecast: 0, daysObserved: 90 };
+    }
+
+    const drinkIssues = ledgerEntries.filter(entry =>
+        entry.recordType === 'drinkIssue' &&
+        entry.drinkId === drink.id &&
+        !isVoided(entry)
+    );
+    const usedSinceCount = drinkIssues.filter(entry => {
+        const issuedAt = toDate(entry.createdAt);
+        return issuedAt && issuedAt > countedAt;
+    }).length;
+    const cutoff = now - 90 * 24 * 60 * 60 * 1000;
+    const createdAt = toDate(drink.createdAt);
+    const observedSince = Math.max(cutoff, createdAt?.getTime() || cutoff);
+    const daysObserved = Math.max(1, (now - observedSince) / (24 * 60 * 60 * 1000));
+    const usedInForecast = drinkIssues.filter(entry => {
+        const issuedAt = toDate(entry.createdAt);
+        return issuedAt && issuedAt.getTime() >= observedSince && issuedAt.getTime() <= now;
+    }).length;
+
+    return {
+        counted: true,
+        currentStock: stockQuantity - usedSinceCount,
+        usedInForecast,
+        daysObserved
+    };
+}
+
+function renderInventoryManagement() {
+    const container = byId('inventory-list');
+    if (!container) return;
+    const sortedDrinks = drinks.slice().sort((first, second) =>
+        (first.name || '').localeCompare(second.name || '', 'de')
+    );
+    if (!sortedDrinks.length) {
+        container.innerHTML = '<p class="admin-empty-state">Es sind noch keine Getränke angelegt.</p>';
+        return;
+    }
+
+    const now = Date.now();
+    container.innerHTML = sortedDrinks.map(drink => {
+        const inventory = getDrinkInventorySummary(drink, now);
+        const unit = drink.stockUnit || 'Stück';
+        const currentLabel = !inventory.counted
+            ? 'Noch keine Inventur erfasst'
+            : inventory.currentStock < 0
+                ? `${Math.abs(inventory.currentStock)} ${escapeHtml(unit)} unter Soll · bitte Bestand prüfen`
+                : `${inventory.currentStock} ${escapeHtml(unit)} verfügbar`;
+        const averagePerDay = inventory.usedInForecast / inventory.daysObserved;
+        const forecast = !inventory.counted
+            ? 'Nach der ersten Inventur verfügbar'
+            : inventory.currentStock <= 0
+                ? 'Bestand aufgebraucht · bitte neu zählen'
+                : inventory.usedInForecast === 0
+                    ? 'Keine Ausgaben im Beobachtungszeitraum'
+                    : `Reicht voraussichtlich noch ca. ${(inventory.currentStock / averagePerDay).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Tage`;
+        const countedAt = toDate(drink.stockCountedAt);
+        const currentInput = inventory.counted ? Math.max(0, inventory.currentStock) : '';
+        return `
+            <article class="inventory-stock-row ${drink.active === false ? 'inactive' : ''}">
+                <div class="inventory-stock-details">
+                    <h4>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : ''}</h4>
+                    <strong>${currentLabel}</strong>
+                    <small>${forecast}</small>
+                    <small>${inventory.counted
+                        ? `Ø ${averagePerDay.toLocaleString('de-DE', { maximumFractionDigits: 2 })} ${escapeHtml(unit)} pro Tag · gezählt ${countedAt.toLocaleDateString('de-DE')}`
+                        : 'Erfasse den aktuellen Bestand, um die Reichweite zu berechnen.'}</small>
+                </div>
+                <div class="inventory-stock-controls">
+                    <label class="admin-field">
+                        <span>Gezählter Bestand</span>
+                        <input type="number" min="0" max="1000000" step="1" inputmode="numeric" data-stock-quantity="${escapeHtml(drink.id)}" value="${currentInput}" placeholder="Anzahl">
+                    </label>
+                    <label class="admin-field">
+                        <span>Einheit</span>
+                        <input type="text" maxlength="32" data-stock-unit="${escapeHtml(drink.id)}" value="${escapeHtml(unit)}" required>
+                    </label>
+                    <button type="button" class="admin-primary-button" data-stock-save="${escapeHtml(drink.id)}">Inventur speichern</button>
+                </div>
+            </article>
+        `;
+    }).join('');
+}
+
+async function handleInventoryAction(event) {
+    const button = event.target.closest('[data-stock-save]');
+    if (!button) return;
+    const drink = drinks.find(item => item.id === button.dataset.stockSave);
+    const quantityInput = [...byId('inventory-list').querySelectorAll('[data-stock-quantity]')]
+        .find(input => input.dataset.stockQuantity === button.dataset.stockSave);
+    const unitInput = [...byId('inventory-list').querySelectorAll('[data-stock-unit]')]
+        .find(input => input.dataset.stockUnit === button.dataset.stockSave);
+    const quantityValue = quantityInput?.value.trim() || '';
+    const stockQuantity = Number(quantityValue);
+    const stockUnit = unitInput?.value.trim();
+    if (!drink || !quantityValue || !Number.isInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000 || !stockUnit || stockUnit.length > 32) {
+        setStatus('inventory-status', 'Gib eine ganze Bestandszahl zwischen 0 und 1.000.000 sowie eine gültige Einheit ein.', 'error');
+        return;
+    }
+
+    button.disabled = true;
+    try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'drinks', drink.id), {
+            stockQuantity,
+            stockUnit,
+            stockCountedAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+        });
+        addCatalogueAudit(batch, 'drink', drink.id, 'updated',
+            {
+                stockQuantity: Number.isInteger(drink.stockQuantity) ? drink.stockQuantity : null,
+                stockUnit: drink.stockUnit || 'Stück'
+            },
+            { stockQuantity, stockUnit }
+        );
+        await batch.commit();
+        setStatus('inventory-status', `Inventur für „${drink.name}“ gespeichert. Künftige Ausgaben werden automatisch abgezogen.`, 'success');
+    } catch (error) {
+        console.error('Inventur konnte nicht gespeichert werden:', error);
+        setStatus('inventory-status', `Inventur konnte nicht gespeichert werden: ${error.message}`, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function renderFinanceEventOptions() {
+    const select = byId('finance-event-select');
+    if (!select) return;
+    const previousValue = select.value;
+    const options = invitations
+        .slice()
+        .sort((first, second) => (getInvitationDate(second)?.getTime() || 0) - (getInvitationDate(first)?.getTime() || 0))
+        .map(invitation => `<option value="${escapeHtml(invitation.id)}">${escapeHtml(getInvitationName(invitation))}</option>`)
+        .join('');
+    select.innerHTML = '<option value="">Alle Hüttenfeste</option>' + options;
+    select.value = invitations.some(invitation => invitation.id === previousValue) ? previousValue : '';
+}
+
+function renderFinancialOverview() {
+    const allTime = byId('finance-all-time-summary');
+    const eventSummary = byId('finance-event-summary');
+    const purchasesSummary = byId('finance-purchases-summary');
+    if (!allTime || !eventSummary || !purchasesSummary) return;
+
+    allTime.innerHTML = renderCashSummaryValues(ledgerEntries);
+    const eventId = byId('finance-event-select').value;
+    const eventEntries = eventId
+        ? ledgerEntries.filter(entry => entry.invitationId === eventId)
+        : ledgerEntries;
+    eventSummary.innerHTML = renderCashSummaryValues(eventEntries);
+
+    const plannedCents = shoppingItems.reduce((sum, item) =>
+        sum + (Number.isInteger(item.priceCents) ? item.priceCents : 0), 0);
+    const purchasedItems = shoppingItems.filter(item => item.purchased);
+    const purchasedCents = purchasedItems.reduce((sum, item) =>
+        sum + (Number.isInteger(item.priceCents) ? item.priceCents : 0), 0);
+    const countedDrinks = drinks
+        .map(drink => ({ drink, inventory: getDrinkInventorySummary(drink) }))
+        .filter(item => item.inventory.counted);
+    const knownInventoryValue = countedDrinks.reduce((sum, item) =>
+        sum + (Number.isInteger(item.drink.costCents) ? Math.max(0, item.inventory.currentStock) * item.drink.costCents : 0), 0);
+    const missingInventoryCosts = countedDrinks.filter(item => !Number.isInteger(item.drink.costCents)).length;
+    purchasesSummary.innerHTML = `
+        <div class="cash-summary-metric"><strong>${formatEuro(purchasedCents)}</strong><span>Als gekauft markiert</span></div>
+        <div class="cash-summary-metric"><strong>${formatEuro(plannedCents)}</strong><span>Einkaufsliste gesamt</span></div>
+        <div class="cash-summary-metric"><strong>${formatEuro(knownInventoryValue)}</strong><span>Bekannter Warenwert im Lager</span><small>${missingInventoryCosts ? `Kosten fehlen bei ${missingInventoryCosts} gezählten Getränken` : 'Nur gezählte Bestände mit hinterlegten Stückkosten'}</small></div>
+    `;
+}
+
 function renderCashSummaries() {
     byId('cash-all-time-summary').innerHTML = renderCashSummaryValues(ledgerEntries);
 
@@ -1445,6 +1656,7 @@ function renderCashSummaries() {
     if (!invitation) {
         title.textContent = 'Ausgewähltes Hüttenfest';
         summary.innerHTML = '<p class="admin-empty-state">Wähle ein Hüttenfest aus.</p>';
+        renderFinancialOverview();
         return;
     }
 
@@ -1457,6 +1669,7 @@ function renderCashSummaries() {
         : 'Alle Tage';
     title.textContent = `${getInvitationName(invitation)} · ${dayLabel}`;
     summary.innerHTML = renderCashSummaryValues(entries);
+    renderFinancialOverview();
 }
 
 function renderDayLedger() {
@@ -2098,22 +2311,31 @@ function updateAchievementRewardFields() {
 }
 
 function renderAchievementDrinkOptions() {
-    const eligibleDrinks = drinks.filter(drink => drink.alcoholFree === true);
     const drinkSelect = byId('achievement-drink-select');
     const rewardSelect = byId('achievement-reward-drink-select');
     if (!drinkSelect || !rewardSelect) return;
     const previousDrink = drinkSelect.value || achievements.find(item => item.id === editingAchievementId)?.drinkId || '';
     const previousReward = rewardSelect.value || achievements.find(item => item.id === editingAchievementId)?.rewardDrinkId || '';
-    const options = eligibleDrinks.slice().sort((first, second) =>
+    const sortedDrinks = drinks.slice().sort((first, second) =>
         (first.name || '').localeCompare(second.name || '', 'de')
     ).map(drink =>
-        `<option value="${escapeHtml(drink.id)}" ${drink.active === false ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : ''}</option>`
+        `<option value="${escapeHtml(drink.id)}" ${drink.active === false || drink.alcoholFree !== true ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : drink.alcoholFree === true ? ' · alkoholfrei' : ' · im Katalog nicht als alkoholfrei markiert'}</option>`
     ).join('');
-    const placeholder = '<option value="">Alkoholfreies Getränk auswählen</option>';
-    drinkSelect.innerHTML = placeholder + options;
-    rewardSelect.innerHTML = placeholder + options;
-    drinkSelect.value = eligibleDrinks.some(drink => drink.id === previousDrink) ? previousDrink : '';
-    rewardSelect.value = eligibleDrinks.some(drink => drink.id === previousReward) ? previousReward : '';
+    const placeholder = `<option value="">${drinks.length ? 'Alkoholfreies Getränk auswählen' : 'Noch keine Getränke im Katalog'}</option>`;
+    drinkSelect.innerHTML = placeholder + sortedDrinks;
+    rewardSelect.innerHTML = placeholder + sortedDrinks;
+    const canSelect = drink => drink.id === previousDrink && drink.active !== false && drink.alcoholFree === true;
+    const canSelectReward = drink => drink.id === previousReward && drink.active !== false && drink.alcoholFree === true;
+    drinkSelect.value = drinks.some(canSelect) ? previousDrink : '';
+    rewardSelect.value = drinks.some(canSelectReward) ? previousReward : '';
+
+    const hint = byId('achievement-drink-hint');
+    if (hint) {
+        const selectableCount = drinks.filter(drink => drink.active !== false && drink.alcoholFree === true).length;
+        hint.textContent = selectableCount
+            ? 'Nur aktive Getränke, die im Katalog als alkoholfrei markiert sind, können ausgewählt werden. Nicht auswählbare Getränke sind in den Auswahllisten mit dem Grund gekennzeichnet.'
+            : 'Keine aktiven alkoholfreien Getränke verfügbar. Öffne „Produkte & Preise“, bearbeite das Getränk und aktiviere „Alkoholfreies Getränk“.';
+    }
 }
 
 function renderAchievementsManagement() {
@@ -2894,6 +3116,7 @@ async function handleShoppingAction(event) {
 }
 
 function initializePage() {
+    initializePrivateImageLoader(() => currentUser.getIdToken());
     byId('admin-user-label').textContent = currentUserName();
     byId('task-admin-tools').classList.toggle('hidden', !isAdmin);
     configurePanels();
