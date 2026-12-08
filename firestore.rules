@@ -151,8 +151,8 @@ service cloud.firestore {
       return isAuthenticated() &&
         request.auth.uid == userId &&
         changedFields.hasOnly([
-          'name', 'email', 'notificationPreferences', 'photoURL', 'design',
-          'bottomNavigation'
+          'name', 'email', 'notificationPreferences', 'pushPreferences', 'pushTokens',
+          'photoURL', 'design', 'bottomNavigation'
         ]) &&
         (!changedFields.hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
@@ -177,7 +177,7 @@ service cloud.firestore {
         request.resource.data.tags.size() == 0 &&
         request.resource.data.keys().hasOnly([
           'name', 'email', 'role', 'tags', 'design', 'notificationPreferences',
-          'bottomNavigation'
+          'pushPreferences', 'pushTokens', 'bottomNavigation'
         ]) &&
         (!request.resource.data.keys().hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
@@ -278,6 +278,20 @@ service cloud.firestore {
           request.resource.data.roomId == roomId &&
           request.resource.data.readAt is timestamp;
         allow delete: if false;
+      }
+
+      match /reactions/{reactorId} {
+        allow read: if isAuthenticated();
+        allow create, update: if canAccessChatRoom(roomId) &&
+          request.auth.uid == reactorId &&
+          request.resource.data.keys().hasOnly(['roomId', 'emojis', 'userName', 'updatedAt']) &&
+          request.resource.data.roomId == roomId &&
+          request.resource.data.emojis is list &&
+          request.resource.data.emojis.size() > 0 &&
+          request.resource.data.emojis.size() <= 10 &&
+          request.resource.data.userName is string &&
+          request.resource.data.updatedAt is timestamp;
+        allow delete: if canAccessChatRoom(roomId) && request.auth.uid == reactorId;
       }
     }
 
