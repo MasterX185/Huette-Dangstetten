@@ -330,8 +330,10 @@
         .message-bubble-wrap { display: flex; align-items: flex-end; gap: 6px; max-width: 100%; }
         .chat-image { display: block; width: min(280px, 100%); max-height: 360px; margin-top: 8px; object-fit: cover; border-radius: 10px; background: var(--background); }
         .message-row.mine .message-bubble-wrap { flex-direction: row-reverse; }
-        .msg-react-btn { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.8rem; display: inline-grid; place-items: center; cursor: pointer; opacity: 0.72; transition: opacity 0.15s, border-color 0.15s, background 0.15s; }
+        .msg-react-btn, .msg-delete-btn { flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.8rem; display: inline-grid; place-items: center; cursor: pointer; opacity: 0.72; transition: opacity 0.15s, border-color 0.15s, background 0.15s, color 0.15s; }
         .message-row:hover .msg-react-btn, .msg-react-btn:focus-visible, .msg-react-btn.active { opacity: 1; border-color: var(--primary); color: var(--primary); }
+        .message-row:hover .msg-delete-btn, .msg-delete-btn:focus-visible { opacity: 1; }
+        .msg-delete-btn:hover { opacity: 1; border-color: var(--danger); color: var(--danger); }
         .msg-reaction-picker { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding: 6px 8px; border-radius: 99px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); z-index: 6; }
         .msg-reaction-emoji-btn { border: 0; background: transparent; font-size: 1.05rem; line-height: 1; padding: 4px 5px; border-radius: 8px; cursor: pointer; transition: transform 0.12s, background 0.12s; }
         .msg-reaction-emoji-btn:hover { transform: scale(1.18); background: var(--primary-light); }

@@ -261,6 +261,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /appConfig/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
     match /chat_groups/{groupId} {
       allow read: if isAuthenticated();
       allow create, delete, update: if isAdmin();
@@ -269,6 +274,7 @@ service cloud.firestore {
     match /chats/{roomId}/messages/{messageId} {
       allow read: if isAuthenticated();
       allow create: if canAccessChatRoom(roomId);
+      allow delete: if isAdmin();
 
       match /readBy/{readerId} {
         allow read: if isAuthenticated();

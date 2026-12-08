@@ -62,6 +62,7 @@ let activeTypingUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let appInitialized = false;
+let appBackNavigationInitialized = false;
 let guestRequestSession = null;
 let adminEventRequests = [];
 let activeAdminEventRequest = null;
@@ -121,8 +122,13 @@ const DEFAULT_PUSH_PREFERENCES = {
     eventRequests: true
 };
 const FCM_VAPID_KEY = window.FCM_VAPID_KEY || '';
+let loadedPushVapidKey = '';
 let pushServiceWorkerRegistration = null;
 let foregroundPushInitialized = false;
+
+function getEffectiveVapidKey() {
+    return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
+}
 const DEFAULT_DESIGN = 'forest';
 const DEFAULT_BOTTOM_NAVIGATION = true;
 const AVAILABLE_DESIGNS = [
@@ -942,6 +948,58 @@ window.deleteUserDoc = async (uid) => {
     }
 };
 
+function renderModalResponses(responsesSnap, contentBox) {
+    if (!contentBox) return;
+    const yesList = [];
+    const noList = [];
+    let myCurrentStatus = null;
+    const myUid = auth.currentUser?.uid;
+    const myEmail = (auth.currentUser?.email || '').toLowerCase();
+
+    responsesSnap.forEach(docSnap => {
+        const data = docSnap.data() || {};
+        const responseEmail = typeof data.userEmail === 'string' ? data.userEmail.toLowerCase() : '';
+        const matchedUser = usersList.find(u => u.id === docSnap.id || u.id === data.userId || (responseEmail && u.email?.toLowerCase() === responseEmail));
+        const displayName = matchedUser?.name || data.userName || data.userEmail || 'Unbekannt';
+        if (data.status === 'yes') yesList.push(displayName);
+        else if (data.status === 'no') noList.push(displayName);
+
+        if ((myUid && (docSnap.id === myUid || data.userId === myUid)) || (myEmail && responseEmail === myEmail)) {
+            myCurrentStatus = data.status;
+        }
+    });
+
+    const yesBtn = contentBox.querySelector('#rsvp-yes-btn');
+    const noBtn = contentBox.querySelector('#rsvp-no-btn');
+    yesBtn?.classList.toggle('selected', myCurrentStatus === 'yes');
+    noBtn?.classList.toggle('selected', myCurrentStatus === 'no');
+
+    const attendeesContainer = contentBox.querySelector('#inv-attendees-dynamic');
+    if (!attendeesContainer) return;
+
+    if (!yesList.length && !noList.length) {
+        attendeesContainer.innerHTML = `
+            <div class="inv-attendees-title">Teilnehmer-Status</div>
+            <span class="inv-attendees-empty">Noch keine Rückmeldungen vorhanden.</span>
+        `;
+        return;
+    }
+
+    attendeesContainer.innerHTML = `
+        <div class="inv-attendees-title">Teilnehmer-Status</div>
+        <div class="inv-attendees-row">
+            <span class="inv-attendee-dot" style="background: var(--success);"></span>
+            <span class="inv-attendees-names"><strong>Zusagen:</strong> ${yesList.length ? yesList.map(escapeHtml).join(', ') : '–'}</span>
+            <span class="inv-attendees-count">${yesList.length}</span>
+        </div>
+        <div class="inv-attendees-row">
+            <span class="inv-attendee-dot" style="background: var(--danger);"></span>
+            <span class="inv-attendees-names"><strong>Absagen:</strong> ${noList.length ? noList.map(escapeHtml).join(', ') : '–'}</span>
+            <span class="inv-attendees-count">${noList.length}</span>
+        </div>
+    `;
+}
+
 window.openInvitationModal = async (invId) => {
     const inv = invitationsCache[invId];
     if (!inv) return;
@@ -1046,6 +1104,13 @@ window.openInvitationModal = async (invId) => {
         collection(db, `invitations/${invId}/responses`),
         (responsesSnap) => renderModalResponses(responsesSnap, contentBox),
         (err) => {
+            const attendeesContainer = contentBox.querySelector('#inv-attendees-dynamic');
+            if (attendeesContainer) {
+                attendeesContainer.innerHTML = `
+                    <div class="inv-attendees-title">Teilnehmer-Status</div>
+                    <span class="inv-attendees-empty">Teilnehmerstatus konnte nicht geladen werden. Bitte später erneut versuchen.</span>
+                `;
+            }
             if (err?.code === 'permission-denied') {
                 showRsvpToast('Keine Berechtigung zum Lesen der Teilnehmerliste.', 'error');
             } else {
@@ -1250,6 +1315,26 @@ function setAppMenuOpen(isOpen) {
 
 function setMobileChatOpen(isOpen) {
     document.getElementById('chat-container')?.classList.toggle('mobile-chat-open', Boolean(isOpen));
+}
+
+function keepAppOpenOnBackNavigation() {
+    if (!appBackNavigationInitialized) {
+        window.addEventListener('popstate', () => {
+            if (!appSection || appSection.classList.contains('hidden')) return;
+
+            if (window.innerWidth < 768 && tabChatContent && !tabChatContent.classList.contains('hidden')
+                && document.getElementById('chat-container')?.classList.contains('mobile-chat-open')) {
+                setMobileChatOpen(false);
+            } else {
+                const activeTab = document.querySelector('[data-menu-tab].active')?.dataset.menuTab;
+                if (activeTab && activeTab !== 'home') selectAppMenuTab('home');
+            }
+
+            history.pushState({ huettenPortal: true }, '', location.href);
+        });
+        appBackNavigationInitialized = true;
+    }
+    history.pushState({ huettenPortal: true }, '', location.href);
 }
 
 function isChatRoomVisible() {
@@ -1962,8 +2047,10 @@ function updateUIForCurrentUser() {
     applyNavigationMode(Boolean(currentUserData.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION));
     const adminEmailControl = document.getElementById('admin-email-control');
     adminEmailControl?.classList.toggle('hidden', !isAdmin);
+    document.getElementById('admin-push-control')?.classList.toggle('hidden', !isAdmin);
     document.getElementById('leaderboard-admin-controls')?.classList.toggle('hidden', !isAdmin);
     if (isAdmin) loadAdminEmailSetting();
+    loadPushConfig();
     updateVerificationStatusUI();
 }
 
@@ -2153,11 +2240,13 @@ async function enableWebPushNotifications() {
         }
 
         const registration = await registerPushServiceWorker();
+        await loadPushConfig();
+        const vapidKey = getEffectiveVapidKey();
         let savedToken = '';
-        if (FCM_VAPID_KEY && await isMessagingSupported()) {
+        if (vapidKey && await isMessagingSupported()) {
             const messaging = getMessaging(app);
             const fcmToken = await getToken(messaging, {
-                vapidKey: FCM_VAPID_KEY,
+                vapidKey,
                 serviceWorkerRegistration: registration || undefined
             });
             if (fcmToken && auth.currentUser) {
@@ -2177,8 +2266,8 @@ async function enableWebPushNotifications() {
 
         if (status) {
             status.innerText = savedToken
-                ? 'Push-Benachrichtigungen aktiv (Hintergrund-Push + Browser-Mitteilungen).'
-                : 'Push-Benachrichtigungen aktiv (Browser-Mitteilungen bei geöffneter Web-App; für geschlossene App FCM_VAPID_KEY hinterlegen).';
+                ? 'Push-Benachrichtigungen aktiv (auch bei geschlossener App / offline-Warteschlange).'
+                : 'Browser-Benachrichtigungen aktiv. Für Push bei geschlossener App muss ein Admin den VAPID-Schlüssel hinterlegen.';
         }
         return true;
     } catch (error) {
@@ -2214,6 +2303,53 @@ async function emailSettingsApi(action, enabled) {
     return result;
 }
 
+async function loadPushConfig() {
+    if (!auth.currentUser) return;
+    try {
+        const snap = await getDoc(doc(db, 'appConfig', 'push'));
+        loadedPushVapidKey = snap.exists() ? (snap.data()?.vapidKey || '').trim() : '';
+        const input = document.getElementById('admin-vapid-key-input');
+        if (input && currentUserData?.role === 'admin' && !input.value) {
+            input.value = loadedPushVapidKey;
+        }
+        if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted' && getEffectiveVapidKey()) {
+            const registration = await registerPushServiceWorker();
+            if (await isMessagingSupported()) {
+                const fcmToken = await getToken(getMessaging(app), {
+                    vapidKey: getEffectiveVapidKey(),
+                    serviceWorkerRegistration: registration || undefined
+                });
+                if (fcmToken && auth.currentUser && !(currentUserData?.pushTokens || []).includes(fcmToken)) {
+                    const nextTokens = Array.from(new Set([fcmToken, ...(currentUserData?.pushTokens || [])])).slice(0, 10);
+                    await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushTokens: nextTokens });
+                    currentUserData.pushTokens = nextTokens;
+                }
+            }
+        }
+    } catch (error) {
+        console.warn('Push-Konfiguration konnte nicht geladen werden:', error?.message || error);
+        const status = document.getElementById('push-notification-status');
+        if (status) status.innerText = `Push-Konfiguration konnte nicht geladen werden: ${error.message}`;
+    }
+}
+
+document.getElementById('admin-save-vapid-btn')?.addEventListener('click', async () => {
+    if (currentUserData?.role !== 'admin') return;
+    const input = document.getElementById('admin-vapid-key-input');
+    const status = document.getElementById('admin-vapid-status');
+    const vapidKey = (input?.value || '').trim();
+    try {
+        await setDoc(doc(db, 'appConfig', 'push'), { vapidKey, updatedAt: serverTimestamp() }, { merge: true });
+        loadedPushVapidKey = vapidKey;
+        if (status) status.innerText = vapidKey ? 'VAPID-Schlüssel gespeichert.' : 'VAPID-Schlüssel entfernt.';
+        if (vapidKey && currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
+            await enableWebPushNotifications();
+        }
+    } catch (error) {
+        if (status) status.innerText = `Fehler beim Speichern: ${error.message}`;
+    }
+});
+
 async function loadAdminEmailSetting() {
     const checkbox = document.getElementById('admin-email-enabled');
     const status = document.getElementById('admin-email-status');
@@ -2244,13 +2380,14 @@ document.getElementById('notify-email-enabled')?.addEventListener('change', (eve
 document.getElementById('notify-push-enabled')?.addEventListener('change', async (event) => {
     const enabled = event.target.checked;
     setPushNotificationOptionsEnabled(enabled);
-    if (enabled && 'Notification' in window && Notification.permission !== 'granted') {
-        await enableWebPushNotifications();
-        return;
-    }
     if (enabled) {
-        await registerPushServiceWorker();
-        await initForegroundPushListener();
+        const activated = await enableWebPushNotifications();
+        if (!activated) {
+            event.target.checked = false;
+            setPushNotificationOptionsEnabled(false);
+            await savePushPreferences();
+        }
+        return;
     }
     await savePushPreferences();
 });
@@ -2348,6 +2485,7 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
 function initApp() {
     if (appInitialized) return;
     appInitialized = true;
+    keepAppOpenOnBackNavigation();
     if (currentUserData && currentUserData.role === 'admin') {
         initMap();
         initFlatpickr();
@@ -5103,6 +5241,28 @@ async function toggleMessageReaction(messageId, emoji) {
     }
 }
 
+async function deleteChatMessage(messageId) {
+    if (!auth.currentUser || currentUserData?.role !== 'admin' || !messageId) return;
+    if (!confirm('Möchtest du diese Nachricht wirklich löschen?')) return;
+    const roomId = currentChatRoom;
+    try {
+        await deleteDoc(doc(db, `chats/${roomId}/messages`, messageId));
+        activeMessageReactionsUnsubscribes.get(messageId)?.();
+        activeMessageReactionsUnsubscribes.delete(messageId);
+        messageReactionsByMessageId.delete(messageId);
+        activeMessageReadByUnsubscribes.get(messageId)?.();
+        activeMessageReadByUnsubscribes.delete(messageId);
+        messageReadByReaders.delete(messageId);
+    } catch (error) {
+        if (error?.code === 'permission-denied') {
+            setChatInputStatus('Nachricht konnte nicht gelöscht werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
+            return;
+        }
+        console.error('Nachricht konnte nicht gelöscht werden:', error);
+        setChatInputStatus(`Nachricht konnte nicht gelöscht werden: ${error.message}`);
+    }
+}
+
 document.addEventListener('click', (event) => {
     if (!openReactionPickerMessageId) return;
     if (event.target instanceof Element && (event.target.closest('.msg-reaction-picker') || event.target.closest('.msg-react-btn'))) {
@@ -5208,6 +5368,20 @@ function renderActiveChatTimeline() {
                 renderActiveChatTimeline();
             });
             bubbleWrap.appendChild(reactBtn);
+
+            if (currentUserData?.role === 'admin') {
+                const deleteBtn = document.createElement('button');
+                deleteBtn.type = 'button';
+                deleteBtn.className = 'msg-delete-btn';
+                deleteBtn.title = 'Nachricht löschen (Admin)';
+                deleteBtn.setAttribute('aria-label', 'Nachricht löschen');
+                deleteBtn.innerHTML = '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+                deleteBtn.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    deleteChatMessage(message.id);
+                });
+                bubbleWrap.appendChild(deleteBtn);
+            }
         }
         contentCol.appendChild(bubbleWrap);
 

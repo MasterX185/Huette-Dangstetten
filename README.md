@@ -24,6 +24,7 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Chat Media & Dictation:** Images can be uploaded through the authenticated image API; speech input uses the browser's speech-recognition feature where available.
 * **Chat presence & receipts:** Online/last-seen and typing indicators use Firebase Realtime Database; messages show read receipts.
 * **Chat polls:** Members can create polls with 2–6 options and change their vote; results update live.
+* **Chat moderation:** Admins can delete chat messages; Firestore rules enforce the admin-only permission.
 * **Group Settings Panel:** In-chat admin panel for quick tag management, participant lookup, and channel deletion.
 
 ### Event Invitations & RSVP
@@ -57,7 +58,8 @@ A full-featured, mobile-first web application designed for group coordination, r
 * **Dark Mode:** Toggleable dark theme with system preference fallback and local persistence.
 * **Personal Designs:** Thirty themes with light and dark modes, including Liquid Glass, Frosted Glass, Material 3 Expressive, dashboard, newspaper, terminal, and 8-bit arcade layouts. Design preferences are saved per user in Firestore; the recommended Forest design is the default.
 * **Performance:** Static lightweight backgrounds, reduced blur cost, deferred third-party scripts, and guarded Firebase listener initialization.
-* **Notifications:** Per-user settings for email notification preferences.
+* **Notifications:** Per-user email and push settings; configured web push notifications can appear while the app is closed, provided the device has an internet connection.
+* **Navigation:** The browser and mobile back actions return within the app instead of immediately closing it.
 
 ---
 

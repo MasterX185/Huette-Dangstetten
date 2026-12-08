@@ -22,4 +22,6 @@ Empfängeradressen und Namen stehen im Frontmatter der archivierten Markdown-Dat
 
 Der Worker akzeptiert Firebase-ID-Tokens. Für Bloguploads und globale E-Mail-Einstellungen prüft er `role == "admin"`; Profiluploads sind für alle angemeldeten Nutzer erlaubt. Der globale Schalter pausiert neue E-Mail-Aufträge, bricht aber keine bereits laufenden E-Mail-Versände ab und verändert keine In-App-Inhalte.
 
+Für Push bei geschlossener App muss ein Nutzer Push im Profil aktivieren und die Browser-Berechtigung erteilen. Ein Admin hinterlegt dafür unter **Profil > Push-Schlüssel (VAPID) für Offline-Push** den öffentlichen Web-Push-Schlüssel aus den Firebase-Projekteinstellungen. Der Worker versendet Push über FCM; das Gerät benötigt weiterhin eine Internetverbindung. Der Service Worker `firebase-messaging-sw.js` muss an der Website-Wurzel erreichbar sein.
+
 Für den Versand müssen im Mail-Repository die GitHub Actions Secrets `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USER` und `SMTP_PASSWORD` gesetzt sein. `RECIPIENTS` wird nur als Fallback für Archivdateien ohne eigene Empfängerliste benötigt.

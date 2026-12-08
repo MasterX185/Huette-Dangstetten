@@ -696,6 +696,16 @@
                     <span id="admin-email-status" role="status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
                 </div>
 
+                <div id="admin-push-control" class="settings-section hidden">
+                    <h4 class="settings-title">Push-Schlüssel (VAPID) für Offline-Push</h4>
+                    <p class="settings-hint">Für Push-Benachrichtigungen bei geschlossener App/offline: Öffentlicher Web-Push-Schlüssel aus Firebase Console → Projekteinstellungen → Cloud Messaging → Web-Push-Zertifikate.</p>
+                    <div class="settings-row">
+                        <input type="text" id="admin-vapid-key-input" placeholder="VAPID Public Key (B...)">
+                        <button id="admin-save-vapid-btn" class="small-btn" type="button" style="flex-shrink:0;">Speichern</button>
+                    </div>
+                    <span id="admin-vapid-status" role="status" style="display:block; margin-top:8px; font-size:0.78rem; color:var(--text-muted);"></span>
+                </div>
+
                 <div class="settings-section">
     <h4 class="settings-title">E-Mail-Adresse</h4>
     <p class="settings-hint">Ändere die Adresse, mit der du dich anmeldest.</p>
