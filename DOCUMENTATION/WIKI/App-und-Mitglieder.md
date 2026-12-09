@@ -23,7 +23,7 @@ Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. 
 
 Im Blog veröffentlicht das Team Neuigkeiten. Neue Beiträge können entsprechend deiner Benachrichtigungseinstellungen E-Mail- oder Push-Mitteilungen auslösen.
 
-Angemeldete Mitglieder können Fotos, Videos und Dateien zu Festen und Highlights hochladen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Die hochladende Person und Administratoren können ein Medium löschen. Bilder werden privat im GitHub-Fotorepository, Videos und Dateien im privaten Cloudflare-R2-Bucket gespeichert und über den Worker ausgeliefert. Dateien, die nicht als bekannte Videoformate abgespielt werden, werden als Download bereitgestellt. Ältere Bilder bei externen Anbietern werden nicht automatisch migriert.
+Angemeldete Mitglieder können Fotos, Videos und Dateien zu Festen und Highlights hochladen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Die hochladende Person und Administratoren können ein Medium löschen. Bilder werden im privaten GitHub-Fotorepository gespeichert; Videos und Dateien liegen als private GitHub-Release-Assets vor und werden über den Worker ausgeliefert. Sie landen dadurch nicht in der Git-Dateihistorie. Dateien, die nicht als bekannte Videoformate abgespielt werden, werden als Download bereitgestellt. Ältere Bilder bei externen Anbietern werden nicht automatisch migriert.
 
 Administratoren können im Blog neben Bildern auch Videos und Dateien hochladen. Videos und Dateien werden als Link in den Beitrag eingefügt und benötigen eine Anmeldung zum Abruf.
 

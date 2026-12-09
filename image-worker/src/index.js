@@ -3,6 +3,7 @@ import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const DEFAULT_WORKER_BASE_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev";
+const PRIVATE_MEDIA_RELEASE_TAG = "huettenportal-private-media";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PRIVATE_VIDEO_TYPES = new Map([
     ["video/mp4", "mp4"],
@@ -147,6 +148,47 @@ async function githubPhotosApi(path, options, env, raw = false) {
     return { response, data };
 }
 
+function getPrivateMediaAssetName(path) {
+    const [purpose, assetId] = path.split("/");
+    return `${purpose}-${assetId}`;
+}
+
+async function getPrivateMediaRelease(env, createIfMissing = false) {
+    const tag = encodeURIComponent(PRIVATE_MEDIA_RELEASE_TAG);
+    let result = await githubPhotosApi(`/releases/tags/${tag}`, { method: "GET" }, env);
+    if (result.response.ok) return result.data;
+    if (result.response.status !== 404 || !createIfMissing) {
+        if (result.response.status === 404) return null;
+        throw new Error(result.data?.message || "GitHub-Medienablage konnte nicht geladen werden");
+    }
+
+    result = await githubPhotosApi("/releases", {
+        method: "POST",
+        body: JSON.stringify({
+            tag_name: PRIVATE_MEDIA_RELEASE_TAG,
+            name: "Private Portalmedien",
+            body: "Private Videos und Dateien des HüttenPortals. Nicht veröffentlichen.",
+            draft: false,
+            prerelease: true
+        })
+    }, env);
+    if (result.response.ok) return result.data;
+
+    // Another upload may have created the single media release concurrently.
+    if (result.response.status === 422) {
+        const existing = await githubPhotosApi(`/releases/tags/${tag}`, { method: "GET" }, env);
+        if (existing.response.ok) return existing.data;
+    }
+    throw new Error(result.data?.message || "GitHub-Medienablage konnte nicht erstellt werden");
+}
+
+async function getPrivateMediaAsset(path, env, createRelease = false) {
+    const release = await getPrivateMediaRelease(env, createRelease);
+    if (!release) return null;
+    const assets = release.assets || [];
+    return assets.find(asset => asset.name === getPrivateMediaAssetName(path)) || null;
+}
+
 function privatePhotoPath(path) {
     if (!/^\/photo\/(?:profile|blog|chat|album|achievement)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/.test(path)) {
         throw new Error("Ungültiger Bildpfad");
@@ -236,9 +278,6 @@ async function verifyAlbumMediaAccess(imagePath, user, env) {
 }
 
 async function uploadPrivateMedia(request, env, user, url) {
-    if (!env.PRIVATE_MEDIA) {
-        return json({ error: "Private Medienablage ist nicht konfiguriert. Bitte den R2-Bucket einrichten." }, 503, request, env);
-    }
     const purpose = request.headers.get("X-Media-Purpose");
     if (!["profile", "blog", "chat", "album"].includes(purpose)) {
         return json({ error: "Ungültiger Medienzweck" }, 400, request, env);
@@ -278,29 +317,30 @@ async function uploadPrivateMedia(request, env, user, url) {
     }
     const assetId = purpose === "album" ? suppliedId.toLowerCase() : crypto.randomUUID();
     const path = `${purpose}/${assetId}`;
-    const key = `private/${path}`;
-    let stored = false;
     try {
-        const fixedLengthStream = new FixedLengthStream(contentLength);
-        const uploadPromise = env.PRIVATE_MEDIA.put(key, fixedLengthStream.readable, {
-            httpMetadata: {
-                contentType,
-                contentDisposition: `${mediaKind === "video" ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(fileName)}`
+        const release = await getPrivateMediaRelease(env, true);
+        const assetName = getPrivateMediaAssetName(path);
+        const uploadUrl = new URL(release.upload_url.replace(/\{\?name,label\}$/, ""));
+        uploadUrl.searchParams.set("name", assetName);
+        uploadUrl.searchParams.set("label", fileName);
+        const uploadResponse = await fetch(uploadUrl, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${env.GITHUB_PHOTOS_TOKEN}`,
+                "User-Agent": "HuetteDangstetten-Cloudflare-Worker",
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "Content-Type": contentType,
+                "Content-Length": String(contentLength)
             },
-            customMetadata: {
-                mediaKind,
-                originalName: fileName,
-                uploadedBy: user.payload.sub
-            }
+            body: request.body
         });
-        const [, storedObject] = await Promise.all([
-            request.body.pipeTo(fixedLengthStream.writable),
-            uploadPromise
-        ]);
-        stored = Boolean(storedObject);
-        if (!storedObject || storedObject.size !== contentLength) {
-            await env.PRIVATE_MEDIA.delete(key);
-            return json({ error: "Die übertragene Dateigröße stimmt nicht mit der Angabe überein" }, 400, request, env);
+        const uploadResult = await uploadResponse.json().catch(() => null);
+        if (!uploadResponse.ok || uploadResult?.name !== assetName) {
+            const status = uploadResponse.status === 413 ? 413 : 502;
+            return json({
+                error: uploadResult?.message || "Upload in die privaten GitHub-Release-Assets fehlgeschlagen"
+            }, status, request, env);
         }
         return json({
             url: `${url.origin}/media/${path}`,
@@ -309,54 +349,63 @@ async function uploadPrivateMedia(request, env, user, url) {
             mediaKind
         }, 200, request, env);
     } catch (error) {
-        if (stored) await env.PRIVATE_MEDIA.delete(key);
         return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
     }
 }
 
 async function servePrivateMedia(request, env, path, url) {
-    if (!env.PRIVATE_MEDIA) return json({ error: "Private Medienablage ist nicht konfiguriert" }, 503, request, env);
     const expires = url.searchParams.get("expires") || "";
     const signature = url.searchParams.get("signature") || "";
     if (!(await isValidMediaSignature(url.pathname, expires, signature, env))) {
         return json({ error: "Der Medienlink ist ungültig oder abgelaufen" }, 403, request, env);
     }
-    const key = `private/${path}`;
-    const requestedRange = request.headers.has("Range");
-    let object;
+    const asset = await getPrivateMediaAsset(path, env);
+    if (!asset) return json({ error: "Datei nicht gefunden" }, 404, request, env);
+    const assetUrl = `/releases/assets/${asset.id}`;
+    const rangeHeader = request.headers.get("Range");
+    let response;
     try {
-        object = await env.PRIVATE_MEDIA.get(key, requestedRange
-            ? { range: request.headers }
-            : undefined);
-    } catch (error) {
-        if (error.message?.includes("(10039)")) {
-            const metadata = await env.PRIVATE_MEDIA.head(key);
-            const headers = new Headers(corsHeaders(request, env));
-            if (metadata) headers.set("Content-Range", `bytes */${metadata.size}`);
-            return new Response(null, { status: 416, headers });
+        const assetResult = await githubPhotosApi(assetUrl, {
+            method: "GET",
+            redirect: "manual",
+            headers: {
+                Accept: "application/octet-stream",
+                ...(rangeHeader ? { Range: rangeHeader } : {})
+            }
+        }, env, true);
+        response = assetResult.response;
+        if (response.status === 302) {
+            const downloadUrl = response.headers.get("Location");
+            if (!downloadUrl) return json({ error: "GitHub hat keinen Downloadlink zurückgegeben" }, 502, request, env);
+            response = await fetch(downloadUrl, {
+                headers: rangeHeader ? { Range: rangeHeader } : {}
+            });
         }
+    } catch (error) {
         throw error;
     }
-    if (!object) return json({ error: "Datei nicht gefunden" }, 404, request, env);
+    if (!response.ok && response.status !== 206 && response.status !== 416) {
+        return json({
+            error: response.status === 404 ? "Datei nicht gefunden" : "Private Datei konnte nicht geladen werden"
+        }, response.status === 404 ? 404 : 502, request, env);
+    }
 
     const headers = new Headers(corsHeaders(request, env));
-    object.writeHttpMetadata(headers);
+    const contentType = asset.content_type || "application/octet-stream";
+    const fileName = sanitizeMediaName(asset.label || asset.name);
+    headers.set("Content-Type", contentType);
+    headers.set("Content-Disposition", `${contentType.startsWith("video/") ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(fileName)}`);
     headers.set("Accept-Ranges", "bytes");
     headers.set("Cache-Control", "private, max-age=300");
     headers.set("X-Content-Type-Options", "nosniff");
-    if (object.httpEtag) headers.set("ETag", object.httpEtag);
-    const range = requestedRange ? object.range : null;
-    if (range) {
-        headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
-        headers.set("Content-Length", String(range.length));
-    } else {
-        headers.set("Content-Length", String(object.size));
+    for (const headerName of ["Content-Length", "Content-Range", "ETag", "Last-Modified"]) {
+        const value = response.headers.get(headerName);
+        if (value) headers.set(headerName, value);
     }
-    return new Response(object.body, { status: range ? 206 : 200, headers });
+    return new Response(response.body, { status: response.status, headers });
 }
 
 async function deletePrivateMedia(request, env, user, path, url) {
-    if (!env.PRIVATE_MEDIA) return json({ error: "Private Medienablage ist nicht konfiguriert" }, 503, request, env);
     if (!path.startsWith("album/")) {
         return json({ error: "Nur Albumdateien können hier gelöscht werden" }, 400, request, env);
     }
@@ -374,7 +423,14 @@ async function deletePrivateMedia(request, env, user, path, url) {
     if (media.uploadedBy !== user.payload.sub && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
         return json({ error: "Nur die hochladende Person oder ein Admin darf diese Datei löschen" }, 403, request, env);
     }
-    await env.PRIVATE_MEDIA.delete(`private/${path}`);
+    const asset = await getPrivateMediaAsset(path, env);
+    if (!asset) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
+    const { response: deleteResponse, data } = await githubPhotosApi(`/releases/assets/${asset.id}`, {
+        method: "DELETE"
+    }, env);
+    if (!deleteResponse.ok) {
+        return json({ error: data?.message || "Datei konnte nicht aus den GitHub-Release-Assets gelöscht werden" }, 502, request, env);
+    }
     return json({ deleted: true }, 200, request, env);
 }
 
@@ -1152,14 +1208,11 @@ export default {
             } catch (error) {
                 return json({ error: error.message || "Ungültiger Medienpfad" }, 400, request, env);
             }
-            if (!env.PRIVATE_MEDIA) {
-                return json({ error: "Private Medienablage ist nicht konfiguriert" }, 503, request, env);
-            }
             try {
                 if (!(await verifyAlbumMediaAccess(path, user, env))) {
                     return json({ error: "Datei ist nicht freigegeben" }, 404, request, env);
                 }
-                if (!(await env.PRIVATE_MEDIA.head(`private/${path}`))) {
+                if (!(await getPrivateMediaAsset(path, env))) {
                     return json({ error: "Datei nicht gefunden" }, 404, request, env);
                 }
                 const expires = String(Math.floor(Date.now() / 1000) + 1800);
