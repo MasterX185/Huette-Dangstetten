@@ -12,6 +12,10 @@ Wenn du dein Passwort vergessen hast:
 
 Wenn ein Anbieter-Popup nicht aufgeht, erlaube Popups für das Portal und prüfe Erweiterungen, die Anmeldung oder Weiterleitungen blockieren.
 
+## Erste Schritte im Portal
+
+Nach der ersten Registrierung zeigt das Portal eine kurze geführte Tour mit Pfeilhinweisen zu Startseite, Einladungen, Chat und Hilfe. Über **Weiter** beziehungsweise **Zurück** kannst du dich durch die Schritte bewegen; mit **Überspringen** beendest du die Tour. Sie wird pro Konto gespeichert und erscheint nach dem Abschluss nicht erneut.
+
 ## Zwei-Faktor-Authentifizierung (TOTP)
 
 Das Portal unterstützt zeitbasierte Einmalcodes (TOTP) aus einer Authenticator-App. Die Anmeldung benötigt nach der Aktivierung zusätzlich zum ersten Anmeldefaktor den aktuellen sechsstelligen Code.

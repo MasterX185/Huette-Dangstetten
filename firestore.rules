@@ -167,13 +167,23 @@ service cloud.firestore {
         data.checkoutDiscountCents > 0;
     }
 
+    function validOptionalAchievementThumbnail(data) {
+      return !data.keys().hasAny(['thumbnailUrl']) ||
+        (data.thumbnailUrl is string &&
+          data.thumbnailUrl.size() <= 200 &&
+          data.thumbnailUrl.matches(
+            '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/photo/achievement/[0-9a-f-]{36}\\.(jpg|png|webp|gif|avif)$'
+          ));
+    }
+
     function validAchievement(data) {
       return data.keys().hasOnly([
           'name','description','drinkId','drinkName','goalType','drinkIds',
           'targetCount','countIssueTypes','rewardType','voucherType',
           'rewardDrinkId','rewardDrinkName','discountType','discountValue',
-          'discountValueCents','active','createdAt','updatedAt'
+          'discountValueCents','active','createdAt','updatedAt','thumbnailUrl'
         ]) &&
+        validOptionalAchievementThumbnail(data) &&
         data.name is string &&
         data.name.size() > 0 &&
         data.name.size() <= 100 &&
@@ -255,8 +265,10 @@ service cloud.firestore {
 
     function validUserAchievement(data) {
       return data.keys().hasOnly([
-          'userId', 'achievementId', 'achievementName', 'description', 'earnedAt', 'rewardType'
+          'userId', 'achievementId', 'achievementName', 'description', 'earnedAt', 'rewardType',
+          'thumbnailUrl'
         ]) &&
+        validOptionalAchievementThumbnail(data) &&
         data.userId is string &&
         data.achievementId is string &&
         data.achievementName is string &&
@@ -507,14 +519,29 @@ service cloud.firestore {
       );
     }
 
+    function validOwnOnboardingTransition() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['onboardingCompleted']) ||
+        (
+          resource.data.keys().hasAll(['onboardingCompleted']) &&
+          resource.data.onboardingCompleted is bool &&
+          resource.data.onboardingCompleted == false &&
+          request.resource.data.keys().hasAll(['onboardingCompleted']) &&
+          request.resource.data.onboardingCompleted is bool &&
+          request.resource.data.onboardingCompleted == true
+        );
+    }
+
     function canUpdateOwnProfile(userId) {
       let changedFields = request.resource.data.diff(resource.data).affectedKeys();
       return isAuthenticated() &&
         request.auth.uid == userId &&
         changedFields.hasOnly([
           'name', 'email', 'notificationPreferences', 'pushPreferences', 'pushTokens',
-          'photoURL', 'design', 'bottomNavigation', 'bottomNavigationItems'
+          'photoURL', 'design', 'bottomNavigation', 'bottomNavigationItems',
+          'onboardingCompleted'
         ]) &&
+        validOwnOnboardingTransition() &&
         (!changedFields.hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
         (!changedFields.hasAny(['bottomNavigationItems']) ||
@@ -555,8 +582,11 @@ service cloud.firestore {
         request.resource.data.tags.size() == 0 &&
         request.resource.data.keys().hasOnly([
           'name', 'email', 'role', 'tags', 'design', 'notificationPreferences',
-          'pushPreferences', 'pushTokens', 'bottomNavigation', 'bottomNavigationItems'
+          'pushPreferences', 'pushTokens', 'bottomNavigation', 'bottomNavigationItems',
+          'onboardingCompleted'
         ]) &&
+        (!request.resource.data.keys().hasAny(['onboardingCompleted']) ||
+          request.resource.data.get('onboardingCompleted', false) is bool) &&
         (!request.resource.data.keys().hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
         (!request.resource.data.keys().hasAny(['bottomNavigationItems']) ||
@@ -576,7 +606,11 @@ service cloud.firestore {
         existsAfter(/databases/$(database)/documents/registrationVouchers/$(userId)) &&
         getAfter(/databases/$(database)/documents/registrationVouchers/$(userId)).data.userId == userId &&
         getAfter(/databases/$(database)/documents/registrationVouchers/$(userId)).data.status == 'available';
-      allow update: if isAdmin() || canUpdateOwnProfile(userId);
+      allow update: if
+        (isAdmin() &&
+          !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['onboardingCompleted'])) ||
+        canUpdateOwnProfile(userId);
       allow delete: if isAdmin();
 
       match /chatReads/{roomId} {

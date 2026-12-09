@@ -8,6 +8,8 @@
 - Ein Cloudflare Worker verarbeitet private Bilder und E-Mail-Aufträge.
 - Das Projekt wird als statische Website ausgeliefert.
 
+Der Bild-Worker speichert auch Auszeichnungs-Thumbnails privat. Uploads für diesen Bildzweck sind auf Admins beschränkt; angemeldete Mitglieder laden die Thumbnails über den authentifizierten Bildabruf.
+
 ## Berechtigungen und Änderungen
 
 Die App-Oberfläche blendet nicht verfügbare Admin-Funktionen aus; dies allein ist keine Zugriffskontrolle. Firestore Security Rules und serverseitige Worker-Prüfungen müssen Berechtigungen unabhängig durchsetzen.

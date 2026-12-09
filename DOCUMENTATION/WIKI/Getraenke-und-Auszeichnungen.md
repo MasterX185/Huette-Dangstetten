@@ -21,7 +21,7 @@ Gutschein-Belohnungen bleiben auf ausdrücklich als alkoholfrei gekennzeichnete 
 
 ## Teilnahme an Hüttenfesten
 
-Wähle als Auszeichnungsart **Hüttenfestbesuche zählen** und trage die benötigte Anzahl ein. Gezählt werden vergangene Feste mit RSVP-Status **„Ich komme“**. Als vergangen gelten beendete Feste oder Feste mit einem Datum in der Vergangenheit.
+Wähle als Auszeichnungsart **Hüttenfestbesuche zählen** und trage die benötigte Anzahl ein. Für „Schon 10 Hüttenfeste besucht“ gibst du beispielsweise **10** ein. Gezählt werden vergangene Feste mit RSVP-Status **„Ich komme“**. Als vergangen gelten beendete Feste oder Feste mit einem Datum in der Vergangenheit.
 
 Das Portal protokolliert keine separate Anwesenheitskontrolle. Eine gespeicherte Zusage ist daher ein nachvollziehbarer, aber nicht sicherer Nachweis für tatsächliche Teilnahme. Wenn eine präzise Anwesenheitsliste erforderlich ist, muss sie außerhalb dieser Auszeichnung gepflegt werden.
 
@@ -30,6 +30,8 @@ Das Portal protokolliert keine separate Anwesenheitskontrolle. Eine gespeicherte
 Eine Auszeichnung wird einmalig pro Mitglied vergeben. Die Auswertung erfolgt im Admin-Panel, wenn die dafür benötigten Getränke, Buchungen und – für Teilnahmeziele – RSVP-Antworten geladen wurden. Bei geschlossenem Admin-Panel wird die Vergabe beim nächsten Öffnen ausgewertet.
 
 Push- und E-Mail-Mitteilungen richten sich nach den Einstellungen des Mitglieds. Ein Gutschein kann beim Checkout einmalig eingelöst werden; eine erfolgreiche Buchung und der Gutscheinstatus werden gemeinsam gespeichert.
+
+Admins können beim Erstellen oder Bearbeiten einer Auszeichnung ein Vorschaubild hochladen. Erlaubt sind JPEG, PNG, WebP, GIF und AVIF bis 10 MB. Das Bild erscheint im Nutzerprofil neben dem Auszeichnungsnamen und bleibt als Snapshot auch bei bereits vergebenen Auszeichnungen erhalten. Uploads sind privat und werden über den Bild-Worker nur für angemeldete Portalmitglieder ausgeliefert.
 
 ## Registrierungsgutschein
 

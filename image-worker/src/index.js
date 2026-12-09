@@ -140,7 +140,7 @@ async function githubPhotosApi(path, options, env, raw = false) {
 }
 
 function privatePhotoPath(path) {
-    if (!/^\/photo\/(?:profile|blog|chat|album)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/.test(path)) {
+    if (!/^\/photo\/(?:profile|blog|chat|album|achievement)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/.test(path)) {
         throw new Error("Ungültiger Bildpfad");
     }
     return path.slice("/photo/".length);
@@ -898,7 +898,7 @@ export default {
             const formData = await request.formData();
             const image = formData.get("image");
             const purpose = formData.get("purpose");
-            if (!["profile", "blog", "chat", "album"].includes(purpose)) {
+            if (!["profile", "blog", "chat", "album", "achievement"].includes(purpose)) {
                 return json({ error: "Ungültiger Bildzweck" }, 400, request, env);
             }
             if (!(image instanceof File) || !PRIVATE_IMAGE_TYPES.has(image.type)) {
@@ -907,8 +907,9 @@ export default {
             if (image.size > 10 * 1024 * 1024) {
                 return json({ error: "Das Bild darf höchstens 10 MB groß sein" }, 413, request, env);
             }
-            if (purpose === "blog" && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
-                return json({ error: "Nur Admins dürfen Blogbilder hochladen" }, 403, request, env);
+            if (["blog", "achievement"].includes(purpose) &&
+                !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+                return json({ error: "Nur Admins dürfen Blog- und Auszeichnungsbilder hochladen" }, 403, request, env);
             }
             const suppliedId = formData.get("assetId");
             if (purpose === "album" && (typeof suppliedId !== "string" || !/^[0-9a-f-]{36}$/.test(suppliedId))) {
