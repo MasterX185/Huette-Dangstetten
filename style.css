@@ -5639,3 +5639,292 @@ html.admin-checking #loading-screen {
         justify-content: flex-start;
     }
 }
+
+:root[data-design="liquid"] .card,
+:root[data-design="liquid"] .app-bar,
+:root[data-design="liquid"] .app-menu,
+:root[data-design="liquid"] .chat-container,
+:root[data-design="liquid"] .modal-box,
+:root[data-design="liquid"] .blog-preview,
+:root[data-design="liquid"] .admin-card,
+:root[data-design="liquid"] .admin-form-card {
+    border-color: rgba(255, 255, 255, 0.72);
+    box-shadow:
+        0 18px 48px rgba(52, 72, 124, 0.15),
+        inset 0 1px 0 rgba(255, 255, 255, 0.88),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.22);
+}
+
+:root[data-design="liquid"][data-theme="dark"] .card,
+:root[data-design="liquid"][data-theme="dark"] .app-bar,
+:root[data-design="liquid"][data-theme="dark"] .app-menu,
+:root[data-design="liquid"][data-theme="dark"] .chat-container,
+:root[data-design="liquid"][data-theme="dark"] .modal-box,
+:root[data-design="liquid"][data-theme="dark"] .blog-preview,
+:root[data-design="liquid"][data-theme="dark"] .admin-card,
+:root[data-design="liquid"][data-theme="dark"] .admin-form-card {
+    border-color: rgba(224, 235, 255, 0.24);
+    box-shadow:
+        0 20px 52px rgba(0, 0, 0, 0.34),
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:root[data-design="liquid"] button,
+:root[data-design="liquid"] .menu-item,
+:root[data-design="liquid"] input,
+:root[data-design="liquid"] select,
+:root[data-design="liquid"] textarea {
+    transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+
+:root[data-design="liquid"] button:not(.btn-primary):not(.admin-primary-button):not(.delete-btn):not(.admin-danger-button) {
+    border-color: color-mix(in srgb, var(--border-strong) 72%, white);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+
+:root[data-design="liquid"][data-theme="dark"] button:not(.btn-primary):not(.admin-primary-button):not(.delete-btn):not(.admin-danger-button) {
+    border-color: rgba(224, 235, 255, 0.2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    :root[data-design="liquid"] .card,
+    :root[data-design="liquid"] .app-bar,
+    :root[data-design="liquid"] .app-menu,
+    :root[data-design="liquid"] .chat-container,
+    :root[data-design="liquid"] .modal-box,
+    :root[data-design="liquid"] .blog-preview,
+    :root[data-design="liquid"] .admin-card,
+    :root[data-design="liquid"] .admin-form-card {
+        backdrop-filter: blur(26px) saturate(170%);
+        -webkit-backdrop-filter: blur(26px) saturate(170%);
+    }
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+    :root[data-design="liquid"] .card,
+    :root[data-design="liquid"] .app-bar,
+    :root[data-design="liquid"] .app-menu,
+    :root[data-design="liquid"] .chat-container,
+    :root[data-design="liquid"] .modal-box,
+    :root[data-design="liquid"] .blog-preview,
+    :root[data-design="liquid"] .admin-card,
+    :root[data-design="liquid"] .admin-form-card {
+        background: #f7f9ff;
+    }
+
+    :root[data-design="liquid"][data-theme="dark"] .card,
+    :root[data-design="liquid"][data-theme="dark"] .app-bar,
+    :root[data-design="liquid"][data-theme="dark"] .app-menu,
+    :root[data-design="liquid"][data-theme="dark"] .chat-container,
+    :root[data-design="liquid"][data-theme="dark"] .modal-box,
+    :root[data-design="liquid"][data-theme="dark"] .blog-preview,
+    :root[data-design="liquid"][data-theme="dark"] .admin-card,
+    :root[data-design="liquid"][data-theme="dark"] .admin-form-card {
+        background: #202a42;
+    }
+}
+
+.finance-event-chart {
+    min-width: 0;
+}
+
+.finance-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    margin-bottom: 12px;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.finance-chart-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.finance-chart-legend i {
+    width: 11px;
+    height: 11px;
+    border-radius: 4px;
+}
+
+.finance-chart-income {
+    background: var(--primary);
+}
+
+.finance-chart-cost {
+    background: var(--accent);
+}
+
+.finance-chart-scroll {
+    overflow-x: auto;
+    padding: 8px 0 4px;
+}
+
+.finance-chart-columns {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+    min-width: max-content;
+    min-height: 220px;
+    padding: 0 4px;
+}
+
+.finance-chart-event {
+    display: grid;
+    grid-template-rows: 1fr auto;
+    width: 104px;
+    min-height: 210px;
+    text-align: center;
+}
+
+.finance-chart-bars {
+    display: flex;
+    align-items: end;
+    justify-content: center;
+    gap: 7px;
+    height: 170px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--border-strong);
+    background: repeating-linear-gradient(to top, transparent 0, transparent 39px, var(--border) 40px);
+}
+
+.finance-chart-bar {
+    width: 24px;
+    height: var(--bar-height);
+    min-height: 0;
+    border-radius: 8px 8px 2px 2px;
+}
+
+.finance-chart-event-label {
+    display: -webkit-box;
+    min-height: 34px;
+    margin-top: 7px;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    line-height: 1.3;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+.achievement-drink-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 7px;
+    max-height: 250px;
+    overflow-y: auto;
+    padding: 4px;
+}
+
+.achievement-drink-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 9px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-container);
+    color: var(--text);
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+
+.achievement-drink-option:has(input:checked) {
+    border-color: var(--primary);
+    background: var(--primary-light);
+}
+
+.achievement-drink-option.inactive {
+    opacity: 0.58;
+    cursor: not-allowed;
+}
+
+.achievement-drink-option span {
+    overflow-wrap: anywhere;
+}
+
+.mfa-secret-key {
+    display: block;
+    margin: 8px 0 12px;
+    padding: 12px;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-container);
+    color: var(--text);
+    font-size: 0.9rem;
+    letter-spacing: 0.08em;
+}
+
+.mfa-factor-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.mfa-factor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-container);
+}
+
+html.cash-competence-mode-fallback #admin-view-cash.competence-mode {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    width: auto;
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    margin: 0;
+    padding: clamp(12px, 2vw, 24px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 0;
+    background: var(--background);
+}
+
+html.cash-competence-mode-fallback #admin-view-cash .cash-fullscreen-button,
+html.cash-competence-mode-fallback #admin-view-cash .cash-guest-manager,
+html.cash-competence-mode-fallback #admin-view-cash .booking-ledger-card,
+html.cash-competence-mode-fallback #admin-view-cash .cash-summary-grid,
+html.cash-competence-mode-fallback #admin-view-cash .booking-event-end-button,
+html.cash-competence-mode-fallback #admin-view-cash #booking-favorites-card,
+html.cash-competence-mode-fallback #admin-view-cash .cash-catalogue-button,
+html.cash-competence-mode-fallback #admin-view-cash .booking-catalogue-card > .admin-tools-disclosure {
+    display: none !important;
+}
+
+html.cash-competence-mode-fallback #admin-view-cash > .admin-section-heading .admin-eyebrow,
+html.cash-competence-mode-fallback #admin-view-cash > .admin-section-heading > div:first-child > p:not(.admin-eyebrow) {
+    display: none;
+}
+
+html.cash-competence-mode-fallback #admin-view-cash > .admin-section-heading h2 {
+    margin: 0;
+    font-size: clamp(1.25rem, 3vw, 1.8rem);
+}
+
+html.cash-competence-mode-fallback #admin-view-cash .cash-heading-actions {
+    flex-wrap: wrap;
+}
+
+html.cash-competence-mode-fallback #admin-view-cash .booking-product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
+}
+
+html.cash-competence-mode-fallback #admin-view-cash .booking-product-button,
+html.cash-competence-mode-fallback #admin-view-cash .booking-user-button {
+    min-height: 56px;
+}

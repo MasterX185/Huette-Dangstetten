@@ -6,7 +6,7 @@
     <title>HüttenPortal</title>
     <script>
         const savedTheme = localStorage.getItem('huettenportal-theme');
-        document.documentElement.dataset.design = 'forest';
+        document.documentElement.dataset.design = 'liquid';
         if (savedTheme === 'dark' || (!savedTheme && matchMedia('(prefers-color-scheme: dark)').matches)) {
             document.documentElement.dataset.theme = 'dark';
         }
@@ -834,6 +834,36 @@
         <div id="verification-msg" style="font-size: 0.8rem; margin-top: 6px; font-weight: 500;"></div>
     </div>
 </div>
+                <div class="settings-section" id="mfa-settings">
+                    <h4 class="settings-title">Zwei-Faktor-Authentifizierung</h4>
+                    <p class="settings-hint">Schütze dein Konto zusätzlich mit einem zeitbasierten Code aus einer Authenticator-App. Deine E-Mail-Adresse muss dafür bestätigt sein.</p>
+                    <label class="admin-field">
+                        <span>Erneut anmelden mit</span>
+                        <select id="mfa-reauth-provider"></select>
+                    </label>
+                    <label id="mfa-reauth-password-field" class="admin-field">
+                        <span>Aktuelles Passwort</span>
+                        <input id="mfa-reauth-password" type="password" autocomplete="current-password">
+                    </label>
+                    <div class="settings-row">
+                        <button id="mfa-enroll-button" class="small-btn" type="button">Authenticator einrichten</button>
+                    </div>
+                    <div id="mfa-enrollment-panel" class="hidden">
+                        <p class="settings-hint">Füge den folgenden Schlüssel manuell in deiner Authenticator-App hinzu. Teile den Schlüssel niemals mit anderen.</p>
+                        <code id="mfa-secret-key" class="mfa-secret-key"></code>
+                        <label class="admin-field">
+                            <span>Einrichtungs-URI (optional)</span>
+                            <textarea id="mfa-otpauth-uri" rows="3" readonly></textarea>
+                        </label>
+                        <label class="admin-field">
+                            <span>Sechsstelliger Code aus der App</span>
+                            <input id="mfa-enrollment-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+                        </label>
+                        <button id="mfa-confirm-enrollment-button" class="small-btn" type="button">Zwei-Faktor-Authentifizierung aktivieren</button>
+                    </div>
+                    <div id="mfa-factor-list" class="mfa-factor-list"></div>
+                    <span id="mfa-settings-status" role="status" aria-live="polite" style="display:block; margin-top:10px; font-size:0.8rem; color:var(--text-muted);"></span>
+                </div>
                 <button id="logout-btn" class="btn-secondary" style="width: 100%; margin-top: 20px; color: var(--danger); border-color: #fee2e2; background: #fef2f2;">Abmelden</button>
             </div>
 
@@ -874,12 +904,14 @@
             <div class="help-document-buttons" role="group" aria-label="Dokument auswählen">
                 <button id="show-user-help-button" class="small-btn btn-secondary active" type="button" data-support-document="help" aria-pressed="true">Benutzerhilfe (HELP.md)</button>
                 <button id="show-project-readme-button" class="small-btn btn-secondary" type="button" data-support-document="readme" aria-pressed="false">Projekt-README</button>
+                <button id="show-project-wiki-button" class="small-btn btn-secondary" type="button" data-support-document="wiki" aria-pressed="false">GitHub-Wiki</button>
             </div>
         </div>
         
         <div class="help-document-source-links">
             <a href="https://github.com/MasterX185/Huette-Dangstetten/blob/main/DOCUMENTATION/HELP.md" target="_blank" rel="noopener">HELP.md auf GitHub öffnen</a>
             <a href="https://github.com/MasterX185/Huette-Dangstetten/blob/main/README.md" target="_blank" rel="noopener">README auf GitHub öffnen</a>
+            <a href="https://github.com/MasterX185/Huette-Dangstetten/wiki" target="_blank" rel="noopener">GitHub-Wiki öffnen</a>
         </div>
 
         <div id="github-readme-container" class="blog-preview" style="margin-top: 0; border: none; padding: 0; background: transparent;">
@@ -998,6 +1030,26 @@
             <span style="color: var(--text-muted); font-style: italic;">Anleitung wird geladen...</span>
         </div>
     </div>
+</div>
+
+<div id="mfa-signin-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="mfa-signin-title">
+    <form id="mfa-signin-form" class="modal-box">
+        <h3 id="mfa-signin-title">Zwei-Faktor-Code eingeben</h3>
+        <p class="settings-hint">Gib den aktuellen sechsstelligen Code aus deiner Authenticator-App ein.</p>
+        <label class="admin-field">
+            <span>Authenticator-Code</span>
+            <input id="mfa-signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+        </label>
+        <label id="mfa-signin-factor-field" class="admin-field hidden">
+            <span>Authenticator</span>
+            <select id="mfa-signin-factor"></select>
+        </label>
+        <p id="mfa-signin-status" role="status" aria-live="polite"></p>
+        <div class="admin-form-actions">
+            <button type="submit" class="btn-primary">Anmeldung bestätigen</button>
+            <button id="mfa-signin-cancel" type="button" class="btn-secondary">Abbrechen</button>
+        </div>
+    </form>
 </div>
 
 <dialog id="registration-voucher-dialog" class="admin-dialog registration-voucher-dialog" aria-labelledby="registration-voucher-dialog-title">

@@ -1,0 +1,25 @@
+{
+  "name": "huette-dangstetten",
+  "version": "1.0.0",
+  "description": "Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog, Fotoalbum, Benachrichtigungen, Getränkerangliste und einem Admin-Bereich.",
+  "main": "admin.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "setup:mfa": "node setup-mfa.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MasterX185/huette-dangstetten.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/MasterX185/huette-dangstetten/issues"
+  },
+  "homepage": "https://github.com/MasterX185/huette-dangstetten#readme",
+  "dependencies": {
+    "firebase-admin": "^14.6.0"
+  }
+}
