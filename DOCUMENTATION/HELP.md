@@ -10,7 +10,8 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Passwort vergessen:** Gib deine E-Mail-Adresse im Anmeldefeld ein und klicke auf **Passwort vergessen?**. Du erhältst umgehend einen Link zum Zurücksetzen per E-Mail.
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
-* **Darstellung:** Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design. Über **Erscheinungsbild** kannst du weiterhin ein anderes Design sowie den hellen oder dunklen Modus auswählen.
+* **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
+* **Darstellung:** Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design mit mehrschichtigen Lichtreflexen und einem Browser-kompatiblen Fallback. Über **Erscheinungsbild** kannst du weiterhin ein anderes Design sowie den hellen oder dunklen Modus auswählen.
 * **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
 
 ---
@@ -145,7 +146,7 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 ### Nutzerprofile und Auszeichnungen
 * Unter **Nutzer** kannst du Mitglieder öffnen und deren Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichte Auszeichnungen ansehen.
 * Die Feststatistik lässt sich als Balken-, Säulen- oder Kuchendiagramm darstellen. Wähle dafür zuerst eine Kennzahl wie Ausgaben, Rabatte oder Getränke; das Diagramm vergleicht diese Kennzahl über die Hüttenfeste.
-* Admins richten Auszeichnungen im Admin-Panel ein. Als Ziel kannst du mehrere Getränke (auch alkoholische Sorten und verschiedene Größen) plus Zielmenge wählen oder eine Anzahl vergangener Hüttenfeste festlegen. Bei Getränken wählst du außerdem, ob Einzelkäufe, Geschenke und/oder Flatrate-Getränke zählen.
+* Admins richten Auszeichnungen im Admin-Panel ein. Als Ziel kannst du mehrere Getränke (auch alkoholische Sorten und verschiedene Größen) plus Zielmenge wählen oder eine Anzahl vergangener Hüttenfeste festlegen (z. B. Zielmenge 10 für „Schon 10 Hüttenfeste besucht“). Zu jeder Auszeichnung kann ein Thumbnail hochgeladen werden. Bei Getränken wählst du außerdem, ob Einzelkäufe, Geschenke und/oder Flatrate-Getränke zählen.
 * Hüttenfest-Auszeichnungen zählen vergangene Feste mit RSVP-Zusage **„Ich komme“**. Es gibt keine separate Anwesenheitskontrolle; Zusagen sind daher die Datenbasis und können von der tatsächlichen Teilnahme abweichen. Bei Getränke-Zielen werden stornierte Buchungen und eingelöste Gutschein-Getränke nicht mitgezählt.
 * Bei Erreichen gibt es eine Nachricht oder einen Einmalgutschein für ein alkoholfreies Gratisgetränk beziehungsweise einen Rabatt. Push und E-Mail richten sich nach den Benachrichtigungseinstellungen der Person. Auszeichnungen werden ausgewertet, sobald ein Admin das Admin-Panel geöffnet hat; bei geschlossenem Panel erfolgt die Vergabe beim nächsten Öffnen.
 
@@ -191,7 +192,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
 ## 10. Ausführliches Wiki
 
-Das [GitHub-Wiki des HüttenPortals](https://github.com/MasterX185/Huette-Dangstetten/wiki) enthält ergänzende Schritt-für-Schritt-Anleitungen für Anmeldung und Sicherheit, Kasse und Finanzen, Lager, Auszeichnungen sowie Administration. Du kannst es auch direkt im Tab **Hilfe & Support** über **GitHub-Wiki** öffnen.
+Das [GitHub-Wiki des HüttenPortals](https://github.com/MasterX185/Huette-Dangstetten/wiki) enthält ergänzende Schritt-für-Schritt-Anleitungen. Öffne im Tab **Hilfe & Support** den Eintrag **GitHub-Wiki** und wähle anschließend im Seitenmenü das gewünschte Thema: Anmeldung, App, Finanzen, Getränke und Auszeichnungen, Administration oder Technik. Die Wiki-Seiten lassen sich auch direkt auf GitHub öffnen.
 
 ## 11. Support & Kontakt
 

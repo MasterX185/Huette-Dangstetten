@@ -4,6 +4,8 @@
 
 Die Startseite fasst ungelesene Chats, unbeantwortete Einladungen, kommende Termine und aktive Gutscheine zusammen. Öffne die jeweilige Karte, um zum betroffenen Bereich zu wechseln.
 
+Bei der ersten Registrierung führt dich eine kurze, überspringbare Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe.
+
 ## Einladungen und Rückmeldungen
 
 Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. Öffne eine Einladung, lies Details und Standort und wähle **Ich komme** oder **Ich kann nicht**. Die Teilnehmerübersicht zeigt die gespeicherten Zu- und Absagen. Ein RSVP-Link aus einer E-Mail kann die Rückmeldung direkt im Portal öffnen.

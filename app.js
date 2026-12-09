@@ -84,6 +84,12 @@ let homeUpcomingEvents = [];
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
 let homeAttendedFestivalCount = null;
+let activeSupportDocument = 'help';
+let activeWikiPage = 'Home';
+let portalTourStarted = false;
+let portalTourIndex = 0;
+let portalTourRenderSequence = 0;
+let portalTourHighlightedElement = null;
 let galleryPhotos = [];
 let activeChatMessages = [];
 let activeChatPolls = [];
@@ -450,7 +456,8 @@ async function ensureUserDocument(user, profileDetails = {}) {
                 bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
                 bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
                 notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
-                pushPreferences: { ...DEFAULT_PUSH_PREFERENCES }
+                pushPreferences: { ...DEFAULT_PUSH_PREFERENCES },
+                onboardingCompleted: false
             };
             transaction.set(userRef, newUserData);
             transaction.set(voucherRef, {
@@ -1585,7 +1592,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
         }
     }
     if (tabName === 'help') {
-        loadGitHubReadme();
+        loadGitHubReadme('github-readme-container', activeSupportDocument, activeWikiPage);
     }
     if (appBarTitle) appBarTitle.innerText = target[2];
     document.querySelectorAll('[data-menu-tab]').forEach(item => {
@@ -1650,53 +1657,268 @@ const SUPPORT_DOCUMENTS = {
         label: 'Projekt-README'
     },
     wiki: {
-        path: 'Home.md',
         label: 'GitHub-Wiki',
         wiki: true
     }
 };
 
-async function loadGitHubReadme(containerId = 'github-readme-container', documentKey = 'help') {
+const WIKI_PAGES = {
+    Home: { label: 'Startseite', file: 'Home.md' },
+    'Anmeldung-und-Sicherheit': { label: 'Anmeldung und Sicherheit', file: 'Anmeldung-und-Sicherheit.md' },
+    'App-und-Mitglieder': { label: 'App und Mitglieder', file: 'App-und-Mitglieder.md' },
+    'Kasse-Finanzen-und-Lager': { label: 'Kasse, Finanzen und Lager', file: 'Kasse-Finanzen-und-Lager.md' },
+    'Getraenke-und-Auszeichnungen': { label: 'Getränke und Auszeichnungen', file: 'Getraenke-und-Auszeichnungen.md' },
+    'Administration-und-Aufgaben': { label: 'Administration und Aufgaben', file: 'Administration-und-Aufgaben.md' },
+    'Technik-Datenschutz-und-Support': { label: 'Technik, Datenschutz und Support', file: 'Technik-Datenschutz-und-Support.md' }
+};
+
+const supportDocumentRequests = new Map();
+let supportDocumentRequestSequence = 0;
+
+async function loadGitHubReadme(containerId = 'github-readme-container', documentKey = 'help', wikiPage = 'Home') {
     const container = document.getElementById(containerId);
     if (!container) return;
+    const requestId = ++supportDocumentRequestSequence;
+    supportDocumentRequests.set(containerId, requestId);
     const documentInfo = SUPPORT_DOCUMENTS[documentKey] || SUPPORT_DOCUMENTS.help;
+    const wikiPageInfo = WIKI_PAGES[wikiPage] || WIKI_PAGES.Home;
     const rawUrl = documentInfo.wiki
-        ? `https://raw.githubusercontent.com/wiki/MasterX185/Huette-Dangstetten/${documentInfo.path}`
+        ? `https://raw.githubusercontent.com/wiki/MasterX185/Huette-Dangstetten/${wikiPageInfo.file}`
         : `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/${documentInfo.path}`;
     const githubUrl = documentInfo.wiki
-        ? 'https://github.com/MasterX185/Huette-Dangstetten/wiki'
+        ? `https://github.com/MasterX185/Huette-Dangstetten/wiki/${wikiPage}`
         : `https://github.com/MasterX185/Huette-Dangstetten/blob/main/${documentInfo.path}`;
 
-    container.innerHTML = `<span style="color: var(--text-muted); font-style: italic;">${escapeHtml(documentInfo.label)} wird geladen...</span>`;
+    const documentLabel = documentInfo.wiki ? wikiPageInfo.label : documentInfo.label;
+    container.innerHTML = `<span style="color: var(--text-muted); font-style: italic;">${escapeHtml(documentLabel)} wird geladen...</span>`;
 
     try {
-        let response = await fetch(rawUrl);
-        if (!response.ok && documentInfo.wiki) {
+        let response = null;
+        try {
+            response = await fetch(rawUrl);
+        } catch (error) {
+            if (!documentInfo.wiki) throw error;
+        }
+        if ((!response || !response.ok) && documentInfo.wiki) {
             response = await fetch(
-                'https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/DOCUMENTATION/WIKI/Home.md'
+                `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/DOCUMENTATION/WIKI/${wikiPageInfo.file}`
             );
         }
-        if (!response.ok) throw new Error(`${documentInfo.label} konnte nicht geladen werden.`);
+        if (!response.ok) throw new Error(`${documentLabel} konnte nicht geladen werden.`);
         const markdownText = await response.text();
+        if (supportDocumentRequests.get(containerId) !== requestId) return;
         container.innerHTML = renderMarkdownToHtml(markdownText);
     } catch (err) {
+        if (supportDocumentRequests.get(containerId) !== requestId) return;
         container.innerHTML = `
-            <p style="color: var(--danger);">Fehler beim Laden von ${escapeHtml(documentInfo.label)}: ${escapeHtml(err.message)}</p>
+            <p style="color: var(--danger);">Fehler beim Laden von ${escapeHtml(documentLabel)}: ${escapeHtml(err.message)}</p>
             <p><a href="${githubUrl}" target="_blank" rel="noopener" style="color: var(--primary); font-weight: 600;">Direkt auf GitHub lesen</a></p>
         `;
     }
 }
 
+function selectSupportDocument(documentKey, wikiPage = activeWikiPage) {
+    activeSupportDocument = SUPPORT_DOCUMENTS[documentKey] ? documentKey : 'help';
+    activeWikiPage = WIKI_PAGES[wikiPage] ? wikiPage : 'Home';
+    document.querySelectorAll('[data-support-document]').forEach(button => {
+        const isSelected = button.dataset.supportDocument === activeSupportDocument;
+        button.classList.toggle('active', isSelected);
+        button.setAttribute('aria-pressed', String(isSelected));
+    });
+    const pagePicker = document.getElementById('help-wiki-page-picker');
+    pagePicker?.classList.toggle('hidden', activeSupportDocument !== 'wiki');
+    const pageSelect = document.getElementById('help-wiki-page-select');
+    if (pageSelect) pageSelect.value = activeWikiPage;
+    loadGitHubReadme('github-readme-container', activeSupportDocument, activeWikiPage);
+}
+
 document.querySelectorAll('[data-support-document]').forEach(button => {
     button.addEventListener('click', () => {
-        const documentKey = button.dataset.supportDocument;
-        document.querySelectorAll('[data-support-document]').forEach(documentButton => {
-            const isSelected = documentButton === button;
-            documentButton.classList.toggle('active', isSelected);
-            documentButton.setAttribute('aria-pressed', String(isSelected));
-        });
-        loadGitHubReadme('github-readme-container', documentKey);
+        selectSupportDocument(button.dataset.supportDocument);
     });
+});
+
+document.getElementById('help-wiki-page-select')?.addEventListener('change', event => {
+    if (activeSupportDocument === 'wiki') {
+        selectSupportDocument('wiki', event.target.value);
+    }
+});
+
+const PORTAL_TOUR_STEPS = [
+    {
+        target: '#app-bar-title',
+        title: 'Willkommen im HüttenPortal',
+        description: 'Hier bist du auf der Startseite. Über das Menü erreichst du die wichtigsten Bereiche und aktuellen Neuigkeiten.'
+    },
+    {
+        target: '#app-menu [data-menu-tab="invite"]',
+        menu: true,
+        title: 'Einladungen',
+        description: 'Hier findest du Hüttenfeste, kannst zu- oder absagen und siehst die Rückmeldungen der anderen Mitglieder.'
+    },
+    {
+        target: '#tab-invite-content header',
+        tab: 'invite',
+        title: 'Rückmeldungen zu Festen',
+        description: 'Öffne eine Einladung, um Details und Standort anzusehen und deine Teilnahme zu bestätigen.'
+    },
+    {
+        target: '#app-menu [data-menu-tab="chat"]',
+        menu: true,
+        title: 'Chat',
+        description: 'Im Chat kannst du dich mit allen Mitgliedern oder in deinen Gruppenchats austauschen.'
+    },
+    {
+        target: '#chat-sidebar',
+        tab: 'chat',
+        title: 'Deine Chaträume',
+        description: 'Wähle hier den Hüttenchat, einen Gruppenkanal oder eine Direktnachricht aus.'
+    },
+    {
+        target: '#app-menu [data-menu-tab="help"]',
+        menu: true,
+        title: 'Hilfe und Anleitungen',
+        description: 'In der Hilfe findest du die kurze Benutzerhilfe und kannst das ausführliche Wiki mit seinen Themen öffnen.'
+    },
+    {
+        target: '#show-project-wiki-button',
+        tab: 'help',
+        title: 'Das Wiki öffnen',
+        description: 'Wähle hier das GitHub-Wiki, um die ausführlichen Anleitungen zu öffnen.'
+    },
+    {
+        target: '#help-wiki-page-select',
+        tab: 'help',
+        document: 'wiki',
+        title: 'Zwischen Wiki-Seiten wechseln',
+        description: 'Über diese Auswahl kannst du direkt zwischen Anmeldung, App, Finanzen, Getränken und Administration wechseln.'
+    }
+];
+
+function maybeStartPortalTour() {
+    if (portalTourStarted || currentUserData?.onboardingCompleted !== false) return;
+    const registrationDialog = document.getElementById('registration-voucher-dialog');
+    if (registrationDialog?.open) return;
+    portalTourStarted = true;
+    portalTourIndex = 0;
+    document.body.classList.add('portal-tour-active');
+    document.getElementById('portal-tour-backdrop')?.classList.remove('hidden');
+    document.getElementById('portal-tour-pointer')?.classList.remove('hidden');
+    document.getElementById('portal-tour')?.classList.remove('hidden');
+    renderPortalTourStep();
+}
+
+function renderPortalTourStep() {
+    const renderSequence = ++portalTourRenderSequence;
+    const step = PORTAL_TOUR_STEPS[portalTourIndex];
+    const tour = document.getElementById('portal-tour');
+    const target = step && document.querySelector(step.target);
+    if (!step || !tour || !target) {
+        document.getElementById('portal-tour-error').textContent =
+            'Der nächste Hinweis ist gerade nicht verfügbar. Du kannst die Einführung überspringen oder es erneut versuchen.';
+        return;
+    }
+
+    portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
+    portalTourHighlightedElement = target;
+    target.classList.add('portal-tour-highlight');
+    if (step.tab) selectAppMenuTab(step.tab, false, 'restore');
+    if (step.document) selectSupportDocument(step.document);
+    setAppMenuOpen(step.menu === true);
+    document.getElementById('portal-tour-progress').textContent =
+        `Schritt ${portalTourIndex + 1} von ${PORTAL_TOUR_STEPS.length}`;
+    document.getElementById('portal-tour-title').textContent = step.title;
+    document.getElementById('portal-tour-description').textContent = step.description;
+    document.getElementById('portal-tour-error').textContent = '';
+    document.getElementById('portal-tour-back').disabled = portalTourIndex === 0;
+    document.getElementById('portal-tour-next').textContent =
+        portalTourIndex === PORTAL_TOUR_STEPS.length - 1 ? 'Fertig' : 'Weiter';
+
+    requestAnimationFrame(() => {
+        if (renderSequence !== portalTourRenderSequence) return;
+        target.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
+        const rect = target.getBoundingClientRect();
+        const backdrop = document.getElementById('portal-tour-backdrop');
+        const pointer = document.getElementById('portal-tour-pointer');
+        backdrop.style.setProperty('--tour-x', `${rect.left + rect.width / 2}px`);
+        backdrop.style.setProperty('--tour-y', `${rect.top + rect.height / 2}px`);
+        backdrop.style.setProperty('--tour-radius', `${Math.max(rect.width, rect.height) * 0.7 + 22}px`);
+        pointer.style.left = `${Math.max(24, Math.min(window.innerWidth - 24, rect.left + rect.width / 2))}px`;
+        pointer.style.top = `${Math.max(12, rect.top - 34)}px`;
+        const panelRect = tour.getBoundingClientRect();
+        const left = Math.max(16, Math.min(
+            window.innerWidth - panelRect.width - 16,
+            rect.left + rect.width / 2 - panelRect.width / 2
+        ));
+        let top = rect.bottom + 18;
+        if (top + panelRect.height > window.innerHeight - 16) {
+            top = rect.top - panelRect.height - 18;
+        }
+        tour.style.left = `${left}px`;
+        tour.style.top = `${Math.max(16, Math.min(window.innerHeight - panelRect.height - 16, top))}px`;
+    });
+}
+
+async function finishPortalTour() {
+    if (!auth.currentUser || !currentUserData) return;
+    const nextButton = document.getElementById('portal-tour-next');
+    const skipButton = document.getElementById('portal-tour-skip');
+    nextButton.disabled = true;
+    skipButton.disabled = true;
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { onboardingCompleted: true });
+        currentUserData.onboardingCompleted = true;
+        document.getElementById('portal-tour')?.classList.add('hidden');
+        document.getElementById('portal-tour-backdrop')?.classList.add('hidden');
+        document.getElementById('portal-tour-pointer')?.classList.add('hidden');
+        document.body.classList.remove('portal-tour-active');
+        portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
+        portalTourHighlightedElement = null;
+        setAppMenuOpen(false);
+        if (history.state?.huettenPortal) {
+            history.replaceState(
+                { ...history.state, tab: currentAppTab, overlay: null },
+                '',
+                location.href
+            );
+        }
+    } catch (error) {
+        console.error('Einführung konnte nicht gespeichert werden:', error);
+        document.getElementById('portal-tour-error').textContent =
+            `Dein Fortschritt konnte nicht gespeichert werden: ${error.message}`;
+        nextButton.disabled = false;
+        skipButton.disabled = false;
+    }
+}
+
+document.getElementById('portal-tour-next')?.addEventListener('click', () => {
+    if (portalTourIndex === PORTAL_TOUR_STEPS.length - 1) {
+        void finishPortalTour();
+        return;
+    }
+    portalTourIndex += 1;
+    renderPortalTourStep();
+});
+document.getElementById('portal-tour-back')?.addEventListener('click', () => {
+    if (portalTourIndex === 0) return;
+    portalTourIndex -= 1;
+    renderPortalTourStep();
+});
+document.getElementById('portal-tour-skip')?.addEventListener('click', () => {
+    void finishPortalTour();
+});
+document.getElementById('registration-voucher-dialog')?.addEventListener('close', maybeStartPortalTour);
+window.addEventListener('resize', () => {
+    if (portalTourStarted && !document.getElementById('portal-tour')?.classList.contains('hidden')) {
+        renderPortalTourStep();
+    }
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && portalTourStarted &&
+        !document.getElementById('portal-tour')?.classList.contains('hidden')) {
+        event.preventDefault();
+        void finishPortalTour();
+    }
 });
 
 // 1. "Status öffnen"-Button auf der Login-Seite aktivieren
@@ -2437,9 +2659,17 @@ onAuthStateChanged(auth, async (user) => {
         initApp();
         await handleRSVPFromURL();
         hideLoadingScreen();
+        maybeStartPortalTour();
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
+        portalTourStarted = false;
+        portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
+        portalTourHighlightedElement = null;
+        document.getElementById('portal-tour')?.classList.add('hidden');
+        document.getElementById('portal-tour-backdrop')?.classList.add('hidden');
+        document.getElementById('portal-tour-pointer')?.classList.add('hidden');
+        document.body.classList.remove('portal-tour-active');
         pendingTotpSecret = null;
         homePendingInvitations = [];
         homeUpcomingEvents = [];
@@ -4762,9 +4992,12 @@ function renderUserProfile(user) {
                 .map(id => drinkCatalog.find(drink => drink.id === id)?.name)
                 .filter(Boolean)
                 .join(', ') || achievement.drinkName || 'Getränkeziel';
+        const thumbnailUrl = award?.thumbnailUrl || achievement.thumbnailUrl;
         return `
             <article class="user-achievement-card ${award ? 'earned' : ''}">
-                <span class="user-achievement-icon" aria-hidden="true">${award ? '🏅' : '○'}</span>
+                ${thumbnailUrl
+                    ? `<img class="user-achievement-thumbnail" ${imageSourceAttribute(thumbnailUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
+                    : `<span class="user-achievement-icon" aria-hidden="true">${award ? '🏅' : '○'}</span>`}
                 <div><strong>${escapeHtml(achievement.name || 'Auszeichnung')}</strong>
                     <small>${escapeHtml(achievement.description || fallbackDescription)}</small>
                     <small>${award ? `Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}` : progress === null ? 'Fortschritt nur im eigenen Profil verfügbar' : `${progress} von ${target}`}</small>
@@ -4776,7 +5009,9 @@ function renderUserProfile(user) {
         .filter(award => !achievements.some(achievement => achievement.id === award.achievementId))
         .map(award => `
             <article class="user-achievement-card earned">
-                <span class="user-achievement-icon" aria-hidden="true">🏅</span>
+                ${award.thumbnailUrl
+                    ? `<img class="user-achievement-thumbnail" ${imageSourceAttribute(award.thumbnailUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
+                    : '<span class="user-achievement-icon" aria-hidden="true">🏅</span>'}
                 <div><strong>${escapeHtml(award.achievementName || 'Auszeichnung')}</strong>
                     <small>${escapeHtml(award.description || '')}</small>
                     <small>Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}</small>

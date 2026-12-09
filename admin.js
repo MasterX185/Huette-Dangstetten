@@ -23,7 +23,11 @@ import {
     writeBatch
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import { dispatchNotifications } from "./notifications.js";
-import { imageSourceAttribute, initializePrivateImageLoader } from "./private-images.js";
+import {
+    IMAGE_UPLOAD_WORKER_URL,
+    imageSourceAttribute,
+    initializePrivateImageLoader
+} from "./private-images.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -74,6 +78,7 @@ let editingDrinkId = '';
 let editingFlatRateId = '';
 let editingTaskId = '';
 let editingAchievementId = '';
+let editingAchievementThumbnailUrl = '';
 let selectedRewardVoucherId = '';
 let achievementEvaluationRunning = false;
 let achievementEvaluationPending = false;
@@ -700,6 +705,8 @@ function setupEventHandlers() {
     byId('achievement-form').addEventListener('submit', saveAchievement);
     byId('cancel-achievement-edit-button').addEventListener('click', resetAchievementForm);
     byId('achievement-list').addEventListener('click', handleAchievementAction);
+    byId('achievement-thumbnail-upload').addEventListener('click', uploadAchievementThumbnail);
+    byId('achievement-thumbnail-remove').addEventListener('click', clearAchievementThumbnail);
     byId('achievement-goal-type').addEventListener('change', updateAchievementGoalFields);
     byId('achievement-reward-type').addEventListener('change', updateAchievementRewardFields);
     byId('achievement-voucher-type').addEventListener('change', updateAchievementRewardFields);
@@ -2436,6 +2443,76 @@ function updateAchievementGoalFields() {
         : 'Benötigte Anzahl Getränke';
 }
 
+function updateAchievementThumbnailPreview() {
+    const preview = byId('achievement-thumbnail-preview-wrap');
+    const removeButton = byId('achievement-thumbnail-remove');
+    if (!preview || !removeButton) return;
+    if (editingAchievementThumbnailUrl) {
+        preview.innerHTML = `<img class="achievement-thumbnail-preview" ${imageSourceAttribute(editingAchievementThumbnailUrl)} alt="Vorschaubild der Auszeichnung" loading="lazy" referrerpolicy="no-referrer">`;
+        preview.classList.remove('hidden');
+        removeButton.classList.remove('hidden');
+    } else {
+        preview.replaceChildren();
+        preview.classList.add('hidden');
+        removeButton.classList.add('hidden');
+    }
+}
+
+async function uploadAchievementThumbnail() {
+    const button = byId('achievement-thumbnail-upload');
+    const fileInput = byId('achievement-thumbnail-file');
+    const file = fileInput.files?.[0];
+    const status = byId('achievement-thumbnail-status');
+    if (!isAdmin || !currentUser) {
+        status.textContent = 'Nur angemeldete Administratoren können ein Auszeichnungsbild hochladen.';
+        return;
+    }
+    if (!file) {
+        status.textContent = 'Wähle zuerst ein Bild aus.';
+        return;
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(file.type) ||
+        file.size > 10 * 1024 * 1024) {
+        status.textContent = 'Erlaubt sind JPEG, PNG, WebP, GIF und AVIF bis maximal 10 MB.';
+        return;
+    }
+
+    button.disabled = true;
+    status.textContent = 'Bild wird sicher hochgeladen …';
+    try {
+        const formData = new FormData();
+        formData.append('image', file);
+        formData.append('purpose', 'achievement');
+        const token = await currentUser.getIdToken();
+        const response = await fetch(IMAGE_UPLOAD_WORKER_URL, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: formData
+        });
+        const result = await response.json();
+        if (!response.ok || !result?.url) {
+            throw new Error(result?.error || 'Bild-Upload fehlgeschlagen.');
+        }
+        editingAchievementThumbnailUrl = result.url;
+        fileInput.value = '';
+        updateAchievementThumbnailPreview();
+        status.textContent = 'Bild hochgeladen. Speichere die Auszeichnung, um es zu übernehmen.';
+    } catch (error) {
+        console.error('Auszeichnungsbild konnte nicht hochgeladen werden:', error);
+        status.textContent = `Bild-Upload fehlgeschlagen: ${error.message}`;
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function clearAchievementThumbnail() {
+    editingAchievementThumbnailUrl = '';
+    byId('achievement-thumbnail-file').value = '';
+    updateAchievementThumbnailPreview();
+    byId('achievement-thumbnail-status').textContent =
+        'Bild entfernt. Speichere die Auszeichnung, um die Änderung zu übernehmen.';
+}
+
 function renderAchievementDrinkOptions() {
     const drinkOptions = byId('achievement-drink-options');
     const rewardSelect = byId('achievement-reward-drink-select');
@@ -2501,6 +2578,9 @@ function renderAchievementsManagement() {
                 : 'Nur Nachricht';
             return `
                 <article class="achievement-management-row ${achievement.active === false ? 'inactive' : ''}">
+                    ${achievement.thumbnailUrl
+                        ? `<img class="achievement-list-thumbnail" ${imageSourceAttribute(achievement.thumbnailUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
+                        : '<span class="achievement-list-thumbnail-placeholder" aria-hidden="true">🏅</span>'}
                     <div>
                         <strong>${escapeHtml(achievement.name || 'Auszeichnung')}${achievement.active === false ? ' · archiviert' : ''}</strong>
                         <small>${escapeHtml(goalDescription)} · Ziel ${Number(achievement.targetCount) || 1} · ${awards.length} erhalten · ${escapeHtml(reward)}</small>
@@ -2562,7 +2642,11 @@ function loadAchievementAttendance() {
 
 function resetAchievementForm() {
     editingAchievementId = '';
+    editingAchievementThumbnailUrl = '';
     byId('achievement-form').reset();
+    byId('achievement-thumbnail-status').textContent =
+        'Das Bild erscheint als Vorschaubild bei der Auszeichnung.';
+    updateAchievementThumbnailPreview();
     byId('achievement-form-heading').textContent = 'Neue Auszeichnung';
     byId('save-achievement-button').textContent = 'Auszeichnung speichern';
     byId('cancel-achievement-edit-button').classList.add('hidden');
@@ -2573,6 +2657,12 @@ function resetAchievementForm() {
 
 function editAchievement(achievement) {
     editingAchievementId = achievement.id;
+    editingAchievementThumbnailUrl = achievement.thumbnailUrl || '';
+    byId('achievement-thumbnail-file').value = '';
+    byId('achievement-thumbnail-status').textContent = editingAchievementThumbnailUrl
+        ? 'Aktuelles Auszeichnungsbild. Ein neues Bild ersetzt es beim Speichern.'
+        : 'Das Bild erscheint als Vorschaubild bei der Auszeichnung.';
+    updateAchievementThumbnailPreview();
     byId('achievement-goal-type').value = achievement.goalType || 'drinks';
     byId('achievement-name-input').value = achievement.name || '';
     byId('achievement-description-input').value = achievement.description || '';
@@ -2643,6 +2733,10 @@ async function saveAchievement(event) {
     }
 
     const existing = achievements.find(item => item.id === editingAchievementId);
+    if (byId('achievement-thumbnail-file').files?.length) {
+        setStatus('achievements-status', 'Lade das ausgewählte Auszeichnungsbild zuerst hoch oder entferne die Dateiauswahl.', 'error');
+        return;
+    }
     const achievementRef = existing
         ? doc(db, 'achievements', existing.id)
         : doc(collection(db, 'achievements'));
@@ -2658,6 +2752,7 @@ async function saveAchievement(event) {
         createdAt: existing?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp()
     };
+    if (editingAchievementThumbnailUrl) data.thumbnailUrl = editingAchievementThumbnailUrl;
     if (rewardType === 'voucher') {
         Object.assign(data, {
             voucherType,
@@ -2674,6 +2769,7 @@ async function saveAchievement(event) {
         if (existing) {
             await updateDoc(achievementRef, {
                 ...data,
+                thumbnailUrl: editingAchievementThumbnailUrl || deleteField(),
                 drinkId: deleteField(),
                 drinkName: deleteField(),
                 voucherType: rewardType === 'voucher' ? voucherType : deleteField(),
@@ -2767,6 +2863,9 @@ async function evaluateAchievementAwards() {
                                 earnedAt: serverTimestamp(),
                                 rewardType: achievement.rewardType || 'message'
                             };
+                            if (achievement.thumbnailUrl) {
+                                awardData.thumbnailUrl = achievement.thumbnailUrl;
+                            }
                             transaction.set(awardRef, awardData);
                             if (achievement.rewardType === 'voucher') {
                                 const voucherData = {

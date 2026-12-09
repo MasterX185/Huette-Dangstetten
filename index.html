@@ -906,6 +906,18 @@
                 <button id="show-project-readme-button" class="small-btn btn-secondary" type="button" data-support-document="readme" aria-pressed="false">Projekt-README</button>
                 <button id="show-project-wiki-button" class="small-btn btn-secondary" type="button" data-support-document="wiki" aria-pressed="false">GitHub-Wiki</button>
             </div>
+            <label id="help-wiki-page-picker" class="help-wiki-page-picker hidden">
+                <span>Wiki-Seite</span>
+                <select id="help-wiki-page-select" aria-label="Wiki-Seite auswählen">
+                    <option value="Home">Startseite</option>
+                    <option value="Anmeldung-und-Sicherheit">Anmeldung und Sicherheit</option>
+                    <option value="App-und-Mitglieder">App und Mitglieder</option>
+                    <option value="Kasse-Finanzen-und-Lager">Kasse, Finanzen und Lager</option>
+                    <option value="Getraenke-und-Auszeichnungen">Getränke und Auszeichnungen</option>
+                    <option value="Administration-und-Aufgaben">Administration und Aufgaben</option>
+                    <option value="Technik-Datenschutz-und-Support">Technik, Datenschutz und Support</option>
+                </select>
+            </label>
         </div>
         
         <div class="help-document-source-links">
@@ -1051,6 +1063,22 @@
         </div>
     </form>
 </div>
+
+<div id="portal-tour-backdrop" class="portal-tour-backdrop hidden" aria-hidden="true"></div>
+<div id="portal-tour-pointer" class="portal-tour-pointer hidden" aria-hidden="true">↓</div>
+<section id="portal-tour" class="portal-tour hidden" role="dialog" aria-modal="true" aria-labelledby="portal-tour-title" aria-describedby="portal-tour-description">
+    <p id="portal-tour-progress" class="portal-tour-progress"></p>
+    <h2 id="portal-tour-title">Willkommen im HüttenPortal</h2>
+    <p id="portal-tour-description"></p>
+    <div id="portal-tour-error" class="portal-tour-error" role="alert"></div>
+    <div class="portal-tour-actions">
+        <button id="portal-tour-skip" type="button" class="btn-secondary">Überspringen</button>
+        <div>
+            <button id="portal-tour-back" type="button" class="btn-secondary">Zurück</button>
+            <button id="portal-tour-next" type="button" class="btn-primary">Weiter</button>
+        </div>
+    </div>
+</section>
 
 <dialog id="registration-voucher-dialog" class="admin-dialog registration-voucher-dialog" aria-labelledby="registration-voucher-dialog-title">
     <h2 id="registration-voucher-dialog-title">Dein Registrierungsgeschenk ist da!</h2>

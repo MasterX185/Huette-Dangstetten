@@ -350,6 +350,18 @@
                             <span>Beschreibung</span>
                             <input id="achievement-description-input" type="text" maxlength="240" placeholder="z. B. 100 Spezi getrunken">
                         </label>
+                        <div class="admin-field achievement-thumbnail-field">
+                            <span>Auszeichnungsbild (optional)</span>
+                            <div class="achievement-thumbnail-editor">
+                                <div id="achievement-thumbnail-preview-wrap" class="hidden"></div>
+                                <div class="achievement-thumbnail-controls">
+                                    <input id="achievement-thumbnail-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif">
+                                    <button id="achievement-thumbnail-upload" type="button" class="admin-secondary-button">Bild hochladen</button>
+                                    <button id="achievement-thumbnail-remove" type="button" class="admin-secondary-button hidden">Bild entfernen</button>
+                                </div>
+                            </div>
+                            <small id="achievement-thumbnail-status" class="settings-hint" role="status" aria-live="polite">Das Bild erscheint als Vorschaubild bei der Auszeichnung.</small>
+                        </div>
                         <label class="admin-field">
                             <span>Art der Auszeichnung</span>
                             <select id="achievement-goal-type">
@@ -369,7 +381,7 @@
                                 <label class="notification-option"><input type="checkbox" data-achievement-issue-type="flatRate"><span>Getränk über Flatrate</span></label>
                             </fieldset>
                         </div>
-                        <p id="achievement-attendance-hint" class="settings-hint hidden">Gezählt werden vergangene Hüttenfeste, bei denen das Mitglied „Ich komme“ ausgewählt hat. Das Portal erfasst keine separate Anwesenheitskontrolle.</p>
+                        <p id="achievement-attendance-hint" class="settings-hint hidden">Beispiel: Zielmenge 10 ergibt „Schon 10 Hüttenfeste besucht“. Gezählt werden vergangene Hüttenfeste mit RSVP-Zusage „Ich komme“; eine separate Anwesenheitskontrolle gibt es nicht.</p>
                         <label class="admin-field">
                             <span id="achievement-target-label">Benötigte Anzahl</span>
                             <input id="achievement-target-input" type="number" min="1" max="100000" step="1" required>
