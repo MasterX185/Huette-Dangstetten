@@ -18,13 +18,13 @@ Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladu
 
 ### Anmeldung und Profil
 
-Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen Anmeldeanbieter. Über **Passwort vergessen?** kannst du einen Link zum Zurücksetzen anfordern. Im Profil kannst du unter anderem deinen Anzeigenamen, dein Profilbild, das Design und deine Benachrichtigungseinstellungen verwalten.
+Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen Anmeldeanbieter. Über **Passwort vergessen?** kannst du einen Link zum Zurücksetzen anfordern. Im Profil kannst du unter anderem deinen Anzeigenamen, dein Profilbild, das Design, TOTP-Zwei-Faktor-Authentifizierung und deine Benachrichtigungseinstellungen verwalten.
 
 ### Navigation und Darstellung
 
 Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
 
-Das Portal bietet einen hellen und dunklen Modus sowie mehrere persönliche Designs. Die Einstellungen werden für dein Konto gespeichert.
+Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design und bietet weitere persönliche Designs sowie einen hellen und dunklen Modus. Die Einstellungen werden für dein Konto gespeichert.
 
 ### Startseite, Einladungen und Event-Anfragen
 
@@ -59,15 +59,15 @@ Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort könne
 - im Tab **Lagerverwaltung** gezählte Getränkebestände erfassen und den voraussichtlichen Verbrauch berechnen;
 - in der **Finanzübersicht** Kassenumsätze, bekannte Getränkekosten und Einkaufslistenwerte getrennt prüfen;
 - Kassenrabatte für den gesamten Warenkorb oder ausgewählte Artikel in Prozent oder Euro vergeben;
-- Auszeichnungen für ausdrücklich als alkoholfrei markierte Getränke einrichten und zwischen Nachricht, Gratisgetränk oder Einmalrabatt als Belohnung wählen.
+- Auszeichnungen für mehrere alkoholische oder alkoholfreie Getränke oder vergangene Hüttenfest-Zusagen einrichten und zwischen Nachricht, Gratisgetränk oder Einmalrabatt als Belohnung wählen.
 
 Eine Buchung enthält einen Snapshot der damals gültigen Preise und Artikel. Gekaufte Flatrates machen die enthaltenen Getränke für dieselbe Person und dasselbe Fest automatisch kostenlos; die Getränke bleiben in der Statistik sichtbar. Stornierungen werden aus der Rangliste herausgerechnet; Auditdaten bleiben erhalten.
 
 Die Kassenstatistik zeigt Einnahmen nach Rabatten, Rabattbeträge, ausgegebene Getränke und verkaufte Flatrates für den Gesamtzeitraum sowie das ausgewählte Fest und den ausgewählten Tag. Rabatte werden als unveränderliche Buchungsdaten gespeichert; Profilstatistiken und Ranglisten berücksichtigen den tatsächlich zu zahlenden Betrag. Für Getränke können optionale Stückkosten gepflegt werden; der ausgewiesene Überschuss zieht nur bekannte Getränkekosten ab und ist keine steuerliche Gewinnberechnung. Ältere Buchungen ohne Kostensnapshot sind darin als fehlende Kosten markiert. Admins können ein Fest beenden und die Artikel- und Ausgabenstatistik an Personen mit Zusage über deren aktivierte E-Mail- und Push-Kanäle übermitteln. Eine Promille-Schätzung wird nicht angezeigt, weil Buchungsdaten keine verlässliche Messung des Blutalkoholspiegels ermöglichen.
 
-Die Lagerverwaltung benötigt eine manuelle Anfangsinventur je Getränk. Anschließend zieht sie nicht stornierte Ausgaben automatisch ab und schätzt die Reichweite anhand des durchschnittlichen Verbrauchs im verfügbaren Zeitraum der letzten 90 Tage. Das ist eine Orientierung, keine Liefer- oder Verbrauchsgarantie. Einkaufslistenwerte sind Planungswerte und werden nicht zusätzlich vom Kassenüberschuss abgezogen.
+Die Lagerverwaltung benötigt eine manuelle Anfangsinventur je Getränk. Anschließend zieht sie nicht stornierte Ausgaben automatisch ab und schätzt die Reichweite anhand des durchschnittlichen Verbrauchs im verfügbaren Zeitraum der letzten 90 Tage. Herstellungs- und Produktionskosten können mit drei Nachkommastellen in Euro erfasst werden. Die Finanzübersicht vergleicht Einnahmen und bekannte Getränkekosten pro Hüttenfest zusätzlich im Balkendiagramm. Das ist eine Orientierung, keine Liefer-, Verbrauchs- oder Steuerberechnung. Einkaufslistenwerte sind Planungswerte und werden nicht zusätzlich vom Kassenüberschuss abgezogen.
 
-Im **Nutzer**-Bereich können alle Mitglieder Profile mit Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichten Auszeichnungen öffnen. Die Feststatistik kann eine ausgewählte Kennzahl über mehrere Hüttenfeste als Balken-, Säulen- oder Kuchendiagramm vergleichen. Admins legen Auszeichnungen nach Getränk, Zielmenge und zählenden Buchungsarten (Einzelkauf, Geschenk, Flatrate-Getränk) fest. Es zählen ausschließlich Getränke, die im Produktkatalog als alkoholfrei markiert sind, und Buchungen mit gespeichertem Alkoholfrei-Snapshot; historische Buchungen ohne diese Kennzeichnung werden nicht nachträglich als alkoholfrei gewertet. Die Auszeichnungs-Auswahl zeigt auch nicht markierte oder archivierte Getränke, weist aber darauf hin, warum sie nicht auswählbar sind. Eine Auszeichnung wird einmalig vergeben und löst eine Mitteilung gemäß den persönlichen Benachrichtigungseinstellungen aus. Die Auswertung läuft, wenn ein Admin das Admin-Panel geöffnet hat; wird der Schwellwert bei geschlossenem Panel erreicht, erfolgt die Vergabe beim nächsten Öffnen.
+Im **Nutzer**-Bereich können alle Mitglieder Profile mit Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichten Auszeichnungen öffnen. Die Feststatistik kann eine ausgewählte Kennzahl über mehrere Hüttenfeste als Balken-, Säulen- oder Kuchendiagramm vergleichen. Admins legen Getränke-Auszeichnungen nach mehreren Getränken, Zielmenge und zählenden Buchungsarten (Einzelkauf, Geschenk, Flatrate-Getränk) fest; alkoholische Getränke und verschiedene Größen können gemeinsam zählen. Alternativ kann eine Auszeichnung vergangene Hüttenfeste mit RSVP-Zusage zählen. Da es keine separate Anwesenheitskontrolle gibt, ist eine Zusage nur ein Näherungswert für die Teilnahme. Eine Auszeichnung wird einmalig vergeben und löst eine Mitteilung gemäß den persönlichen Benachrichtigungseinstellungen aus. Die Auswertung läuft, wenn ein Admin das Admin-Panel geöffnet hat; wird der Schwellwert bei geschlossenem Panel erreicht, erfolgt die Vergabe beim nächsten Öffnen.
 
 Eine Auszeichnung kann einen Einmalgutschein für ein alkoholfreies Gratisgetränk oder einen Rabattgutschein enthalten. Admins lösen ihn im Kassen-Checkout ein; der Gutschein wird zusammen mit der Buchung atomar als verwendet markiert und kann nicht ein zweites Mal eingesetzt werden. Manuelle Checkout-Rabatte und Gutscheine werden als getrennte Rabatte auf die betreffenden Positionen gespeichert.
 
@@ -81,7 +81,7 @@ Administratoren können Einladungen erstellen, Empfänger auswählen, Kartenstan
 
 ## Hilfe und Support
 
-Im Bereich **Hilfe & Support** kannst du zwischen der [Benutzerhilfe](DOCUMENTATION/HELP.md) und dieser Projekt-README wechseln. Beide Dokumente lassen sich dort anzeigen und zusätzlich auf GitHub öffnen.
+Im Bereich **Hilfe & Support** kannst du zwischen der [Benutzerhilfe](DOCUMENTATION/HELP.md), dieser Projekt-README und dem [GitHub-Wiki](https://github.com/MasterX185/Huette-Dangstetten/wiki) wechseln. Die ausführlichen Wiki-Quellen liegen zusätzlich unter `DOCUMENTATION/WIKI/`.
 
 Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Firebase-Schlüssel oder Worker-Secrets im Chat.
 

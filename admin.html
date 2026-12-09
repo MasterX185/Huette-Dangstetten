@@ -283,8 +283,8 @@
                             <input id="drink-price-input" type="number" min="0.01" step="0.01" required>
                         </label>
                         <label class="admin-field">
-                            <span>Einkaufs-/Herstellkosten pro Getränk (€), optional</span>
-                            <input id="drink-cost-input" type="number" min="0" step="0.01" inputmode="decimal">
+                            <span>Herstellungs-/Produktionskosten pro Getränk (€), optional</span>
+                            <input id="drink-cost-input" type="number" min="0" step="0.001" inputmode="decimal">
                         </label>
                         <label class="notification-option">
                             <input id="drink-alcohol-free-input" type="checkbox">
@@ -335,7 +335,7 @@
                     <div>
                         <p class="admin-eyebrow">Meilensteine</p>
                         <h2>Auszeichnungen verwalten</h2>
-                        <p>Nur ausdrücklich als alkoholfrei markierte Getränke zählen. Flaschen, Geschenke und Flatrate-Getränke kannst du getrennt auswählen.</p>
+                        <p>Wähle mehrere Getränkesorten oder die Teilnahme an vergangenen Hüttenfesten als Ziel.</p>
                     </div>
                 </div>
                 <p id="achievements-status" class="admin-status" role="status" aria-live="polite"></p>
@@ -351,19 +351,29 @@
                             <input id="achievement-description-input" type="text" maxlength="240" placeholder="z. B. 100 Spezi getrunken">
                         </label>
                         <label class="admin-field">
-                            <span>Alkoholfreies Getränk</span>
-                            <select id="achievement-drink-select" required></select>
+                            <span>Art der Auszeichnung</span>
+                            <select id="achievement-goal-type">
+                                <option value="drinks">Getränke zählen</option>
+                                <option value="festivalAttendance">Hüttenfestbesuche zählen</option>
+                            </select>
                         </label>
+                        <div id="achievement-drink-goal-fields">
+                            <fieldset class="admin-fieldset">
+                                <legend>Getränke (Mehrfachauswahl)</legend>
+                                <div id="achievement-drink-options" class="achievement-drink-options"></div>
+                            </fieldset>
+                            <fieldset class="admin-fieldset">
+                                <legend>Welche Buchungsarten zählen?</legend>
+                                <label class="notification-option"><input type="checkbox" data-achievement-issue-type="single" checked><span>Einzelkauf</span></label>
+                                <label class="notification-option"><input type="checkbox" data-achievement-issue-type="gift"><span>Geschenk</span></label>
+                                <label class="notification-option"><input type="checkbox" data-achievement-issue-type="flatRate"><span>Getränk über Flatrate</span></label>
+                            </fieldset>
+                        </div>
+                        <p id="achievement-attendance-hint" class="settings-hint hidden">Gezählt werden vergangene Hüttenfeste, bei denen das Mitglied „Ich komme“ ausgewählt hat. Das Portal erfasst keine separate Anwesenheitskontrolle.</p>
                         <label class="admin-field">
-                            <span>Benötigte Anzahl</span>
+                            <span id="achievement-target-label">Benötigte Anzahl</span>
                             <input id="achievement-target-input" type="number" min="1" max="100000" step="1" required>
                         </label>
-                        <fieldset class="admin-fieldset">
-                            <legend>Welche Buchungsarten zählen?</legend>
-                            <label class="notification-option"><input type="checkbox" data-achievement-issue-type="single" checked><span>Einzelkauf</span></label>
-                            <label class="notification-option"><input type="checkbox" data-achievement-issue-type="gift"><span>Geschenk</span></label>
-                            <label class="notification-option"><input type="checkbox" data-achievement-issue-type="flatRate"><span>Getränk über Flatrate</span></label>
-                        </fieldset>
                         <label class="admin-field">
                             <span>Bei Erreichen</span>
                             <select id="achievement-reward-type">
@@ -451,6 +461,10 @@
                         </label>
                     </div>
                     <div id="finance-event-summary" class="cash-summary-values"></div>
+                </section>
+                <section class="admin-card cash-summary-card">
+                    <h3>Umsatz und bekannte Getränkekosten je Hüttenfest</h3>
+                    <div id="finance-event-chart" class="finance-event-chart" role="group" aria-label="Diagramm: Einnahmen und bekannte Getränkekosten je Hüttenfest"></div>
                 </section>
                 <section class="admin-card cash-summary-card">
                     <h3>Einkaufsliste &amp; erfasster Lagerwert</h3>

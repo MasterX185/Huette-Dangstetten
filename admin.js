@@ -59,6 +59,9 @@ let tasks = [];
 let achievements = [];
 let userAchievements = [];
 let achievementVouchers = [];
+let achievementAttendanceByUser = new Map();
+let achievementAttendanceReady = false;
+let achievementAttendanceRequestId = 0;
 let taskCompletions = new Map();
 let taskCompletionUnsubscribers = new Map();
 let shoppingItems = [];
@@ -117,9 +120,35 @@ function formatEuro(cents) {
     });
 }
 
+function formatEuroMilliEuros(milliEuros) {
+    return `${(Number(milliEuros || 0) / 1000).toLocaleString('de-DE', {
+        minimumFractionDigits: 3,
+        maximumFractionDigits: 3
+    })} €`;
+}
+
 function parseEuroCents(value) {
     const amount = Number(String(value ?? '').trim().replace(',', '.'));
     return Number.isFinite(amount) ? Math.round(amount * 100) : NaN;
+}
+
+function parseEuroMilliEuros(value) {
+    const amount = Number(String(value ?? '').trim().replace(',', '.'));
+    return Number.isFinite(amount) && Math.abs(amount) <= Number.MAX_SAFE_INTEGER / 1000
+        ? Math.round(amount * 1000)
+        : NaN;
+}
+
+function getDrinkCostMilliEuros(drink) {
+    if (Number.isInteger(drink?.costMilliEuros)) return drink.costMilliEuros;
+    if (Number.isInteger(drink?.costCents)) return drink.costCents * 10;
+    return null;
+}
+
+function getEntryCostMilliEuros(entry) {
+    if (Number.isInteger(entry?.drinkCostMilliEuros)) return entry.drinkCostMilliEuros;
+    if (Number.isInteger(entry?.drinkCostCents)) return entry.drinkCostCents * 10;
+    return null;
 }
 
 function setStatus(id, message, type = 'info') {
@@ -222,7 +251,7 @@ function dateKey(date) {
 function applyDesignAndTheme() {
     const design = availableDesigns.includes(currentUserData?.design)
         ? currentUserData.design
-        : 'forest';
+        : 'liquid';
     document.documentElement.dataset.design = design;
 
     const savedTheme = localStorage.getItem('huettenportal-theme');
@@ -310,11 +339,34 @@ function updateCashFullscreenButton() {
     const button = byId('cash-fullscreen-button');
     const cashView = byId('admin-view-cash');
     if (!button || !cashView) return;
-    const isFullscreen = document.fullscreenElement === cashView;
+    const isFullscreen = getCashFullscreenElement() === cashView;
     button.textContent = isFullscreen ? 'Vollbild beenden' : 'Vollbild';
     button.setAttribute('aria-pressed', String(isFullscreen));
-    button.disabled = typeof cashView.requestFullscreen !== 'function';
+    button.disabled = !isFullscreen && !canRequestCashFullscreen(cashView);
     button.title = button.disabled ? 'Vollbild wird von diesem Browser nicht unterstützt.' : '';
+}
+
+function getCashFullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function canRequestCashFullscreen(element) {
+    return typeof element?.requestFullscreen === 'function' ||
+        typeof element?.webkitRequestFullscreen === 'function';
+}
+
+async function requestCashFullscreen(element) {
+    const request = element?.requestFullscreen || element?.webkitRequestFullscreen;
+    if (!request) return false;
+    await request.call(element);
+    return true;
+}
+
+async function exitCashFullscreen() {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (!exit) return false;
+    await exit.call(document);
+    return true;
 }
 
 function updateCompetenceModeButton() {
@@ -323,17 +375,20 @@ function updateCompetenceModeButton() {
     if (!button || !cashView) return;
     button.textContent = competenceModeActive ? 'Kompetenzmodus beenden' : 'Kompetenzmodus';
     button.setAttribute('aria-pressed', String(competenceModeActive));
-    button.disabled = !competenceModeActive && typeof cashView.requestFullscreen !== 'function';
-    button.title = button.disabled
-        ? 'Der Kompetenzmodus benötigt Vollbild-Unterstützung in diesem Browser.'
-        : competenceModeActive
-            ? 'Zum normalen Admin-Panel zurückkehren'
-            : 'Einfache Kassenansicht im Vollbild öffnen';
+    button.disabled = false;
+    button.title = competenceModeActive
+        ? 'Zum normalen Admin-Panel zurückkehren'
+        : canRequestCashFullscreen(cashView)
+            ? 'Einfache Kassenansicht im Vollbild öffnen'
+            : 'Einfache Kassenansicht im Browserfenster öffnen';
 }
 
 function handleCashFullscreenChange() {
     const cashView = byId('admin-view-cash');
-    if (competenceModeActive && document.fullscreenElement !== cashView) {
+    if (getCashFullscreenElement() === cashView) {
+        document.documentElement.classList.remove('cash-competence-mode-fallback');
+    } else if (competenceModeActive &&
+        !document.documentElement.classList.contains('cash-competence-mode-fallback')) {
         competenceModeActive = false;
         cashView?.classList.remove('competence-mode');
     }
@@ -345,10 +400,10 @@ function handleCashFullscreenChange() {
 async function toggleCashFullscreen() {
     const cashView = byId('admin-view-cash');
     try {
-        if (document.fullscreenElement === cashView) {
-            await document.exitFullscreen();
-        } else if (cashView?.requestFullscreen) {
-            await cashView.requestFullscreen();
+        if (getCashFullscreenElement() === cashView) {
+            await exitCashFullscreen();
+        } else if (canRequestCashFullscreen(cashView)) {
+            await requestCashFullscreen(cashView);
         } else {
             throw new Error('Vollbild wird von diesem Browser nicht unterstützt.');
         }
@@ -365,11 +420,12 @@ async function toggleCompetenceMode() {
     if (competenceModeActive) {
         competenceModeActive = false;
         cashView.classList.remove('competence-mode');
+        document.documentElement.classList.remove('cash-competence-mode-fallback');
         updateCompetenceModeButton();
         updateCompetenceGuestButton();
-        if (document.fullscreenElement === cashView) {
+        if (getCashFullscreenElement() === cashView) {
             try {
-                await document.exitFullscreen();
+                await exitCashFullscreen();
             } catch (error) {
                 console.error('Kompetenzmodus konnte nicht beendet werden:', error);
                 setStatus('cash-status', `Vollbild konnte nicht beendet werden: ${error.message}`, 'error');
@@ -378,27 +434,23 @@ async function toggleCompetenceMode() {
         return;
     }
 
-    if (typeof cashView.requestFullscreen !== 'function') {
-        setStatus('cash-status', 'Der Kompetenzmodus benötigt Vollbild-Unterstützung in diesem Browser.', 'error');
-        return;
-    }
-
     setActivePanel('cash');
     competenceModeActive = true;
     cashView.classList.add('competence-mode');
     updateCompetenceModeButton();
     updateCompetenceGuestButton();
+    if (!canRequestCashFullscreen(cashView)) {
+        document.documentElement.classList.add('cash-competence-mode-fallback');
+        return;
+    }
     try {
-        if (document.fullscreenElement !== cashView) {
-            await cashView.requestFullscreen();
+        if (getCashFullscreenElement() !== cashView) {
+            await requestCashFullscreen(cashView);
         }
     } catch (error) {
-        competenceModeActive = false;
-        cashView.classList.remove('competence-mode');
-        updateCompetenceModeButton();
-        updateCompetenceGuestButton();
         console.error('Kompetenzmodus konnte nicht geöffnet werden:', error);
-        setStatus('cash-status', `Kompetenzmodus konnte nicht geöffnet werden: ${error.message}`, 'error');
+        document.documentElement.classList.add('cash-competence-mode-fallback');
+        setStatus('cash-status', 'Der Browser hat den Vollbildmodus nicht freigegeben. Der Kompetenzmodus läuft stattdessen im Browserfenster; zum Beenden Esc oder den Button verwenden.', 'info');
     }
 }
 
@@ -453,6 +505,7 @@ function setupSubscriptions() {
             renderFinanceEventOptions();
             renderBookingViews();
             renderFinancialOverview();
+            loadAchievementAttendance();
         }, error => setStatus('cash-status', `Hüttenfeste konnten nicht geladen werden: ${error.message}`, 'error'));
 
         onSnapshot(collection(db, 'drinks'), snapshot => {
@@ -529,6 +582,13 @@ function setupEventHandlers() {
     byId('competence-guest-dialog-close').addEventListener('click', () => byId('competence-guest-dialog').close());
     byId('competence-guest-dialog-cancel').addEventListener('click', () => byId('competence-guest-dialog').close());
     document.addEventListener('fullscreenchange', handleCashFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleCashFullscreenChange);
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !competenceModeActive ||
+            !document.documentElement.classList.contains('cash-competence-mode-fallback') ||
+            document.querySelector('dialog[open]')) return;
+        toggleCompetenceMode();
+    });
     updateCashFullscreenButton();
     updateCompetenceModeButton();
 
@@ -640,6 +700,7 @@ function setupEventHandlers() {
     byId('achievement-form').addEventListener('submit', saveAchievement);
     byId('cancel-achievement-edit-button').addEventListener('click', resetAchievementForm);
     byId('achievement-list').addEventListener('click', handleAchievementAction);
+    byId('achievement-goal-type').addEventListener('change', updateAchievementGoalFields);
     byId('achievement-reward-type').addEventListener('change', updateAchievementRewardFields);
     byId('achievement-voucher-type').addEventListener('change', updateAchievementRewardFields);
     byId('achievement-discount-type').addEventListener('change', updateAchievementDiscountLabel);
@@ -1453,10 +1514,11 @@ function renderCashSummaryValues(entries) {
     const incomeCents = activeEntries.reduce((sum, entry) =>
         sum + Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)), 0
     );
-    const costedDrinks = drinksSold.filter(entry => Number.isInteger(entry.drinkCostCents));
-    const knownCostCents = costedDrinks.reduce((sum, entry) => sum + entry.drinkCostCents, 0);
+    const costedDrinks = drinksSold.filter(entry => getEntryCostMilliEuros(entry) !== null);
+    const knownCostMilliEuros = costedDrinks.reduce((sum, entry) =>
+        sum + getEntryCostMilliEuros(entry), 0);
     const missingCosts = drinksSold.length - costedDrinks.length;
-    const netCents = incomeCents - knownCostCents;
+    const netMilliEuros = incomeCents * 10 - knownCostMilliEuros;
 
     return `
         <div class="cash-summary-metric"><strong>${formatEuro(incomeCents)}</strong><span>Einnahmen nach Rabatten</span></div>
@@ -1464,7 +1526,7 @@ function renderCashSummaryValues(entries) {
         <div class="cash-summary-metric"><strong>${drinksSold.length}</strong><span>Getränke ausgegeben</span></div>
         <div class="cash-summary-metric"><strong>${flatRatesSold.length}</strong><span>Flatrates verkauft</span></div>
         <div class="cash-summary-metric">
-            <strong>${formatEuro(netCents)}</strong>
+            <strong>${formatEuroMilliEuros(netMilliEuros)}</strong>
             <span>Überschuss nach bekannten Getränkekosten</span>
             <small>${missingCosts ? `${missingCosts} Getränke ohne hinterlegte Kosten` : 'Kosten für alle Getränke hinterlegt'}</small>
         </div>
@@ -1623,6 +1685,7 @@ function renderFinancialOverview() {
     if (!allTime || !eventSummary || !purchasesSummary) return;
 
     allTime.innerHTML = renderCashSummaryValues(ledgerEntries);
+    renderFinanceEventChart();
     const eventId = byId('finance-event-select').value;
     const eventEntries = eventId
         ? ledgerEntries.filter(entry => entry.invitationId === eventId)
@@ -1637,13 +1700,61 @@ function renderFinancialOverview() {
     const countedDrinks = drinks
         .map(drink => ({ drink, inventory: getDrinkInventorySummary(drink) }))
         .filter(item => item.inventory.counted);
-    const knownInventoryValue = countedDrinks.reduce((sum, item) =>
-        sum + (Number.isInteger(item.drink.costCents) ? Math.max(0, item.inventory.currentStock) * item.drink.costCents : 0), 0);
-    const missingInventoryCosts = countedDrinks.filter(item => !Number.isInteger(item.drink.costCents)).length;
+    const knownInventoryValue = countedDrinks.reduce((sum, item) => {
+        const cost = getDrinkCostMilliEuros(item.drink);
+        return sum + (cost !== null ? Math.max(0, item.inventory.currentStock) * cost : 0);
+    }, 0);
+    const missingInventoryCosts = countedDrinks.filter(item => getDrinkCostMilliEuros(item.drink) === null).length;
     purchasesSummary.innerHTML = `
         <div class="cash-summary-metric"><strong>${formatEuro(purchasedCents)}</strong><span>Als gekauft markiert</span></div>
         <div class="cash-summary-metric"><strong>${formatEuro(plannedCents)}</strong><span>Einkaufsliste gesamt</span></div>
-        <div class="cash-summary-metric"><strong>${formatEuro(knownInventoryValue)}</strong><span>Bekannter Warenwert im Lager</span><small>${missingInventoryCosts ? `Kosten fehlen bei ${missingInventoryCosts} gezählten Getränken` : 'Nur gezählte Bestände mit hinterlegten Stückkosten'}</small></div>
+        <div class="cash-summary-metric"><strong>${formatEuroMilliEuros(knownInventoryValue)}</strong><span>Bekannter Warenwert im Lager</span><small>${missingInventoryCosts ? `Kosten fehlen bei ${missingInventoryCosts} gezählten Getränken` : 'Nur gezählte Bestände mit hinterlegten Stückkosten'}</small></div>
+    `;
+}
+
+function renderFinanceEventChart() {
+    const container = byId('finance-event-chart');
+    if (!container) return;
+    const events = invitations.map(invitation => {
+        const eventEntries = ledgerEntries.filter(entry =>
+            entry.invitationId === invitation.id && !isVoided(entry));
+        const incomeCents = eventEntries.reduce((sum, entry) =>
+            sum + Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)), 0);
+        const costMilliEuros = eventEntries
+            .filter(entry => entry.recordType === 'drinkIssue')
+            .reduce((sum, entry) => sum + (getEntryCostMilliEuros(entry) || 0), 0);
+        return { invitation, incomeCents, costMilliEuros };
+    }).sort((first, second) =>
+        (getInvitationDate(first.invitation)?.getTime() || 0) -
+        (getInvitationDate(second.invitation)?.getTime() || 0)
+    );
+    if (!events.length) {
+        container.innerHTML = '<p class="admin-empty-state">Noch keine Hüttenfeste vorhanden.</p>';
+        return;
+    }
+
+    const maxValue = Math.max(1, ...events.flatMap(event => [
+        event.incomeCents * 10,
+        event.costMilliEuros
+    ]));
+    container.innerHTML = `
+        <div class="finance-chart-legend">
+            <span><i class="finance-chart-income" aria-hidden="true"></i>Einnahmen</span>
+            <span><i class="finance-chart-cost" aria-hidden="true"></i>Bekannte Getränkekosten</span>
+        </div>
+        <div class="finance-chart-scroll">
+            <div class="finance-chart-columns">
+                ${events.map(({ invitation, incomeCents, costMilliEuros }) => `
+                    <div class="finance-chart-event" aria-label="${escapeHtml(getInvitationName(invitation))}: Einnahmen ${escapeHtml(formatEuro(incomeCents))}, bekannte Getränkekosten ${escapeHtml(formatEuroMilliEuros(costMilliEuros))}">
+                        <div class="finance-chart-bars">
+                            <span class="finance-chart-bar finance-chart-income" style="--bar-height:${incomeCents ? Math.max(3, incomeCents * 1000 / maxValue) : 0}%" title="Einnahmen ${escapeHtml(formatEuro(incomeCents))}"></span>
+                            <span class="finance-chart-bar finance-chart-cost" style="--bar-height:${costMilliEuros ? Math.max(3, costMilliEuros * 100 / maxValue) : 0}%" title="Bekannte Getränkekosten ${escapeHtml(formatEuroMilliEuros(costMilliEuros))}"></span>
+                        </div>
+                        <span class="finance-chart-event-label">${escapeHtml(getInvitationName(invitation))}</span>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
     `;
 }
 
@@ -1955,7 +2066,11 @@ async function confirmBooking() {
                         drinkName: drink.name,
                         drinkPriceCents: drink.priceCents,
                         drinkAlcoholFree: drink.alcoholFree === true,
-                        ...(Number.isInteger(drink.costCents) ? { drinkCostCents: drink.costCents } : {}),
+                        ...(Number.isInteger(drink.costMilliEuros)
+                            ? { drinkCostMilliEuros: drink.costMilliEuros }
+                            : Number.isInteger(drink.costCents)
+                                ? { drinkCostCents: drink.costCents }
+                                : {}),
                         issueType: line.issueType,
                         flatRatePurchaseId: line.issueType === 'flatRate' ? line.purchaseId : null,
                         chargedCents: line.issueType === 'single' ? drink.priceCents : 0,
@@ -2123,11 +2238,11 @@ async function voidLedgerEntry(entryId) {
     }
 }
 
-function catalogueSnapshot(type, id, name, priceCents, active, drinkIds, costCents = null, alcoholFree = false) {
+function catalogueSnapshot(type, id, name, priceCents, active, drinkIds, costMilliEuros = null, alcoholFree = false) {
     const snapshot = { name, priceCents, active };
     if (type === 'flatRate') snapshot.drinkIds = drinkIds;
     if (type === 'drink') {
-        snapshot.costCents = Number.isInteger(costCents) ? costCents : null;
+        snapshot.costMilliEuros = Number.isInteger(costMilliEuros) ? costMilliEuros : null;
         snapshot.alcoholFree = alcoholFree === true;
     }
     return snapshot;
@@ -2152,36 +2267,37 @@ async function saveDrink(event) {
     const name = byId('drink-name-input').value.trim();
     const priceCents = parseEuroCents(byId('drink-price-input').value);
     const rawCost = byId('drink-cost-input').value.trim();
-    const costCents = rawCost ? parseEuroCents(rawCost) : null;
+    const costMilliEuros = rawCost ? parseEuroMilliEuros(rawCost) : null;
     const alcoholFree = byId('drink-alcohol-free-input').checked;
     if (!name || name.length > 100 || !Number.isInteger(priceCents) || priceCents <= 0) {
         setCatalogueStatus('Gib einen Namen und einen Preis größer als 0 € ein.', 'error');
         return;
     }
-    if (costCents !== null && (!Number.isInteger(costCents) || costCents < 0)) {
-        setCatalogueStatus('Gib gültige optionale Einkaufskosten ab 0 € ein.', 'error');
+    if (costMilliEuros !== null && (!Number.isInteger(costMilliEuros) || costMilliEuros < 0)) {
+        setCatalogueStatus('Gib gültige optionale Herstellungs-/Produktionskosten ab 0 € ein.', 'error');
         return;
     }
     const existing = drinks.find(drink => drink.id === editingDrinkId);
     const drinkRef = existing ? doc(db, 'drinks', existing.id) : doc(collection(db, 'drinks'));
-    const after = catalogueSnapshot('drink', drinkRef.id, name, priceCents, existing?.active !== false, [], costCents, alcoholFree);
+    const after = catalogueSnapshot('drink', drinkRef.id, name, priceCents, existing?.active !== false, [], costMilliEuros, alcoholFree);
     const batch = writeBatch(db);
     if (existing) {
         batch.update(drinkRef, {
             name,
             priceCents,
-            costCents: costCents === null ? deleteField() : costCents,
+            costCents: deleteField(),
+            costMilliEuros: costMilliEuros === null ? deleteField() : costMilliEuros,
             alcoholFree,
             updatedAt: serverTimestamp()
         });
         addCatalogueAudit(batch, 'drink', drinkRef.id, 'updated',
-            catalogueSnapshot('drink', existing.id, existing.name, existing.priceCents, existing.active !== false, [], existing.costCents, existing.alcoholFree),
+            catalogueSnapshot('drink', existing.id, existing.name, existing.priceCents, existing.active !== false, [], getDrinkCostMilliEuros(existing), existing.alcoholFree),
             after);
     } else {
         batch.set(drinkRef, {
             name,
             priceCents,
-            ...(costCents === null ? {} : { costCents }),
+            ...(costMilliEuros === null ? {} : { costMilliEuros }),
             alcoholFree,
             active: true,
             createdAt: serverTimestamp()
@@ -2251,7 +2367,7 @@ function renderCatalogueManagement() {
     byId('drink-catalogue-list').innerHTML = drinks.length
         ? drinks.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de')).map(drink => `
             <div class="catalogue-list-row ${drink.active === false ? 'inactive' : ''}">
-                <span><strong>${escapeHtml(drink.name)}</strong><small>${formatEuro(drink.priceCents)} · Kosten ${Number.isInteger(drink.costCents) ? formatEuro(drink.costCents) : 'nicht hinterlegt'}${drink.alcoholFree === true ? ' · alkoholfrei' : ''}${drink.active === false ? ' · archiviert' : ''}</small></span>
+                <span><strong>${escapeHtml(drink.name)}</strong><small>${formatEuro(drink.priceCents)} · Kosten ${getDrinkCostMilliEuros(drink) !== null ? formatEuroMilliEuros(getDrinkCostMilliEuros(drink)) : 'nicht hinterlegt'}${drink.alcoholFree === true ? ' · alkoholfrei' : ''}${drink.active === false ? ' · archiviert' : ''}</small></span>
                 <span class="catalogue-row-actions">
                     <button type="button" class="admin-secondary-button" data-catalogue-action="edit-drink" data-catalogue-id="${escapeHtml(drink.id)}">Bearbeiten</button>
                     <button type="button" class="admin-secondary-button" data-catalogue-action="toggle-drink" data-catalogue-id="${escapeHtml(drink.id)}">${drink.active === false ? 'Aktivieren' : 'Archivieren'}</button>
@@ -2278,7 +2394,8 @@ function editDrink(drink) {
     editingDrinkId = drink.id;
     byId('drink-name-input').value = drink.name || '';
     byId('drink-price-input').value = (Number(drink.priceCents) / 100).toFixed(2);
-    byId('drink-cost-input').value = Number.isInteger(drink.costCents) ? (drink.costCents / 100).toFixed(2) : '';
+    const costMilliEuros = getDrinkCostMilliEuros(drink);
+    byId('drink-cost-input').value = costMilliEuros !== null ? (costMilliEuros / 1000).toFixed(3) : '';
     byId('drink-alcohol-free-input').checked = drink.alcoholFree === true;
     byId('drink-form-heading').textContent = 'Getränk bearbeiten';
     byId('save-drink-button').textContent = 'Änderungen speichern';
@@ -2310,31 +2427,56 @@ function updateAchievementRewardFields() {
     updateAchievementDiscountLabel();
 }
 
+function updateAchievementGoalFields() {
+    const isAttendance = byId('achievement-goal-type').value === 'festivalAttendance';
+    byId('achievement-drink-goal-fields').classList.toggle('hidden', isAttendance);
+    byId('achievement-attendance-hint').classList.toggle('hidden', !isAttendance);
+    byId('achievement-target-label').textContent = isAttendance
+        ? 'Benötigte Anzahl besuchter Hüttenfeste'
+        : 'Benötigte Anzahl Getränke';
+}
+
 function renderAchievementDrinkOptions() {
-    const drinkSelect = byId('achievement-drink-select');
+    const drinkOptions = byId('achievement-drink-options');
     const rewardSelect = byId('achievement-reward-drink-select');
-    if (!drinkSelect || !rewardSelect) return;
-    const previousDrink = drinkSelect.value || achievements.find(item => item.id === editingAchievementId)?.drinkId || '';
+    if (!drinkOptions || !rewardSelect) return;
+    const editedAchievement = achievements.find(item => item.id === editingAchievementId);
+    const selectedDrinkIds = new Set(
+        Array.from(document.querySelectorAll('[data-achievement-drink-id]:checked'), input => input.value)
+    );
+    if (!selectedDrinkIds.size) {
+        const savedIds = editedAchievement?.drinkIds ||
+            (editedAchievement?.drinkId ? [editedAchievement.drinkId] : []);
+        savedIds.forEach(id => selectedDrinkIds.add(id));
+    }
     const previousReward = rewardSelect.value || achievements.find(item => item.id === editingAchievementId)?.rewardDrinkId || '';
     const sortedDrinks = drinks.slice().sort((first, second) =>
         (first.name || '').localeCompare(second.name || '', 'de')
-    ).map(drink =>
-        `<option value="${escapeHtml(drink.id)}" ${drink.active === false || drink.alcoholFree !== true ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : drink.alcoholFree === true ? ' · alkoholfrei' : ' · im Katalog nicht als alkoholfrei markiert'}</option>`
-    ).join('');
-    const placeholder = `<option value="">${drinks.length ? 'Alkoholfreies Getränk auswählen' : 'Noch keine Getränke im Katalog'}</option>`;
-    drinkSelect.innerHTML = placeholder + sortedDrinks;
-    rewardSelect.innerHTML = placeholder + sortedDrinks;
-    const canSelect = drink => drink.id === previousDrink && drink.active !== false && drink.alcoholFree === true;
-    const canSelectReward = drink => drink.id === previousReward && drink.active !== false && drink.alcoholFree === true;
-    drinkSelect.value = drinks.some(canSelect) ? previousDrink : '';
-    rewardSelect.value = drinks.some(canSelectReward) ? previousReward : '';
+    );
+    drinkOptions.innerHTML = sortedDrinks.length
+        ? sortedDrinks.map(drink => `
+            <label class="achievement-drink-option ${drink.active === false ? 'inactive' : ''}">
+                <input type="checkbox" data-achievement-drink-id value="${escapeHtml(drink.id)}"
+                    ${selectedDrinkIds.has(drink.id) ? 'checked' : ''}
+                    ${drink.active === false ? 'disabled' : ''}>
+                <span>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : drink.alcoholFree === true ? ' · alkoholfrei' : ' · alkoholisch'}</span>
+            </label>
+        `).join('')
+        : '<p class="admin-empty-state">Noch keine Getränke im Katalog.</p>';
+    rewardSelect.innerHTML = '<option value="">Alkoholfreies Getränk auswählen</option>' +
+        sortedDrinks.map(drink =>
+            `<option value="${escapeHtml(drink.id)}" ${drink.active === false || drink.alcoholFree !== true ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : drink.alcoholFree !== true ? ' · nicht alkoholfrei' : ''}</option>`
+        ).join('');
+    rewardSelect.value = drinks.some(drink =>
+        drink.id === previousReward && drink.active !== false && drink.alcoholFree === true
+    ) ? previousReward : '';
 
     const hint = byId('achievement-drink-hint');
     if (hint) {
-        const selectableCount = drinks.filter(drink => drink.active !== false && drink.alcoholFree === true).length;
+        const selectableCount = drinks.filter(drink => drink.active !== false).length;
         hint.textContent = selectableCount
-            ? 'Nur aktive Getränke, die im Katalog als alkoholfrei markiert sind, können ausgewählt werden. Nicht auswählbare Getränke sind in den Auswahllisten mit dem Grund gekennzeichnet.'
-            : 'Keine aktiven alkoholfreien Getränke verfügbar. Öffne „Produkte & Preise“, bearbeite das Getränk und aktiviere „Alkoholfreies Getränk“.';
+            ? 'Getränke können mehrfach ausgewählt werden; alkoholische Getränke und verschiedene Größen zählen gemeinsam. Ein eingelöster Gutschein bleibt auf alkoholfreie Getränke beschränkt.'
+            : 'Keine aktiven Getränke verfügbar. Lege Getränke unter „Produkte & Preise“ an oder aktiviere archivierte Getränke.';
     }
 }
 
@@ -2346,7 +2488,12 @@ function renderAchievementsManagement() {
             (first.name || '').localeCompare(second.name || '', 'de')
         ).map(achievement => {
             const awards = userAchievements.filter(award => award.achievementId === achievement.id);
-            const drink = drinks.find(item => item.id === achievement.drinkId);
+            const goalDescription = achievement.goalType === 'festivalAttendance'
+                ? 'Vergangene Hüttenfeste mit Zusage'
+                : (achievement.drinkIds || [achievement.drinkId])
+                    .map(id => drinks.find(item => item.id === id)?.name)
+                    .filter(Boolean)
+                    .join(', ') || achievement.drinkName || 'Getränke';
             const reward = achievement.rewardType === 'voucher'
                 ? achievement.voucherType === 'freeDrink'
                     ? `Gutschein: Gratisgetränk`
@@ -2356,7 +2503,7 @@ function renderAchievementsManagement() {
                 <article class="achievement-management-row ${achievement.active === false ? 'inactive' : ''}">
                     <div>
                         <strong>${escapeHtml(achievement.name || 'Auszeichnung')}${achievement.active === false ? ' · archiviert' : ''}</strong>
-                        <small>${escapeHtml(drink?.name || achievement.drinkName || 'Getränk')} · Ziel ${Number(achievement.targetCount) || 1} · ${awards.length} erhalten · ${escapeHtml(reward)}</small>
+                        <small>${escapeHtml(goalDescription)} · Ziel ${Number(achievement.targetCount) || 1} · ${awards.length} erhalten · ${escapeHtml(reward)}</small>
                     </div>
                     <div class="catalogue-row-actions">
                         <button type="button" class="admin-secondary-button" data-achievement-action="edit" data-achievement-id="${escapeHtml(achievement.id)}">Bearbeiten</button>
@@ -2368,17 +2515,49 @@ function renderAchievementsManagement() {
         : '<p class="admin-empty-state">Noch keine Auszeichnungen angelegt.</p>';
 }
 
-function getNonAlcoholicAchievementCount(userId, achievement) {
+function getAchievementDrinkCount(userId, achievement) {
     const allowedIssueTypes = new Set(achievement.countIssueTypes || []);
+    const drinkIds = new Set(achievement.drinkIds || (achievement.drinkId ? [achievement.drinkId] : []));
     return ledgerEntries.filter(entry =>
         entry.userId === userId &&
         entry.recordType === 'drinkIssue' &&
         !isVoided(entry) &&
         !entry.rewardVoucherId &&
-        entry.drinkId === achievement.drinkId &&
-        entry.drinkAlcoholFree === true &&
+        drinkIds.has(entry.drinkId) &&
         allowedIssueTypes.has(entry.issueType)
     ).length;
+}
+
+function loadAchievementAttendance() {
+    const requestId = ++achievementAttendanceRequestId;
+    const now = Date.now();
+    const completedInvitations = invitations.filter(invitation => {
+        const date = getInvitationDate(invitation);
+        return Boolean(invitation.endedAt || (date && date.getTime() < now));
+    });
+
+    Promise.all(completedInvitations.map(async invitation => {
+        const snapshot = await getDocs(collection(db, 'invitations', invitation.id, 'responses'));
+        return snapshot.docs
+            .filter(response => response.data().status === 'yes')
+            .map(response => [response.id, invitation.id]);
+    })).then(results => {
+        if (requestId !== achievementAttendanceRequestId) return;
+        const attendance = new Map();
+        results.flat().forEach(([userId, invitationId]) => {
+            if (!attendance.has(userId)) attendance.set(userId, new Set());
+            attendance.get(userId).add(invitationId);
+        });
+        achievementAttendanceByUser = attendance;
+        achievementAttendanceReady = true;
+        renderAchievementsManagement();
+        evaluateAchievementAwards();
+    }).catch(error => {
+        if (requestId !== achievementAttendanceRequestId) return;
+        achievementAttendanceReady = false;
+        console.error('Hüttenfest-Zusagen konnten nicht geladen werden:', error);
+        setStatus('achievements-status', `Hüttenfest-Zusagen für Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error');
+    });
 }
 
 function resetAchievementForm() {
@@ -2387,12 +2566,14 @@ function resetAchievementForm() {
     byId('achievement-form-heading').textContent = 'Neue Auszeichnung';
     byId('save-achievement-button').textContent = 'Auszeichnung speichern';
     byId('cancel-achievement-edit-button').classList.add('hidden');
+    updateAchievementGoalFields();
     updateAchievementRewardFields();
     renderAchievementDrinkOptions();
 }
 
 function editAchievement(achievement) {
     editingAchievementId = achievement.id;
+    byId('achievement-goal-type').value = achievement.goalType || 'drinks';
     byId('achievement-name-input').value = achievement.name || '';
     byId('achievement-description-input').value = achievement.description || '';
     byId('achievement-target-input').value = Number(achievement.targetCount) || 1;
@@ -2405,8 +2586,8 @@ function editAchievement(achievement) {
     byId('achievement-discount-value').value = achievement.discountType === 'amount'
         ? ((Number(achievement.discountValueCents) || 0) / 100).toFixed(2)
         : achievement.discountValue || '';
+    updateAchievementGoalFields();
     renderAchievementDrinkOptions();
-    byId('achievement-drink-select').value = achievement.drinkId || '';
     byId('achievement-reward-drink-select').value = achievement.rewardDrinkId || '';
     byId('achievement-form-heading').textContent = 'Auszeichnung bearbeiten';
     byId('save-achievement-button').textContent = 'Änderungen speichern';
@@ -2418,18 +2599,22 @@ function editAchievement(achievement) {
 async function saveAchievement(event) {
     event.preventDefault();
     if (!isAdmin) return;
+    const goalType = byId('achievement-goal-type').value;
     const name = byId('achievement-name-input').value.trim();
     const description = byId('achievement-description-input').value.trim();
-    const drink = drinks.find(item => item.id === byId('achievement-drink-select').value && item.active !== false && item.alcoholFree === true);
+    const drinkIds = Array.from(document.querySelectorAll('[data-achievement-drink-id]:checked'), input => input.value);
+    const selectedDrinks = drinks.filter(item => drinkIds.includes(item.id) && item.active !== false);
     const targetCount = Number(byId('achievement-target-input').value);
     const countIssueTypes = Array.from(document.querySelectorAll('[data-achievement-issue-type]:checked'))
         .map(input => input.dataset.achievementIssueType);
     const rewardType = byId('achievement-reward-type').value;
     const voucherType = byId('achievement-voucher-type').value;
     const rewardDrink = drinks.find(item => item.id === byId('achievement-reward-drink-select').value && item.active !== false && item.alcoholFree === true);
-    if (!name || name.length > 100 || !drink || !Number.isInteger(targetCount) || targetCount < 1 ||
-        targetCount > 100000 || !countIssueTypes.length) {
-        setStatus('achievements-status', 'Gib Name und Ziel ein, wähle ein aktives alkoholfreies Getränk und mindestens eine Buchungsart.', 'error');
+    if (!name || name.length > 100 ||
+        !['drinks', 'festivalAttendance'].includes(goalType) ||
+        (goalType === 'drinks' && (!drinkIds.length || selectedDrinks.length !== drinkIds.length || !countIssueTypes.length)) ||
+        !Number.isInteger(targetCount) || targetCount < 1 || targetCount > 100000) {
+        setStatus('achievements-status', 'Gib einen Namen und ein gültiges Ziel ein. Für Getränke-Ziele musst du mindestens ein aktives Getränk und eine Buchungsart auswählen.', 'error');
         return;
     }
     if (!['message', 'voucher'].includes(rewardType) ||
@@ -2464,12 +2649,13 @@ async function saveAchievement(event) {
     const data = {
         name,
         description,
-        drinkId: drink.id,
-        drinkName: drink.name,
+        goalType,
+        drinkIds: goalType === 'drinks' ? drinkIds : [],
         targetCount,
-        countIssueTypes,
+        countIssueTypes: goalType === 'drinks' ? countIssueTypes : [],
         rewardType,
         active: existing?.active !== false,
+        createdAt: existing?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp()
     };
     if (rewardType === 'voucher') {
@@ -2488,6 +2674,8 @@ async function saveAchievement(event) {
         if (existing) {
             await updateDoc(achievementRef, {
                 ...data,
+                drinkId: deleteField(),
+                drinkName: deleteField(),
                 voucherType: rewardType === 'voucher' ? voucherType : deleteField(),
                 rewardDrinkId: rewardType === 'voucher' ? rewardDrink.id : deleteField(),
                 rewardDrinkName: rewardType === 'voucher' ? rewardDrink.name : deleteField(),
@@ -2500,7 +2688,7 @@ async function saveAchievement(event) {
                     : deleteField()
             });
         } else {
-            await setDoc(achievementRef, { ...data, createdAt: serverTimestamp() });
+            await setDoc(achievementRef, data);
         }
         resetAchievementForm();
         setStatus('achievements-status', existing ? 'Auszeichnung wurde aktualisiert.' : 'Auszeichnung wurde erstellt.', 'success');
@@ -2534,6 +2722,8 @@ async function handleAchievementAction(event) {
 
 async function evaluateAchievementAwards() {
     if (!isAdmin || !users.length || !achievements.length) return;
+    if (!achievementAttendanceReady && achievements.some(item =>
+        item.active !== false && item.goalType === 'festivalAttendance')) return;
     if (achievementEvaluationRunning) {
         achievementEvaluationPending = true;
         return;
@@ -2543,17 +2733,23 @@ async function evaluateAchievementAwards() {
         do {
             achievementEvaluationPending = false;
             for (const achievement of achievements.filter(item => item.active !== false)) {
-                const goalDrink = drinks.find(drink => drink.id === achievement.drinkId && drink.active !== false && drink.alcoholFree === true);
+                const goalType = achievement.goalType || 'drinks';
+                const goalDrinkIds = achievement.drinkIds || (achievement.drinkId ? [achievement.drinkId] : []);
+                const goalDrinks = drinks.filter(drink =>
+                    goalDrinkIds.includes(drink.id) && drink.active !== false);
                 const rewardDrink = achievement.rewardType === 'voucher'
                     ? drinks.find(drink => drink.id === achievement.rewardDrinkId && drink.active !== false && drink.alcoholFree === true)
                     : true;
-                if (!goalDrink || !rewardDrink) continue;
+                if ((goalType === 'drinks' && !goalDrinks.length) || !rewardDrink) continue;
                 const targetCount = Number(achievement.targetCount) || 1;
                 for (const user of users) {
+                    const progressCount = goalType === 'festivalAttendance'
+                        ? achievementAttendanceByUser.get(user.id)?.size || 0
+                        : getAchievementDrinkCount(user.id, achievement);
                     const awardId = `${user.id}_${achievement.id}`;
                     if (userAchievements.some(award => award.id === awardId || (award.userId === user.id && award.achievementId === achievement.id)) ||
                         attemptedAchievementAwards.has(awardId) ||
-                        getNonAlcoholicAchievementCount(user.id, achievement) < targetCount) {
+                        progressCount < targetCount) {
                         continue;
                     }
                     attemptedAchievementAwards.add(awardId);
@@ -2679,7 +2875,7 @@ async function handleCatalogueAction(event) {
         const batch = writeBatch(db);
         batch.delete(doc(db, collectionName, item.id));
         addCatalogueAudit(batch, type, item.id, 'deleted',
-            catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || [], item.costCents, item.alcoholFree),
+            catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || [], getDrinkCostMilliEuros(item), item.alcoholFree),
             null);
         try {
             await batch.commit();
@@ -2703,8 +2899,8 @@ async function handleCatalogueAction(event) {
         setCatalogueStatus('Diese Flatrate enthält archivierte Getränke. Bearbeite sie zuerst und wähle aktive Getränke aus.', 'error');
         return;
     }
-    const before = catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || [], item.costCents, item.alcoholFree);
-    const after = catalogueSnapshot(type, item.id, item.name, item.priceCents, nextActive, item.drinkIds || [], item.costCents, item.alcoholFree);
+    const before = catalogueSnapshot(type, item.id, item.name, item.priceCents, item.active !== false, item.drinkIds || [], getDrinkCostMilliEuros(item), item.alcoholFree);
+    const after = catalogueSnapshot(type, item.id, item.name, item.priceCents, nextActive, item.drinkIds || [], getDrinkCostMilliEuros(item), item.alcoholFree);
     const batch = writeBatch(db);
     batch.update(doc(db, collectionName, item.id), { active: nextActive, updatedAt: serverTimestamp() });
     addCatalogueAudit(batch, type, item.id, nextActive ? 'reactivated' : 'archived', before, after);

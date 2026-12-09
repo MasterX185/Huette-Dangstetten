@@ -9,12 +9,23 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Registrierung & Login:** Du kannst dich mit deiner E-Mail-Adresse und einem Passwort registrieren oder direkt den **Mit Google anmelden**-Button nutzen.
 * **Passwort vergessen:** Gib deine E-Mail-Adresse im Anmeldefeld ein und klicke auf **Passwort vergessen?**. Du erhältst umgehend einen Link zum Zurücksetzen per E-Mail.
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
-* **Darstellung (Dark Mode):** Über das Hauptmenü (oben links) kannst du jederzeit zwischen hellem und dunklem Design umschalten.
+* **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
+* **Darstellung:** Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design. Über **Erscheinungsbild** kannst du weiterhin ein anderes Design sowie den hellen oder dunklen Modus auswählen.
 * **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
 
 ---
 
-## 2. Event anfragen (Für Gäste ohne Account)
+## 2. Zwei-Faktor-Authentifizierung einrichten
+
+1. Melde dich an und bestätige zuerst deine E-Mail-Adresse.
+2. Öffne **Einstellungen** → **Zwei-Faktor-Authentifizierung** und bestätige deine Anmeldung erneut mit Passwort, Google oder GitHub.
+3. Füge den angezeigten geheimen Schlüssel oder die Einrichtungs-URI in eine TOTP-Authenticator-App ein.
+4. Gib den aktuellen sechsstelligen Code ein und aktiviere den Faktor.
+5. Bei künftigen Anmeldungen gibst du nach Passwort oder Anbieteranmeldung den Code aus der App ein.
+
+Der Einrichtungsschlüssel ist wie ein Passwort geheim zu halten. Er wird nur während der Einrichtung angezeigt. Bewahre deine Authenticator-App sicher auf; eine separate Wiederherstellung per SMS ist nicht eingerichtet. Ein Admin muss TOTP für das Firebase-Projekt aktiviert haben.
+
+## 3. Event anfragen (Für Gäste ohne Account)
 
 Du benötigst kein Benutzerkonto, um eine Buchungs- oder Event-Anfrage an das Hütten-Team zu stellen.
 
@@ -26,7 +37,7 @@ Du benötigst kein Benutzerkonto, um eine Buchungs- oder Event-Anfrage an das H�
 
 ---
 
-## 3. Einladungen & Rückmeldungen (RSVP)
+## 4. Einladungen & Rückmeldungen (RSVP)
 
 Als angemeldetes Mitglied erhältst du persönliche Einladungen zu Hütten-Events.
 
@@ -37,7 +48,7 @@ Als angemeldetes Mitglied erhältst du persönliche Einladungen zu Hütten-Event
 
 ---
 
-## 4. Chat & Kommunikation
+## 5. Chat & Kommunikation
 
 Das HüttenPortal bietet drei Arten von Chaträumen:
 
@@ -53,7 +64,7 @@ Das HüttenPortal bietet drei Arten von Chaträumen:
 
 ---
 
-## 5. Blog & Neuigkeiten
+## 6. Blog & Neuigkeiten
 
 Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte und Neuigkeiten rund um die Hütte.
 
@@ -66,7 +77,7 @@ Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos zu einem Fest oder H
 
 ---
 
-## 6. Einstellungen & Benachrichtigungen
+## 7. Einstellungen & Benachrichtigungen
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
@@ -93,7 +104,7 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 ---
 
-## 7. Getränkerangliste
+## 8. Getränkerangliste
 
 Im Tab **Rangliste** sehen alle angemeldeten Mitglieder die Ausgaben und Getränke aller Accounts. Die Rangliste kann für den gesamten Zeitraum oder eine einzelne Einladung (das jeweilige Hüttenfest) angezeigt und nach Ausgaben, Getränken, Einzelkäufen oder gekauften Flatrates sortiert werden.
 
@@ -103,7 +114,7 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
 * Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
 * Über **Produkte & Preise** im Admin-Panel oder **Produkte & Flatrates verwalten** in der Kasse öffnest du die zentrale Katalogverwaltung.
-* Damit ein Getränk für Auszeichnungen oder den Registrierungsgutschein zählt, muss es im Katalog ausdrücklich als **alkoholfrei** markiert sein. In der Auszeichnungsverwaltung bleiben nicht markierte und archivierte Getränke sichtbar, sind aber nicht auswählbar.
+* Für den Registrierungsgutschein muss ein Getränk ausdrücklich als **alkoholfrei** markiert sein. Getränk-Auszeichnungen können aktive alkoholische und alkoholfreie Getränke umfassen; mehrere Sorten und Größen zählen gemeinsam. Archivierte Getränke sind nicht auswählbar.
 * Beim Flatrate-Kauf werden Hüttenfest, Mitglied, Preis und enthaltene Getränke als Snapshot gespeichert. Eine Flatrate gilt ausschließlich für dieses Fest.
 * Getränke, die von einer für dieses Mitglied und Hüttenfest gekauften Flatrate abgedeckt sind, werden in der Kasse automatisch als kostenlos angezeigt und als Flatrate-Getränk gebucht. Sie zählen weiterhin in der Getränkestatistik.
 * Für nicht abgedeckte Getränke wählst du Einzelkauf oder Geschenk; eine passende gekaufte Flatrate wird automatisch angewendet:
@@ -113,12 +124,12 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Frühere Einzelkäufe bleiben Einzelkäufe, wenn später eine Flatrate gekauft wird. Admins können auch sich selbst Getränke zuteilen oder Flatrates buchen.
 * Admins können fehlerhafte Buchungen aus der Liste der letzten Buchungen löschen. Sie werden aus den Ranglisten entfernt, aber als stornierte Buchung im Auditprotokoll erhalten. Kataloglöschungen entfernen nur die Vorlage; bereits erfasste Buchungen enthalten weiterhin ihre gespeicherten Snapshots.
 * Mit **Vollbild** kannst du die Kassenansicht vergrößern. Beende den Vollbildmodus über den Button oder die Escape-Taste.
-* **Kompetenzmodus** öffnet eine vereinfachte Kasse automatisch im Vollbild. Im Namensschritt kann über **+ Gastkonto hinzufügen** ein Gast direkt angelegt werden; Verwaltungsbereiche, Favoriten und Buchungshistorie bleiben ausgeblendet. Zum normalen Admin-Panel kommst du über **Kompetenzmodus beenden** oder Escape zurück.
+* **Kompetenzmodus** öffnet eine vereinfachte Kasse. Wenn der Browser Vollbild unterstützt, wird es verwendet; andernfalls läuft der Modus als bildschirmfüllende Ansicht im Browserfenster. Im Namensschritt kann über **+ Gastkonto hinzufügen** ein Gast direkt angelegt werden. Mit **Kompetenzmodus beenden** oder Escape kehrst du zur normalen Ansicht zurück.
 * Im Warenkorb kannst du einen prozentualen oder festen Rabatt auf alle kostenpflichtigen Positionen oder nur auf ausgewählte Artikel anwenden. Gutscheine aus Auszeichnungen gelten für das hinterlegte alkoholfreie Getränk und lassen sich nur einmal einlösen.
 * Die Kassenübersicht zeigt Einnahmen nach Rabatten, gewährte Rabatte, ausgegebene Getränke und verkaufte Flatrates für den gesamten Zeitraum sowie für das ausgewählte Hüttenfest und den gewählten Tag.
-* Beim Bearbeiten eines Getränks kannst du optionale Einkaufskosten pro Getränk eintragen. Der angezeigte Überschuss zieht nur bekannte Getränkekosten ab; Steuern und sonstige Kosten sind nicht berücksichtigt. Alte Buchungen ohne Kostensnapshot und Getränke ohne eingetragene Kosten werden als fehlende Kosten ausgewiesen.
+* Beim Bearbeiten eines Getränks kannst du optionale Herstellungs-/Produktionskosten pro Getränk mit drei Nachkommastellen eintragen (z. B. `0,125 €`). Der angezeigte Überschuss zieht nur bekannte Getränkekosten ab; Steuern und sonstige Kosten sind nicht berücksichtigt. Alte Buchungen ohne Kostensnapshot und Getränke ohne eingetragene Kosten werden als fehlende Kosten ausgewiesen.
 * Im Tab **Lagerverwaltung** erfasst du den gezählten Bestand und die Einheit eines Getränks. Danach werden nicht stornierte Getränkeausgaben automatisch vom gezählten Bestand abgezogen. Die Reichweite ist eine Schätzung auf Basis des durchschnittlichen Verbrauchs der letzten 90 Tage; ohne Inventur oder Verbrauchsdaten wird keine Reichweite behauptet.
-* Die **Finanzübersicht** zeigt die Kassenwerte für den Gesamtzeitraum und je Hüttenfest. Einkaufskosten und Einkaufsliste sind getrennt ausgewiesen; Einkaufslistenwerte werden nicht zusätzlich vom Überschuss abgezogen, um eine mögliche Doppelzählung zu vermeiden.
+* Die **Finanzübersicht** zeigt die Kassenwerte für den Gesamtzeitraum und je Hüttenfest und vergleicht Einnahmen sowie bekannte Getränkekosten zusätzlich in einem Balkendiagramm. Einkaufskosten und Einkaufsliste sind getrennt ausgewiesen; Einkaufslistenwerte werden nicht zusätzlich vom Überschuss abgezogen, um eine mögliche Doppelzählung zu vermeiden.
 * Über **Hüttenfest beenden & Bericht senden** sperrst du weitere Buchungen für dieses Fest. Mitglieder mit Zusage erhalten ihre Artikel- und Ausgabenstatistik über ihre aktivierten Benachrichtigungskanäle. Berichte, die über keinen Kanal angenommen wurden, können erneut angestoßen werden; bereits übermittelte Empfänger werden übersprungen.
 * Neue Aufgaben-Zuweisungen lösen ebenfalls eine Benachrichtigung gemäß den persönlichen E-Mail- und Push-Einstellungen aus.
 * Das Portal zeigt keine Promille-Schätzung an: Eine Berechnung aus erfassten Käufen wäre keine verlässliche Messung des Blutalkoholspiegels.
@@ -134,13 +145,13 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 ### Nutzerprofile und Auszeichnungen
 * Unter **Nutzer** kannst du Mitglieder öffnen und deren Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichte Auszeichnungen ansehen.
 * Die Feststatistik lässt sich als Balken-, Säulen- oder Kuchendiagramm darstellen. Wähle dafür zuerst eine Kennzahl wie Ausgaben, Rabatte oder Getränke; das Diagramm vergleicht diese Kennzahl über die Hüttenfeste.
-* Admins richten Auszeichnungen im Admin-Panel ein. Wähle ein Getränk, die benötigte Anzahl und die Buchungsarten, die zählen sollen: Einzelkäufe, Geschenke und/oder Flatrate-Getränke.
-* Nur Getränke, die beim Buchen ausdrücklich als alkoholfrei markiert wurden, zählen. Frühere Buchungen ohne gespeicherten Alkoholfrei-Snapshot werden nicht nachträglich angerechnet.
+* Admins richten Auszeichnungen im Admin-Panel ein. Als Ziel kannst du mehrere Getränke (auch alkoholische Sorten und verschiedene Größen) plus Zielmenge wählen oder eine Anzahl vergangener Hüttenfeste festlegen. Bei Getränken wählst du außerdem, ob Einzelkäufe, Geschenke und/oder Flatrate-Getränke zählen.
+* Hüttenfest-Auszeichnungen zählen vergangene Feste mit RSVP-Zusage **„Ich komme“**. Es gibt keine separate Anwesenheitskontrolle; Zusagen sind daher die Datenbasis und können von der tatsächlichen Teilnahme abweichen. Bei Getränke-Zielen werden stornierte Buchungen und eingelöste Gutschein-Getränke nicht mitgezählt.
 * Bei Erreichen gibt es eine Nachricht oder einen Einmalgutschein für ein alkoholfreies Gratisgetränk beziehungsweise einen Rabatt. Push und E-Mail richten sich nach den Benachrichtigungseinstellungen der Person. Auszeichnungen werden ausgewertet, sobald ein Admin das Admin-Panel geöffnet hat; bei geschlossenem Panel erfolgt die Vergabe beim nächsten Öffnen.
 
 ---
 
-## 8. Administrator-Anleitung (Nur für Admins)
+## 9. Administrator-Anleitung (Nur für Admins)
 
 Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
@@ -178,7 +189,11 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
 ---
 
-## 9. Support & Kontakt
+## 10. Ausführliches Wiki
+
+Das [GitHub-Wiki des HüttenPortals](https://github.com/MasterX185/Huette-Dangstetten/wiki) enthält ergänzende Schritt-für-Schritt-Anleitungen für Anmeldung und Sicherheit, Kasse und Finanzen, Lager, Auszeichnungen sowie Administration. Du kannst es auch direkt im Tab **Hilfe & Support** über **GitHub-Wiki** öffnen.
+
+## 11. Support & Kontakt
 
 Solltest du Fragen haben, dein Konto löschen wollen oder Hilfe benötigen, wende dich bitte an das Admin-Team:
 * **Chat:** Sende einen Chat an einen der Admins im **Chat-Tab**

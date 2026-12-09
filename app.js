@@ -4,7 +4,9 @@ import {
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
     linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
-    sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail
+    sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail,
+    EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
+    multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
@@ -81,6 +83,7 @@ let homePendingInvitations = [];
 let homeUpcomingEvents = [];
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
+let homeAttendedFestivalCount = null;
 let galleryPhotos = [];
 let activeChatMessages = [];
 let activeChatPolls = [];
@@ -148,7 +151,7 @@ let foregroundPushInitialized = false;
 function getEffectiveVapidKey() {
     return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
 }
-const DEFAULT_DESIGN = 'forest';
+const DEFAULT_DESIGN = 'liquid';
 const DEFAULT_BOTTOM_NAVIGATION = true;
 const BOTTOM_NAV_ITEMS = [
     { id: 'home', adminOnly: false },
@@ -577,6 +580,7 @@ document.getElementById('resend-verification-btn')?.addEventListener('click', as
 getRedirectResult(auth).then(async (result) => {
     if (result && result.user) await ensureUserDocument(result.user);
 }).catch((error) => {
+    if (handleMfaSignInRequired(error)) return;
     const authMessage = document.getElementById('auth-message');
     if (authMessage) authMessage.innerText = 'Anmeldung mit Anbieter fehlgeschlagen: ' + error.message;
 });
@@ -1644,6 +1648,11 @@ const SUPPORT_DOCUMENTS = {
     readme: {
         path: 'README.md',
         label: 'Projekt-README'
+    },
+    wiki: {
+        path: 'Home.md',
+        label: 'GitHub-Wiki',
+        wiki: true
     }
 };
 
@@ -1651,13 +1660,22 @@ async function loadGitHubReadme(containerId = 'github-readme-container', documen
     const container = document.getElementById(containerId);
     if (!container) return;
     const documentInfo = SUPPORT_DOCUMENTS[documentKey] || SUPPORT_DOCUMENTS.help;
-    const rawUrl = `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/${documentInfo.path}`;
-    const githubUrl = `https://github.com/MasterX185/Huette-Dangstetten/blob/main/${documentInfo.path}`;
+    const rawUrl = documentInfo.wiki
+        ? `https://raw.githubusercontent.com/wiki/MasterX185/Huette-Dangstetten/${documentInfo.path}`
+        : `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/${documentInfo.path}`;
+    const githubUrl = documentInfo.wiki
+        ? 'https://github.com/MasterX185/Huette-Dangstetten/wiki'
+        : `https://github.com/MasterX185/Huette-Dangstetten/blob/main/${documentInfo.path}`;
 
     container.innerHTML = `<span style="color: var(--text-muted); font-style: italic;">${escapeHtml(documentInfo.label)} wird geladen...</span>`;
 
     try {
-        const response = await fetch(rawUrl);
+        let response = await fetch(rawUrl);
+        if (!response.ok && documentInfo.wiki) {
+            response = await fetch(
+                'https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/DOCUMENTATION/WIKI/Home.md'
+            );
+        }
         if (!response.ok) throw new Error(`${documentInfo.label} konnte nicht geladen werden.`);
         const markdownText = await response.text();
         container.innerHTML = renderMarkdownToHtml(markdownText);
@@ -1790,6 +1808,7 @@ authSubmitBtn?.addEventListener('click', async () => {
             await consumePendingGithubCredential(auth.currentUser);
         }
     } catch (error) {
+        if (handleMfaSignInRequired(error)) return;
         authMessage.style.color = 'var(--danger)';
         if (error.code === 'auth/too-many-requests') {
             authMessage.innerText = 'Zu viele Anfragen in kurzer Zeit. Bitte warte einige Minuten.';
@@ -1839,6 +1858,9 @@ githubLoginBtn?.addEventListener('click', () => {
 });
 
 let pendingGithubCredential = null;
+let pendingTotpSecret = null;
+let pendingMfaResolver = null;
+let pendingMfaHints = [];
 
 function setAuthStatusText(message, isSuccess = false) {
     if (authMessage) {
@@ -1849,6 +1871,217 @@ function setAuthStatusText(message, isSuccess = false) {
         showRsvpToast(message, isSuccess ? 'success' : 'error');
     }
 }
+
+function setMfaStatus(message, isSuccess = false) {
+    const status = document.getElementById('mfa-settings-status');
+    if (!status) return;
+    status.textContent = message;
+    status.style.color = isSuccess ? 'var(--success)' : 'var(--text-muted)';
+}
+
+function handleMfaSignInRequired(error) {
+    if (error.code !== 'auth/multi-factor-auth-required') return false;
+    try {
+        pendingMfaResolver = getMultiFactorResolver(auth, error);
+        pendingMfaHints = pendingMfaResolver.hints.filter(hint =>
+            hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+        if (!pendingMfaHints.length) {
+            setAuthStatusText('Für dieses Konto ist ein nicht unterstützter zweiter Faktor eingerichtet. Bitte wende dich an den Support.');
+            return true;
+        }
+
+        const factorSelect = document.getElementById('mfa-signin-factor');
+        const factorField = document.getElementById('mfa-signin-factor-field');
+        factorSelect.innerHTML = pendingMfaHints.map((hint, index) =>
+            `<option value="${index}">${escapeHtml(hint.displayName || `Authenticator ${index + 1}`)}</option>`
+        ).join('');
+        factorField.classList.toggle('hidden', pendingMfaHints.length < 2);
+        document.getElementById('mfa-signin-status').textContent = '';
+        document.getElementById('mfa-signin-code').value = '';
+        document.getElementById('mfa-signin-modal').classList.remove('hidden');
+        document.getElementById('mfa-signin-code').focus();
+        return true;
+    } catch (resolverError) {
+        console.error('Zwei-Faktor-Anmeldung konnte nicht gestartet werden:', resolverError);
+        setAuthStatusText(`Zwei-Faktor-Anmeldung konnte nicht gestartet werden: ${resolverError.message}`);
+        return true;
+    }
+}
+
+function mfaProviderLabel(providerId) {
+    return ({
+        password: 'Passwort',
+        'google.com': 'Google',
+        'github.com': 'GitHub'
+    })[providerId] || '';
+}
+
+function renderMfaSettings(user = auth.currentUser) {
+    const providerSelect = document.getElementById('mfa-reauth-provider');
+    const passwordField = document.getElementById('mfa-reauth-password-field');
+    const enrollButton = document.getElementById('mfa-enroll-button');
+    const factorList = document.getElementById('mfa-factor-list');
+    if (!user || !providerSelect || !factorList) return;
+
+    const previousProvider = providerSelect.value;
+    const providers = [...new Set(user.providerData.map(provider => provider.providerId))]
+        .filter(providerId => mfaProviderLabel(providerId));
+    providerSelect.innerHTML = providers.map(providerId =>
+        `<option value="${providerId}">${mfaProviderLabel(providerId)}</option>`
+    ).join('');
+    providerSelect.value = providers.includes(previousProvider) ? previousProvider : providers[0] || '';
+    passwordField.classList.toggle('hidden', providerSelect.value !== 'password');
+    providerSelect.disabled = providers.length < 2;
+    enrollButton.disabled = !user.emailVerified || !providers.length;
+
+    const factors = multiFactor(user).enrolledFactors;
+    factorList.innerHTML = factors.length
+        ? `<p class="settings-hint">Aktive Faktoren</p>${factors.map(factor => `
+            <div class="mfa-factor">
+                <span>${escapeHtml(factor.displayName || 'Authenticator-App')}</span>
+                <button type="button" class="small-btn btn-secondary" data-mfa-unenroll="${escapeHtml(factor.uid)}">Entfernen</button>
+            </div>
+        `).join('')}`
+        : '<p class="settings-hint">Noch kein Authenticator eingerichtet.</p>';
+    if (!user.emailVerified) {
+        setMfaStatus('Bestätige zuerst deine E-Mail-Adresse, bevor du Zwei-Faktor-Authentifizierung einrichtest.');
+    } else if (!providers.length) {
+        setMfaStatus('Für diese Anmeldeart ist die erneute Bestätigung hier nicht verfügbar.');
+    } else if (factors.length) {
+        setMfaStatus('Zwei-Faktor-Authentifizierung ist für dieses Konto aktiv.', true);
+    } else {
+        setMfaStatus('Du kannst jetzt eine Authenticator-App als zweiten Faktor hinzufügen.');
+    }
+}
+
+async function reauthenticateForMfa(user) {
+    const providerId = document.getElementById('mfa-reauth-provider').value;
+    if (providerId === 'password') {
+        const password = document.getElementById('mfa-reauth-password').value;
+        if (!password) throw new Error('Gib dein aktuelles Passwort ein.');
+        await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+    } else if (providerId === 'google.com') {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await reauthenticateWithPopup(user, provider);
+    } else if (providerId === 'github.com') {
+        const provider = new GithubAuthProvider();
+        provider.addScope('user:email');
+        await reauthenticateWithPopup(user, provider);
+    } else {
+        throw new Error('Die gewählte Anmeldeart wird für die Bestätigung nicht unterstützt.');
+    }
+}
+
+async function beginMfaEnrollment() {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Melde dich zuerst an.');
+    if (!user.emailVerified) throw new Error('Bestätige zuerst deine E-Mail-Adresse.');
+    await reauthenticateForMfa(user);
+    const session = await multiFactor(user).getSession();
+    pendingTotpSecret = await TotpMultiFactorGenerator.generateSecret(session);
+    document.getElementById('mfa-secret-key').textContent = pendingTotpSecret.secretKey;
+    document.getElementById('mfa-otpauth-uri').value =
+        pendingTotpSecret.generateQrCodeUrl(user.email || 'Nutzer', 'HüttenPortal Dangstetten');
+    document.getElementById('mfa-enrollment-code').value = '';
+    document.getElementById('mfa-enrollment-panel').classList.remove('hidden');
+    document.getElementById('mfa-enrollment-code').focus();
+    setMfaStatus('Scanne oder übertrage den Schlüssel in deine Authenticator-App und bestätige anschließend einen aktuellen Code.');
+}
+
+async function confirmMfaEnrollment() {
+    const code = document.getElementById('mfa-enrollment-code').value.trim();
+    if (!pendingTotpSecret) throw new Error('Starte zuerst die Einrichtung des Authenticators.');
+    if (!/^\d{6}$/.test(code)) throw new Error('Gib einen sechsstelligen Code ein.');
+    const assertion = TotpMultiFactorGenerator.assertionForEnrollment(pendingTotpSecret, code);
+    await multiFactor(auth.currentUser).enroll(assertion, 'Authenticator-App');
+    pendingTotpSecret = null;
+    document.getElementById('mfa-enrollment-panel').classList.add('hidden');
+    document.getElementById('mfa-secret-key').textContent = '';
+    document.getElementById('mfa-otpauth-uri').value = '';
+    document.getElementById('mfa-reauth-password').value = '';
+    renderMfaSettings();
+    setMfaStatus('Authenticator wurde aktiviert. Ab der nächsten Anmeldung benötigst du den aktuellen Code.', true);
+}
+
+async function removeMfaFactor(factorUid) {
+    const user = auth.currentUser;
+    const factor = user && multiFactor(user).enrolledFactors.find(item => item.uid === factorUid);
+    if (!factor) return;
+    if (!window.confirm(`Den zweiten Faktor „${factor.displayName || 'Authenticator-App'}“ wirklich entfernen?`)) return;
+    await reauthenticateForMfa(user);
+    await multiFactor(user).unenroll(factor);
+    document.getElementById('mfa-reauth-password').value = '';
+    renderMfaSettings();
+    setMfaStatus('Zweiter Faktor wurde entfernt.', true);
+}
+
+document.getElementById('mfa-reauth-provider')?.addEventListener('change', event => {
+    document.getElementById('mfa-reauth-password-field')?.classList.toggle('hidden', event.target.value !== 'password');
+});
+
+document.getElementById('mfa-enroll-button')?.addEventListener('click', async () => {
+    try {
+        await beginMfaEnrollment();
+    } catch (error) {
+        console.error('Authenticator-Einrichtung fehlgeschlagen:', error);
+        setMfaStatus(`Authenticator-Einrichtung fehlgeschlagen: ${error.message}`);
+    }
+});
+
+document.getElementById('mfa-confirm-enrollment-button')?.addEventListener('click', async () => {
+    try {
+        await confirmMfaEnrollment();
+    } catch (error) {
+        console.error('Authenticator konnte nicht aktiviert werden:', error);
+        setMfaStatus(`Authenticator konnte nicht aktiviert werden: ${error.message}`);
+    }
+});
+
+document.getElementById('mfa-factor-list')?.addEventListener('click', async event => {
+    const button = event.target.closest('[data-mfa-unenroll]');
+    if (!button) return;
+    try {
+        await removeMfaFactor(button.dataset.mfaUnenroll);
+    } catch (error) {
+        console.error('Zweiter Faktor konnte nicht entfernt werden:', error);
+        setMfaStatus(`Zweiter Faktor konnte nicht entfernt werden: ${error.message}`);
+    }
+});
+
+document.getElementById('mfa-signin-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!pendingMfaResolver) return;
+    const code = document.getElementById('mfa-signin-code').value.trim();
+    if (!/^\d{6}$/.test(code)) {
+        document.getElementById('mfa-signin-status').textContent = 'Gib einen sechsstelligen Code ein.';
+        return;
+    }
+    const hint = pendingMfaHints[Number(document.getElementById('mfa-signin-factor').value) || 0];
+    if (!hint) {
+        document.getElementById('mfa-signin-status').textContent = 'Der gewählte Authenticator wurde nicht gefunden.';
+        return;
+    }
+    try {
+        const assertion = TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code);
+        await pendingMfaResolver.resolveSignIn(assertion);
+        pendingMfaResolver = null;
+        pendingMfaHints = [];
+        document.getElementById('mfa-signin-modal').classList.add('hidden');
+    } catch (error) {
+        console.error('Zwei-Faktor-Anmeldung fehlgeschlagen:', error);
+        document.getElementById('mfa-signin-status').textContent =
+            error.code === 'auth/invalid-verification-code'
+                ? 'Der Code ist ungültig oder abgelaufen. Bitte versuche es mit dem aktuellen Code erneut.'
+                : `Anmeldung fehlgeschlagen: ${error.message}`;
+    }
+});
+
+document.getElementById('mfa-signin-cancel')?.addEventListener('click', () => {
+    pendingMfaResolver = null;
+    pendingMfaHints = [];
+    document.getElementById('mfa-signin-modal').classList.add('hidden');
+});
 
 async function consumePendingGithubCredential(user = auth.currentUser) {
     if (!user || !pendingGithubCredential) return false;
@@ -1909,6 +2142,7 @@ async function signInWithProvider(provider, providerName) {
         await ensureUserDocument(result.user);
         await consumePendingGithubCredential(result.user);
     } catch (error) {
+        if (handleMfaSignInRequired(error)) return;
         if (error.code === 'auth/account-exists-with-different-credential') {
             const email = error.customData?.email;
             pendingGithubCredential = provider instanceof GithubAuthProvider
@@ -2194,6 +2428,7 @@ onAuthStateChanged(auth, async (user) => {
         guestRequestSection.classList.add('hidden');
         currentUserData = await ensureUserDocument(user);
         await consumePendingGithubCredential(user);
+        renderMfaSettings(user);
         startPresenceTracking(user);
         applyDesign(currentUserData.design || DEFAULT_DESIGN);
         authSection.classList.add('hidden');
@@ -2205,9 +2440,11 @@ onAuthStateChanged(auth, async (user) => {
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
+        pendingTotpSecret = null;
         homePendingInvitations = [];
         homeUpcomingEvents = [];
         homeInvitationError = '';
+        homeAttendedFestivalCount = null;
         homeInvitationRequestId++;
         applyNavigationMode(false);
         leaderboardEventsList = [];
@@ -4179,15 +4416,19 @@ function getUserCashStatistics(userId) {
     return stats;
 }
 
-function getNonAlcoholicAchievementCount(userId, achievement) {
+function getAchievementProgressCount(userId, achievement) {
+    if (achievement.goalType === 'festivalAttendance') {
+        return userId === auth.currentUser?.uid ? homeAttendedFestivalCount : null;
+    }
     const allowedIssueTypes = new Set(achievement.countIssueTypes || []);
+    const drinkIds = new Set(achievement.drinkIds || (achievement.drinkId ? [achievement.drinkId] : []));
     return drinkEntriesList.filter(entry => {
         if (entry.userId !== userId || entry.recordType !== 'drinkIssue' || entry.voidedAt ||
-            entry.rewardVoucherId || entry.drinkId !== achievement.drinkId ||
+            entry.rewardVoucherId || !drinkIds.has(entry.drinkId) ||
             !allowedIssueTypes.has(entry.issueType)) {
             return false;
         }
-        return entry.drinkAlcoholFree === true;
+        return true;
     }).length;
 }
 
@@ -4512,15 +4753,21 @@ function renderUserProfile(user) {
     const achievements = achievementDefinitionsList.filter(achievement => achievement.active !== false);
     const achievementRows = achievements.map(achievement => {
         const award = awards.find(item => item.achievementId === achievement.id);
-        const count = getNonAlcoholicAchievementCount(user.id, achievement);
+        const count = getAchievementProgressCount(user.id, achievement);
         const target = Number(achievement.targetCount) || 1;
-        const progress = Math.min(count, target);
+        const progress = count === null ? null : Math.min(count, target);
+        const fallbackDescription = achievement.goalType === 'festivalAttendance'
+            ? 'Vergangene Hüttenfeste mit Zusage'
+            : (achievement.drinkIds || [achievement.drinkId])
+                .map(id => drinkCatalog.find(drink => drink.id === id)?.name)
+                .filter(Boolean)
+                .join(', ') || achievement.drinkName || 'Getränkeziel';
         return `
             <article class="user-achievement-card ${award ? 'earned' : ''}">
                 <span class="user-achievement-icon" aria-hidden="true">${award ? '🏅' : '○'}</span>
                 <div><strong>${escapeHtml(achievement.name || 'Auszeichnung')}</strong>
-                    <small>${escapeHtml(achievement.description || achievement.drinkName || 'Alkoholfreies Getränkeziel')}</small>
-                    <small>${award ? `Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}` : `${progress} von ${target}`}</small>
+                    <small>${escapeHtml(achievement.description || fallbackDescription)}</small>
+                    <small>${award ? `Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}` : progress === null ? 'Fortschritt nur im eigenen Profil verfügbar' : `${progress} von ${target}`}</small>
                 </div>
             </article>
         `;
@@ -5302,6 +5549,10 @@ async function refreshHomeInvitationOverview() {
         if (requestId !== homeInvitationRequestId) return;
 
         const now = new Date();
+        homeAttendedFestivalCount = responses.filter(item =>
+            item.response?.status === 'yes' &&
+            (item.invitation.endedAt || (item.date && item.date.getTime() < now.getTime()))
+        ).length;
         homePendingInvitations = responses
             .filter(item => !item.response?.status || !['yes', 'no'].includes(item.response.status))
             .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
@@ -5309,6 +5560,10 @@ async function refreshHomeInvitationOverview() {
             .filter(item => item.response?.status === 'yes' && item.date && item.date >= now)
             .sort((a, b) => a.date.getTime() - b.date.getTime());
         renderHomeOverview();
+        if (selectedUserProfileId === uid) {
+            const user = usersList.find(item => item.id === uid);
+            if (user) renderUserProfile(user);
+        }
     } catch (error) {
         if (requestId !== homeInvitationRequestId) return;
         console.error('Einladungsübersicht konnte nicht geladen werden:', error);

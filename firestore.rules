@@ -7,7 +7,7 @@ service cloud.firestore {
 
     function validCatalogItem(data, isFlatRate) {
       return data.keys().hasOnly([
-          'name', 'priceCents', 'costCents', 'alcoholFree', 'stockQuantity', 'stockUnit',
+          'name', 'priceCents', 'costCents', 'costMilliEuros', 'alcoholFree', 'stockQuantity', 'stockUnit',
           'stockCountedAt', 'active', 'drinkIds', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string &&
@@ -18,10 +18,14 @@ service cloud.firestore {
         data.active is bool &&
         (isFlatRate
           ? data.drinkIds is list && data.drinkIds.size() > 0 &&
-            !data.keys().hasAny(['costCents', 'alcoholFree', 'stockQuantity', 'stockUnit', 'stockCountedAt'])
+            !data.keys().hasAny(['costCents', 'costMilliEuros', 'alcoholFree', 'stockQuantity', 'stockUnit', 'stockCountedAt'])
           : !data.keys().hasAny(['drinkIds']) &&
-            (!data.keys().hasAny(['costCents']) ||
-              (data.costCents is int && data.costCents >= 0)) &&
+            (!data.keys().hasAny(['costCents', 'costMilliEuros']) ||
+              (!data.keys().hasAll(['costCents', 'costMilliEuros']) &&
+                ((data.keys().hasAny(['costCents']) &&
+                    data.costCents is int && data.costCents >= 0) ||
+                  (data.keys().hasAny(['costMilliEuros']) &&
+                    data.costMilliEuros is int && data.costMilliEuros >= 0)))) &&
             (!data.keys().hasAny(['alcoholFree']) || data.alcoholFree is bool) &&
             (!data.keys().hasAny(['stockQuantity']) ||
               (data.stockQuantity is int &&
@@ -99,7 +103,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'recordType', 'invitationId', 'eventName', 'userId', 'userName',
           'drinkId', 'drinkName', 'drinkPriceCents', 'issueType',
-          'drinkCostCents', 'drinkAlcoholFree', 'flatRatePurchaseId', 'chargedCents',
+          'drinkCostCents', 'drinkCostMilliEuros', 'drinkAlcoholFree', 'flatRatePurchaseId', 'chargedCents',
           'checkoutDiscountCents', 'rewardVoucherId', 'registrationVoucherId', 'createdAt', 'recordedBy',
           'recordedByName'
         ]) &&
@@ -125,11 +129,22 @@ service cloud.firestore {
           (data.issueType == 'single' &&
             validRegistrationVoucherRedemption(data, entryId))) &&
         !data.keys().hasAll(['rewardVoucherId', 'registrationVoucherId']) &&
-        (!data.keys().hasAny(['drinkCostCents']) ||
-          (data.drinkCostCents is int && data.drinkCostCents >= 0)) &&
-        (get(drinkPath).data.keys().hasAny(['costCents'])
-          ? data.drinkCostCents == get(drinkPath).data.costCents
-          : !data.keys().hasAny(['drinkCostCents'])) &&
+        !data.keys().hasAll(['drinkCostCents','drinkCostMilliEuros']) &&
+        !get(drinkPath).data.keys().hasAll(['costCents','costMilliEuros']) &&
+        (
+          (get(drinkPath).data.keys().hasAny(['costCents']) &&
+            data.keys().hasAny(['drinkCostCents']) &&
+            data.drinkCostCents is int &&
+            data.drinkCostCents >= 0 &&
+            data.drinkCostCents == get(drinkPath).data.costCents) ||
+          (get(drinkPath).data.keys().hasAny(['costMilliEuros']) &&
+            data.keys().hasAny(['drinkCostMilliEuros']) &&
+            data.drinkCostMilliEuros is int &&
+            data.drinkCostMilliEuros >= 0 &&
+            data.drinkCostMilliEuros == get(drinkPath).data.costMilliEuros) ||
+          (!get(drinkPath).data.keys().hasAny(['costCents','costMilliEuros']) &&
+            !data.keys().hasAny(['drinkCostCents','drinkCostMilliEuros']))
+        ) &&
         data.issueType in ['single', 'flatRate', 'gift'] &&
         (data.issueType == 'single'
           ? data.chargedCents == data.drinkPriceCents && data.flatRatePurchaseId == null
@@ -154,39 +169,88 @@ service cloud.firestore {
 
     function validAchievement(data) {
       return data.keys().hasOnly([
-          'name', 'description', 'drinkId', 'drinkName', 'targetCount',
-          'countIssueTypes', 'rewardType', 'voucherType', 'rewardDrinkId',
-          'rewardDrinkName', 'discountType', 'discountValue', 'discountValueCents',
-          'active', 'createdAt', 'updatedAt'
+          'name','description','drinkId','drinkName','goalType','drinkIds',
+          'targetCount','countIssueTypes','rewardType','voucherType',
+          'rewardDrinkId','rewardDrinkName','discountType','discountValue',
+          'discountValueCents','active','createdAt','updatedAt'
         ]) &&
-        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
-        data.description is string && data.description.size() <= 240 &&
-        data.drinkId is string && data.drinkName is string &&
-        data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 100000 &&
-        data.countIssueTypes is list && data.countIssueTypes.size() > 0 &&
-        data.countIssueTypes.size() <= 3 &&
-        data.countIssueTypes.toSet().hasOnly(['single', 'gift', 'flatRate']) &&
-        data.rewardType in ['message', 'voucher'] &&
+        data.name is string &&
+        data.name.size() > 0 &&
+        data.name.size() <= 100 &&
+        data.description is string &&
+        data.description.size() <= 240 &&
+        data.targetCount is int &&
+        data.targetCount >= 1 &&
+        data.targetCount <= 100000 &&
+        data.countIssueTypes is list &&
+        data.rewardType is string &&
+        data.rewardType in ['message','voucher'] &&
         data.active is bool &&
-        (data.rewardType == 'message'
-          ? !data.keys().hasAny([
-              'voucherType', 'rewardDrinkId', 'rewardDrinkName',
-              'discountType', 'discountValue', 'discountValueCents'
-            ])
-          : data.voucherType in ['freeDrink', 'discount'] &&
-            data.rewardDrinkId is string && data.rewardDrinkName is string &&
-            (data.voucherType == 'freeDrink'
-              ? !data.keys().hasAny(['discountType', 'discountValue', 'discountValueCents'])
-              : data.discountType in ['percent', 'amount'] &&
-                (data.discountType == 'percent'
-                  ? data.discountValue is number &&
-                    data.discountValue > 0 && data.discountValue <= 100 &&
-                    !data.keys().hasAny(['discountValueCents'])
-                  : data.discountValueCents is int &&
+        (
+          (
+            data.keys().hasAll(['drinkId','drinkName']) &&
+            !data.keys().hasAny(['goalType','drinkIds']) &&
+            data.drinkId is string &&
+            data.drinkName is string &&
+            data.countIssueTypes.size() > 0 &&
+            data.countIssueTypes.size() <= 3 &&
+            data.countIssueTypes.toSet().hasOnly(['single','gift','flatRate']) &&
+            (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
+            (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp)
+          ) ||
+          (
+            data.keys().hasAll(['goalType','drinkIds','createdAt','updatedAt']) &&
+            !data.keys().hasAny(['drinkId','drinkName']) &&
+            data.goalType is string &&
+            data.goalType in ['drinks','festivalAttendance'] &&
+            data.drinkIds is list &&
+            data.drinkIds.size() <= 100 &&
+            data.createdAt is timestamp &&
+            data.updatedAt is timestamp &&
+            (
+              (data.goalType == 'drinks' &&
+                data.drinkIds.size() > 0 &&
+                data.countIssueTypes.size() > 0 &&
+                data.countIssueTypes.size() <= 3 &&
+                data.countIssueTypes.toSet().hasOnly(['single','gift','flatRate'])) ||
+              (data.goalType == 'festivalAttendance' &&
+                data.drinkIds.size() == 0 &&
+                data.countIssueTypes.size() == 0)
+            )
+          )
+        ) &&
+        (
+          (data.rewardType == 'message' &&
+            !data.keys().hasAny([
+              'voucherType','rewardDrinkId','rewardDrinkName','discountType',
+              'discountValue','discountValueCents'
+            ])) ||
+          (data.rewardType == 'voucher' &&
+            data.keys().hasAll(['voucherType','rewardDrinkId','rewardDrinkName']) &&
+            data.voucherType is string &&
+            data.voucherType in ['freeDrink','discount'] &&
+            data.rewardDrinkId is string &&
+            data.rewardDrinkName is string &&
+            (
+              (data.voucherType == 'freeDrink' &&
+                !data.keys().hasAny(['discountType','discountValue','discountValueCents'])) ||
+              (data.voucherType == 'discount' &&
+                data.keys().hasAny(['discountType']) &&
+                data.discountType is string &&
+                data.discountType in ['percent','amount'] &&
+                (
+                  (data.discountType == 'percent' &&
+                    data.discountValue is number &&
+                    data.discountValue > 0 &&
+                    data.discountValue <= 100 &&
+                    !data.keys().hasAny(['discountValueCents'])) ||
+                  (data.discountType == 'amount' &&
+                    data.discountValueCents is int &&
                     data.discountValueCents > 0 &&
-                    !data.keys().hasAny(['discountValue'])))) &&
-        (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
-        (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+                    !data.keys().hasAny(['discountValue']))
+                ))
+            ))
+        );
     }
 
     function validUserAchievement(data) {
