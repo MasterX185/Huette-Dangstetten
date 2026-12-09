@@ -1,0 +1,348 @@
+/* ==========================================================================
+   LIQUID GLASS – Apple-Look (iOS 26 / macOS Tahoe)
+   Muss NACH style.css geladen werden. Überschreibt alle früheren
+   data-design="liquid"-Schichten. Dafür wird bewusst !important genutzt,
+   weil style.css das Design über mehrere Ebenen gestapelt hat.
+
+   Zutaten des Apple-Looks:
+   1. Echte Transparenz (wenig Tint, Hintergrund scheint durch)
+   2. Leichte Unschärfe + hohe Sättigung des Hintergrunds
+   3. Refraktion an den Kanten (liquid-glass.js, nur Chromium)
+   4. Spekulares Rim-Light: hell oben links / unten rechts
+   5. Inneres Leuchten entlang der Kante + weicher Schatten
+   6. Schwebende Kapseln (Tab-Bar, App-Bar), Tinted-Glass-Buttons
+   ========================================================================== */
+
+/* ── Tokens ───────────────────────────────────────────────────────────── */
+html:root[data-design="liquid"] {
+    color-scheme: light;
+
+    --lg-blur: 18px;
+    --lg-ctl-blur: 8px;
+    --lg-sat: 1.8;
+
+    --lg-fill:
+        linear-gradient(150deg, rgba(255,255,255,0.50) 0%, rgba(255,255,255,0.18) 38%, rgba(255,255,255,0.12) 62%, rgba(255,255,255,0.30) 100%);
+    --lg-ctl-fill:
+        linear-gradient(160deg, rgba(255,255,255,0.58), rgba(255,255,255,0.20) 55%, rgba(255,255,255,0.34));
+    --lg-ctl-fill-hover:
+        linear-gradient(160deg, rgba(255,255,255,0.76), rgba(255,255,255,0.32) 55%, rgba(255,255,255,0.5));
+
+    --lg-shadow:
+        0 0 0 0.5px rgba(70, 90, 150, 0.16),
+        0 12px 40px rgba(40, 60, 120, 0.16),
+        0 2px 8px rgba(40, 60, 120, 0.08);
+    --lg-edge:
+        inset 0 1.5px 1px -0.5px rgba(255,255,255,0.95),
+        inset 0 -1.5px 1px -1px rgba(255,255,255,0.6),
+        inset 1px 0 1px -0.5px rgba(255,255,255,0.55),
+        inset -1px 0 1px -0.5px rgba(255,255,255,0.4),
+        inset 0 0 26px 2px rgba(255,255,255,0.28);
+    --lg-ctl-shadow:
+        0 0 0 0.5px rgba(70, 90, 150, 0.18),
+        0 4px 14px rgba(40, 60, 120, 0.14),
+        inset 0 1px 1px rgba(255,255,255,0.95),
+        inset 0 -1px 1px rgba(255,255,255,0.5),
+        inset 0 0 12px rgba(255,255,255,0.3);
+    --lg-rim: linear-gradient(135deg,
+        rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.45) 13%, rgba(255,255,255,0.05) 32%,
+        rgba(255,255,255,0.05) 66%, rgba(255,255,255,0.5) 86%, rgba(255,255,255,0.95) 100%);
+
+    --surface-container: rgba(255,255,255,0.36);
+    --surface-container-high: rgba(255,255,255,0.54);
+    --lg-field: rgba(255,255,255,0.42);
+    --lg-bubble: rgba(255,255,255,0.58);
+    --lg-scrim: rgba(25, 35, 70, 0.22);
+}
+
+html:root[data-design="liquid"][data-theme="dark"] {
+    color-scheme: dark;
+
+    --lg-fill:
+        linear-gradient(150deg, rgba(255,255,255,0.17) 0%, rgba(255,255,255,0.055) 38%, rgba(255,255,255,0.035) 62%, rgba(255,255,255,0.10) 100%);
+    --lg-ctl-fill:
+        linear-gradient(160deg, rgba(255,255,255,0.26), rgba(255,255,255,0.08) 55%, rgba(255,255,255,0.15));
+    --lg-ctl-fill-hover:
+        linear-gradient(160deg, rgba(255,255,255,0.38), rgba(255,255,255,0.14) 55%, rgba(255,255,255,0.24));
+
+    --lg-shadow:
+        0 0 0 0.5px rgba(0, 0, 0, 0.5),
+        0 14px 44px rgba(0, 0, 0, 0.45),
+        0 2px 10px rgba(0, 0, 0, 0.25);
+    --lg-edge:
+        inset 0 1.5px 1px -0.5px rgba(255,255,255,0.5),
+        inset 0 -1.5px 1px -1px rgba(255,255,255,0.22),
+        inset 1px 0 1px -0.5px rgba(255,255,255,0.22),
+        inset -1px 0 1px -0.5px rgba(255,255,255,0.14),
+        inset 0 0 26px 2px rgba(255,255,255,0.06);
+    --lg-ctl-shadow:
+        0 0 0 0.5px rgba(0, 0, 0, 0.5),
+        0 4px 16px rgba(0, 0, 0, 0.35),
+        inset 0 1px 1px rgba(255,255,255,0.5),
+        inset 0 -1px 1px rgba(255,255,255,0.18),
+        inset 0 0 12px rgba(255,255,255,0.07);
+    --lg-rim: linear-gradient(135deg,
+        rgba(255,255,255,0.72) 0%, rgba(255,255,255,0.25) 13%, rgba(255,255,255,0.03) 32%,
+        rgba(255,255,255,0.03) 66%, rgba(255,255,255,0.28) 86%, rgba(255,255,255,0.65) 100%);
+
+    --surface-container: rgba(255,255,255,0.075);
+    --surface-container-high: rgba(255,255,255,0.14);
+    --lg-field: rgba(255,255,255,0.08);
+    --lg-bubble: rgba(255,255,255,0.12);
+    --lg-scrim: rgba(0, 0, 0, 0.38);
+}
+
+/* Mit Refraktion (Chromium) reicht weniger Blur – man soll die Linse sehen */
+html:root[data-design="liquid"][data-lg-refraction] {
+    --lg-blur: 10px;
+    --lg-ctl-blur: 3px;
+}
+
+/* ── Wallpaper: ohne bunten Inhalt dahinter ist Glas unsichtbar ────────── */
+html:root[data-design="liquid"] body {
+    background:
+        linear-gradient(165deg, #cfe0ff 0%, #f1e4fb 48%, #cdeee9 100%) !important;
+    background-attachment: fixed !important;
+}
+html:root[data-design="liquid"] body::before {
+    opacity: 1 !important;
+    background:
+        radial-gradient(circle at 78% 30%, rgba(255,255,255,0.7) 0 5%, transparent 5.6%),
+        radial-gradient(circle at 18% 62%, rgba(255,214,150,0.9) 0 7%, transparent 7.6%),
+        radial-gradient(46% 38% at 12% 6%, rgba(86,152,255,0.92), transparent 72%),
+        radial-gradient(40% 34% at 94% 10%, rgba(255,128,196,0.80), transparent 72%),
+        radial-gradient(48% 42% at 88% 92%, rgba(56,208,190,0.82), transparent 72%),
+        radial-gradient(42% 38% at 4% 90%, rgba(255,176,94,0.80), transparent 72%),
+        radial-gradient(34% 28% at 52% 46%, rgba(160,128,255,0.50), transparent 72%) !important;
+    background-size: auto !important;
+}
+html:root[data-design="liquid"][data-theme="dark"] body {
+    background: linear-gradient(165deg, #0b1226 0%, #1a1230 50%, #0a1f22 100%) !important;
+    background-attachment: fixed !important;
+}
+html:root[data-design="liquid"][data-theme="dark"] body::before {
+    background:
+        radial-gradient(circle at 78% 30%, rgba(160,190,255,0.35) 0 5%, transparent 5.6%),
+        radial-gradient(circle at 18% 62%, rgba(255,170,90,0.45) 0 7%, transparent 7.6%),
+        radial-gradient(46% 38% at 12% 6%, rgba(58,110,235,0.75), transparent 72%),
+        radial-gradient(40% 34% at 94% 10%, rgba(200,70,170,0.60), transparent 72%),
+        radial-gradient(48% 42% at 88% 92%, rgba(24,160,150,0.62), transparent 72%),
+        radial-gradient(42% 38% at 4% 90%, rgba(210,120,40,0.50), transparent 72%),
+        radial-gradient(34% 28% at 52% 46%, rgba(120,90,230,0.40), transparent 72%) !important;
+}
+
+/* ── Glas-Container ───────────────────────────────────────────────────── */
+html:root[data-design="liquid"] :is(.card, .app-bar, .app-menu, .chat-container, .modal-box, .blog-preview, .admin-card, .admin-form-card, .portal-tour),
+html:root[data-design="liquid"] #bottom-nav {
+    background: var(--lg-fill) !important;
+    border: 1px solid transparent !important;
+    box-shadow: var(--lg-shadow), var(--lg-edge) !important;
+    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) var(--lg-refract, brightness(1)) !important;
+    backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) var(--lg-refract, brightness(1)) !important;
+    isolation: isolate;
+}
+
+html:root[data-design="liquid"] :is(.modal-box, .blog-preview, .admin-card, .admin-form-card) {
+    position: relative;
+}
+
+/* Spekulares Rim-Light (dünner heller Rand, oben links + unten rechts) */
+html:root[data-design="liquid"] :is(.card, .app-bar, .app-menu, .chat-container, .blog-preview, .admin-card, .admin-form-card)::after,
+html:root[data-design="liquid"] #bottom-nav::after {
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 5 !important;
+    box-sizing: border-box;
+    padding: 1.25px;
+    border-radius: inherit;
+    background: var(--lg-rim) !important;
+    pointer-events: none;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    mask-composite: exclude;
+}
+
+/* Formen */
+html:root[data-design="liquid"] .card { border-radius: 30px !important; overflow: hidden; }
+html:root[data-design="liquid"] .app-bar {
+    border-radius: 30px !important;
+    margin: 12px clamp(12px, 2vw, 28px) 0 !important;
+}
+html:root[data-design="liquid"] .app-menu { border-radius: 0 34px 34px 0 !important; }
+html:root[data-design="liquid"] .menu-scrim { background: var(--lg-scrim) !important; }
+
+/* ── Tab-Bar: schwebende Glas-Kapsel wie iOS 26 ───────────────────────── */
+html:root[data-design="liquid"][data-navigation="bottom"] #bottom-nav {
+    right: 12px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    left: 12px;
+    gap: 2px;
+    padding: 6px;
+    border-radius: 34px !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+html:root[data-design="liquid"][data-navigation="bottom"] #bottom-nav::-webkit-scrollbar { display: none; }
+html:root[data-design="liquid"][data-navigation="bottom"] .bottom-nav-item {
+    min-height: 52px;
+    border-radius: 28px;
+    transition: background-color 220ms ease, box-shadow 220ms ease, color 220ms ease, transform 220ms cubic-bezier(.3, 1.4, .5, 1);
+}
+html:root[data-design="liquid"][data-navigation="bottom"] .bottom-nav-item.active {
+    background: var(--lg-ctl-fill) !important;
+    color: var(--primary-dark) !important;
+    box-shadow: var(--lg-ctl-shadow);
+    -webkit-backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.6) var(--lg-refract, brightness(1));
+    backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.6) var(--lg-refract, brightness(1));
+}
+html:root[data-design="liquid"][data-navigation="bottom"] #app-section > .container:not(.hidden) {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom));
+}
+
+/* Menü-Einträge */
+html:root[data-design="liquid"] .menu-item {
+    border-radius: 18px;
+    transition: background-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+}
+html:root[data-design="liquid"] .menu-item:hover,
+html:root[data-design="liquid"] .menu-item.active {
+    background: var(--lg-ctl-fill) !important;
+    color: var(--text) !important;
+    box-shadow: var(--lg-ctl-shadow) !important;
+}
+
+/* ── Controls: klares Glas ────────────────────────────────────────────── */
+html:root[data-design="liquid"] :is(.app-bar-link, .small-btn, .chat-tool-btn, .btn-secondary, button.btn-secondary, .admin-secondary-button) {
+    background: var(--lg-ctl-fill) !important;
+    color: var(--text) !important;
+    border: 1px solid transparent !important;
+    box-shadow: var(--lg-ctl-shadow) !important;
+    -webkit-backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.7) var(--lg-refract, brightness(1)) !important;
+    backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.7) var(--lg-refract, brightness(1)) !important;
+    transition: background 200ms ease, box-shadow 200ms ease, transform 220ms cubic-bezier(.3, 1.4, .5, 1) !important;
+}
+html:root[data-design="liquid"] :is(.app-bar-link, .small-btn, .chat-tool-btn, .btn-secondary, button.btn-secondary, .admin-secondary-button):hover {
+    background: var(--lg-ctl-fill-hover) !important;
+    color: var(--primary-dark) !important;
+    border-color: transparent !important;
+}
+html:root[data-design="liquid"] :is(.small-btn, .chat-tool-btn, .btn-secondary, .admin-secondary-button):active {
+    transform: scale(0.95);
+}
+
+/* Primäre Buttons: getöntes Glas */
+html:root[data-design="liquid"] :is(button.btn-primary, .btn-primary, .admin-primary-button, .app-bar-menu) {
+    background:
+        linear-gradient(180deg, rgba(255,255,255,0.42), rgba(255,255,255,0) 55%),
+        color-mix(in srgb, var(--primary) 84%, transparent) !important;
+    color: var(--on-primary, #fff) !important;
+    border: 1px solid transparent !important;
+    box-shadow:
+        0 0 0 0.5px color-mix(in srgb, var(--primary) 70%, black),
+        0 8px 22px color-mix(in srgb, var(--primary) 34%, transparent),
+        inset 0 1px 1px rgba(255,255,255,0.85),
+        inset 0 -1px 1px rgba(255,255,255,0.3),
+        inset 0 0 14px rgba(255,255,255,0.18) !important;
+    -webkit-backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.8) !important;
+    backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.8) !important;
+}
+html:root[data-design="liquid"] :is(button.btn-primary, .btn-primary, .admin-primary-button, .app-bar-menu):hover {
+    filter: brightness(1.07) saturate(1.1);
+}
+
+/* Löschen-Buttons: rot getöntes Glas */
+html:root[data-design="liquid"] :is(.delete-btn, .btn-danger, .admin-danger-button) {
+    background: linear-gradient(160deg, rgba(255,255,255,0.4), transparent 60%),
+                color-mix(in srgb, var(--danger) 18%, transparent) !important;
+    box-shadow: var(--lg-ctl-shadow) !important;
+    -webkit-backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.6);
+    backdrop-filter: blur(var(--lg-ctl-blur)) saturate(1.6);
+}
+
+/* Press-Feedback: Glas „drückt“ sich leicht ein */
+html:root[data-design="liquid"] button:active { transform: scale(0.96); }
+
+/* ── Eingabefelder ────────────────────────────────────────────────────── */
+html:root[data-design="liquid"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+    background-color: var(--lg-field) !important;
+    border: 1px solid rgba(255,255,255,0.55) !important;
+    border-radius: 16px;
+    box-shadow:
+        inset 0 1.5px 3px rgba(40, 60, 120, 0.12),
+        inset 0 -1px 1px rgba(255,255,255,0.4) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(1.5);
+    backdrop-filter: blur(8px) saturate(1.5);
+}
+html:root[data-design="liquid"][data-theme="dark"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+    border-color: rgba(255,255,255,0.16) !important;
+    box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.35), inset 0 -1px 1px rgba(255,255,255,0.08) !important;
+}
+html:root[data-design="liquid"] :is(input, select, textarea):focus {
+    background-color: var(--lg-ctl-fill-hover) !important;
+    border-color: color-mix(in srgb, var(--primary) 70%, white) !important;
+    box-shadow: 0 0 0 4px var(--focus-ring), inset 0 1px 2px rgba(40, 60, 120, 0.1) !important;
+}
+
+/* ── Chat: innere Flächen durchsichtig, damit das Glas durchscheint ───── */
+html:root[data-design="liquid"] :is(.chat-sidebar, .chat-sidebar-header, .chat-header-bar, .chat-input-area, .chat-typing-banner, .chat-reply-preview) {
+    background: var(--surface-container) !important;
+    border-color: rgba(255,255,255,0.28) !important;
+}
+html:root[data-design="liquid"] .chat-main { background: transparent !important; }
+html:root[data-design="liquid"] .chat-room-item.active {
+    background: var(--lg-ctl-fill) !important;
+    border-left-color: var(--primary);
+}
+html:root[data-design="liquid"] .other-message {
+    background: var(--lg-bubble) !important;
+    border: 1px solid rgba(255,255,255,0.5) !important;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.7), 0 2px 8px rgba(40, 60, 120, 0.08);
+    -webkit-backdrop-filter: blur(10px) saturate(1.6);
+    backdrop-filter: blur(10px) saturate(1.6);
+}
+html:root[data-design="liquid"] .my-message {
+    background:
+        linear-gradient(180deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 60%),
+        color-mix(in srgb, var(--primary) 88%, transparent) !important;
+    color: var(--on-primary, #fff) !important;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.7), 0 4px 12px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+/* ── Modals: helles Scrim, Glas-Sheet ─────────────────────────────────── */
+html:root[data-design="liquid"] .modal-overlay {
+    background: var(--lg-scrim) !important;
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+}
+
+/* ── Fallback: Browser ohne backdrop-filter ───────────────────────────── */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html:root[data-design="liquid"] :is(.card, .app-bar, .app-menu, .chat-container, .modal-box, .blog-preview, .admin-card, .admin-form-card, .portal-tour),
+    html:root[data-design="liquid"] #bottom-nav {
+        background: rgba(244, 247, 253, 0.92) !important;
+    }
+    html:root[data-design="liquid"][data-theme="dark"] :is(.card, .app-bar, .app-menu, .chat-container, .modal-box, .blog-preview, .admin-card, .admin-form-card, .portal-tour),
+    html:root[data-design="liquid"][data-theme="dark"] #bottom-nav {
+        background: rgba(30, 38, 58, 0.94) !important;
+    }
+}
+
+/* ── Barrierefreiheit: „Transparenz reduzieren“ des Systems ───────────── */
+@media (prefers-reduced-transparency: reduce) {
+    html:root[data-design="liquid"] :is(.card, .app-bar, .app-menu, .chat-container, .modal-box, .blog-preview, .admin-card, .admin-form-card, .portal-tour),
+    html:root[data-design="liquid"] #bottom-nav {
+        background: rgba(244, 247, 253, 0.97) !important;
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+    }
+    html:root[data-design="liquid"][data-theme="dark"] :is(.card, .app-bar, .app-menu, .chat-container, .modal-box, .blog-preview, .admin-card, .admin-form-card, .portal-tour),
+    html:root[data-design="liquid"][data-theme="dark"] #bottom-nav {
+        background: rgba(30, 38, 58, 0.97) !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html:root[data-design="liquid"] button:active { transform: none; }
+}
