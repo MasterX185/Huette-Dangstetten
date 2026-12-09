@@ -12,6 +12,10 @@ Getränke und Flatrates pflegst du zentral unter **Produkte & Preise**. Preise w
 
 Jede Buchung speichert die zu diesem Zeitpunkt gültigen Namen, Preise und hinterlegten Kosten als Snapshot. Eine spätere Preisänderung ändert ältere Buchungen nicht. Bei älteren Produkten mit Kosten aus dem Cent-Modell werden die bisherigen Werte weiterhin korrekt ausgewertet.
 
+Bestandteile wie Korn oder Wasser legst du unter **Lagerverwaltung → Bestandteile** mit Flaschenpreis, Füllmenge in Millilitern und Flaschenbestand an. Beim Getränk kannst du anschließend optional Bestandteile und die verwendete Milliliter-Menge hinzufügen. Daraus werden die Herstellungskosten pro Getränk automatisch berechnet und manuelle Kosten überschrieben. Änderungen an Flaschenpreis oder Füllmenge aktualisieren die Kosten der zugeordneten Getränke; frühere Buchungen behalten ihren Kostensnapshot.
+
+Für jeden Bestandteil lässt sich die Abbuchung einzeln auf **automatisch** oder **manuell** stellen. Automatische Bestandteile werden bei jeder Getränkeausgabe entsprechend der Rezeptmenge abgebucht und bei einer Stornierung wieder gutgeschrieben. Manuelle Bestände bleiben unverändert und werden über die Bearbeiten-Funktion im Lager gepflegt. Automatische Bestände können unter null fallen; das weist auf eine Abweichung hin, blockiert aber keine Kassenbuchung.
+
 Beim Getränk gibt es folgende Buchungsarten:
 
 - **Einzelkauf:** Getränkepreis wird berechnet.

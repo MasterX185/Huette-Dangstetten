@@ -45,10 +45,89 @@ service cloud.firestore {
           isBoundedMediaType(data.mediaType));
     }
 
+    function validIngredientEntry(entry, forIssue) {
+      return entry is map &&
+        entry.keys().hasOnly(
+          forIssue
+            ? ['ingredientId', 'amountMl', 'stockMode']
+            : ['ingredientId', 'amountMl']
+        ) &&
+        entry.keys().hasAll(
+          forIssue
+            ? ['ingredientId', 'amountMl', 'stockMode']
+            : ['ingredientId', 'amountMl']
+        ) &&
+        entry.ingredientId is string &&
+        entry.ingredientId.size() > 0 &&
+        entry.ingredientId.size() <= 150 &&
+        entry.amountMl is int &&
+        entry.amountMl >= 1 &&
+        entry.amountMl <= 1000000 &&
+        (!forIssue ||
+          (entry.stockMode is string &&
+            entry.stockMode in ['auto', 'manual']));
+    }
+
+    function validIngredientEntryAt(items, index, forIssue) {
+      return items.size() <= index ||
+        validIngredientEntry(items[index], forIssue);
+    }
+
+    function validIngredientItems(items, forIssue) {
+      return items is list &&
+        items.size() <= 20 &&
+        validIngredientEntryAt(items, 0, forIssue) &&
+        validIngredientEntryAt(items, 1, forIssue) &&
+        validIngredientEntryAt(items, 2, forIssue) &&
+        validIngredientEntryAt(items, 3, forIssue) &&
+        validIngredientEntryAt(items, 4, forIssue) &&
+        validIngredientEntryAt(items, 5, forIssue) &&
+        validIngredientEntryAt(items, 6, forIssue) &&
+        validIngredientEntryAt(items, 7, forIssue) &&
+        validIngredientEntryAt(items, 8, forIssue) &&
+        validIngredientEntryAt(items, 9, forIssue) &&
+        validIngredientEntryAt(items, 10, forIssue) &&
+        validIngredientEntryAt(items, 11, forIssue) &&
+        validIngredientEntryAt(items, 12, forIssue) &&
+        validIngredientEntryAt(items, 13, forIssue) &&
+        validIngredientEntryAt(items, 14, forIssue) &&
+        validIngredientEntryAt(items, 15, forIssue) &&
+        validIngredientEntryAt(items, 16, forIssue) &&
+        validIngredientEntryAt(items, 17, forIssue) &&
+        validIngredientEntryAt(items, 18, forIssue) &&
+        validIngredientEntryAt(items, 19, forIssue);
+    }
+
+    function validIngredientDocument(data) {
+      return data.keys().hasOnly([
+          'name', 'bottlePriceMilliEuros', 'bottleVolumeMl', 'remainingMl',
+          'stockMode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'name', 'bottlePriceMilliEuros', 'bottleVolumeMl', 'remainingMl', 'stockMode'
+        ]) &&
+        data.name is string &&
+        data.name.size() > 0 &&
+        data.name.size() <= 100 &&
+        data.bottlePriceMilliEuros is int &&
+        data.bottlePriceMilliEuros >= 0 &&
+        data.bottlePriceMilliEuros <= 1000000000 &&
+        data.bottleVolumeMl is int &&
+        data.bottleVolumeMl >= 1 &&
+        data.bottleVolumeMl <= 1000000 &&
+        data.remainingMl is int &&
+        data.remainingMl >= -1000000000 &&
+        data.remainingMl <= 1000000000 &&
+        data.stockMode is string &&
+        data.stockMode in ['auto', 'manual'] &&
+        (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp) &&
+        (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
     function validCatalogItem(data, isFlatRate) {
       return data.keys().hasOnly([
           'name', 'priceCents', 'costCents', 'costMilliEuros', 'alcoholFree', 'stockQuantity', 'stockUnit',
-          'stockCountedAt', 'active', 'drinkIds', 'createdAt', 'updatedAt'
+          'stockCountedAt', 'active', 'drinkIds', 'ingredientRecipe', 'createdAt', 'updatedAt'
         ]) &&
         data.name is string &&
         data.name.size() > 0 &&
@@ -56,6 +135,8 @@ service cloud.firestore {
         data.priceCents is int &&
         data.priceCents > 0 &&
         data.active is bool &&
+        (!data.keys().hasAny(['ingredientRecipe']) ||
+          (!isFlatRate && validIngredientItems(data.ingredientRecipe, false))) &&
         (isFlatRate
           ? data.drinkIds is list && data.drinkIds.size() > 0 &&
             !data.keys().hasAny(['costCents', 'costMilliEuros', 'alcoholFree', 'stockQuantity', 'stockUnit', 'stockCountedAt'])
@@ -144,7 +225,7 @@ service cloud.firestore {
           'recordType', 'invitationId', 'eventName', 'userId', 'userName',
           'drinkId', 'drinkName', 'drinkPriceCents', 'issueType',
           'drinkCostCents', 'drinkCostMilliEuros', 'drinkAlcoholFree', 'flatRatePurchaseId', 'chargedCents',
-          'checkoutDiscountCents', 'rewardVoucherId', 'registrationVoucherId', 'createdAt', 'recordedBy',
+          'checkoutDiscountCents', 'rewardVoucherId', 'registrationVoucherId', 'ingredientConsumption', 'createdAt', 'recordedBy',
           'recordedByName'
         ]) &&
         validLedgerCommon(data) &&
@@ -162,6 +243,8 @@ service cloud.firestore {
           (data.checkoutDiscountCents is int &&
             data.checkoutDiscountCents >= 0 &&
             data.checkoutDiscountCents <= data.chargedCents)) &&
+        (!data.keys().hasAny(['ingredientConsumption']) ||
+          validIngredientItems(data.ingredientConsumption, true)) &&
         (!data.keys().hasAny(['rewardVoucherId']) ||
           (data.issueType == 'single' &&
             validVoucherRedemption(data, entryId))) &&
@@ -469,7 +552,7 @@ service cloud.firestore {
           'type', 'itemId', 'action', 'before', 'after', 'recordedBy',
           'recordedByName', 'createdAt'
         ]) &&
-        data.type in ['drink', 'flatRate', 'ledger'] &&
+        data.type in ['drink', 'flatRate', 'ledger', 'ingredient'] &&
         data.itemId is string &&
         data.action in ['created', 'updated', 'archived', 'reactivated', 'deleted', 'voided', 'guestLinked'] &&
         data.recordedBy == request.auth.uid &&
@@ -721,6 +804,12 @@ service cloud.firestore {
     match /drinks/{drinkId} {
       allow read: if isAuthenticated();
       allow create, update: if isAdmin() && validCatalogItem(request.resource.data, false);
+      allow delete: if isAdmin();
+    }
+
+    match /drinkIngredients/{ingredientId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && validIngredientDocument(request.resource.data);
       allow delete: if isAdmin();
     }
 

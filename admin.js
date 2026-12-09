@@ -13,6 +13,7 @@ import {
     doc,
     getDoc,
     getDocs,
+    increment,
     onSnapshot,
     query,
     runTransaction,
@@ -57,8 +58,11 @@ let users = [];
 let guestAccounts = [];
 let invitations = [];
 let drinks = [];
+let drinksLoaded = false;
+let drinkIngredients = [];
 let flatRates = [];
 let ledgerEntries = [];
+let ledgerEntriesLoaded = false;
 let tasks = [];
 let achievements = [];
 let userAchievements = [];
@@ -75,6 +79,8 @@ let selectedUserId = '';
 let selectedEventId = '';
 let selectedCatalogue = 'drinks';
 let editingDrinkId = '';
+let editingDrinkIngredientId = '';
+let drinkIngredientRecipeDraft = [];
 let editingFlatRateId = '';
 let editingTaskId = '';
 let editingAchievementId = '';
@@ -145,9 +151,34 @@ function parseEuroMilliEuros(value) {
 }
 
 function getDrinkCostMilliEuros(drink) {
+    if (Array.isArray(drink?.ingredientRecipe) && drink.ingredientRecipe.length) {
+        return calculateIngredientRecipeCost(drink.ingredientRecipe);
+    }
     if (Number.isInteger(drink?.costMilliEuros)) return drink.costMilliEuros;
     if (Number.isInteger(drink?.costCents)) return drink.costCents * 10;
     return null;
+}
+
+function calculateIngredientRecipeCost(recipe, ingredientsList = drinkIngredients) {
+    if (!Array.isArray(recipe) || !recipe.length) return null;
+    let totalMilliEuros = 0;
+    for (const component of recipe) {
+        const ingredient = ingredientsList.find(item => item.id === component.ingredientId);
+        if (!ingredient ||
+            !Number.isInteger(ingredient.bottlePriceMilliEuros) ||
+            !Number.isInteger(ingredient.bottleVolumeMl) ||
+            ingredient.bottleVolumeMl <= 0 ||
+            !Number.isInteger(component.amountMl) ||
+            component.amountMl <= 0) {
+            return null;
+        }
+        totalMilliEuros += ingredient.bottlePriceMilliEuros * component.amountMl / ingredient.bottleVolumeMl;
+    }
+    return Number.isSafeInteger(Math.round(totalMilliEuros)) ? Math.round(totalMilliEuros) : null;
+}
+
+function getIngredientById(ingredientId) {
+    return drinkIngredients.find(ingredient => ingredient.id === ingredientId);
 }
 
 function getEntryCostMilliEuros(entry) {
@@ -515,9 +546,12 @@ function setupSubscriptions() {
 
         onSnapshot(collection(db, 'drinks'), snapshot => {
             drinks = snapshot.docs.map(drinkDoc => ({ id: drinkDoc.id, ...drinkDoc.data() }));
+            drinksLoaded = true;
             renderBookingViews();
             renderFlatRateDrinkOptions();
             renderCatalogueManagement();
+            renderDrinkIngredientRecipe();
+            renderIngredientInventory();
             renderInventoryManagement();
             renderFinancialOverview();
             renderAchievementDrinkOptions();
@@ -528,6 +562,14 @@ function setupSubscriptions() {
             setStatus('achievements-status', message, 'error');
         });
 
+        onSnapshot(collection(db, 'drinkIngredients'), snapshot => {
+            drinkIngredients = snapshot.docs.map(ingredientDoc => ({ id: ingredientDoc.id, ...ingredientDoc.data() }));
+            renderDrinkIngredientRecipe();
+            renderIngredientInventory();
+            renderCatalogueManagement();
+            renderFinancialOverview();
+        }, error => setStatus('ingredient-status', `Bestandteile konnten nicht geladen werden: ${error.message}`, 'error'));
+
         onSnapshot(collection(db, 'flatRates'), snapshot => {
             flatRates = snapshot.docs.map(rateDoc => ({ id: rateDoc.id, ...rateDoc.data() }));
             renderBookingViews();
@@ -537,8 +579,10 @@ function setupSubscriptions() {
 
         onSnapshot(collection(db, 'drinkEntries'), snapshot => {
             ledgerEntries = snapshot.docs.map(entryDoc => ({ id: entryDoc.id, ...entryDoc.data() }));
+            ledgerEntriesLoaded = true;
             renderBookingViews();
             renderCashGuests();
+            renderIngredientInventory();
             renderInventoryManagement();
             renderFinancialOverview();
             evaluateAchievementAwards();
@@ -683,6 +727,13 @@ function setupEventHandlers() {
 
     byId('drink-form').addEventListener('submit', saveDrink);
     byId('cancel-drink-edit-button').addEventListener('click', resetDrinkForm);
+    byId('drink-ingredient-recipe-list').addEventListener('click', handleDrinkIngredientRecipeAction);
+    byId('drink-ingredient-recipe-list').addEventListener('change', handleDrinkIngredientRecipeChange);
+    byId('drink-ingredient-recipe-list').addEventListener('input', handleDrinkIngredientRecipeChange);
+    byId('add-drink-ingredient-button').addEventListener('click', addDrinkIngredientRecipeRow);
+    byId('ingredient-form').addEventListener('submit', saveDrinkIngredient);
+    byId('cancel-ingredient-edit-button').addEventListener('click', resetDrinkIngredientForm);
+    byId('ingredient-inventory-list').addEventListener('click', handleDrinkIngredientAction);
     byId('flat-rate-form').addEventListener('submit', saveFlatRate);
     byId('cancel-flat-rate-edit-button').addEventListener('click', resetFlatRateForm);
     byId('flat-rate-drink-options').addEventListener('change', event => {
@@ -1672,6 +1723,211 @@ async function handleInventoryAction(event) {
     }
 }
 
+function ingredientIsInUse(ingredientId) {
+    return !drinksLoaded || !ledgerEntriesLoaded || drinks.some(drink =>
+        Array.isArray(drink.ingredientRecipe) &&
+        drink.ingredientRecipe.some(component => component.ingredientId === ingredientId)
+    ) || ledgerEntries.some(entry =>
+        !isVoided(entry) &&
+        Array.isArray(entry.ingredientConsumption) &&
+        entry.ingredientConsumption.some(component =>
+            component.ingredientId === ingredientId && component.stockMode === 'auto'
+        )
+    );
+}
+
+function renderIngredientInventory() {
+    const container = byId('ingredient-inventory-list');
+    if (!container) return;
+    const sortedIngredients = drinkIngredients.slice().sort((first, second) =>
+        (first.name || '').localeCompare(second.name || '', 'de')
+    );
+    if (!sortedIngredients.length) {
+        container.innerHTML = '<p class="admin-empty-state">Noch keine Bestandteile angelegt.</p>';
+        return;
+    }
+
+    container.innerHTML = sortedIngredients.map(ingredient => {
+        const remainingMl = Number(ingredient.remainingMl) || 0;
+        const bottleCount = remainingMl / ingredient.bottleVolumeMl;
+        const costPerMl = ingredient.bottlePriceMilliEuros / ingredient.bottleVolumeMl;
+        const inUse = ingredientIsInUse(ingredient.id);
+        const stockLabel = remainingMl < 0
+            ? `${Math.abs(remainingMl).toLocaleString('de-DE')} ml unter Soll`
+            : `${remainingMl.toLocaleString('de-DE')} ml · ca. ${bottleCount.toLocaleString('de-DE', { maximumFractionDigits: 3 })} Flaschen`;
+        return `
+            <article class="ingredient-stock-row ${remainingMl < 0 ? 'below-target' : ''}">
+                <div class="ingredient-stock-details">
+                    <h4>${escapeHtml(ingredient.name)}</h4>
+                    <strong>${stockLabel}</strong>
+                    <small>${formatEuroMilliEuros(ingredient.bottlePriceMilliEuros)} pro Flasche · ${ingredient.bottleVolumeMl.toLocaleString('de-DE')} ml · ${formatEuroMilliEuros(costPerMl)} / ml</small>
+                    <small>Abbuchung: ${ingredient.stockMode === 'auto' ? 'automatisch bei Getränkeausgabe' : 'manuell im Lager'}</small>
+                </div>
+                <div class="ingredient-stock-actions">
+                    <button type="button" class="admin-secondary-button" data-ingredient-action="edit" data-ingredient-id="${escapeHtml(ingredient.id)}">Bearbeiten</button>
+                    <button type="button" class="admin-danger-button" data-ingredient-action="delete" data-ingredient-id="${escapeHtml(ingredient.id)}" ${inUse ? 'disabled title="Bestandteil wird noch von einem Getränk oder einer offenen Buchung verwendet."' : ''}>Löschen</button>
+                </div>
+            </article>
+        `;
+    }).join('');
+}
+
+function ingredientSnapshot(ingredient) {
+    return {
+        name: ingredient.name,
+        bottlePriceMilliEuros: ingredient.bottlePriceMilliEuros,
+        bottleVolumeMl: ingredient.bottleVolumeMl,
+        remainingMl: ingredient.remainingMl,
+        stockMode: ingredient.stockMode
+    };
+}
+
+function addIngredientAudit(batch, ingredientId, action, before, after) {
+    const auditRef = doc(collection(db, 'beverageAuditLogs'));
+    batch.set(auditRef, {
+        type: 'ingredient',
+        itemId: ingredientId,
+        action,
+        before: before || null,
+        after: after || null,
+        recordedBy: currentUser.uid,
+        recordedByName: currentUserName(),
+        createdAt: serverTimestamp()
+    });
+}
+
+async function saveDrinkIngredient(event) {
+    event.preventDefault();
+    const name = byId('ingredient-name-input').value.trim();
+    const bottlePriceMilliEuros = parseEuroMilliEuros(byId('ingredient-price-input').value);
+    const bottleVolumeMl = Number(byId('ingredient-volume-input').value);
+    const bottleCount = Number(byId('ingredient-bottles-input').value);
+    const stockMode = byId('ingredient-stock-mode-input').value;
+    const remainingMl = Math.round(bottleCount * bottleVolumeMl);
+    if (!name || name.length > 100 ||
+        !Number.isInteger(bottlePriceMilliEuros) || bottlePriceMilliEuros < 0 || bottlePriceMilliEuros > 1000000000 ||
+        !Number.isInteger(bottleVolumeMl) || bottleVolumeMl < 1 || bottleVolumeMl > 1000000 ||
+        !Number.isFinite(bottleCount) || bottleCount < 0 || bottleCount > 1000000 ||
+        !Number.isSafeInteger(remainingMl) || remainingMl > 1000000000 ||
+        !['auto', 'manual'].includes(stockMode)) {
+        setStatus('ingredient-status', 'Gib einen Namen, gültigen Flaschenpreis, eine Füllmenge und eine passende Flaschenanzahl ein.', 'error');
+        return;
+    }
+
+    const existing = drinkIngredients.find(ingredient => ingredient.id === editingDrinkIngredientId);
+    const ingredientRef = existing
+        ? doc(db, 'drinkIngredients', existing.id)
+        : doc(collection(db, 'drinkIngredients'));
+    const after = {
+        name,
+        bottlePriceMilliEuros,
+        bottleVolumeMl,
+        remainingMl,
+        stockMode
+    };
+    const nextIngredients = existing
+        ? drinkIngredients.map(ingredient => ingredient.id === existing.id ? { ...ingredient, ...after } : ingredient)
+        : [...drinkIngredients, { id: ingredientRef.id, ...after }];
+    const costChanged = !existing ||
+        existing.bottlePriceMilliEuros !== bottlePriceMilliEuros ||
+        existing.bottleVolumeMl !== bottleVolumeMl;
+    const affectedDrinks = costChanged ? drinks.filter(drink =>
+        Array.isArray(drink.ingredientRecipe) &&
+        drink.ingredientRecipe.some(component => component.ingredientId === ingredientRef.id)
+    ) : [];
+    const drinkCostUpdates = affectedDrinks.map(drink => ({
+        drink,
+        costMilliEuros: calculateIngredientRecipeCost(drink.ingredientRecipe, nextIngredients)
+    }));
+    const uncalculableDrink = drinkCostUpdates.find(update => update.costMilliEuros === null);
+    if (uncalculableDrink) {
+        setStatus('ingredient-status', `Die Bestandteile von „${uncalculableDrink.drink.name}“ können nicht vollständig berechnet werden.`, 'error');
+        return;
+    }
+    if (drinkCostUpdates.length > 249) {
+        setStatus('ingredient-status', 'Die Preisänderung würde mehr als 500 Firestore-Schreibvorgänge auslösen. Reduziere zuerst die Zahl der zugeordneten Getränke.', 'error');
+        return;
+    }
+    const batch = writeBatch(db);
+    if (existing) {
+        batch.update(ingredientRef, { ...after, updatedAt: serverTimestamp() });
+    } else {
+        batch.set(ingredientRef, { ...after, createdAt: serverTimestamp() });
+    }
+    drinkCostUpdates.forEach(({ drink, costMilliEuros }) => {
+        batch.update(doc(db, 'drinks', drink.id), {
+            costCents: deleteField(),
+            costMilliEuros,
+            updatedAt: serverTimestamp()
+        });
+        addCatalogueAudit(batch, 'drink', drink.id, 'updated',
+            catalogueSnapshot('drink', drink.id, drink.name, drink.priceCents, drink.active !== false, [], getDrinkCostMilliEuros(drink), drink.alcoholFree),
+            catalogueSnapshot('drink', drink.id, drink.name, drink.priceCents, drink.active !== false, [], costMilliEuros, drink.alcoholFree, drink.ingredientRecipe));
+    });
+    addIngredientAudit(batch, ingredientRef.id, existing ? 'updated' : 'created',
+        existing ? ingredientSnapshot(existing) : null,
+        after);
+
+    const saveButton = byId('save-ingredient-button');
+    saveButton.disabled = true;
+    try {
+        await batch.commit();
+        resetDrinkIngredientForm();
+        setStatus('ingredient-status', existing ? 'Bestandteil wurde aktualisiert.' : 'Bestandteil wurde hinzugefügt.', 'success');
+    } catch (error) {
+        console.error('Bestandteil konnte nicht gespeichert werden:', error);
+        setStatus('ingredient-status', `Bestandteil konnte nicht gespeichert werden: ${error.message}`, 'error');
+    } finally {
+        saveButton.disabled = false;
+    }
+}
+
+function editDrinkIngredient(ingredient) {
+    editingDrinkIngredientId = ingredient.id;
+    byId('ingredient-name-input').value = ingredient.name || '';
+    byId('ingredient-price-input').value = (ingredient.bottlePriceMilliEuros / 1000).toFixed(3);
+    byId('ingredient-volume-input').value = ingredient.bottleVolumeMl;
+    byId('ingredient-bottles-input').value = Math.max(0, ingredient.remainingMl / ingredient.bottleVolumeMl)
+        .toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+    byId('ingredient-stock-mode-input').value = ingredient.stockMode || 'manual';
+    byId('ingredient-form-heading').textContent = 'Bestandteil bearbeiten';
+    byId('save-ingredient-button').textContent = 'Änderungen speichern';
+    byId('cancel-ingredient-edit-button').classList.remove('hidden');
+    byId('ingredient-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function resetDrinkIngredientForm() {
+    editingDrinkIngredientId = '';
+    byId('ingredient-form').reset();
+    byId('ingredient-form-heading').textContent = 'Bestandteil hinzufügen';
+    byId('save-ingredient-button').textContent = 'Bestandteil speichern';
+    byId('cancel-ingredient-edit-button').classList.add('hidden');
+}
+
+async function handleDrinkIngredientAction(event) {
+    const button = event.target.closest('[data-ingredient-action]');
+    if (!button) return;
+    const ingredient = getIngredientById(button.dataset.ingredientId);
+    if (!ingredient) return;
+    if (button.dataset.ingredientAction === 'edit') return editDrinkIngredient(ingredient);
+    if (button.dataset.ingredientAction !== 'delete') return;
+    if (ingredientIsInUse(ingredient.id)) {
+        setStatus('ingredient-status', 'Dieser Bestandteil wird noch in einem Getränkerezept oder einer offenen Abbuchung verwendet.', 'error');
+        return;
+    }
+    if (!window.confirm(`„${ingredient.name}“ wirklich aus dem Lager löschen?`)) return;
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'drinkIngredients', ingredient.id));
+    addIngredientAudit(batch, ingredient.id, 'deleted', ingredientSnapshot(ingredient), null);
+    try {
+        await batch.commit();
+        setStatus('ingredient-status', `${ingredient.name} wurde gelöscht.`, 'success');
+    } catch (error) {
+        console.error('Bestandteil konnte nicht gelöscht werden:', error);
+        setStatus('ingredient-status', `Bestandteil konnte nicht gelöscht werden: ${error.message}`, 'error');
+    }
+}
+
 function renderFinanceEventOptions() {
     const select = byId('finance-event-select');
     if (!select) return;
@@ -1853,6 +2109,96 @@ function renderDayLedger() {
             </section>
         `;
     }).join('');
+}
+
+function renderDrinkIngredientRecipe() {
+    const container = byId('drink-ingredient-recipe-list');
+    if (!container) return;
+    const options = drinkIngredients
+        .slice()
+        .sort((first, second) => first.name.localeCompare(second.name, 'de'));
+    container.innerHTML = drinkIngredientRecipeDraft.map((component, index) => `
+        <div class="drink-ingredient-recipe-row">
+            <label class="admin-field">
+                <span>Bestandteil</span>
+                <select data-drink-ingredient-index="${index}" data-drink-ingredient-field="ingredientId" required>
+                    <option value="">Bestandteil auswählen</option>
+                    ${options.map(ingredient => `
+                        <option value="${escapeHtml(ingredient.id)}" ${component.ingredientId === ingredient.id ? 'selected' : ''}>
+                            ${escapeHtml(ingredient.name)} · ${formatEuroMilliEuros(ingredient.bottlePriceMilliEuros)} / ${ingredient.bottleVolumeMl} ml
+                        </option>
+                    `).join('')}
+                </select>
+            </label>
+            <label class="admin-field">
+                <span>Menge pro Getränk (ml)</span>
+                <input type="number" min="1" max="1000000" step="1" inputmode="numeric"
+                    data-drink-ingredient-index="${index}" data-drink-ingredient-field="amountMl"
+                    value="${escapeHtml(component.amountMl)}" required>
+            </label>
+            <button type="button" class="admin-secondary-button" data-remove-drink-ingredient="${index}">Entfernen</button>
+        </div>
+    `).join('');
+    updateDrinkIngredientCostPreview();
+}
+
+function updateDrinkIngredientCostPreview() {
+    const costInput = byId('drink-cost-input');
+    const preview = byId('drink-ingredient-cost-preview');
+    if (!costInput || !preview) return;
+    const hasRecipe = drinkIngredientRecipeDraft.length > 0;
+    costInput.readOnly = hasRecipe;
+    if (!hasRecipe) {
+        preview.textContent = 'Ohne Bestandteile kannst du die Herstellungskosten manuell hinterlegen.';
+        return;
+    }
+
+    const recipe = drinkIngredientRecipeDraft.map(component => ({
+        ingredientId: component.ingredientId,
+        amountMl: Number(component.amountMl)
+    }));
+    const cost = calculateIngredientRecipeCost(recipe);
+    if (cost === null) {
+        preview.textContent = 'Wähle für jede Zeile einen vorhandenen Bestandteil und eine gültige Milliliter-Menge.';
+        return;
+    }
+    costInput.value = (cost / 1000).toFixed(3);
+    preview.textContent = `Automatisch berechnete Herstellungskosten: ${formatEuroMilliEuros(cost)} pro Getränk.`;
+}
+
+function addDrinkIngredientRecipeRow() {
+    if (!drinkIngredients.length) {
+        setCatalogueStatus('Lege zuerst im Lager einen Bestandteil an.', 'error');
+        return;
+    }
+    if (drinkIngredientRecipeDraft.length >= 20) {
+        setCatalogueStatus('Ein Getränk kann höchstens 20 Bestandteile enthalten.', 'error');
+        return;
+    }
+    const usedIds = new Set(drinkIngredientRecipeDraft.map(component => component.ingredientId).filter(Boolean));
+    const nextIngredient = drinkIngredients.find(ingredient => !usedIds.has(ingredient.id)) || drinkIngredients[0];
+    drinkIngredientRecipeDraft.push({ ingredientId: nextIngredient.id, amountMl: '' });
+    renderDrinkIngredientRecipe();
+}
+
+function handleDrinkIngredientRecipeAction(event) {
+    const button = event.target.closest('[data-remove-drink-ingredient]');
+    if (!button) return;
+    const index = Number(button.dataset.removeDrinkIngredient);
+    if (!Number.isInteger(index) || index < 0 || index >= drinkIngredientRecipeDraft.length) return;
+    drinkIngredientRecipeDraft.splice(index, 1);
+    if (!drinkIngredientRecipeDraft.length) byId('drink-cost-input').value = '';
+    renderDrinkIngredientRecipe();
+}
+
+function handleDrinkIngredientRecipeChange(event) {
+    const field = event.target.closest('[data-drink-ingredient-field]');
+    if (!field) return;
+    const index = Number(field.dataset.drinkIngredientIndex);
+    if (!Number.isInteger(index) || !drinkIngredientRecipeDraft[index]) return;
+    drinkIngredientRecipeDraft[index][field.dataset.drinkIngredientField] =
+        field.dataset.drinkIngredientField === 'amountMl' ? field.value.trim() : field.value;
+    updateDrinkIngredientCostPreview();
 }
 
 function buildPersonalEventSummary(userId, invitation, eventEntries) {
@@ -2061,6 +2407,13 @@ async function confirmBooking() {
                 const isVoucherUnit = checkout.voucherUnit?.lineKey === line.key && checkout.voucherUnit.index === index;
                 const isRegistrationVoucherUnit = checkout.registrationVoucherUnit?.lineKey === line.key &&
                     checkout.registrationVoucherUnit.index === index;
+                const ingredientConsumption = Array.isArray(drink.ingredientRecipe)
+                    ? drink.ingredientRecipe.map(component => ({
+                        ingredientId: component.ingredientId,
+                        amountMl: component.amountMl,
+                        stockMode: getIngredientById(component.ingredientId)?.stockMode || 'manual'
+                    }))
+                    : [];
                 entriesToWrite.push({
                     ref: entryRef,
                     data: {
@@ -2078,6 +2431,7 @@ async function confirmBooking() {
                             : Number.isInteger(drink.costCents)
                                 ? { drinkCostCents: drink.costCents }
                                 : {}),
+                        ...(ingredientConsumption.length ? { ingredientConsumption } : {}),
                         issueType: line.issueType,
                         flatRatePurchaseId: line.issueType === 'flatRate' ? line.purchaseId : null,
                         chargedCents: line.issueType === 'single' ? drink.priceCents : 0,
@@ -2098,6 +2452,33 @@ async function confirmBooking() {
     byId('confirm-booking-button').disabled = true;
     try {
         await runTransaction(db, async transaction => {
+            const ingredientIds = [...new Set(entriesToWrite.flatMap(entry =>
+                (entry.data.ingredientConsumption || []).map(component => component.ingredientId)
+            ))];
+            const ingredientSnapshots = await Promise.all(ingredientIds.map(ingredientId =>
+                transaction.get(doc(db, 'drinkIngredients', ingredientId))
+            ));
+            const ingredientDataById = new Map(ingredientSnapshots.map(snapshot =>
+                [snapshot.id, snapshot.exists() ? snapshot.data() : null]
+            ));
+            const autoUsageByIngredient = new Map();
+            entriesToWrite.forEach(entry => {
+                if (!Array.isArray(entry.data.ingredientConsumption)) return;
+                entry.data.ingredientConsumption = entry.data.ingredientConsumption.map(component => {
+                    const ingredient = ingredientDataById.get(component.ingredientId);
+                    if (!ingredient) {
+                        throw new Error('Ein Bestandteil dieses Getränks ist nicht mehr im Lager vorhanden.');
+                    }
+                    const stockMode = ingredient.stockMode;
+                    if (stockMode === 'auto') {
+                        autoUsageByIngredient.set(
+                            component.ingredientId,
+                            (autoUsageByIngredient.get(component.ingredientId) || 0) + component.amountMl
+                        );
+                    }
+                    return { ...component, stockMode };
+                });
+            });
             let voucherRef = null;
             let registrationVoucherRef = null;
             if (checkout.voucher) {
@@ -2149,6 +2530,17 @@ async function confirmBooking() {
                 }
             }
 
+            autoUsageByIngredient.forEach((amountMl, ingredientId) => {
+                const ingredient = ingredientDataById.get(ingredientId);
+                const remainingMl = Number(ingredient.remainingMl) - amountMl;
+                if (!Number.isInteger(remainingMl) || remainingMl < -1000000000) {
+                    throw new Error(`Der Bestand von „${ingredient.name}“ würde den zulässigen Lagerbereich unterschreiten.`);
+                }
+                transaction.update(doc(db, 'drinkIngredients', ingredientId), {
+                    remainingMl,
+                    updatedAt: serverTimestamp()
+                });
+            });
             entriesToWrite.forEach(entry => transaction.set(entry.ref, entry.data));
             if (voucherRef && checkout.voucherUnit) {
                 const voucherEntry = entriesToWrite.find((entry, index) =>
@@ -2219,12 +2611,25 @@ async function voidLedgerEntry(entryId) {
         chargedCents: entry.chargedCents,
         checkoutDiscountCents: entry.checkoutDiscountCents || 0,
         drinkAlcoholFree: entry.drinkAlcoholFree === true,
-        rewardVoucherId: entry.rewardVoucherId || null
+        rewardVoucherId: entry.rewardVoucherId || null,
+        ingredientConsumption: entry.ingredientConsumption || []
     };
     batch.update(doc(db, 'drinkEntries', entryId), {
         voidedAt: serverTimestamp(),
         voidedBy: currentUser.uid,
         voidedByName: currentUserName()
+    });
+    const restoredUsage = new Map();
+    (entry.ingredientConsumption || []).forEach(component => {
+        if (component.stockMode !== 'auto' || !Number.isInteger(component.amountMl) || component.amountMl <= 0) return;
+        restoredUsage.set(component.ingredientId,
+            (restoredUsage.get(component.ingredientId) || 0) + component.amountMl);
+    });
+    restoredUsage.forEach((amountMl, ingredientId) => {
+        batch.update(doc(db, 'drinkIngredients', ingredientId), {
+            remainingMl: increment(amountMl),
+            updatedAt: serverTimestamp()
+        });
     });
     batch.set(auditRef, {
         type: 'ledger',
@@ -2245,12 +2650,14 @@ async function voidLedgerEntry(entryId) {
     }
 }
 
-function catalogueSnapshot(type, id, name, priceCents, active, drinkIds, costMilliEuros = null, alcoholFree = false) {
+function catalogueSnapshot(type, id, name, priceCents, active, drinkIds, costMilliEuros = null, alcoholFree = false, ingredientRecipe = null) {
     const snapshot = { name, priceCents, active };
     if (type === 'flatRate') snapshot.drinkIds = drinkIds;
     if (type === 'drink') {
         snapshot.costMilliEuros = Number.isInteger(costMilliEuros) ? costMilliEuros : null;
         snapshot.alcoholFree = alcoholFree === true;
+        const recipe = ingredientRecipe || drinks.find(drink => drink.id === id)?.ingredientRecipe || [];
+        if (recipe.length) snapshot.ingredientRecipe = recipe;
     }
     return snapshot;
 }
@@ -2274,19 +2681,38 @@ async function saveDrink(event) {
     const name = byId('drink-name-input').value.trim();
     const priceCents = parseEuroCents(byId('drink-price-input').value);
     const rawCost = byId('drink-cost-input').value.trim();
-    const costMilliEuros = rawCost ? parseEuroMilliEuros(rawCost) : null;
+    const recipe = drinkIngredientRecipeDraft.map(component => ({
+        ingredientId: component.ingredientId,
+        amountMl: Number(component.amountMl)
+    }));
+    const manualCostMilliEuros = rawCost ? parseEuroMilliEuros(rawCost) : null;
     const alcoholFree = byId('drink-alcohol-free-input').checked;
     if (!name || name.length > 100 || !Number.isInteger(priceCents) || priceCents <= 0) {
         setCatalogueStatus('Gib einen Namen und einen Preis größer als 0 € ein.', 'error');
         return;
     }
+    if (recipe.length > 20 || recipe.some(component =>
+        !getIngredientById(component.ingredientId) ||
+        !Number.isInteger(component.amountMl) ||
+        component.amountMl < 1 ||
+        component.amountMl > 1000000
+    ) || new Set(recipe.map(component => component.ingredientId)).size !== recipe.length) {
+        setCatalogueStatus('Wähle für jede Zeile einen vorhandenen Bestandteil mit einer gültigen Milliliter-Menge. Bestandteile dürfen nur einmal pro Getränk vorkommen.', 'error');
+        return;
+    }
+    const recipeCostMilliEuros = recipe.length ? calculateIngredientRecipeCost(recipe) : null;
+    if (recipe.length && recipeCostMilliEuros === null) {
+        setCatalogueStatus('Die Kosten des Rezepts konnten nicht berechnet werden. Prüfe Flaschenpreise und Füllmengen im Lager.', 'error');
+        return;
+    }
+    const costMilliEuros = recipe.length ? recipeCostMilliEuros : manualCostMilliEuros;
     if (costMilliEuros !== null && (!Number.isInteger(costMilliEuros) || costMilliEuros < 0)) {
         setCatalogueStatus('Gib gültige optionale Herstellungs-/Produktionskosten ab 0 € ein.', 'error');
         return;
     }
     const existing = drinks.find(drink => drink.id === editingDrinkId);
     const drinkRef = existing ? doc(db, 'drinks', existing.id) : doc(collection(db, 'drinks'));
-    const after = catalogueSnapshot('drink', drinkRef.id, name, priceCents, existing?.active !== false, [], costMilliEuros, alcoholFree);
+    const after = catalogueSnapshot('drink', drinkRef.id, name, priceCents, existing?.active !== false, [], costMilliEuros, alcoholFree, recipe);
     const batch = writeBatch(db);
     if (existing) {
         batch.update(drinkRef, {
@@ -2294,17 +2720,19 @@ async function saveDrink(event) {
             priceCents,
             costCents: deleteField(),
             costMilliEuros: costMilliEuros === null ? deleteField() : costMilliEuros,
+            ingredientRecipe: recipe.length ? recipe : deleteField(),
             alcoholFree,
             updatedAt: serverTimestamp()
         });
         addCatalogueAudit(batch, 'drink', drinkRef.id, 'updated',
-            catalogueSnapshot('drink', existing.id, existing.name, existing.priceCents, existing.active !== false, [], getDrinkCostMilliEuros(existing), existing.alcoholFree),
+            catalogueSnapshot('drink', existing.id, existing.name, existing.priceCents, existing.active !== false, [], getDrinkCostMilliEuros(existing), existing.alcoholFree, existing.ingredientRecipe),
             after);
     } else {
         batch.set(drinkRef, {
             name,
             priceCents,
             ...(costMilliEuros === null ? {} : { costMilliEuros }),
+            ...(recipe.length ? { ingredientRecipe: recipe } : {}),
             alcoholFree,
             active: true,
             createdAt: serverTimestamp()
@@ -2404,6 +2832,13 @@ function editDrink(drink) {
     const costMilliEuros = getDrinkCostMilliEuros(drink);
     byId('drink-cost-input').value = costMilliEuros !== null ? (costMilliEuros / 1000).toFixed(3) : '';
     byId('drink-alcohol-free-input').checked = drink.alcoholFree === true;
+    drinkIngredientRecipeDraft = Array.isArray(drink.ingredientRecipe)
+        ? drink.ingredientRecipe.map(component => ({
+            ingredientId: component.ingredientId,
+            amountMl: String(component.amountMl)
+        }))
+        : [];
+    renderDrinkIngredientRecipe();
     byId('drink-form-heading').textContent = 'Getränk bearbeiten';
     byId('save-drink-button').textContent = 'Änderungen speichern';
     byId('cancel-drink-edit-button').classList.remove('hidden');
@@ -2413,6 +2848,8 @@ function editDrink(drink) {
 function resetDrinkForm() {
     editingDrinkId = '';
     byId('drink-form').reset();
+    drinkIngredientRecipeDraft = [];
+    renderDrinkIngredientRecipe();
     byId('drink-form-heading').textContent = 'Getränk hinzufügen';
     byId('save-drink-button').textContent = 'Getränk speichern';
     byId('cancel-drink-edit-button').classList.add('hidden');

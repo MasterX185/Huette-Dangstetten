@@ -13,6 +13,8 @@
             : 'light';
     </script>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="liquid-glass.css">
+    <script defer src="liquid-glass.js"></script>
     <script type="module" src="admin.js"></script>
 </head>
 <body>
@@ -20,7 +22,11 @@
         <div class="loading-card">
             <div class="loading-spinner-wrap">
                 <div class="loading-ring" aria-hidden="true"></div>
-                <span aria-hidden="true">⌂</span>
+                <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m3 11 9-8 9 8"/>
+                    <path d="M5 10v10h14V10"/>
+                    <path d="M9 20v-6h6v6"/>
+                </svg>
             </div>
             <div>
                 <div class="loading-title">HüttenPortal</div>
@@ -286,6 +292,13 @@
                             <span>Herstellungs-/Produktionskosten pro Getränk (€), optional</span>
                             <input id="drink-cost-input" type="number" min="0" step="0.001" inputmode="decimal">
                         </label>
+                        <fieldset class="admin-fieldset drink-ingredient-fieldset">
+                            <legend>Bestandteile hinzufügen (optional)</legend>
+                            <p class="admin-help-text">Mengen in Millilitern. Wenn Bestandteile zugeordnet sind, werden die Herstellungskosten daraus berechnet.</p>
+                            <div id="drink-ingredient-recipe-list" class="drink-ingredient-recipe-list"></div>
+                            <button id="add-drink-ingredient-button" type="button" class="admin-secondary-button">Bestandteil hinzufügen</button>
+                            <p id="drink-ingredient-cost-preview" class="drink-ingredient-cost-preview" aria-live="polite"></p>
+                        </fieldset>
                         <label class="notification-option">
                             <input id="drink-alcohol-free-input" type="checkbox">
                             <span>Alkoholfreies Getränk (für Auszeichnungen und Registrierungsgutschein)</span>
@@ -447,6 +460,46 @@
                         </div>
                     </div>
                     <div id="inventory-list" class="inventory-list"></div>
+                </section>
+                <section class="admin-card ingredient-inventory-card">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3>Bestandteile</h3>
+                            <p>Flaschenpreise, Füllmengen, Lagerbestand und automatische oder manuelle Abbuchung pflegen.</p>
+                        </div>
+                    </div>
+                    <p id="ingredient-status" class="admin-status" role="status" aria-live="polite"></p>
+                    <form id="ingredient-form" class="ingredient-form">
+                        <h4 id="ingredient-form-heading">Bestandteil hinzufügen</h4>
+                        <label class="admin-field">
+                            <span>Name</span>
+                            <input id="ingredient-name-input" type="text" maxlength="100" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Preis pro Flasche (€)</span>
+                            <input id="ingredient-price-input" type="number" min="0" step="0.001" inputmode="decimal" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Menge pro Flasche (ml)</span>
+                            <input id="ingredient-volume-input" type="number" min="1" max="1000000" step="1" inputmode="numeric" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Flaschen im Bestand</span>
+                            <input id="ingredient-bottles-input" type="number" min="0" max="1000000" step="any" inputmode="decimal" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Bestand abbuchen</span>
+                            <select id="ingredient-stock-mode-input">
+                                <option value="auto">Automatisch bei Getränkeausgabe</option>
+                                <option value="manual">Manuell im Lager</option>
+                            </select>
+                        </label>
+                        <div class="admin-form-actions">
+                            <button id="save-ingredient-button" type="submit" class="admin-primary-button">Bestandteil speichern</button>
+                            <button id="cancel-ingredient-edit-button" type="button" class="admin-secondary-button hidden">Abbrechen</button>
+                        </div>
+                    </form>
+                    <div id="ingredient-inventory-list" class="ingredient-inventory-list"></div>
                 </section>
             </section>
 
