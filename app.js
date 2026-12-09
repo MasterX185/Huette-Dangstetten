@@ -157,7 +157,7 @@ let foregroundPushInitialized = false;
 function getEffectiveVapidKey() {
     return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
 }
-const DEFAULT_DESIGN = 'liquid';
+const DEFAULT_DESIGN = 'forest';
 const DEFAULT_BOTTOM_NAVIGATION = true;
 const BOTTOM_NAV_ITEMS = [
     { id: 'home', adminOnly: false },
@@ -1774,52 +1774,62 @@ document.getElementById('help-wiki-page-select')?.addEventListener('change', eve
 
 const PORTAL_TOUR_STEPS = [
     {
-        target: '#app-bar-title',
+        target: '#home-unread-count',
+        tab: 'home',
+        eyebrow: 'STARTSEITE',
         title: 'Willkommen im HüttenPortal',
-        description: 'Hier bist du auf der Startseite. Über das Menü erreichst du die wichtigsten Bereiche und aktuellen Neuigkeiten.'
+        description: 'Diese Zahl zeigt neue Nachrichten. Die weiteren Karten auf der Startseite geben dir einen Überblick über Einladungen, Termine und Gutscheine.'
     },
     {
-        target: '#app-menu [data-menu-tab="invite"]',
-        menu: true,
-        title: 'Einladungen',
-        description: 'Hier findest du Hüttenfeste, kannst zu- oder absagen und siehst die Rückmeldungen der anderen Mitglieder.'
-    },
-    {
-        target: '#tab-invite-content header',
+        target: '#tab-invite-content > header',
         tab: 'invite',
-        title: 'Rückmeldungen zu Festen',
-        description: 'Öffne eine Einladung, um Details und Standort anzusehen und deine Teilnahme zu bestätigen.'
+        eyebrow: 'HÜTTENFESTE',
+        title: 'Einladungen',
+        description: 'Im Bereich „Einladungen“ findest du Termine und kannst deine Teilnahme rückmelden. Du erreichst ihn über die Hauptnavigation.'
     },
     {
-        target: '#app-menu [data-menu-tab="chat"]',
-        menu: true,
-        title: 'Chat',
-        description: 'Im Chat kannst du dich mit allen Mitgliedern oder in deinen Gruppenchats austauschen.'
+        target: '#invitations-list',
+        tab: 'invite',
+        eyebrow: 'DEINE EINLADUNGEN',
+        title: 'Zu- oder absagen',
+        description: 'Hier erscheinen deine aktiven Einladungen. Öffne eine Einladung, um Details und Standort zu sehen und zu- oder abzusagen.'
     },
     {
-        target: '#chat-sidebar',
+        target: '#chat-sidebar .chat-sidebar-header',
         tab: 'chat',
-        title: 'Deine Chaträume',
-        description: 'Wähle hier den Hüttenchat, einen Gruppenkanal oder eine Direktnachricht aus.'
+        eyebrow: 'AUSTAUSCH',
+        title: 'Chat',
+        description: 'Hier wählst du den Hüttenchat, Gruppenkanäle oder Direktnachrichten aus. Den Chat öffnest du über die Hauptnavigation.'
     },
     {
-        target: '#app-menu [data-menu-tab="help"]',
+        target: '#tab-profile-content > .card > h3',
+        tab: 'profile',
+        eyebrow: 'PERSÖNLICHES',
+        title: 'Einstellungen und Profil',
+        description: 'Unter „Einstellungen“ passt du dein Profil, das Design, die Navigation und deine Benachrichtigungen an.'
+    },
+    {
+        target: '#menu-help-btn',
+        tab: 'help',
         menu: true,
+        eyebrow: 'HILFE',
         title: 'Hilfe und Anleitungen',
-        description: 'In der Hilfe findest du die kurze Benutzerhilfe und kannst das ausführliche Wiki mit seinen Themen öffnen.'
+        description: 'Die Hilfe erreichst du im Seitenmenü. Dort findest du die Benutzerhilfe und das ausführliche Wiki.'
     },
     {
         target: '#show-project-wiki-button',
         tab: 'help',
+        eyebrow: 'WISSEN',
         title: 'Das Wiki öffnen',
-        description: 'Wähle hier das GitHub-Wiki, um die ausführlichen Anleitungen zu öffnen.'
+        description: 'Wechsle hier zum GitHub-Wiki, wenn du ausführliche Anleitungen zu den Portalbereichen brauchst.'
     },
     {
         target: '#help-wiki-page-select',
         tab: 'help',
         document: 'wiki',
+        eyebrow: 'WIKI',
         title: 'Zwischen Wiki-Seiten wechseln',
-        description: 'Über diese Auswahl kannst du direkt zwischen Anmeldung, App, Finanzen, Getränken und Administration wechseln.'
+        description: 'Mit dieser Auswahl wechselst du gezielt zwischen den Themen – zum Beispiel Finanzen, Getränken, Auszeichnungen und Administration.'
     }
 ];
 
@@ -1833,58 +1843,86 @@ function maybeStartPortalTour() {
     document.getElementById('portal-tour-backdrop')?.classList.remove('hidden');
     document.getElementById('portal-tour-pointer')?.classList.remove('hidden');
     document.getElementById('portal-tour')?.classList.remove('hidden');
-    renderPortalTourStep();
+    void renderPortalTourStep();
+    document.getElementById('portal-tour-next')?.focus();
 }
 
-function renderPortalTourStep() {
+function nextPortalTourFrame() {
+    return new Promise(resolve => requestAnimationFrame(resolve));
+}
+
+function updatePortalTourPosition() {
+    const target = portalTourHighlightedElement;
+    const tour = document.getElementById('portal-tour');
+    if (!target || !tour || tour.classList.contains('hidden')) return;
+
+    const rect = target.getBoundingClientRect();
+    const backdrop = document.getElementById('portal-tour-backdrop');
+    const pointer = document.getElementById('portal-tour-pointer');
+    if (!backdrop || !pointer) return;
+
+    backdrop.style.setProperty('--tour-x', `${rect.left + rect.width / 2}px`);
+    backdrop.style.setProperty('--tour-y', `${rect.top + rect.height / 2}px`);
+    backdrop.style.setProperty(
+        '--tour-radius',
+        `${Math.min(190, Math.max(52, Math.max(rect.width, rect.height) * 0.62 + 20))}px`
+    );
+    tour.dataset.placement = rect.top + rect.height / 2 > window.innerHeight / 2
+        ? 'top'
+        : 'bottom';
+    pointer.style.left = `${Math.max(24, Math.min(window.innerWidth - 24, rect.left + rect.width / 2))}px`;
+    pointer.style.top = `${Math.max(8, rect.top - 36)}px`;
+}
+
+async function renderPortalTourStep() {
     const renderSequence = ++portalTourRenderSequence;
     const step = PORTAL_TOUR_STEPS[portalTourIndex];
     const tour = document.getElementById('portal-tour');
-    const target = step && document.querySelector(step.target);
-    if (!step || !tour || !target) {
-        document.getElementById('portal-tour-error').textContent =
-            'Der nächste Hinweis ist gerade nicht verfügbar. Du kannst die Einführung überspringen oder es erneut versuchen.';
-        return;
-    }
-
+    if (!step || !tour) return;
+    tour.style.left = '';
+    tour.style.top = '';
     portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
-    portalTourHighlightedElement = target;
-    target.classList.add('portal-tour-highlight');
+    portalTourHighlightedElement = null;
     if (step.tab) selectAppMenuTab(step.tab, false, 'restore');
     if (step.document) selectSupportDocument(step.document);
     setAppMenuOpen(step.menu === true);
     document.getElementById('portal-tour-progress').textContent =
-        `Schritt ${portalTourIndex + 1} von ${PORTAL_TOUR_STEPS.length}`;
+        `${String(portalTourIndex + 1).padStart(2, '0')} / ${String(PORTAL_TOUR_STEPS.length).padStart(2, '0')}`;
+    document.getElementById('portal-tour-eyebrow').textContent = step.eyebrow;
     document.getElementById('portal-tour-title').textContent = step.title;
     document.getElementById('portal-tour-description').textContent = step.description;
     document.getElementById('portal-tour-error').textContent = '';
     document.getElementById('portal-tour-back').disabled = portalTourIndex === 0;
     document.getElementById('portal-tour-next').textContent =
-        portalTourIndex === PORTAL_TOUR_STEPS.length - 1 ? 'Fertig' : 'Weiter';
+        portalTourIndex === PORTAL_TOUR_STEPS.length - 1 ? 'Einführung beenden' : 'Weiter';
+    document.getElementById('portal-tour-progress-fill').style.width =
+        `${((portalTourIndex + 1) / PORTAL_TOUR_STEPS.length) * 100}%`;
+    const progressTrack = document.querySelector('.portal-tour-progress-track');
+    progressTrack.setAttribute('aria-valuemax', String(PORTAL_TOUR_STEPS.length));
+    progressTrack.setAttribute('aria-valuenow', String(portalTourIndex + 1));
+    tour.setAttribute('aria-label', `Einführung: ${step.title}, Schritt ${portalTourIndex + 1} von ${PORTAL_TOUR_STEPS.length}`);
 
-    requestAnimationFrame(() => {
-        if (renderSequence !== portalTourRenderSequence) return;
-        target.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'nearest' });
-        const rect = target.getBoundingClientRect();
+    await nextPortalTourFrame();
+    if (renderSequence !== portalTourRenderSequence) return;
+    const target = document.querySelector(step.target);
+    if (!target || target.getClientRects().length === 0) {
+        document.getElementById('portal-tour-error').textContent =
+            'Dieser Bereich ist in deiner aktuellen Ansicht nicht eingeblendet. Du kannst trotzdem mit der Einführung fortfahren.';
+        document.getElementById('portal-tour-pointer')?.classList.add('hidden');
         const backdrop = document.getElementById('portal-tour-backdrop');
-        const pointer = document.getElementById('portal-tour-pointer');
-        backdrop.style.setProperty('--tour-x', `${rect.left + rect.width / 2}px`);
-        backdrop.style.setProperty('--tour-y', `${rect.top + rect.height / 2}px`);
-        backdrop.style.setProperty('--tour-radius', `${Math.max(rect.width, rect.height) * 0.7 + 22}px`);
-        pointer.style.left = `${Math.max(24, Math.min(window.innerWidth - 24, rect.left + rect.width / 2))}px`;
-        pointer.style.top = `${Math.max(12, rect.top - 34)}px`;
-        const panelRect = tour.getBoundingClientRect();
-        const left = Math.max(16, Math.min(
-            window.innerWidth - panelRect.width - 16,
-            rect.left + rect.width / 2 - panelRect.width / 2
-        ));
-        let top = rect.bottom + 18;
-        if (top + panelRect.height > window.innerHeight - 16) {
-            top = rect.top - panelRect.height - 18;
-        }
-        tour.style.left = `${left}px`;
-        tour.style.top = `${Math.max(16, Math.min(window.innerHeight - panelRect.height - 16, top))}px`;
-    });
+        backdrop?.style.setProperty('--tour-x', '50vw');
+        backdrop?.style.setProperty('--tour-y', '50vh');
+        backdrop?.style.setProperty('--tour-radius', '0px');
+        return;
+    }
+
+    target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    portalTourHighlightedElement = target;
+    target.classList.add('portal-tour-highlight');
+    await nextPortalTourFrame();
+    if (renderSequence !== portalTourRenderSequence) return;
+    updatePortalTourPosition();
+    document.getElementById('portal-tour-pointer')?.classList.remove('hidden');
 }
 
 async function finishPortalTour() {
@@ -1925,27 +1963,38 @@ document.getElementById('portal-tour-next')?.addEventListener('click', () => {
         return;
     }
     portalTourIndex += 1;
-    renderPortalTourStep();
+    void renderPortalTourStep();
 });
 document.getElementById('portal-tour-back')?.addEventListener('click', () => {
     if (portalTourIndex === 0) return;
     portalTourIndex -= 1;
-    renderPortalTourStep();
+    void renderPortalTourStep();
 });
 document.getElementById('portal-tour-skip')?.addEventListener('click', () => {
     void finishPortalTour();
 });
 document.getElementById('registration-voucher-dialog')?.addEventListener('close', maybeStartPortalTour);
-window.addEventListener('resize', () => {
-    if (portalTourStarted && !document.getElementById('portal-tour')?.classList.contains('hidden')) {
-        renderPortalTourStep();
-    }
-});
+window.addEventListener('resize', updatePortalTourPosition);
+window.addEventListener('scroll', updatePortalTourPosition, { passive: true });
 document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && portalTourStarted &&
-        !document.getElementById('portal-tour')?.classList.contains('hidden')) {
+    const tour = document.getElementById('portal-tour');
+    if (!portalTourStarted || !tour || tour.classList.contains('hidden')) return;
+    if (event.key === 'Escape') {
         event.preventDefault();
         void finishPortalTour();
+        return;
+    }
+    if (event.key === 'Tab') {
+        const focusable = [...tour.querySelectorAll('button:not(:disabled)')];
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+        }
     }
 });
 
@@ -3923,18 +3972,26 @@ async function uploadImageToWorker(file, purpose, assetId = '') {
 async function uploadPrivateMedia(file, purpose, assetId = '') {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
     const token = await auth.currentUser.getIdToken();
-    const response = await fetch(`${IMAGE_WORKER_BASE_URL}/media-upload`, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': file.type || 'application/octet-stream',
-            'X-Media-Purpose': purpose,
-            'X-Media-Name': encodeURIComponent(file.name || 'datei'),
-            'X-Media-Length': String(file.size),
-            ...(assetId ? { 'X-Media-Id': assetId } : {})
-        },
-        body: file
-    });
+    let response;
+    try {
+        response = await fetch(`${IMAGE_WORKER_BASE_URL}/media-upload`, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': file.type || 'application/octet-stream',
+                'X-Media-Purpose': purpose,
+                'X-Media-Name': encodeURIComponent(file.name || 'datei'),
+                'X-Media-Length': String(file.size),
+                ...(assetId ? { 'X-Media-Id': assetId } : {})
+            },
+            body: file
+        });
+    } catch (error) {
+        if (error instanceof TypeError) {
+            throw new Error('Der Medien-Upload wird vom Worker blockiert. Der aktualisierte Worker muss mit aktivem Cloudflare-R2-Speicher deployed werden.');
+        }
+        throw error;
+    }
     const result = await response.json();
     if (!response.ok || !isPrivateMediaUrl(result?.url)) {
         throw new Error(result?.error || 'Datei-Upload fehlgeschlagen.');

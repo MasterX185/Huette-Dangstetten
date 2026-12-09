@@ -6,7 +6,7 @@
     <title>HüttenPortal</title>
     <script>
         const savedTheme = localStorage.getItem('huettenportal-theme');
-        document.documentElement.dataset.design = 'liquid';
+        document.documentElement.dataset.design = 'forest';
         if (savedTheme === 'dark' || (!savedTheme && matchMedia('(prefers-color-scheme: dark)').matches)) {
             document.documentElement.dataset.theme = 'dark';
         }
@@ -1068,9 +1068,17 @@
 </div>
 
 <div id="portal-tour-backdrop" class="portal-tour-backdrop hidden" aria-hidden="true"></div>
-<div id="portal-tour-pointer" class="portal-tour-pointer hidden" aria-hidden="true">↓</div>
+<div id="portal-tour-pointer" class="portal-tour-pointer hidden" aria-hidden="true">
+    <svg class="icon" viewBox="0 0 24 24"><path d="M12 4v15"/><path d="m19 12-7 7-7-7"/></svg>
+</div>
 <section id="portal-tour" class="portal-tour hidden" role="dialog" aria-modal="true" aria-labelledby="portal-tour-title" aria-describedby="portal-tour-description">
-    <p id="portal-tour-progress" class="portal-tour-progress"></p>
+    <div class="portal-tour-topline">
+        <p id="portal-tour-eyebrow" class="portal-tour-eyebrow"></p>
+        <p id="portal-tour-progress" class="portal-tour-progress"></p>
+    </div>
+    <div class="portal-tour-progress-track" role="progressbar" aria-label="Fortschritt der Einführung" aria-valuemin="1" aria-valuemax="8" aria-valuenow="1">
+        <span id="portal-tour-progress-fill"></span>
+    </div>
     <h2 id="portal-tour-title">Willkommen im HüttenPortal</h2>
     <p id="portal-tour-description"></p>
     <div id="portal-tour-error" class="portal-tour-error" role="alert"></div>
