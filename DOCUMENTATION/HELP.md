@@ -74,7 +74,7 @@ Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte un
 
 ## Fotoalbum
 
-Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien zu einem Fest oder Highlight hochladen. Bilder dürfen bis 10 MB, Videos bis 50 MB und andere Dateien bis 25 MB groß sein. Neue Medien sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können den Eintrag löschen. Bilder werden privat im GitHub-Fotorepository, Videos und Dateien im privaten Cloudflare-R2-Bucket gespeichert. Dateien werden als Download angeboten; ältere ImgBB-Bilder werden nicht automatisch migriert.
+Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien zu einem Fest oder Highlight hochladen. Bilder dürfen bis 10 MB, Videos bis 50 MB und andere Dateien bis 25 MB groß sein. Neue Medien sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können den Eintrag löschen. Bilder werden im privaten GitHub-Fotorepository gespeichert; Videos und Dateien liegen als private GitHub-Release-Assets vor und werden über den Worker ausgeliefert. Dateien werden als Download angeboten; ältere ImgBB-Bilder werden nicht automatisch migriert.
 
 ---
 

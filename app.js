@@ -3988,7 +3988,7 @@ async function uploadPrivateMedia(file, purpose, assetId = '') {
         });
     } catch (error) {
         if (error instanceof TypeError) {
-            throw new Error('Der Medien-Upload wird vom Worker blockiert. Der aktualisierte Worker muss mit aktivem Cloudflare-R2-Speicher deployed werden.');
+            throw new Error('Der Medien-Upload wurde vom Worker nicht erreicht. Bitte prüfe die Verbindung und ob der aktualisierte Worker bereitgestellt wurde.');
         }
         throw error;
     }
