@@ -466,7 +466,12 @@ async function ensureUserDocument(user, profileDetails = {}) {
             const voucherRef = doc(db, 'registrationVouchers', user.uid);
             const voucherSnapshot = await transaction.get(voucherRef);
             if (voucherSnapshot.exists()) {
-                throw new Error('Das Registrierungsgeschenk ist bereits angelegt, aber das Nutzerprofil fehlt.');
+                const voucher = voucherSnapshot.data();
+                if (voucher.userId !== user.uid ||
+                    voucher.promoType !== 'signupBuyTenGetOne' ||
+                    voucher.status !== 'available') {
+                    throw new Error('Das Nutzerprofil fehlt und das Registrierungsgeschenk kann nicht sicher wiederhergestellt werden.');
+                }
             }
             const newUserData = {
                 name: profileDetails.name?.trim() || user.displayName || user.email?.split('@')[0] || 'Neuer Nutzer',
@@ -481,12 +486,14 @@ async function ensureUserDocument(user, profileDetails = {}) {
                 onboardingCompleted: false
             };
             transaction.set(userRef, newUserData);
-            transaction.set(voucherRef, {
-                userId: user.uid,
-                promoType: 'signupBuyTenGetOne',
-                status: 'available',
-                createdAt: serverTimestamp()
-            });
+            if (!voucherSnapshot.exists()) {
+                transaction.set(voucherRef, {
+                    userId: user.uid,
+                    promoType: 'signupBuyTenGetOne',
+                    status: 'available',
+                    createdAt: serverTimestamp()
+                });
+            }
             return { data: newUserData, created: true };
         }
 
@@ -2045,7 +2052,7 @@ authSubmitBtn?.addEventListener('click', async () => {
             await ensureUserDocument(cred.user, { name });
             await sendEmailVerification(cred.user);
             authMessage.style.color = 'var(--success)';
-            authMessage.innerText = 'Account erstellt! Bitte prüfe deinen Posteingang und bestätige deine E-Mail-Adresse.';
+            authMessage.innerText = 'Account erstellt und du bist jetzt angemeldet. Bitte bestätige zusätzlich deine E-Mail-Adresse über den Link in deinem Posteingang.';
         } else {
             await signInWithEmailAndPassword(auth, email, password);
             await consumePendingGithubCredential(auth.currentUser);
@@ -2053,13 +2060,18 @@ authSubmitBtn?.addEventListener('click', async () => {
     } catch (error) {
         if (handleMfaSignInRequired(error)) return;
         authMessage.style.color = 'var(--danger)';
-        if (error.code === 'auth/too-many-requests') {
-            authMessage.innerText = 'Zu viele Anfragen in kurzer Zeit. Bitte warte einige Minuten.';
-        } else if (error.code === 'auth/email-already-in-use') {
-            authMessage.innerText = 'Diese E-Mail-Adresse wird bereits verwendet.';
-        } else {
-            authMessage.innerText = 'Fehler: ' + error.message;
-        }
+        const authErrors = {
+            'auth/too-many-requests': 'Zu viele Anfragen in kurzer Zeit. Bitte warte einige Minuten.',
+            'auth/email-already-in-use': 'Diese E-Mail-Adresse wird bereits verwendet. Melde dich bitte an oder setze dein Passwort zurück.',
+            'auth/invalid-email': 'Bitte gib eine gültige E-Mail-Adresse ein.',
+            'auth/weak-password': 'Das Passwort ist zu schwach. Verwende mindestens 6 Zeichen.',
+            'auth/operation-not-allowed': 'Die Registrierung mit E-Mail und Passwort ist derzeit nicht aktiviert. Bitte wende dich an den Support.',
+            'auth/network-request-failed': 'Verbindung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.',
+            'auth/user-not-found': 'Für diese E-Mail-Adresse wurde kein Konto gefunden. Registriere dich zuerst.',
+            'auth/wrong-password': 'E-Mail-Adresse oder Passwort ist nicht korrekt.',
+            'auth/invalid-credential': 'E-Mail-Adresse oder Passwort ist nicht korrekt.'
+        };
+        authMessage.innerText = authErrors[error.code] || 'Fehler: ' + error.message;
     }
 });
 
@@ -2669,7 +2681,17 @@ messages.scrollTop = messages.scrollHeight;
 onAuthStateChanged(auth, async (user) => {
     if (user) {
         guestRequestSection.classList.add('hidden');
-        currentUserData = await ensureUserDocument(user);
+        try {
+            currentUserData = await ensureUserDocument(user);
+        } catch (error) {
+            console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
+            authMessage.style.color = 'var(--danger)';
+            authMessage.innerText = `Du bist angemeldet, aber dein Nutzerprofil konnte nicht eingerichtet werden: ${error.message}`;
+            authSection.classList.remove('hidden');
+            appSection.classList.add('hidden');
+            hideLoadingScreen();
+            return;
+        }
         await consumePendingGithubCredential(user);
         renderMfaSettings(user);
         startPresenceTracking(user);
