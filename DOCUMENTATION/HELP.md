@@ -59,7 +59,7 @@ Das HüttenPortal bietet drei Arten von Chaträumen:
 * **Ungelesen-Zähler:** Die Startseite zeigt neue Nachrichten pro Chat an. Öffnest du einen Chat, werden die angezeigten Nachrichten als gelesen markiert.
 
 ### Zusätzliche Chat-Funktionen
-* **Bilder teilen:** Klicke auf das Bild-Symbol neben dem Eingabefeld, um ein Foto im Chat hochzuladen.
+* **Medien teilen:** Klicke auf das Upload-Symbol neben dem Eingabefeld, um Bilder, Videos oder Dateien im Chat zu teilen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Nicht-mediale Dateien werden sicher als Download angeboten.
 * **Spracheingabe:** Klicke auf das Mikrofon-Symbol, um deinen Text einzusprechen (erfordert Mikrofon-Freigabe im Browser).
 * **Auf Nachrichten antworten:** Nutze den Antwort-Pfeil an einer Nachricht. Die Antwort zeigt einen Ausschnitt der zitierten Nachricht; ein Klick darauf springt zurück zur ursprünglichen Nachricht.
 
@@ -74,7 +74,7 @@ Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte un
 
 ## Fotoalbum
 
-Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos zu einem Fest oder Highlight hochladen. Neue Albumfotos sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können das Foto löschen. Neue App-Bilder werden im privaten GitHub-Repository gespeichert und nur über den angemeldeten Worker ausgeliefert; ältere ImgBB-Bilder werden nicht automatisch migriert.
+Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien zu einem Fest oder Highlight hochladen. Bilder dürfen bis 10 MB, Videos bis 50 MB und andere Dateien bis 25 MB groß sein. Neue Medien sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können den Eintrag löschen. Bilder werden privat im GitHub-Fotorepository, Videos und Dateien im privaten Cloudflare-R2-Bucket gespeichert. Dateien werden als Download angeboten; ältere ImgBB-Bilder werden nicht automatisch migriert.
 
 ---
 
@@ -84,7 +84,7 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 * **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Deine Auswahl wird für dein Konto gespeichert.
 * **Zurück navigieren:** Der Zurück-Pfeil im Browser oder die Zurück-Taste auf Android führt durch zuvor geöffnete Bereiche. Im Chat führt Zurück zuerst von einem geöffneten Chatraum zur Chatliste; ein geöffnetes Seitenmenü wird zuerst geschlossen. Am Anfang des Verlaufs greift die normale Browsernavigation.
-* **Profilbild:** Lade ein eigenes Profilbild hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
+* **Profilbild:** Lade ein eigenes Bild (bis 10 MB) oder Video (bis 50 MB) hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
   - Neue & geänderte Blogbeiträge

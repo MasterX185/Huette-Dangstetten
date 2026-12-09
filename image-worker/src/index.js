@@ -2,6 +2,14 @@ import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
+const DEFAULT_WORKER_BASE_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev";
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PRIVATE_VIDEO_TYPES = new Map([
+    ["video/mp4", "mp4"],
+    ["video/webm", "webm"],
+    ["video/quicktime", "mov"],
+    ["video/x-m4v", "m4v"]
+]);
 
 function isOriginAllowed(request, env) {
     const origin = request.headers.get("Origin");
@@ -36,7 +44,7 @@ function corsHeaders(request, env) {
     return {
         "Access-Control-Allow-Origin": allowed,
         "Access-Control-Allow-Methods": "POST, OPTIONS, GET, DELETE",
-        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Media-Purpose, X-Media-Name, X-Media-Id, X-Media-Length",
         "Access-Control-Max-Age": "86400",
         "Vary": "Origin"
     };
@@ -144,6 +152,230 @@ function privatePhotoPath(path) {
         throw new Error("Ungültiger Bildpfad");
     }
     return path.slice("/photo/".length);
+}
+
+function privateMediaPath(path) {
+    const parts = path.split("/");
+    if (parts.length !== 4 ||
+        parts[1] !== "media" ||
+        !["profile", "blog", "chat", "album"].includes(parts[2]) ||
+        !UUID_PATTERN.test(parts[3])) {
+        throw new Error("Ungültiger Medienpfad");
+    }
+    return `${parts[2]}/${parts[3].toLowerCase()}`;
+}
+
+function sanitizeMediaName(value) {
+    const name = String(value || "datei")
+        .normalize("NFC")
+        .replace(/[\\/\u0000-\u001f\u007f"]/g, "_")
+        .trim()
+        .slice(0, 160);
+    return name || "datei";
+}
+
+function encodedFileName(value) {
+    return encodeURIComponent(sanitizeMediaName(value)).replace(/['()*]/g, character =>
+        `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+}
+
+function mediaContentType(declaredType, fileName) {
+    const normalizedType = String(declaredType || "").split(";")[0].trim().toLowerCase();
+    if (PRIVATE_VIDEO_TYPES.has(normalizedType)) {
+        return { contentType: normalizedType, mediaKind: "video" };
+    }
+    const extension = fileName.toLowerCase().split(".").pop();
+    const videoType = [...PRIVATE_VIDEO_TYPES.entries()].find(([, allowedExtension]) => allowedExtension === extension)?.[0];
+    if (videoType) return { contentType: videoType, mediaKind: "video" };
+    return { contentType: "application/octet-stream", mediaKind: "file" };
+}
+
+async function mediaSignature(path, expires, env) {
+    if (!env.MEDIA_SIGNING_SECRET) throw new Error("MEDIA_SIGNING_SECRET fehlt");
+    const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(env.MEDIA_SIGNING_SECRET),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+    );
+    const signature = await crypto.subtle.sign(
+        "HMAC",
+        key,
+        new TextEncoder().encode(`${path}\n${expires}`)
+    );
+    return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function isValidMediaSignature(path, expires, signature, env) {
+    if (!/^\d{10}$/.test(expires) || !/^[0-9a-f]{64}$/.test(signature)) return false;
+    const expiration = Number(expires);
+    const now = Math.floor(Date.now() / 1000);
+    if (expiration < now || expiration > now + 3600) return false;
+    const expected = await mediaSignature(path, expires, env);
+    let difference = 0;
+    for (let index = 0; index < expected.length; index += 1) {
+        difference |= expected.charCodeAt(index) ^ signature.charCodeAt(index);
+    }
+    return difference === 0;
+}
+
+async function verifyAlbumMediaAccess(imagePath, user, env) {
+    if (!imagePath.startsWith("album/")) return true;
+    const mediaId = imagePath.split("/")[1];
+    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${mediaId}`;
+    const response = await fetch(documentUrl, {
+        headers: { Authorization: `Bearer ${user.token}` }
+    });
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error("Albumfreigabe konnte nicht geprüft werden");
+    const media = firestoreDocument(await response.json());
+    return media.uploadStatus === "ready" &&
+        media.mediaUrl === `${env.WORKER_BASE_URL || DEFAULT_WORKER_BASE_URL}/media/${imagePath}`;
+}
+
+async function uploadPrivateMedia(request, env, user, url) {
+    if (!env.PRIVATE_MEDIA) {
+        return json({ error: "Private Medienablage ist nicht konfiguriert. Bitte den R2-Bucket einrichten." }, 503, request, env);
+    }
+    const purpose = request.headers.get("X-Media-Purpose");
+    if (!["profile", "blog", "chat", "album"].includes(purpose)) {
+        return json({ error: "Ungültiger Medienzweck" }, 400, request, env);
+    }
+    if (["blog"].includes(purpose) &&
+        !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        return json({ error: "Nur Admins dürfen Blogmedien hochladen" }, 403, request, env);
+    }
+
+    let suppliedName = request.headers.get("X-Media-Name") || "";
+    try {
+        suppliedName = decodeURIComponent(suppliedName);
+    } catch {
+        return json({ error: "Der Dateiname ist ungültig kodiert" }, 400, request, env);
+    }
+    const fileName = sanitizeMediaName(suppliedName);
+    const { contentType, mediaKind } = mediaContentType(request.headers.get("Content-Type"), fileName);
+    if (purpose === "profile" && mediaKind !== "video") {
+        return json({ error: "Profilmedien müssen ein unterstütztes Videoformat sein" }, 415, request, env);
+    }
+    const requestLength = request.headers.get("Content-Length");
+    const suppliedLength = request.headers.get("X-Media-Length");
+    const contentLength = Number(requestLength || suppliedLength);
+    const maxSize = mediaKind === "video" ? 50 * 1024 * 1024 : 25 * 1024 * 1024;
+    if (!Number.isSafeInteger(contentLength) || contentLength <= 0 ||
+        (requestLength && suppliedLength && Number(requestLength) !== Number(suppliedLength))) {
+        return json({ error: "Die Dateigröße konnte nicht geprüft werden" }, 411, request, env);
+    }
+    if (contentLength > maxSize) {
+        return json({ error: `Die ${mediaKind === "video" ? "Videodatei" : "Datei"} darf höchstens ${mediaKind === "video" ? 50 : 25} MB groß sein` }, 413, request, env);
+    }
+    if (!request.body) return json({ error: "Die Datei ist leer" }, 400, request, env);
+
+    const suppliedId = request.headers.get("X-Media-Id");
+    if (purpose === "album" && (!suppliedId || !UUID_PATTERN.test(suppliedId))) {
+        return json({ error: "Die Album-ID ist ungültig" }, 400, request, env);
+    }
+    const assetId = purpose === "album" ? suppliedId.toLowerCase() : crypto.randomUUID();
+    const path = `${purpose}/${assetId}`;
+    const key = `private/${path}`;
+    let stored = false;
+    try {
+        const fixedLengthStream = new FixedLengthStream(contentLength);
+        const uploadPromise = env.PRIVATE_MEDIA.put(key, fixedLengthStream.readable, {
+            httpMetadata: {
+                contentType,
+                contentDisposition: `${mediaKind === "video" ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(fileName)}`
+            },
+            customMetadata: {
+                mediaKind,
+                originalName: fileName,
+                uploadedBy: user.payload.sub
+            }
+        });
+        const [, storedObject] = await Promise.all([
+            request.body.pipeTo(fixedLengthStream.writable),
+            uploadPromise
+        ]);
+        stored = Boolean(storedObject);
+        if (!storedObject || storedObject.size !== contentLength) {
+            await env.PRIVATE_MEDIA.delete(key);
+            return json({ error: "Die übertragene Dateigröße stimmt nicht mit der Angabe überein" }, 400, request, env);
+        }
+        return json({
+            url: `${url.origin}/media/${path}`,
+            name: fileName,
+            mediaType: contentType,
+            mediaKind
+        }, 200, request, env);
+    } catch (error) {
+        if (stored) await env.PRIVATE_MEDIA.delete(key);
+        return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
+    }
+}
+
+async function servePrivateMedia(request, env, path, url) {
+    if (!env.PRIVATE_MEDIA) return json({ error: "Private Medienablage ist nicht konfiguriert" }, 503, request, env);
+    const expires = url.searchParams.get("expires") || "";
+    const signature = url.searchParams.get("signature") || "";
+    if (!(await isValidMediaSignature(url.pathname, expires, signature, env))) {
+        return json({ error: "Der Medienlink ist ungültig oder abgelaufen" }, 403, request, env);
+    }
+    const key = `private/${path}`;
+    const requestedRange = request.headers.has("Range");
+    let object;
+    try {
+        object = await env.PRIVATE_MEDIA.get(key, requestedRange
+            ? { range: request.headers }
+            : undefined);
+    } catch (error) {
+        if (error.message?.includes("(10039)")) {
+            const metadata = await env.PRIVATE_MEDIA.head(key);
+            const headers = new Headers(corsHeaders(request, env));
+            if (metadata) headers.set("Content-Range", `bytes */${metadata.size}`);
+            return new Response(null, { status: 416, headers });
+        }
+        throw error;
+    }
+    if (!object) return json({ error: "Datei nicht gefunden" }, 404, request, env);
+
+    const headers = new Headers(corsHeaders(request, env));
+    object.writeHttpMetadata(headers);
+    headers.set("Accept-Ranges", "bytes");
+    headers.set("Cache-Control", "private, max-age=300");
+    headers.set("X-Content-Type-Options", "nosniff");
+    if (object.httpEtag) headers.set("ETag", object.httpEtag);
+    const range = requestedRange ? object.range : null;
+    if (range) {
+        headers.set("Content-Range", `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
+        headers.set("Content-Length", String(range.length));
+    } else {
+        headers.set("Content-Length", String(object.size));
+    }
+    return new Response(object.body, { status: range ? 206 : 200, headers });
+}
+
+async function deletePrivateMedia(request, env, user, path, url) {
+    if (!env.PRIVATE_MEDIA) return json({ error: "Private Medienablage ist nicht konfiguriert" }, 503, request, env);
+    if (!path.startsWith("album/")) {
+        return json({ error: "Nur Albumdateien können hier gelöscht werden" }, 400, request, env);
+    }
+    const mediaId = path.split("/")[1];
+    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${mediaId}`;
+    const response = await fetch(documentUrl, { headers: { Authorization: `Bearer ${user.token}` } });
+    if (response.status === 404) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
+    if (!response.ok) return json({ error: "Dateiberechtigung konnte nicht geprüft werden" }, 502, request, env);
+    const media = firestoreDocument(await response.json());
+    const expectedUrl = `${url.origin}/media/${path}`;
+    if ((media.mediaUrl && media.mediaUrl !== expectedUrl) ||
+        (!media.mediaUrl && media.uploadStatus !== "pending")) {
+        return json({ error: "Datei und Albumeintrag stimmen nicht überein" }, 409, request, env);
+    }
+    if (media.uploadedBy !== user.payload.sub && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        return json({ error: "Nur die hochladende Person oder ein Admin darf diese Datei löschen" }, 403, request, env);
+    }
+    await env.PRIVATE_MEDIA.delete(`private/${path}`);
+    return json({ deleted: true }, 200, request, env);
 }
 
 async function servePrivatePhoto(request, env, user, imagePath) {
@@ -842,12 +1074,15 @@ export default {
 
         const url = new URL(request.url);
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", notify: "/notify", emailSettings: "/email-settings", eventRequest: "/event-request" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", eventRequest: "/event-request" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
+        const mediaRoute = url.pathname.startsWith("/media/");
         if (photoRoute
             ? !["GET", "DELETE"].includes(request.method)
-            : (!["/upload", "/notify", "/email-settings", "/event-request"].includes(url.pathname) || request.method !== "POST")) {
+            : mediaRoute
+                ? !["GET", "DELETE"].includes(request.method)
+                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/event-request"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -856,6 +1091,20 @@ export default {
                 return json(await handleEventRequest(request, env), 200, request, env);
             } catch (error) {
                 return json({ error: error.message || "Anfrage konnte nicht verarbeitet werden" }, 400, request, env);
+            }
+        }
+
+        if (mediaRoute && request.method === "GET") {
+            let path;
+            try {
+                path = privateMediaPath(url.pathname);
+            } catch (error) {
+                return json({ error: error.message || "Ungültiger Medienpfad" }, 400, request, env);
+            }
+            try {
+                return await servePrivateMedia(request, env, path, url);
+            } catch (error) {
+                return json({ error: error.message || "Private Datei konnte nicht ausgeliefert werden" }, 502, request, env);
             }
         }
 
@@ -875,6 +1124,59 @@ export default {
             } catch (error) {
                 const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 400;
                 return json({ error: error.message || "Privates Bild konnte nicht verarbeitet werden" }, status, request, env);
+            }
+        }
+
+        if (mediaRoute && request.method === "DELETE") {
+            try {
+                const path = privateMediaPath(url.pathname);
+                return await deletePrivateMedia(request, env, user, path, url);
+            } catch (error) {
+                return json({ error: error.message || "Private Datei konnte nicht gelöscht werden" }, 502, request, env);
+            }
+        }
+
+        if (url.pathname === "/media-url") {
+            let body;
+            try {
+                body = await request.json();
+            } catch {
+                return json({ error: "Ungültige JSON-Anfrage" }, 400, request, env);
+            }
+            if (typeof body?.path !== "string") {
+                return json({ error: "Der Medienpfad fehlt" }, 400, request, env);
+            }
+            let path;
+            try {
+                path = privateMediaPath(body.path);
+            } catch (error) {
+                return json({ error: error.message || "Ungültiger Medienpfad" }, 400, request, env);
+            }
+            if (!env.PRIVATE_MEDIA) {
+                return json({ error: "Private Medienablage ist nicht konfiguriert" }, 503, request, env);
+            }
+            try {
+                if (!(await verifyAlbumMediaAccess(path, user, env))) {
+                    return json({ error: "Datei ist nicht freigegeben" }, 404, request, env);
+                }
+                if (!(await env.PRIVATE_MEDIA.head(`private/${path}`))) {
+                    return json({ error: "Datei nicht gefunden" }, 404, request, env);
+                }
+                const expires = String(Math.floor(Date.now() / 1000) + 1800);
+                const mediaPath = `/media/${path}`;
+                const signature = await mediaSignature(mediaPath, expires, env);
+                return json({ url: `${url.origin}${mediaPath}?expires=${expires}&signature=${signature}` }, 200, request, env);
+            } catch (error) {
+                const status = error.message?.includes("MEDIA_SIGNING_SECRET") ? 500 : 502;
+                return json({ error: error.message || "Medienlink konnte nicht erstellt werden" }, status, request, env);
+            }
+        }
+
+        if (url.pathname === "/media-upload") {
+            try {
+                return await uploadPrivateMedia(request, env, user, url);
+            } catch (error) {
+                return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
             }
         }
 

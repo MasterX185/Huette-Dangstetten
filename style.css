@@ -6251,3 +6251,282 @@ body.portal-tour-active .app-menu {
         animation: none;
     }
 }
+
+input[type="file"] {
+    max-width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    background: var(--surface-container);
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 0.82rem;
+}
+
+input[type="file"]::file-selector-button {
+    margin: 0 12px 0 0;
+    padding: 9px 14px;
+    border: 1px solid color-mix(in srgb, var(--primary) 24%, white);
+    border-radius: 12px;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 14%, white), var(--surface));
+    color: var(--primary-dark);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 750;
+    cursor: pointer;
+    transition: transform 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+input[type="file"]::file-selector-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+
+input[type="file"]:focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+}
+
+.private-media-avatar {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: inherit;
+    background: var(--surface-container-high);
+    object-fit: cover;
+}
+
+.private-media-avatar-placeholder {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+    background: var(--surface-container-high);
+    color: var(--primary-dark);
+    font-size: 0.9rem;
+}
+
+.chat-video,
+.chat-poll-video,
+.gallery-photo-video {
+    display: block;
+    width: min(100%, 520px);
+    max-height: 360px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: #10131b;
+}
+
+.gallery-photo-video {
+    width: 100%;
+    height: 220px;
+    max-height: 300px;
+    object-fit: cover;
+}
+
+.chat-file-link,
+.gallery-file-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    margin: 0;
+    padding: 11px 14px;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    background: var(--surface-container);
+    color: var(--primary-dark);
+    font-weight: 700;
+}
+
+.gallery-file-link {
+    width: 100%;
+    min-height: 100px;
+    justify-content: center;
+}
+
+.gallery-file-link[aria-disabled="true"],
+.chat-file-link[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+:root[data-design="liquid"] body::before {
+    opacity: 0;
+    background: none;
+}
+
+:root[data-design="liquid"] body {
+    background:
+        radial-gradient(ellipse at 12% 9%, rgba(119, 175, 255, 0.72), transparent 34%),
+        radial-gradient(ellipse at 90% 15%, rgba(241, 161, 217, 0.62), transparent 32%),
+        radial-gradient(ellipse at 80% 88%, rgba(110, 221, 207, 0.58), transparent 35%),
+        radial-gradient(ellipse at 14% 82%, rgba(255, 212, 145, 0.55), transparent 34%),
+        linear-gradient(135deg, #dce9ff 0%, #f6eafa 49%, #dcf2ef 100%);
+    background-attachment: fixed;
+}
+
+:root[data-design="liquid"][data-theme="dark"] body {
+    background:
+        radial-gradient(ellipse at 12% 9%, rgba(80, 128, 222, 0.48), transparent 34%),
+        radial-gradient(ellipse at 90% 15%, rgba(167, 80, 163, 0.38), transparent 32%),
+        radial-gradient(ellipse at 80% 88%, rgba(46, 159, 151, 0.32), transparent 35%),
+        radial-gradient(ellipse at 14% 82%, rgba(172, 119, 53, 0.25), transparent 34%),
+        linear-gradient(135deg, #111a2c 0%, #21182f 49%, #102626 100%);
+    background-attachment: fixed;
+}
+
+:root[data-design="liquid"] .card,
+:root[data-design="liquid"] .app-bar,
+:root[data-design="liquid"] .app-menu,
+:root[data-design="liquid"] .chat-container,
+:root[data-design="liquid"] .modal-box,
+:root[data-design="liquid"] .blog-preview,
+:root[data-design="liquid"] .admin-card,
+:root[data-design="liquid"] .admin-form-card,
+:root[data-design="liquid"] .portal-tour {
+    border: 1px solid rgba(255, 255, 255, 0.76);
+    background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.48) 12%, rgba(255, 255, 255, 0.16) 42%, rgba(255, 255, 255, 0.38) 100%),
+        color-mix(in srgb, var(--surface) 72%, transparent);
+    box-shadow:
+        0 24px 64px rgba(48, 69, 119, 0.17),
+        inset 0 1px 0 rgba(255, 255, 255, 0.98),
+        inset 1px 0 0 rgba(255, 255, 255, 0.58),
+        inset 0 -1px 0 rgba(113, 141, 197, 0.2);
+    backdrop-filter: blur(32px) saturate(185%);
+    -webkit-backdrop-filter: blur(32px) saturate(185%);
+}
+
+:root[data-design="liquid"][data-theme="dark"] .card,
+:root[data-design="liquid"][data-theme="dark"] .app-bar,
+:root[data-design="liquid"][data-theme="dark"] .app-menu,
+:root[data-design="liquid"][data-theme="dark"] .chat-container,
+:root[data-design="liquid"][data-theme="dark"] .modal-box,
+:root[data-design="liquid"][data-theme="dark"] .blog-preview,
+:root[data-design="liquid"][data-theme="dark"] .admin-card,
+:root[data-design="liquid"][data-theme="dark"] .admin-form-card,
+:root[data-design="liquid"][data-theme="dark"] .portal-tour {
+    border-color: rgba(224, 235, 255, 0.32);
+    background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.1) 13%, rgba(25, 38, 67, 0.28) 46%, rgba(148, 179, 241, 0.12) 100%),
+        color-mix(in srgb, var(--surface) 70%, transparent);
+    box-shadow:
+        0 28px 72px rgba(0, 0, 0, 0.38),
+        inset 0 1px 0 rgba(255, 255, 255, 0.46),
+        inset 1px 0 0 rgba(255, 255, 255, 0.18),
+        inset 0 -1px 0 rgba(6, 12, 28, 0.42);
+}
+
+:root[data-design="liquid"] .card {
+    border-radius: 30px;
+}
+
+:root[data-design="liquid"] .app-bar {
+    border-radius: 28px;
+    margin: 12px clamp(12px, 2vw, 28px) 0;
+}
+
+:root[data-design="liquid"] .app-menu {
+    border-radius: 0 32px 32px 0;
+}
+
+:root[data-design="liquid"] .btn-primary,
+:root[data-design="liquid"] .admin-primary-button,
+:root[data-design="liquid"] .app-bar-menu {
+    border: 1px solid rgba(255, 255, 255, 0.76);
+    background:
+        linear-gradient(160deg, rgba(255, 255, 255, 0.52), transparent 45%),
+        linear-gradient(145deg, color-mix(in srgb, var(--primary) 88%, white), var(--primary-dark));
+    box-shadow:
+        0 9px 22px color-mix(in srgb, var(--primary) 29%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, 0.76),
+        inset 0 -2px 4px rgba(27, 38, 77, 0.24);
+}
+
+:root[data-design="liquid"] input[type="file"] {
+    border-color: rgba(255, 255, 255, 0.76);
+    border-radius: 18px;
+    background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.28)),
+        color-mix(in srgb, var(--surface) 72%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 8px 20px rgba(52, 72, 124, 0.08);
+}
+
+:root[data-design="liquid"] input[type="file"]::file-selector-button {
+    border-color: rgba(255, 255, 255, 0.84);
+    border-radius: 14px;
+    background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(231, 239, 255, 0.76));
+    box-shadow:
+        0 5px 12px rgba(51, 74, 133, 0.12),
+        inset 0 1px 0 #fff;
+    color: #35558e;
+}
+
+:root[data-design="liquid"][data-theme="dark"] input[type="file"] {
+    border-color: rgba(224, 235, 255, 0.28);
+    background:
+        linear-gradient(155deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.035)),
+        var(--surface-container);
+}
+
+:root[data-design="liquid"][data-theme="dark"] input[type="file"]::file-selector-button {
+    border-color: rgba(224, 235, 255, 0.28);
+    background: linear-gradient(155deg, rgba(189, 208, 255, 0.28), rgba(99, 123, 177, 0.2));
+    color: var(--text);
+}
+
+:root[data-design="liquid"] .chat-tool-btn,
+:root[data-design="liquid"] .small-btn,
+:root[data-design="liquid"] .admin-secondary-button {
+    border-radius: 15px;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.78),
+        0 5px 14px rgba(54, 74, 120, 0.1);
+}
+
+:root[data-design="liquid"][data-theme="dark"] .chat-tool-btn,
+:root[data-design="liquid"][data-theme="dark"] .small-btn,
+:root[data-design="liquid"][data-theme="dark"] .admin-secondary-button {
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.2),
+        0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-design="liquid"] .chat-video,
+:root[data-design="liquid"] .chat-poll-video,
+:root[data-design="liquid"] .gallery-photo-video {
+    border: 1px solid rgba(255, 255, 255, 0.58);
+    box-shadow: 0 12px 30px rgba(26, 43, 82, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.54);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root[data-design="liquid"] .card,
+    :root[data-design="liquid"] .app-bar,
+    :root[data-design="liquid"] .app-menu,
+    :root[data-design="liquid"] .chat-container,
+    :root[data-design="liquid"] .modal-box,
+    :root[data-design="liquid"] .blog-preview,
+    :root[data-design="liquid"] .admin-card,
+    :root[data-design="liquid"] .admin-form-card,
+    :root[data-design="liquid"] .portal-tour {
+        background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(235, 242, 255, 0.92));
+    }
+
+    :root[data-design="liquid"][data-theme="dark"] .card,
+    :root[data-design="liquid"][data-theme="dark"] .app-bar,
+    :root[data-design="liquid"][data-theme="dark"] .app-menu,
+    :root[data-design="liquid"][data-theme="dark"] .chat-container,
+    :root[data-design="liquid"][data-theme="dark"] .modal-box,
+    :root[data-design="liquid"][data-theme="dark"] .blog-preview,
+    :root[data-design="liquid"][data-theme="dark"] .admin-card,
+    :root[data-design="liquid"][data-theme="dark"] .admin-form-card,
+    :root[data-design="liquid"][data-theme="dark"] .portal-tour {
+        background: linear-gradient(145deg, rgba(39, 52, 82, 0.98), rgba(26, 37, 63, 0.96));
+    }
+}
