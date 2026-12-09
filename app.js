@@ -23,7 +23,7 @@ import {
 import { dispatchNotifications } from "./notifications.js";
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
-    initializePrivateImageLoader, isPrivateImageUrl
+    initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
 } from "./private-images.js";
 
 const firebaseConfig = {
@@ -215,9 +215,30 @@ function escapeHtml(value) {
 
 function getAvatarMarkup(user, fallback = 'U') {
     const photoUrl = typeof user?.photoURL === 'string' && /^https:\/\//i.test(user.photoURL) ? user.photoURL : '';
+    if (photoUrl && isPrivateMediaUrl(photoUrl)) {
+        return `<video class="private-media-avatar" ${mediaSourceAttribute(photoUrl)} muted playsinline controls preload="none" aria-label="Profilvideo"></video>`;
+    }
     return photoUrl
         ? `<img ${imageSourceAttribute(photoUrl)} alt="" style="width:100%; height:100%; object-fit:cover; border-radius:50%; display:block;">`
         : escapeHtml((user?.name || fallback).slice(0, 1).toUpperCase());
+}
+
+function isSupportedImageFile(file) {
+    return ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(file?.type);
+}
+
+function isSupportedVideoFile(file) {
+    return ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v'].includes(file?.type);
+}
+
+function renderPrivateMediaAttachment(url, name, type, className = '') {
+    if (!isPrivateMediaUrl(url)) return '';
+    const safeName = escapeHtml(name || 'Datei herunterladen');
+    const classAttribute = className ? ` class="${escapeHtml(className)}"` : '';
+    if (String(type || '').startsWith('video/')) {
+        return `<video${classAttribute} ${mediaSourceAttribute(url)} controls playsinline preload="none" aria-label="${safeName}"></video>`;
+    }
+    return `<a${classAttribute} data-private-media-link="${escapeHtml(url)}" href="#" aria-disabled="true" rel="noopener">${safeName}</a>`;
 }
 
 function renderTagsHtml(tags = [], maxDisplay = null) {
@@ -3169,12 +3190,26 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
     const fileInput = document.getElementById('profile-image-file-input');
     const file = fileInput?.files?.[0];
     if (!file || !auth.currentUser) {
-        alert('Bitte ein Bild auswählen.');
+        alert('Bitte ein Bild oder unterstütztes Video auswählen.');
+        return;
+    }
+    if (isSupportedImageFile(file) && file.size > 10 * 1024 * 1024) {
+        alert('Profilbilder dürfen höchstens 10 MB groß sein.');
+        return;
+    }
+    if (isSupportedVideoFile(file) && file.size > 50 * 1024 * 1024) {
+        alert('Profilvideos dürfen höchstens 50 MB groß sein.');
+        return;
+    }
+    if (!isSupportedImageFile(file) && !isSupportedVideoFile(file)) {
+        alert('Erlaubt sind JPEG, PNG, WebP, GIF, AVIF sowie MP4, WebM, MOV und M4V.');
         return;
     }
 
     try {
-        const result = await uploadImageToWorker(file, 'profile');
+        const result = isSupportedImageFile(file)
+            ? await uploadImageToWorker(file, 'profile')
+            : await uploadPrivateMedia(file, 'profile');
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { photoURL: result.url });
         currentUserData.photoURL = result.url;
         updateUIForCurrentUser();
@@ -3417,12 +3452,19 @@ function replaceBlogTokens(value) {
 
 function formatBlogInline(value) {
     const privateImageMarkup = [];
+    const privateMediaMarkup = [];
     const withImagePlaceholders = String(value || '').replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi, (match, alt, url) => {
         const placeholder = `%%HUETTEPRIVIMG${privateImageMarkup.length}TOKEN%%`;
         privateImageMarkup.push(`<img ${imageSourceAttribute(url)} alt="${escapeHtml(alt)}" loading="lazy">`);
         return placeholder;
     });
-    return escapeHtml(withImagePlaceholders)
+    const withMediaPlaceholders = withImagePlaceholders.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, (match, label, url) => {
+        if (!isPrivateMediaUrl(url)) return match;
+        const placeholder = `%%HUETTEPRIVMEDIA${privateMediaMarkup.length}TOKEN%%`;
+        privateMediaMarkup.push(`<a data-private-media-link="${escapeHtml(url)}" href="#" aria-disabled="true" rel="noopener">${escapeHtml(label)}</a>`);
+        return placeholder;
+    });
+    return escapeHtml(withMediaPlaceholders)
         .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, '<a href="$2" target="_blank" rel="noopener">$1</a>')
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/__(.+?)__/g, '<strong>$1</strong>')
@@ -3431,7 +3473,8 @@ function formatBlogInline(value) {
         .replace(/~~(.+?)~~/g, '<del>$1</del>')
         .replace(/`([^`]+)`/g, '<code>$1</code>')
         .replace(/\n/g, '<br>')
-        .replace(/%%HUETTEPRIVIMG(\d+)TOKEN%%/g, (match, index) => privateImageMarkup[Number(index)] || '');
+        .replace(/%%HUETTEPRIVIMG(\d+)TOKEN%%/g, (match, index) => privateImageMarkup[Number(index)] || '')
+        .replace(/%%HUETTEPRIVMEDIA(\d+)TOKEN%%/g, (match, index) => privateMediaMarkup[Number(index)] || '');
 }
 
 function renderMarkdownToHtml(markdownText) {
@@ -3578,21 +3621,30 @@ function renderGalleryPhotos() {
     if (!container) return;
     const visiblePhotos = galleryPhotos.filter(photo => photo.uploadStatus === 'ready');
     if (!visiblePhotos.length) {
-        container.innerHTML = '<p class="gallery-empty-state">Noch keine Fotos. Teile das erste Fest-Highlight!</p>';
+        container.innerHTML = '<p class="gallery-empty-state">Noch keine Medien. Teile das erste Fest-Highlight!</p>';
         return;
     }
 
     container.innerHTML = visiblePhotos.map(photo => {
         const uploadedAt = photo.createdAt?.toDate?.();
         const canDelete = currentUserData?.role === 'admin' || photo.uploadedBy === auth.currentUser?.uid;
-        const imageSource = isPrivateImageUrl(photo.imageUrl) ? imageSourceAttribute(photo.imageUrl) : '';
+        const imageMarkup = isPrivateImageUrl(photo.imageUrl)
+            ? `<img class="gallery-photo-image" ${imageSourceAttribute(photo.imageUrl)} alt="${escapeHtml(photo.caption || 'Foto aus dem HüttenPortal')}" loading="lazy">`
+            : '';
+        const mediaMarkup = renderPrivateMediaAttachment(
+            photo.mediaUrl,
+            photo.mediaName,
+            photo.mediaType,
+            String(photo.mediaType || '').startsWith('video/') ? 'gallery-photo-video' : 'gallery-file-link'
+        );
+        const contentMarkup = imageMarkup || mediaMarkup || '<p class="gallery-file-link">Medium nicht verfügbar.</p>';
         return `
             <article class="gallery-photo-card">
-                <img class="gallery-photo-image" ${imageSource} alt="${escapeHtml(photo.caption || 'Foto aus dem HüttenPortal')}" loading="lazy">
+                ${contentMarkup}
                 <div class="gallery-photo-details">
                     <strong>${escapeHtml(photo.caption || 'Ohne Bildunterschrift')}</strong>
                     <small>${escapeHtml(photo.eventName || 'Highlight')} · ${escapeHtml(photo.uploadedByName || 'Mitglied')}${uploadedAt ? ` · ${uploadedAt.toLocaleDateString('de-DE')}` : ''}</small>
-                    ${canDelete ? `<button type="button" class="btn-secondary gallery-delete-button" data-gallery-delete="${escapeHtml(photo.id)}">Foto löschen</button>` : ''}
+                    ${canDelete ? `<button type="button" class="btn-secondary gallery-delete-button" data-gallery-delete="${escapeHtml(photo.id)}">Medium löschen</button>` : ''}
                 </div>
             </article>
         `;
@@ -3625,11 +3677,12 @@ async function uploadGalleryPhoto(event) {
     const uploadButton = document.getElementById('gallery-upload-button');
     const file = fileInput?.files?.[0];
     if (!file || !auth.currentUser) {
-        setGalleryStatus('Melde dich an und wähle ein Bild aus.', 'error');
+        setGalleryStatus('Melde dich an und wähle ein Bild, Video oder eine Datei aus.', 'error');
         return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-        setGalleryStatus('Das Foto darf höchstens 10 MB groß sein.', 'error');
+    const maxSize = isSupportedImageFile(file) ? 10 : isSupportedVideoFile(file) ? 50 : 25;
+    if (file.size > maxSize * 1024 * 1024) {
+        setGalleryStatus(`Dieses Medium darf höchstens ${maxSize} MB groß sein.`, 'error');
         return;
     }
 
@@ -3639,9 +3692,9 @@ async function uploadGalleryPhoto(event) {
     const caption = document.getElementById('gallery-caption-input').value.trim().slice(0, 300);
     const uploadedByName = currentUserData?.name || auth.currentUser.displayName || auth.currentUser.email || 'Mitglied';
     let pendingCreated = false;
-    let uploadedImageUrl = '';
+    let uploadedMediaUrl = '';
     uploadButton.disabled = true;
-    setGalleryStatus('Foto wird privat hochgeladen …');
+    setGalleryStatus('Medium wird privat hochgeladen …');
     try {
         await setDoc(photoRef, {
             caption,
@@ -3652,19 +3705,30 @@ async function uploadGalleryPhoto(event) {
             createdAt: serverTimestamp()
         });
         pendingCreated = true;
-        const result = await uploadImageToWorker(file, 'album', photoId);
-        uploadedImageUrl = result.url;
-        await updateDoc(photoRef, { imageUrl: uploadedImageUrl, uploadStatus: 'ready' });
+        const result = isSupportedImageFile(file)
+            ? await uploadImageToWorker(file, 'album', photoId)
+            : await uploadPrivateMedia(file, 'album', photoId);
+        uploadedMediaUrl = result.url;
+        if (isSupportedImageFile(file)) {
+            await updateDoc(photoRef, { imageUrl: result.url, uploadStatus: 'ready' });
+        } else {
+            await updateDoc(photoRef, {
+                mediaUrl: result.url,
+                mediaName: result.name,
+                mediaType: result.mediaType,
+                uploadStatus: 'ready'
+            });
+        }
         document.getElementById('gallery-upload-form').reset();
-        setGalleryStatus('Foto wurde für alle angemeldeten Mitglieder veröffentlicht.', 'success');
+        setGalleryStatus('Medium wurde für alle angemeldeten Mitglieder veröffentlicht.', 'success');
     } catch (error) {
-        console.error('Foto konnte nicht hochgeladen werden:', error);
-        if (uploadedImageUrl) {
+        console.error('Medium konnte nicht hochgeladen werden:', error);
+        if (uploadedMediaUrl) {
             try {
-                await deletePrivateImage(uploadedImageUrl);
+                await deletePrivateMediaAsset(uploadedMediaUrl);
             } catch (cleanupError) {
-                console.error('Unvollständiger Foto-Upload konnte nicht bereinigt werden:', cleanupError);
-                setGalleryStatus(`Fotoeintrag konnte nicht abgeschlossen werden. Die private Bilddatei muss noch bereinigt werden: ${cleanupError.message}`, 'error');
+                console.error('Unvollständiger Medienupload konnte nicht bereinigt werden:', cleanupError);
+                setGalleryStatus(`Albumeintrag konnte nicht abgeschlossen werden. Die private Datei muss noch bereinigt werden: ${cleanupError.message}`, 'error');
                 return;
             }
         }
@@ -3675,38 +3739,38 @@ async function uploadGalleryPhoto(event) {
                 console.error('Unvollständiger Albumeintrag konnte nicht entfernt werden:', cleanupError);
             }
         }
-        setGalleryStatus(`Foto-Upload fehlgeschlagen: ${error.message}`, 'error');
+        setGalleryStatus(`Upload fehlgeschlagen: ${error.message}`, 'error');
     } finally {
         uploadButton.disabled = false;
     }
 }
 
-async function deletePrivateImage(imageUrl) {
-    if (!isPrivateImageUrl(imageUrl) || !auth.currentUser) {
-        throw new Error('Das private Bild oder die Anmeldung ist ungültig.');
+async function deletePrivateMediaAsset(mediaUrl) {
+    if ((!isPrivateImageUrl(mediaUrl) && !isPrivateMediaUrl(mediaUrl)) || !auth.currentUser) {
+        throw new Error('Das private Medium oder die Anmeldung ist ungültig.');
     }
     const token = await auth.currentUser.getIdToken();
-    const imagePath = new URL(imageUrl).pathname;
-    const response = await fetch(`${IMAGE_WORKER_BASE_URL}${imagePath}`, {
+    const mediaPath = new URL(mediaUrl).pathname;
+    const response = await fetch(`${IMAGE_WORKER_BASE_URL}${mediaPath}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
     });
     const result = await response.json();
     if (!response.ok || result?.deleted !== true) {
-        throw new Error(result?.error || 'Private Bilddatei konnte nicht gelöscht werden.');
+        throw new Error(result?.error || 'Private Datei konnte nicht gelöscht werden.');
     }
 }
 
 async function deleteGalleryPhoto(photoId) {
     const photo = galleryPhotos.find(item => item.id === photoId);
-    if (!photo || !isPrivateImageUrl(photo.imageUrl)) return;
-    if (!window.confirm(`Foto „${photo.caption || photo.eventName || 'Highlight'}“ wirklich löschen?`)) return;
+    if (!photo || (!isPrivateImageUrl(photo.imageUrl) && !isPrivateMediaUrl(photo.mediaUrl))) return;
+    if (!window.confirm(`„${photo.caption || photo.eventName || photo.mediaName || 'Highlight'}“ wirklich löschen?`)) return;
     try {
-        await deletePrivateImage(photo.imageUrl);
+        await deletePrivateMediaAsset(photo.imageUrl || photo.mediaUrl);
         await deleteDoc(doc(db, 'galleryPhotos', photo.id));
     } catch (error) {
-        setGalleryStatus(`Foto konnte nicht gelöscht werden: ${error.message}`, 'error');
-        console.error('Albumfoto konnte nicht gelöscht werden:', error);
+        setGalleryStatus(`Medium konnte nicht gelöscht werden: ${error.message}`, 'error');
+        console.error('Albummedien konnten nicht gelöscht werden:', error);
     }
 }
 
@@ -3796,10 +3860,15 @@ window.uploadBlogImageToExternalApi = async () => {
     const fileInput = document.getElementById('blog-image-file-input');
     const contentInput = document.getElementById('blog-content-input');
     const file = fileInput?.files?.[0];
-    if (!file || !contentInput) return alert('Bitte ein Bild auswählen.');
+    if (!file || !contentInput) return alert('Bitte ein Bild, Video oder eine Datei auswählen.');
     try {
-        const result = await uploadImageToWorker(file, 'blog');
-        contentInput.setRangeText(`\n![Bild](${result.url})\n`, contentInput.selectionStart, contentInput.selectionEnd, 'end');
+        const result = isSupportedImageFile(file)
+            ? await uploadImageToWorker(file, 'blog')
+            : await uploadPrivateMedia(file, 'blog');
+        const markdown = isSupportedImageFile(file)
+            ? `\n![Bild](${result.url})\n`
+            : `\n[${result.name}](${result.url})\n`;
+        contentInput.setRangeText(markdown, contentInput.selectionStart, contentInput.selectionEnd, 'end');
         contentInput.focus();
         fileInput.value = '';
         updateBlogPreview();
@@ -3826,6 +3895,28 @@ async function uploadImageToWorker(file, purpose, assetId = '') {
     });
     const result = await response.json();
     if (!response.ok || !result?.url) throw new Error(result?.error || 'Bild-Upload fehlgeschlagen.');
+    return result;
+}
+
+async function uploadPrivateMedia(file, purpose, assetId = '') {
+    if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
+    const token = await auth.currentUser.getIdToken();
+    const response = await fetch(`${IMAGE_WORKER_BASE_URL}/media-upload`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': file.type || 'application/octet-stream',
+            'X-Media-Purpose': purpose,
+            'X-Media-Name': encodeURIComponent(file.name || 'datei'),
+            'X-Media-Length': String(file.size),
+            ...(assetId ? { 'X-Media-Id': assetId } : {})
+        },
+        body: file
+    });
+    const result = await response.json();
+    if (!response.ok || !isPrivateMediaUrl(result?.url)) {
+        throw new Error(result?.error || 'Datei-Upload fehlgeschlagen.');
+    }
     return result;
 }
 
@@ -4781,14 +4872,19 @@ function renderHomeVouchers() {
         : '<span class="home-overview-empty">Keine aktiven Gutscheine.</span>';
 }
 
-function userAvatarMarkup(user) {
+function userAvatarMarkup(user, allowVideoPreview = false) {
     const name = user.name || user.displayName || 'Nutzer';
     const initial = escapeHtml(name.slice(0, 1).toLocaleUpperCase('de-DE'));
     const photoUrl = typeof user.photoURL === 'string' && /^https:\/\//i.test(user.photoURL)
         ? user.photoURL
         : '';
+    const avatarMedia = isPrivateMediaUrl(photoUrl)
+        ? allowVideoPreview
+            ? `<video class="private-media-avatar" ${mediaSourceAttribute(photoUrl)} muted playsinline controls preload="none" aria-label="Profilvideo"></video>`
+            : '<span class="private-media-avatar-placeholder" aria-label="Profilvideo">▶</span>'
+        : '';
     return `<span class="user-directory-avatar">${photoUrl
-        ? `<img ${imageSourceAttribute(photoUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
+        ? avatarMedia || `<img ${imageSourceAttribute(photoUrl)} alt="" loading="lazy" referrerpolicy="no-referrer">`
         : initial}</span>`;
 }
 
@@ -4963,7 +5059,7 @@ function renderUserDirectory() {
 function renderUserProfile(user) {
     const stats = getUserCashStatistics(user.id);
     const header = document.getElementById('user-profile-header');
-    header.innerHTML = `${userAvatarMarkup(user)}<div><h3>${escapeHtml(user.name || user.displayName || 'Nutzer')}</h3><span>${user.role === 'admin' ? 'Administrator' : 'Mitglied'}</span></div>`;
+    header.innerHTML = `${userAvatarMarkup(user, true)}<div><h3>${escapeHtml(user.name || user.displayName || 'Nutzer')}</h3><span>${user.role === 'admin' ? 'Administrator' : 'Mitglied'}</span></div>`;
 
     const values = [
         ['Ausgaben nach Rabatten', formatEuro(stats.spentCents)],
@@ -5972,7 +6068,9 @@ function subscribeHomeUnreadRoom(room) {
                         const data = change.doc.data();
                         if (data?.senderUid === uid || data?.senderEmail === auth.currentUser?.email) return;
                         const senderName = data?.senderName || data?.senderEmail || 'Neue Nachricht';
-                        const preview = data?.text || 'hat ein Bild geteilt.';
+                        const preview = data?.text || (data?.mediaName
+                            ? `${String(data.mediaType || '').startsWith('video/') ? 'Video' : 'Datei'}: ${data.mediaName}`
+                            : 'hat ein Bild geteilt.');
                         showLocalWebNotification(room.title || 'Neue Chatnachricht', `${senderName}: ${preview}`, { tag: `chat-${room.id}` });
                     });
                 }
@@ -6503,6 +6601,12 @@ function buildPollCardElement(poll) {
     const isAnonymous = Boolean(poll.anonymous);
     const allowMultiple = Boolean(poll.allowMultiple);
     const imageUrl = /^https:\/\//i.test(poll.imageUrl || '') ? poll.imageUrl : '';
+    const mediaMarkup = renderPrivateMediaAttachment(
+        poll.mediaUrl,
+        poll.mediaName,
+        poll.mediaType,
+        String(poll.mediaType || '').startsWith('video/') ? 'chat-poll-video' : 'chat-file-link'
+    );
     const totalParticipants = votes.size;
     let totalSelections = 0;
     votes.forEach(voteData => {
@@ -6550,6 +6654,7 @@ function buildPollCardElement(poll) {
         ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
         ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-poll-image" ${imageSourceAttribute(imageUrl)} alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
+        ${mediaMarkup}
         ${optionsHtml}
         <div class="chat-poll-footer">
             <span>${countSummary} · ${hintText}</span>
@@ -6766,6 +6871,12 @@ function renderActiveChatTimeline() {
             ? messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : '';
         const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
+        const mediaMarkup = renderPrivateMediaAttachment(
+            msg.mediaUrl,
+            msg.mediaName,
+            msg.mediaType,
+            String(msg.mediaType || '').startsWith('video/') ? 'chat-video' : 'chat-file-link'
+        );
         const senderTags = sender?.tags && sender.tags.length > 0 ? renderTagsHtml(sender.tags, 3) : '';
         const readStateHtml = isMe ? getMessageReadStateHtml(message, msg, entry.messageIndex, messageIndexById) : '';
 
@@ -6785,6 +6896,7 @@ function renderActiveChatTimeline() {
             ` : ''}
             ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
             ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
+            ${mediaMarkup}
             <div class="msg-footer">
                 ${timeStr ? `<span class="msg-time">${timeStr}</span>` : ''}
                 ${readStateHtml}
@@ -7172,7 +7284,7 @@ function setChatReplyTarget(message) {
     const fullText = String(data.text || '').trim();
     const preview = fullText
         ? `${fullText.slice(0, 160)}${fullText.length > 160 ? '…' : ''}`
-        : data.imageUrl ? 'Bild' : 'Nachricht';
+        : data.mediaName || (data.imageUrl ? 'Bild' : 'Nachricht');
     const sender = usersList.find(user =>
         (data.senderUid && user.id === data.senderUid) ||
         (data.senderEmail && user.email === data.senderEmail)
@@ -7204,14 +7316,30 @@ document.getElementById('chat-image-file-input')?.addEventListener('change', asy
     if (!file || !auth.currentUser) return;
     const uploadButton = document.getElementById('chat-image-btn');
     uploadButton.disabled = true;
-    setChatInputStatus('Bild wird hochgeladen …');
+    const maxSize = isSupportedImageFile(file) ? 10 : isSupportedVideoFile(file) ? 50 : 25;
+    if (file.size > maxSize * 1024 * 1024) {
+        setChatInputStatus(`Dieses Medium darf höchstens ${maxSize} MB groß sein.`);
+        event.target.value = '';
+        uploadButton.disabled = false;
+        return;
+    }
+    setChatInputStatus('Medium wird hochgeladen …');
     try {
-        const result = await uploadImageToWorker(file, 'chat');
-        await sendChatMessage({ imageUrl: result.url });
-        setChatInputStatus('Bild gesendet.');
+        if (isSupportedImageFile(file)) {
+            const result = await uploadImageToWorker(file, 'chat');
+            if (!await sendChatMessage({ imageUrl: result.url })) return;
+        } else {
+            const result = await uploadPrivateMedia(file, 'chat');
+            if (!await sendChatMessage({
+                mediaUrl: result.url,
+                mediaName: result.name,
+                mediaType: result.mediaType
+            })) return;
+        }
+        setChatInputStatus('Medium gesendet.');
     } catch (error) {
-        console.error('Chat-Bildupload fehlgeschlagen:', error);
-        setChatInputStatus(`Bild konnte nicht hochgeladen werden: ${error.message}`);
+        console.error('Chat-Medienupload fehlgeschlagen:', error);
+        setChatInputStatus(`Medium konnte nicht hochgeladen werden: ${error.message}`);
     } finally {
         event.target.value = '';
         uploadButton.disabled = false;
@@ -7306,8 +7434,21 @@ function clearChatPollImageSelection() {
     const fileInput = document.getElementById('chat-poll-image-input');
     const previewWrap = document.getElementById('chat-poll-image-preview-wrap');
     const previewImg = document.getElementById('chat-poll-image-preview');
+    const previewVideo = document.getElementById('chat-poll-video-preview');
+    const previewFile = document.getElementById('chat-poll-file-preview');
     if (fileInput) fileInput.value = '';
     if (previewImg) previewImg.removeAttribute('src');
+    previewImg?.classList.remove('hidden');
+    if (previewVideo) {
+        previewVideo.pause();
+        previewVideo.removeAttribute('src');
+        previewVideo.load();
+        previewVideo.classList.add('hidden');
+    }
+    if (previewFile) {
+        previewFile.textContent = '';
+        previewFile.classList.add('hidden');
+    }
     previewWrap?.classList.add('hidden');
 }
 
@@ -7336,8 +7477,9 @@ document.getElementById('chat-poll-image-btn')?.addEventListener('click', () => 
 document.getElementById('chat-poll-image-input')?.addEventListener('change', (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-        document.getElementById('chat-poll-status').innerText = 'Bitte wähle eine gültige Bilddatei aus.';
+    const maxSize = isSupportedImageFile(file) ? 10 : isSupportedVideoFile(file) ? 50 : 25;
+    if (file.size > maxSize * 1024 * 1024) {
+        document.getElementById('chat-poll-status').innerText = `Das Medium darf höchstens ${maxSize} MB groß sein.`;
         event.target.value = '';
         return;
     }
@@ -7345,7 +7487,28 @@ document.getElementById('chat-poll-image-input')?.addEventListener('change', (ev
     selectedPollImageFile = file;
     selectedPollImagePreviewUrl = URL.createObjectURL(file);
     const previewImg = document.getElementById('chat-poll-image-preview');
-    if (previewImg) previewImg.src = selectedPollImagePreviewUrl;
+    const previewVideo = document.getElementById('chat-poll-video-preview');
+    const previewFile = document.getElementById('chat-poll-file-preview');
+    if (isSupportedImageFile(file)) {
+        if (previewImg) previewImg.src = selectedPollImagePreviewUrl;
+        previewImg?.classList.remove('hidden');
+        previewVideo?.classList.add('hidden');
+        previewFile?.classList.add('hidden');
+    } else if (isSupportedVideoFile(file)) {
+        if (previewVideo) {
+            previewVideo.src = selectedPollImagePreviewUrl;
+            previewVideo.classList.remove('hidden');
+        }
+        previewImg?.classList.add('hidden');
+        previewFile?.classList.add('hidden');
+    } else {
+        if (previewFile) {
+            previewFile.textContent = file.name;
+            previewFile.classList.remove('hidden');
+        }
+        previewImg?.classList.add('hidden');
+        previewVideo?.classList.add('hidden');
+    }
     document.getElementById('chat-poll-image-preview-wrap')?.classList.remove('hidden');
     document.getElementById('chat-poll-status').innerText = '';
 });
@@ -7383,10 +7546,17 @@ document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async
     submitButton.disabled = true;
     try {
         let imageUrl = '';
+        let media = null;
         if (selectedPollImageFile) {
-            status.innerText = 'Bild wird hochgeladen …';
-            const uploadResult = await uploadImageToWorker(selectedPollImageFile, 'chat');
-            imageUrl = uploadResult.url;
+            status.innerText = 'Medium wird hochgeladen …';
+            const uploadResult = isSupportedImageFile(selectedPollImageFile)
+                ? await uploadImageToWorker(selectedPollImageFile, 'chat')
+                : await uploadPrivateMedia(selectedPollImageFile, 'chat');
+            if (isSupportedImageFile(selectedPollImageFile)) {
+                imageUrl = uploadResult.url;
+            } else {
+                media = uploadResult;
+            }
         }
         status.innerText = 'Umfrage wird erstellt …';
         const pollPayload = {
@@ -7399,6 +7569,11 @@ document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async
         if (anonymous) pollPayload.anonymous = true;
         if (allowMultiple) pollPayload.allowMultiple = true;
         if (imageUrl) pollPayload.imageUrl = imageUrl;
+        if (media) {
+            pollPayload.mediaUrl = media.url;
+            pollPayload.mediaName = media.name;
+            pollPayload.mediaType = media.mediaType;
+        }
 
         await addDoc(collection(db, `chats/${roomId}/polls`), pollPayload);
         closeChatPollModal();
@@ -7430,16 +7605,17 @@ function getChatNotificationRecipients(roomId) {
         .map(user => user.id);
 }
 
-async function sendChatMessage({ imageUrl = '' } = {}) {
+async function sendChatMessage({ imageUrl = '', mediaUrl = '', mediaName = '', mediaType = '' } = {}) {
     const input = document.getElementById('chat-input');
     const text = input.value.trim();
-    if ((!text && !imageUrl) || !auth.currentUser) return;
+    if ((!text && !imageUrl && !mediaUrl) || !auth.currentUser) return;
     const roomId = currentChatRoom;
     const reply = replyingToChatMessage;
     try {
         await addDoc(collection(db, `chats/${roomId}/messages`), {
             text,
             imageUrl,
+            ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
             senderUid: auth.currentUser.uid,
             senderEmail: auth.currentUser.email,
             senderName: currentUserData ? currentUserData.name : auth.currentUser.email,
@@ -7459,11 +7635,13 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
     } catch (error) {
         console.error('Chatnachricht konnte nicht gespeichert werden:', error);
         setChatInputStatus(`Nachricht konnte nicht gespeichert werden: ${error.message}`);
-        return;
+        return false;
     }
 
     const recipientUids = getChatNotificationRecipients(roomId);
-    const preview = text || 'hat ein Bild geteilt.';
+    const preview = text || (mediaUrl
+        ? `hat ${mediaType.startsWith('video/') ? 'ein Video' : 'eine Datei'} geteilt.`
+        : 'hat ein Bild geteilt.');
     try {
         const result = await dispatchNotifications(auth.currentUser, 'chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId });
         if (result?.pushErrors?.length) {
@@ -7480,6 +7658,7 @@ async function sendChatMessage({ imageUrl = '' } = {}) {
         console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', error);
         setChatInputStatus(`Nachricht gesendet, Benachrichtigung fehlgeschlagen: ${error.message}`);
     }
+    return true;
 }
 
 function renderAdminUsers() {

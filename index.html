@@ -498,8 +498,8 @@
                     </div>
 
                     <div class="chat-input-area">
-                        <input type="file" id="chat-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
-                        <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild hochladen" aria-label="Bild hochladen"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
+                        <input type="file" id="chat-image-file-input" accept="*/*" hidden>
+                        <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild, Video oder Datei hochladen" aria-label="Bild, Video oder Datei hochladen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></button>
                         <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
                         <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
                         <input type="text" id="chat-input" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
@@ -639,15 +639,16 @@
                             <textarea id="blog-content-input" rows="8" placeholder="Schreibe hier den Blogbeitrag... Unterstützt Markdown und einfache HTML-Tags."></textarea>
 
                             <div style="margin-top: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 12px; background: var(--surface);">
-                                <div style="font-size:0.72rem; font-weight:700; color:var(--text-muted); margin-bottom:8px; letter-spacing:0.04em; text-transform:uppercase;">BILD EINFÜGEN</div>
+                                <div style="font-size:0.72rem; font-weight:700; color:var(--text-muted); margin-bottom:8px; letter-spacing:0.04em; text-transform:uppercase;">MEDIUM EINFÜGEN</div>
                                 <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
                                     <input type="url" id="blog-image-url-input" placeholder="Bild-URL einfügen" style="flex:1; min-width:180px;">
                                     <button id="blog-add-image-btn" type="button" class="small-btn">URL einfügen</button>
                                 </div>
                                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                                    <input type="file" id="blog-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" style="flex:1; min-width:180px;">
-                                    <button id="blog-upload-image-btn" type="button" class="small-btn">Upload</button>
+                                    <input type="file" id="blog-image-file-input" accept="*/*" style="flex:1; min-width:180px;">
+                                    <button id="blog-upload-image-btn" type="button" class="small-btn">Datei hochladen</button>
                                 </div>
+                                <small class="settings-hint">Bilder werden eingebettet; Videos und andere Dateien erscheinen als sichere Download-Links. Dateien bis 25 MB, Videos bis 50 MB.</small>
                             </div>
                         </div>
                         <div class="blog-preview">
@@ -671,7 +672,7 @@
                 <header class="gallery-heading">
                     <div>
                         <h2>Fotoalbum</h2>
-                        <p>Teile Fotos von Hüttenfesten und gemeinsamen Highlights. Bilder sehen nur angemeldete Mitglieder.</p>
+                        <p>Teile Fotos, Videos und Dateien von Hüttenfesten und gemeinsamen Highlights. Inhalte sehen nur angemeldete Mitglieder.</p>
                     </div>
                 </header>
                 <form id="gallery-upload-form" class="gallery-upload-form">
@@ -680,14 +681,14 @@
                         <input id="gallery-event-input" type="text" maxlength="120" placeholder="z. B. Hüttenfest 2026">
                     </label>
                     <label class="form-group">
-                        <span>Bildunterschrift</span>
+                        <span>Beschreibung</span>
                         <input id="gallery-caption-input" type="text" maxlength="300" placeholder="Was war dein Highlight?">
                     </label>
                     <label class="form-group">
-                        <span>Foto (JPEG, PNG, WebP, GIF oder AVIF; maximal 10 MB)</span>
-                        <input id="gallery-image-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" required>
+                        <span>Foto, Video oder Datei (Bilder bis 10 MB, Videos bis 50 MB, andere Dateien bis 25 MB)</span>
+                        <input id="gallery-image-input" type="file" accept="*/*" required>
                     </label>
-                    <button id="gallery-upload-button" type="submit" class="btn-primary">Foto hochladen</button>
+                    <button id="gallery-upload-button" type="submit" class="btn-primary">Medium hochladen</button>
                     <p id="gallery-upload-status" class="gallery-status" role="status" aria-live="polite"></p>
                 </form>
             </section>
@@ -736,7 +737,7 @@
                 <h3 style="margin-top:20px;">Dein Profil</h3>
                 <div class="settings-section" style="margin-top:14px;">
                     <h4 class="settings-title">Profilbild</h4>
-                    <p class="settings-hint">Wird in Direkt-Chats und neben deinen Nachrichten angezeigt.</p>
+                    <p class="settings-hint">Bilder oder kurze Videos werden in Direkt-Chats und neben deinen Nachrichten angezeigt. Videos: maximal 50 MB.</p>
                 <div style="display:flex; align-items:center; gap:12px;">
                     <div id="user-profile-avatar" class="room-avatar" style="width:56px; height:56px; font-size:1.1rem; background:var(--primary-light); color:var(--primary-dark);">U</div>
                     <div>
@@ -745,8 +746,8 @@
                     </div>
                 </div>
                 <div class="settings-row" style="margin-top:12px;">
-                    <input type="file" id="profile-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" style="flex:1; min-width:190px;">
-                    <button id="upload-profile-image-btn" class="small-btn" type="button">Profilbild hochladen</button>
+                    <input type="file" id="profile-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,video/x-m4v" style="flex:1; min-width:190px;">
+                    <button id="upload-profile-image-btn" class="small-btn" type="button">Profilmedium hochladen</button>
                 </div></div>
                 <p style="margin-top: 10px; font-size: 0.9rem; color: var(--text-muted);">Angemeldet als: <strong id="header-user-badge" style="color: var(--text);"></strong></p>
                 <div class="settings-section" style="font-size: 0.9rem;"><h4 class="settings-title">Deine Gruppen</h4><div id="user-profile-tags" style="margin-top: 6px;"></div></div>
@@ -1003,14 +1004,16 @@
                 <input id="chat-poll-question" maxlength="180" placeholder="Worüber möchtest du abstimmen?">
             </div>
             <div class="form-group">
-                <label>Bild (optional)</label>
-                <input type="file" id="chat-poll-image-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" hidden>
+                <label>Bild, Video oder Datei (optional)</label>
+                <input type="file" id="chat-poll-image-input" accept="*/*" hidden>
                 <div class="settings-row">
-                    <button id="chat-poll-image-btn" class="small-btn btn-secondary" type="button">Bild auswählen</button>
+                    <button id="chat-poll-image-btn" class="small-btn btn-secondary" type="button">Datei auswählen</button>
                 </div>
                 <div id="chat-poll-image-preview-wrap" class="chat-poll-preview-wrap hidden">
                     <img id="chat-poll-image-preview" class="chat-poll-preview-img" alt="Vorschau des Umfragebilds">
-                    <button id="chat-poll-image-remove-btn" class="small-btn btn-secondary" type="button">Bild entfernen</button>
+                    <video id="chat-poll-video-preview" class="chat-poll-preview-img hidden" muted playsinline controls></video>
+                    <span id="chat-poll-file-preview" class="home-overview-empty hidden"></span>
+                    <button id="chat-poll-image-remove-btn" class="small-btn btn-secondary" type="button">Datei entfernen</button>
                 </div>
             </div>
             <div id="chat-poll-options"></div>

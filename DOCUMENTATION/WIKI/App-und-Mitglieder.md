@@ -15,7 +15,7 @@ Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. 
 - Der Hauptchat ist für alle angemeldeten Mitglieder verfügbar.
 - Gruppenkanäle sind abhängig von der zugewiesenen Gruppe sichtbar.
 - Direktnachrichten verbinden zwei Mitglieder.
-- Nachrichten können Antworten, Bilder und – abhängig von Browser und Geräteberechtigungen – Spracheingabe enthalten.
+- Nachrichten können Antworten, Bilder, Videos und Dateien sowie – abhängig von Browser und Geräteberechtigungen – Spracheingabe enthalten. Bilder sind bis 10 MB, Videos bis 50 MB und andere Dateien bis 25 MB möglich. Andere Dateien werden als Download-Link angezeigt.
 - Umfragen können mehrere Antwortoptionen haben; die eigene Stimme kann geändert werden.
 - Online- und Lesestatus richten sich nach den gespeicherten Präsenzdaten.
 
@@ -23,7 +23,11 @@ Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. 
 
 Im Blog veröffentlicht das Team Neuigkeiten. Neue Beiträge können entsprechend deiner Benachrichtigungseinstellungen E-Mail- oder Push-Mitteilungen auslösen.
 
-Angemeldete Mitglieder können Fotos zu Festen und Highlights hochladen. Die hochladende Person und Administratoren können ein Foto löschen. Neue App-Bilder werden privat gespeichert und über den authentifizierten Bild-Worker bereitgestellt. Ältere Bilder bei externen Anbietern werden nicht automatisch migriert.
+Angemeldete Mitglieder können Fotos, Videos und Dateien zu Festen und Highlights hochladen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Die hochladende Person und Administratoren können ein Medium löschen. Bilder werden privat im GitHub-Fotorepository, Videos und Dateien im privaten Cloudflare-R2-Bucket gespeichert und über den Worker ausgeliefert. Dateien, die nicht als bekannte Videoformate abgespielt werden, werden als Download bereitgestellt. Ältere Bilder bei externen Anbietern werden nicht automatisch migriert.
+
+Administratoren können im Blog neben Bildern auch Videos und Dateien hochladen. Videos und Dateien werden als Link in den Beitrag eingefügt und benötigen eine Anmeldung zum Abruf.
+
+Im eigenen Profil lassen sich Bilder oder unterstützte Videos als Profilmedium verwenden. Profilbilder dürfen bis 10 MB, Profilvideos bis 50 MB groß sein. Auszeichnungs-Thumbnails bleiben auf Bilddateien beschränkt.
 
 ## Rangliste und Nutzerprofile
 

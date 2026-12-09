@@ -2,11 +2,21 @@ export const IMAGE_WORKER_BASE_URL = 'https://huettenportal-image-worker.j-s-sch
 export const IMAGE_UPLOAD_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/upload`;
 
 const PRIVATE_IMAGE_PATH = /^\/photo\/(?:profile|blog|chat|album|achievement)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/;
+const PRIVATE_MEDIA_PATH = /^\/media\/(?:profile|blog|chat|album)\/[0-9a-f-]{36}$/i;
 
 export function isPrivateImageUrl(value) {
     try {
         const url = new URL(value);
         return url.origin === IMAGE_WORKER_BASE_URL && PRIVATE_IMAGE_PATH.test(url.pathname);
+    } catch {
+        return false;
+    }
+}
+
+export function isPrivateMediaUrl(value) {
+    try {
+        const url = new URL(value);
+        return url.origin === IMAGE_WORKER_BASE_URL && PRIVATE_MEDIA_PATH.test(url.pathname);
     } catch {
         return false;
     }
@@ -25,9 +35,23 @@ export function imageSourceAttribute(value) {
         : `src="${escaped}"`;
 }
 
+export function mediaSourceAttribute(value) {
+    const escaped = String(value).replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+    return isPrivateMediaUrl(value)
+        ? `data-private-media="${escaped}"`
+        : '';
+}
+
 export function initializePrivateImageLoader(getIdToken) {
     const objectUrls = new Map();
     const loadingImages = new WeakSet();
+    const loadingMedia = new WeakSet();
     let intersectionObserver;
 
     function releaseImages(node) {
@@ -73,6 +97,74 @@ export function initializePrivateImageLoader(getIdToken) {
         }
     }
 
+    async function getSignedMediaUrl(mediaUrl) {
+        const token = await getIdToken();
+        const response = await fetch(`${IMAGE_WORKER_BASE_URL}/media-url`, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ path: new URL(mediaUrl).pathname })
+        });
+        const result = await response.json();
+        if (!response.ok || !isPrivateMediaUrl(result?.url)) {
+            throw new Error(result?.error || 'Private Datei konnte nicht freigegeben werden.');
+        }
+        return result.url;
+    }
+
+    async function loadMedia(element) {
+        if (loadingMedia.has(element) || !element.isConnected) return;
+        const mediaUrl = element.dataset.privateMedia || element.dataset.privateMediaLink;
+        if (!isPrivateMediaUrl(mediaUrl)) {
+            element.dataset.privateMediaError = 'true';
+            return;
+        }
+        loadingMedia.add(element);
+        try {
+            const signedUrl = await getSignedMediaUrl(mediaUrl);
+            if (!element.isConnected) return;
+            if (element instanceof HTMLVideoElement) {
+                element.src = signedUrl;
+                element.load();
+            } else {
+                element.href = signedUrl;
+                element.removeAttribute('aria-disabled');
+            }
+        } catch (error) {
+            element.dataset.privateMediaError = 'true';
+            loadingMedia.delete(element);
+            if (element instanceof HTMLAnchorElement) {
+                element.removeAttribute('aria-disabled');
+                element.title = error.message;
+            }
+            console.error('Private Datei konnte nicht geladen werden:', error);
+        }
+    }
+
+    function prepareMediaLink(link) {
+        if (link.dataset.privateMediaClickBound) return;
+        link.dataset.privateMediaClickBound = 'true';
+        link.addEventListener('click', event => {
+            if (link.getAttribute('aria-disabled') === 'true') {
+                event.preventDefault();
+                return;
+            }
+            try {
+                const expires = Number(new URL(link.href).searchParams.get('expires'));
+                if (!expires || expires <= Math.floor(Date.now() / 1000) + 10) {
+                    event.preventDefault();
+                    link.setAttribute('aria-disabled', 'true');
+                    loadingMedia.delete(link);
+                    void loadMedia(link);
+                }
+            } catch {
+                event.preventDefault();
+            }
+        });
+    }
+
     function observeImage(image) {
         if (!isPrivateImageUrl(image.dataset.privateImage)) {
             image.alt ||= 'Ungültige private Bildadresse';
@@ -82,10 +174,29 @@ export function initializePrivateImageLoader(getIdToken) {
         else void loadImage(image);
     }
 
+    function observeMedia(element) {
+        if (!isPrivateMediaUrl(element.dataset.privateMedia)) {
+            element.dataset.privateMediaError = 'true';
+            return;
+        }
+        if (intersectionObserver) intersectionObserver.observe(element);
+        else void loadMedia(element);
+    }
+
     function observeNode(node) {
         if (!(node instanceof Element)) return;
         if (node.matches('img[data-private-image]')) observeImage(node);
         node.querySelectorAll('img[data-private-image]').forEach(observeImage);
+        if (node.matches('video[data-private-media]')) observeMedia(node);
+        node.querySelectorAll('video[data-private-media]').forEach(observeMedia);
+        if (node.matches('a[data-private-media-link]')) {
+            prepareMediaLink(node);
+            void loadMedia(node);
+        }
+        node.querySelectorAll('a[data-private-media-link]').forEach(link => {
+            prepareMediaLink(link);
+            void loadMedia(link);
+        });
     }
 
     if ('IntersectionObserver' in window) {
@@ -93,7 +204,8 @@ export function initializePrivateImageLoader(getIdToken) {
             entries.forEach(entry => {
                 if (!entry.isIntersecting) return;
                 intersectionObserver.unobserve(entry.target);
-                void loadImage(entry.target);
+                if (entry.target instanceof HTMLImageElement) void loadImage(entry.target);
+                else void loadMedia(entry.target);
             });
         }, { rootMargin: '250px' });
     }

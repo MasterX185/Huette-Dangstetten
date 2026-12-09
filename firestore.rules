@@ -5,6 +5,46 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isWorkerMediaUrlForPurpose(url, purpose) {
+      return url is string &&
+        url.size() <= 160 &&
+        url.matches(
+          '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/media/' +
+          purpose +
+          '/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        );
+    }
+
+    function isWorkerProfileImageUrl(url) {
+      return url is string &&
+        url.size() <= 240 &&
+        url.matches(
+          '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/photo/profile/' +
+          '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' +
+          '\\.(jpg|png|webp|gif|avif)$'
+        );
+    }
+
+    function isBoundedMediaName(value) {
+      return value is string && value.size() > 0 && value.size() <= 160;
+    }
+
+    function isBoundedMediaType(value) {
+      return value is string &&
+        value.size() > 0 &&
+        value.size() <= 120 &&
+        value.matches('^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$');
+    }
+
+    function hasValidOptionalChatMedia() {
+      let data = request.resource.data;
+      return !data.keys().hasAny(['mediaUrl', 'mediaName', 'mediaType']) ||
+        (data.keys().hasAll(['mediaUrl', 'mediaName', 'mediaType']) &&
+          isWorkerMediaUrlForPurpose(data.mediaUrl, 'chat') &&
+          isBoundedMediaName(data.mediaName) &&
+          isBoundedMediaType(data.mediaType));
+    }
+
     function validCatalogItem(data, isFlatRate) {
       return data.keys().hasOnly([
           'name', 'priceCents', 'costCents', 'costMilliEuros', 'alcoholFree', 'stockQuantity', 'stockUnit',
@@ -560,7 +600,11 @@ service cloud.firestore {
               'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
               'aurora', 'zen', 'retro', 'highcontrast', 'compact',
               'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
-            ]));
+            ])) &&
+        (!changedFields.hasAny(['photoURL']) ||
+          (request.resource.data.photoURL is string &&
+            (isWorkerProfileImageUrl(request.resource.data.photoURL) ||
+              isWorkerMediaUrlForPurpose(request.resource.data.photoURL, 'profile'))));
     }
 
     function validBottomNavigationItems(items) {
@@ -819,7 +863,8 @@ service cloud.firestore {
 
     match /chats/{roomId}/messages/{messageId} {
       allow read: if isAuthenticated();
-      allow create: if canAccessChatRoom(roomId);
+      allow create: if canAccessChatRoom(roomId) &&
+        hasValidOptionalChatMedia();
       allow delete: if isAdmin();
 
       match /readBy/{readerId} {
@@ -868,7 +913,7 @@ service cloud.firestore {
       allow create: if canAccessChatRoom(roomId) &&
         request.resource.data.keys().hasOnly([
           'question', 'options', 'createdBy', 'createdByName', 'createdAt',
-          'anonymous', 'allowMultiple', 'imageUrl'
+          'anonymous', 'allowMultiple', 'imageUrl', 'mediaUrl', 'mediaName', 'mediaType'
         ]) &&
         request.resource.data.question is string &&
         request.resource.data.question.size() > 0 &&
@@ -880,7 +925,16 @@ service cloud.firestore {
         request.resource.data.createdAt is timestamp &&
         (!request.resource.data.keys().hasAny(['anonymous']) || request.resource.data.anonymous is bool) &&
         (!request.resource.data.keys().hasAny(['allowMultiple']) || request.resource.data.allowMultiple is bool) &&
-        (!request.resource.data.keys().hasAny(['imageUrl']) || request.resource.data.imageUrl is string);
+        (!request.resource.data.keys().hasAny(['imageUrl']) || request.resource.data.imageUrl is string) &&
+        (
+          !request.resource.data.keys().hasAny(['mediaUrl', 'mediaName', 'mediaType']) ||
+          (
+            request.resource.data.keys().hasAll(['mediaUrl', 'mediaName', 'mediaType']) &&
+            isWorkerMediaUrlForPurpose(request.resource.data.mediaUrl, 'chat') &&
+            isBoundedMediaName(request.resource.data.mediaName) &&
+            isBoundedMediaType(request.resource.data.mediaType)
+          )
+        );
       allow update: if false;
       allow delete: if isAdmin();
 
@@ -935,12 +989,31 @@ service cloud.firestore {
         resource.data.uploadedBy == request.auth.uid &&
         resource.data.uploadStatus == 'pending' &&
         request.resource.data.uploadStatus == 'ready' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['imageUrl', 'uploadStatus']) &&
-        request.resource.data.imageUrl is string &&
-        request.resource.data.imageUrl.matches(
-          '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/photo/album/' +
-          photoId +
-          '\\.(jpg|png|webp|gif|avif)$'
+        (
+          (
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['imageUrl', 'uploadStatus']) &&
+            request.resource.data.imageUrl is string &&
+            request.resource.data.imageUrl.matches(
+              '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/photo/album/' +
+              photoId +
+              '\\.(jpg|png|webp|gif|avif)$'
+            )
+          ) ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['mediaUrl', 'mediaName', 'mediaType', 'uploadStatus']) &&
+            request.resource.data.diff(resource.data).affectedKeys()
+              .hasAll(['mediaUrl', 'mediaName', 'mediaType', 'uploadStatus']) &&
+            isWorkerMediaUrlForPurpose(request.resource.data.mediaUrl, 'album') &&
+            request.resource.data.mediaUrl.matches(
+              '^https://huettenportal-image-worker\\.j-s-schulze\\.workers\\.dev/media/album/' +
+              photoId +
+              '$'
+            ) &&
+            isBoundedMediaName(request.resource.data.mediaName) &&
+            isBoundedMediaType(request.resource.data.mediaType)
+          )
         );
       allow delete: if isAuthenticated() &&
         (isAdmin() || request.auth.uid == resource.data.uploadedBy);

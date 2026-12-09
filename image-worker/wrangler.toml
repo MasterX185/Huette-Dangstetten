@@ -7,8 +7,14 @@ FIREBASE_PROJECT_ID = "huette-dangstetten-3a737"
 ALLOWED_ORIGIN = "https://masterx185.github.io,http://localhost:63342,http://localhost:8000,http://localhost:4173,http://127.0.0.1:4173,*"
 GITHUB_PHOTOS_REPO = "MasterX185/huette-dangstetten-fotos"
 GITHUB_PHOTOS_BRANCH = "main"
+WORKER_BASE_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev"
 
 # Secrets setzen, niemals hier eintragen:
 # wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 # wrangler secret put GITHUB_TOKEN
 # wrangler secret put GITHUB_PHOTOS_TOKEN
+# wrangler secret put MEDIA_SIGNING_SECRET
+
+[[r2_buckets]]
+binding = "PRIVATE_MEDIA"
+bucket_name = "huettenportal-private-media"
