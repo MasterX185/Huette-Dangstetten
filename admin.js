@@ -2013,6 +2013,10 @@ function renderFinanceEventChart() {
                             <span class="finance-chart-bar finance-chart-income" style="--bar-height:${incomeCents ? Math.max(3, incomeCents * 1000 / maxValue) : 0}%" title="Einnahmen ${escapeHtml(formatEuro(incomeCents))}"></span>
                             <span class="finance-chart-bar finance-chart-cost" style="--bar-height:${costMilliEuros ? Math.max(3, costMilliEuros * 100 / maxValue) : 0}%" title="Bekannte Getränkekosten ${escapeHtml(formatEuroMilliEuros(costMilliEuros))}"></span>
                         </div>
+                        <div class="finance-chart-values" aria-hidden="true">
+                            <span class="finance-chart-value-income">${formatEuro(incomeCents)}</span>
+                            <span class="finance-chart-value-cost">${formatEuroMilliEuros(costMilliEuros)}</span>
+                        </div>
                         <span class="finance-chart-event-label">${escapeHtml(getInvitationName(invitation))}</span>
                     </div>
                 `).join('')}
