@@ -49,22 +49,22 @@ function configureGlass(element) {
         blurAmount: compact ? 0.12 : 0.16,
         refraction: compact ? 0.98 : 0.82,
         chromAberration: 0.018,
-        edgeHighlight: compact ? 0.20 : 0.15,
-        specular: compact ? 0.24 : 0.18,
-        fresnel: 1,
+        edgeHighlight: compact ? 0.15 : 0.12,
+        specular: compact ? 0.16 : 0.12,
+        fresnel: 0.78,
         distortion: 0.008,
 
         cornerRadius: radius,
         zRadius: Math.min(24, radius * 0.55),
 
-        opacity: compact ? 0.70 : 0.66,
+        opacity: compact ? 0.48 : 0.44,
         saturation: 0.16,
         tintStrength: 0.025,
         brightness: 0.015,
 
-        shadowOpacity: compact ? 0.22 : 0.18,
-        shadowSpread: compact ? 12 : 14,
-        shadowOffsetY: compact ? 3 : 4,
+        shadowOpacity: compact ? 0.18 : 0.14,
+        shadowSpread: compact ? 10 : 12,
+        shadowOffsetY: compact ? 2 : 3,
 
         floating: false,
         button: false
@@ -111,16 +111,77 @@ function prepareRoot(root, elements) {
     activeElements.set(root, elements);
 
     if (!root.querySelector(':scope > .liquid-glass-scene')) {
-        const scene = document.createElement('div');
+        const scene = document.createElement('canvas');
         scene.className = 'liquid-glass-scene';
         scene.setAttribute('aria-hidden', 'true');
+        scene.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;';
         root.prepend(scene);
+        paintScene(root, scene);
     }
 
     elements.forEach(element => {
         element.dataset.lgActive = 'true';
         configureGlass(element);
     });
+}
+
+function paintScene(root, canvas) {
+    const rect = root.getBoundingClientRect();
+    const pixelRatio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(rect.width * pixelRatio));
+    const height = Math.max(1, Math.round(rect.height * pixelRatio));
+
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
+
+    const context = canvas.getContext('2d');
+    if (!context) {
+        throw new Error('LiquidGlass: Der Canvas-Hintergrund konnte nicht erstellt werden.');
+    }
+
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    const isDark = html.dataset.theme === 'dark';
+    const base = context.createLinearGradient(0, 0, rect.width, rect.height);
+    if (isDark) {
+        base.addColorStop(0, '#151b2d');
+        base.addColorStop(0.55, '#211b30');
+        base.addColorStop(1, '#12282b');
+    } else {
+        base.addColorStop(0, '#e8edf5');
+        base.addColorStop(0.55, '#eee9f0');
+        base.addColorStop(1, '#e1ecea');
+    }
+
+    context.clearRect(0, 0, rect.width, rect.height);
+    context.fillStyle = base;
+    context.fillRect(0, 0, rect.width, rect.height);
+
+    const accents = isDark
+        ? [
+            [0.12, 0.12, 0.46, 'rgba(80, 125, 245, 0.34)'],
+            [0.82, 0.18, 0.40, 'rgba(214, 75, 156, 0.23)'],
+            [0.72, 0.84, 0.43, 'rgba(24, 164, 147, 0.25)'],
+            [0.18, 0.88, 0.34, 'rgba(225, 138, 62, 0.17)']
+        ]
+        : [
+            [0.12, 0.12, 0.46, 'rgba(104, 151, 247, 0.22)'],
+            [0.82, 0.18, 0.40, 'rgba(216, 112, 177, 0.15)'],
+            [0.72, 0.84, 0.43, 'rgba(74, 174, 155, 0.16)'],
+            [0.18, 0.88, 0.34, 'rgba(214, 147, 77, 0.12)']
+        ];
+
+    for (const [xRatio, yRatio, radiusRatio, color] of accents) {
+        const x = rect.width * xRatio;
+        const y = rect.height * yRatio;
+        const radius = Math.max(rect.width, rect.height) * radiusRatio;
+        const glow = context.createRadialGradient(x, y, 0, x, y, radius);
+        glow.addColorStop(0, color);
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        context.fillStyle = glow;
+        context.fillRect(0, 0, rect.width, rect.height);
+    }
 }
 
 function cleanupRoot(root) {
@@ -146,11 +207,11 @@ async function startGlass(root, elements) {
                 blurAmount: 0.14,
                 refraction: 0.9,
                 chromAberration: 0.018,
-                edgeHighlight: 0.18,
-                specular: 0.20,
-                fresnel: 1,
-                shadowOpacity: 0.18,
-                opacity: 0.68,
+                edgeHighlight: 0.14,
+                specular: 0.14,
+                fresnel: 0.78,
+                shadowOpacity: 0.16,
+                opacity: 0.46,
                 tintStrength: 0.025
             }
         });
@@ -247,12 +308,19 @@ function scheduleSync() {
 
 // Auf Änderungen am Design reagieren
 const designObserver = new MutationObserver(() => {
+    for (const [root, elements] of activeElements) {
+        const scene = root.querySelector(':scope > .liquid-glass-scene');
+        if (!scene) continue;
+
+        paintScene(root, scene);
+        instances.get(root)?.markChanged(scene);
+    }
     scheduleSync();
 });
 
 designObserver.observe(html, {
     attributes: true,
-    attributeFilter: ['data-design']
+    attributeFilter: ['data-design', 'data-theme']
 });
 
 // Auf das Einblenden der App und des Admin-Panels reagieren
@@ -272,7 +340,15 @@ visibilityObserver.observe(document.body, {
 });
 
 // Auch Größenänderungen berücksichtigen
-const resizeObserver = new ResizeObserver(() => {
+const resizeObserver = new ResizeObserver(entries => {
+    for (const entry of entries) {
+        const root = entry.target;
+        const scene = root.querySelector(':scope > .liquid-glass-scene');
+        if (!scene) continue;
+
+        paintScene(root, scene);
+        instances.get(root)?.markChanged(scene);
+    }
     scheduleSync();
 });
 
