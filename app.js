@@ -1619,15 +1619,29 @@ async function askAssistant(message) {
         settings: getAssistantSettingsContext(),
         ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext } : {})
     };
-    const response = await fetch(AI_ASSISTANT_WORKER_URL, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-    });
-    const result = await response.json().catch(() => null);
+    const requestController = new AbortController();
+    const requestTimeout = setTimeout(() => requestController.abort(), 35000);
+    let response;
+    let result;
+    try {
+        response = await fetch(AI_ASSISTANT_WORKER_URL, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(body),
+            signal: requestController.signal
+        });
+        result = await response.json().catch(() => null);
+    } catch (error) {
+        if (requestController.signal.aborted) {
+            throw new Error('Der Assistent hat nach 35 Sekunden nicht geantwortet. Bitte versuche es erneut.');
+        }
+        throw error;
+    } finally {
+        clearTimeout(requestTimeout);
+    }
     if (!response.ok) {
         throw new Error(result?.error || `Der Assistent ist nicht erreichbar (HTTP ${response.status}).`);
     }

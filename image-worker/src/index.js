@@ -1137,13 +1137,17 @@ async function handleAiAssistant(request, env, user) {
         { role: "user", parts: [{ text: JSON.stringify(promptPayload) }] }
     ];
     let geminiResponse;
+    let geminiPayload;
+    const geminiAbortController = new AbortController();
+    const geminiTimeout = setTimeout(() => geminiAbortController.abort(), 25000);
     try {
-        geminiResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent", {
+        geminiResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
                 "x-goog-api-key": env.GEMINI_API_KEY
             },
+            signal: geminiAbortController.signal,
             body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemInstruction }] },
                 contents,
@@ -1154,18 +1158,24 @@ async function handleAiAssistant(request, env, user) {
                 }
             })
         });
-    } catch {
+        if (!geminiResponse.ok) {
+            const message = geminiResponse.status === 404
+                ? "Das konfigurierte Gemini-Modell ist nicht verfügbar. Bitte den Worker mit der aktuellen Modellversion erneut deployen."
+                : `Gemini konnte die Anfrage nicht verarbeiten (HTTP ${geminiResponse.status}).`;
+            throw Object.assign(new Error(message), {
+                statusCode: geminiResponse.status === 429 ? 429 : 502
+            });
+        }
+        geminiPayload = await geminiResponse.json();
+    } catch (error) {
+        if (error.statusCode) throw error;
+        if (geminiAbortController.signal.aborted) {
+            throw Object.assign(new Error("Gemini antwortet gerade zu langsam. Bitte versuche es erneut."), { statusCode: 504 });
+        }
         throw Object.assign(new Error("Der Gemini-Dienst ist momentan nicht erreichbar."), { statusCode: 502 });
+    } finally {
+        clearTimeout(geminiTimeout);
     }
-    if (!geminiResponse.ok) {
-        const message = geminiResponse.status === 404
-            ? "Das konfigurierte Gemini-Modell ist nicht verfügbar. Bitte den Worker mit der aktuellen Modellversion erneut deployen."
-            : `Gemini konnte die Anfrage nicht verarbeiten (HTTP ${geminiResponse.status}).`;
-        throw Object.assign(new Error(message), {
-            statusCode: geminiResponse.status === 429 ? 429 : 502
-        });
-    }
-    const geminiPayload = await geminiResponse.json();
     const answerText = geminiPayload?.candidates?.[0]?.content?.parts
         ?.map(part => part.text || "")
         .join("")
