@@ -1138,7 +1138,7 @@ async function handleAiAssistant(request, env, user) {
     ];
     let geminiResponse;
     try {
-        geminiResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
+        geminiResponse = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -1158,7 +1158,10 @@ async function handleAiAssistant(request, env, user) {
         throw Object.assign(new Error("Der Gemini-Dienst ist momentan nicht erreichbar."), { statusCode: 502 });
     }
     if (!geminiResponse.ok) {
-        throw Object.assign(new Error(`Gemini konnte die Anfrage nicht verarbeiten (HTTP ${geminiResponse.status}).`), {
+        const message = geminiResponse.status === 404
+            ? "Das konfigurierte Gemini-Modell ist nicht verfügbar. Bitte den Worker mit der aktuellen Modellversion erneut deployen."
+            : `Gemini konnte die Anfrage nicht verarbeiten (HTTP ${geminiResponse.status}).`;
+        throw Object.assign(new Error(message), {
             statusCode: geminiResponse.status === 429 ? 429 : 502
         });
     }
