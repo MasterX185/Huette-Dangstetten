@@ -366,19 +366,13 @@
                         </div>
                     </header>
                     <div id="ai-assistant-messages" class="ai-assistant-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
-                    <section id="ai-assistant-action" class="ai-assistant-action hidden" aria-label="Vorgeschlagene Aktion">
-                        <strong>Vorschau – noch nichts wurde geändert</strong>
-                        <p id="ai-assistant-action-description"></p>
-                        <div class="ai-assistant-action-buttons">
-                            <button id="ai-assistant-confirm" class="btn-primary" type="button">Bestätigen und ausführen</button>
-                            <button id="ai-assistant-cancel-action" class="small-btn btn-secondary" type="button">Verwerfen</button>
-                        </div>
-                    </div>
                     <div id="ai-assistant-suggestions" class="ai-assistant-suggestions" aria-label="Vorschläge">
                         <button type="button" data-assistant-prompt="Wie ändere ich mein Design und den Dark Mode?">🎨 Design ändern</button>
                         <button type="button" data-assistant-prompt="Wie funktionieren Einladungen und Zusagen?">📅 Einladungen</button>
                         <button type="button" data-assistant-prompt="Was kann ich in der App machen?">✨ App entdecken</button>
-                        <button id="ai-assistant-admin-prompt" class="hidden" type="button" data-assistant-prompt="Hilf mir, eine Hütten-Aufgabe zu erstellen. Welche Angaben brauchst du?">🧰 Admin-Aufgabe</button>
+                        <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Hilf mir, eine Hütten-Aufgabe zu erstellen. Welche Angaben brauchst du?">🧰 Admin-Aufgabe</button>
+                        <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Zeig mir den aktuellen Lagerbestand für alle Getränke und Zutaten.">📦 Lagerbestand</button>
+                        <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Ich möchte einen Getränkekauf buchen. Frag mich nach Mitglied, Getränk, Hüttenfest und Anzahl.">🥤 Getränk buchen</button>
                     </div>
                     <form id="ai-assistant-form" class="ai-assistant-form">
                         <label class="sr-only" for="ai-assistant-input">Nachricht an den Assistenten</label>
@@ -396,6 +390,21 @@
                     </form>
                     <p id="ai-assistant-status" class="ai-assistant-status" role="status" aria-live="polite"></p>
                 </main>
+            </div>
+        </section>
+        <section id="ai-assistant-confirmation-modal" class="modal-overlay ai-assistant-confirmation-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ai-assistant-confirmation-title">
+            <div id="ai-assistant-action" class="modal-box ai-assistant-action">
+                <div class="ai-assistant-action-header">
+                    <span class="ai-assistant-eyebrow">AKTION VORBEREITET</span>
+                    <button id="ai-assistant-cancel-action" class="small-btn btn-secondary" type="button" aria-label="Aktion verwerfen">×</button>
+                </div>
+                <h2 id="ai-assistant-confirmation-title">Möchtest du das ausführen?</h2>
+                <p id="ai-assistant-action-description"></p>
+                <p class="ai-assistant-confirmation-hint">Bis zu deiner Bestätigung wird nichts geändert.</p>
+                <div class="ai-assistant-action-buttons">
+                    <button id="ai-assistant-confirm" class="btn-primary" type="button">Bestätigen und ausführen</button>
+                    <button id="ai-assistant-cancel-action-secondary" class="small-btn btn-secondary" type="button">Verwerfen</button>
+                </div>
             </div>
         </section>
 

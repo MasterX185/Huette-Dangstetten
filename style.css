@@ -3211,18 +3211,24 @@
         :root[data-navigation="bottom"] #bottom-nav {
             position: fixed;
             z-index: 1250;
-            right: 0;
+            right: auto;
             bottom: 0;
-            left: 0;
+            left: 50%;
             display: flex;
             align-items: stretch;
+            justify-content: safe center;
+            width: max-content;
+            max-width: calc(100vw - 24px);
+            transform: translateX(-50%);
             gap: 4px;
             padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+            border-radius: 999px;
             overflow-x: auto;
             overflow-y: hidden;
+            scrollbar-width: thin;
             overscroll-behavior-x: contain;
             -webkit-overflow-scrolling: touch;
-            touch-action: pan-x;
+            touch-action: pan-x pan-y;
             border-top: 1px solid var(--border);
             background: color-mix(in srgb, var(--surface) 94%, transparent);
             box-shadow: 0 -8px 28px rgba(0, 0, 0, .1);
@@ -6935,6 +6941,7 @@ input[type="file"]:focus-visible {
     display: grid;
     grid-template-columns: 248px minmax(0, 1fr);
     width: min(1040px, calc(100vw - 32px));
+    max-width: none;
     height: min(820px, calc(100dvh - 40px));
     max-height: calc(100dvh - 40px);
     padding: 0;
@@ -7301,13 +7308,6 @@ input[type="file"]:focus-visible {
     white-space: pre-wrap;
 }
 
-.ai-assistant-action {
-    padding: 12px;
-    border: 1px solid var(--border-strong);
-    border-radius: 16px;
-    background: var(--surface-container);
-}
-
 .ai-assistant-action p {
     margin: 6px 0 12px;
     white-space: pre-wrap;
@@ -7388,23 +7388,52 @@ input[type="file"]:focus-visible {
 }
 
 .ai-assistant-action {
-    margin: 0 4px;
-    padding: 12px 14px;
+    width: min(480px, 100%);
+    max-height: calc(100dvh - 36px);
+    margin: 0;
+    padding: 24px;
+    overflow-y: auto;
     border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+    border-radius: 24px;
+    background: var(--surface);
 }
 
-.ai-assistant-action > strong {
-    color: var(--primary-dark);
-    font-size: .82rem;
+.ai-assistant-confirmation-modal {
+    z-index: 2100;
+    align-items: center;
+    padding: 18px;
+    background: rgba(15, 23, 42, .48);
+}
+
+.ai-assistant-action-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ai-assistant-action-header button {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    font-size: 1.2rem;
+}
+
+.ai-assistant-action h2 {
+    margin: 14px 0 8px;
+    font-size: 1.3rem;
+}
+
+.ai-assistant-confirmation-hint {
+    color: var(--text-muted);
+    font-size: .8rem;
 }
 
 @media (max-width: 520px) {
     .ai-assistant-modal {
         grid-template-columns: minmax(0, 1fr);
         width: calc(100vw - 16px);
-        height: calc(100dvh - 16px - env(safe-area-inset-top));
+        height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
         max-height: none;
         margin-top: env(safe-area-inset-top);
         border-radius: 22px;

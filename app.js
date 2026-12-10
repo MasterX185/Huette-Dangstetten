@@ -1539,13 +1539,14 @@ const assistantForm = document.getElementById('ai-assistant-form');
 const assistantInput = document.getElementById('ai-assistant-input');
 const assistantStatus = document.getElementById('ai-assistant-status');
 const assistantActionPanel = document.getElementById('ai-assistant-action');
+const assistantActionModal = document.getElementById('ai-assistant-confirmation-modal');
 const assistantActionDescription = document.getElementById('ai-assistant-action-description');
 const assistantConfirmButton = document.getElementById('ai-assistant-confirm');
 const assistantThreadList = document.getElementById('ai-assistant-thread-list');
 const assistantSuggestions = document.getElementById('ai-assistant-suggestions');
 const assistantSendButton = document.getElementById('ai-assistant-send');
 const assistantStopButton = document.getElementById('ai-assistant-stop');
-const assistantAdminPrompt = document.getElementById('ai-assistant-admin-prompt');
+const assistantAdminPrompts = document.querySelectorAll('[data-assistant-admin-prompt]');
 const ASSISTANT_MAX_THREADS = 12;
 const ASSISTANT_MAX_MESSAGES = 60;
 
@@ -1733,7 +1734,9 @@ function renderAssistantMessages() {
     });
     assistantMessagesElement.scrollTop = assistantMessagesElement.scrollHeight;
     if (assistantSuggestions) assistantSuggestions.classList.toggle('hidden', messages.length > 0);
-    if (assistantAdminPrompt) assistantAdminPrompt.classList.toggle('hidden', currentUserData?.role !== 'admin');
+    assistantAdminPrompts.forEach(prompt => {
+        prompt.classList.toggle('hidden', currentUserData?.role !== 'admin');
+    });
 }
 
 function renderAssistant() {
@@ -1748,7 +1751,7 @@ function setAssistantStatus(message) {
 
 function hideAssistantAction() {
     assistantPendingAction = null;
-    assistantActionPanel?.classList.add('hidden');
+    assistantActionModal?.classList.add('hidden');
     if (assistantActionDescription) assistantActionDescription.textContent = '';
 }
 
@@ -1777,7 +1780,8 @@ function showAssistantAction(action) {
     }
     assistantPendingAction = action;
     assistantActionDescription.textContent = description;
-    assistantActionPanel.classList.remove('hidden');
+    assistantActionModal?.classList.remove('hidden');
+    assistantConfirmButton?.focus();
 }
 
 function getAssistantChatContext() {
@@ -1798,39 +1802,87 @@ function getAssistantSettingsContext() {
         bottomNavigation: Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION),
         bottomNavigationItems: normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems),
         emailNotifications: currentUserData?.notificationPreferences?.emailEnabled !== false,
-        pushNotifications: currentUserData?.pushPreferences?.pushEnabled === true
+        pushNotifications: currentUserData?.pushPreferences?.pushEnabled === true,
+        availableDesigns: AVAILABLE_DESIGNS
+    };
+}
+
+async function getAssistantInventoryContext() {
+    if (currentUserData?.role !== 'admin') return null;
+    setAssistantStatus('Aktuelle Lagerbestände werden geladen …');
+    const [drinksSnapshot, ingredientsSnapshot] = await Promise.all([
+        getDocs(collection(db, 'drinks')),
+        getDocs(collection(db, 'drinkIngredients'))
+    ]);
+    if (drinksSnapshot.size > 60 || ingredientsSnapshot.size > 60) {
+        throw new Error('Der Lagerbestand ist für eine vollständige KI-Abfrage zu groß. Bitte frage gezielt nach einzelnen Produkten.');
+    }
+    return {
+        drinks: drinksSnapshot.docs.map(snapshot => {
+            const drink = snapshot.data();
+            return {
+                name: String(drink.name || '').slice(0, 100),
+                active: drink.active !== false,
+                ...(Number.isInteger(drink.stockQuantity) ? { stockQuantity: drink.stockQuantity } : {}),
+                ...(typeof drink.stockUnit === 'string' ? { stockUnit: drink.stockUnit.slice(0, 32) } : {}),
+                ...(drink.stockCountedAt?.toDate
+                    ? { stockCountedAt: drink.stockCountedAt.toDate().toISOString() }
+                    : {})
+            };
+        }),
+        ingredients: ingredientsSnapshot.docs.map(snapshot => {
+            const ingredient = snapshot.data();
+            return {
+                name: String(ingredient.name || '').slice(0, 100),
+                ...(Number.isFinite(ingredient.remainingMl) ? { remainingMl: ingredient.remainingMl } : {}),
+                ...(Number.isFinite(ingredient.bottleVolumeMl) ? { bottleVolumeMl: ingredient.bottleVolumeMl } : {}),
+                ...(typeof ingredient.stockMode === 'string' ? { stockMode: ingredient.stockMode } : {})
+            };
+        })
     };
 }
 
 async function askAssistant(message, currentMessageId) {
-    const contextEnabled = currentUserData?.assistantChatContextEnabled === true;
-    const conversation = (getActiveAssistantThread()?.messages || [])
-        .filter(item => item.id !== currentMessageId && !item.failed)
-        .slice(-6)
-        .map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', text: item.text }));
-    const chatContext = contextEnabled ? getAssistantChatContext() : [];
-    const body = {
-        message,
-        conversation,
-        settings: getAssistantSettingsContext(),
-        ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext } : {})
-    };
     const requestController = new AbortController();
     assistantActiveRequestController = requestController;
-    const requestTimeout = setTimeout(() => requestController.abort(), 35000);
-    let response;
-    let result;
+    const requestTimeout = setTimeout(() => requestController.abort('timeout'), 35000);
     try {
-        response = await fetch(AI_ASSISTANT_WORKER_URL, {
+        const contextEnabled = currentUserData?.assistantChatContextEnabled === true;
+        const conversation = (getActiveAssistantThread()?.messages || [])
+            .filter(item => item.id !== currentMessageId && !item.failed)
+            .slice(-4)
+            .map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', text: item.text.slice(0, 1000) }));
+        const chatContext = contextEnabled ? getAssistantChatContext() : [];
+        const inventory = await getAssistantInventoryContext();
+        if (requestController.signal.aborted) {
+            throw new Error(requestController.signal.reason === 'user-stop' ? 'Antwort gestoppt.' : 'Anfrage abgebrochen.');
+        }
+        setAssistantStatus('Gemini formuliert eine Antwort …');
+        const body = {
+            message,
+            conversation,
+            settings: getAssistantSettingsContext(),
+            ...(inventory ? { inventory } : {}),
+            ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext } : {})
+        };
+        const token = await auth.currentUser.getIdToken();
+        const response = await fetch(AI_ASSISTANT_WORKER_URL, {
             method: 'POST',
             headers: {
-                Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+                Authorization: `Bearer ${token}`,
                 'Content-Type': 'application/json'
             },
             body: JSON.stringify(body),
             signal: requestController.signal
         });
-        result = await response.json().catch(() => null);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(result?.error || `Der Assistent ist nicht erreichbar (HTTP ${response.status}).`);
+        }
+        if (typeof result?.reply !== 'string' || !result.reply.trim()) {
+            throw new Error('Der Assistent hat keine gültige Antwort zurückgegeben.');
+        }
+        return result;
     } catch (error) {
         if (requestController.signal.aborted) {
             throw new Error(requestController.signal.reason === 'user-stop'
@@ -1844,13 +1896,6 @@ async function askAssistant(message, currentMessageId) {
             assistantActiveRequestController = null;
         }
     }
-    if (!response.ok) {
-        throw new Error(result?.error || `Der Assistent ist nicht erreichbar (HTTP ${response.status}).`);
-    }
-    if (typeof result?.reply !== 'string' || !result.reply.trim()) {
-        throw new Error('Der Assistent hat keine gültige Antwort zurückgegeben.');
-    }
-    return result;
 }
 
 function findUniqueNamedRecord(records, requestedName, fields, label) {
@@ -2371,6 +2416,11 @@ assistantInput?.addEventListener('input', () => {
     assistantInput.style.height = `${Math.min(assistantInput.scrollHeight, 160)}px`;
 });
 document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && assistantActionModal && !assistantActionModal.classList.contains('hidden')) {
+        event.preventDefault();
+        hideAssistantAction();
+        return;
+    }
     if (event.key === 'Escape' && assistantModal && !assistantModal.classList.contains('hidden')) {
         assistantModal.classList.add('hidden');
         assistantModal.classList.remove('history-open');
@@ -2390,6 +2440,10 @@ assistantModal?.addEventListener('click', event => {
     }
 });
 document.getElementById('ai-assistant-cancel-action')?.addEventListener('click', hideAssistantAction);
+document.getElementById('ai-assistant-cancel-action-secondary')?.addEventListener('click', hideAssistantAction);
+assistantActionModal?.addEventListener('click', event => {
+    if (event.target === assistantActionModal) hideAssistantAction();
+});
 assistantForm?.addEventListener('submit', event => {
     event.preventDefault();
     const message = assistantInput?.value.trim() || '';

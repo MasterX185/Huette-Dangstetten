@@ -13,7 +13,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
 * **Darstellung:** Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design mit mehrschichtigen Lichtreflexen und einem Browser-kompatiblen Fallback. Über **Erscheinungsbild** kannst du weiterhin ein anderes Design sowie den hellen oder dunklen Modus auswählen.
 * **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
-* **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Änderungen werden zunächst als Vorschau angezeigt und erst nach deiner Bestätigung ausgeführt.
+* **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Änderungen werden in einem eigenen Bestätigungsfenster angezeigt und erst nach deiner Bestätigung ausgeführt.
 
 ---
 
@@ -115,6 +115,7 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 
 ### Getränkesystem verwalten (Nur für Admins)
 * Der KI-Assistent kann nach ausdrücklicher Bestätigung Aufgaben erstellen, Getränkekäufe für Mitglieder buchen sowie Inventurwerte für Getränke und Zutaten speichern. Namen und Mengen werden vor dem Speichern in einer Vorschau angezeigt; die vorhandenen Admin-Berechtigungen gelten weiterhin.
+* Admins können den Assistenten außerdem nach dem aktuellen Getränkekatalog und den erfassten Getränke- und Zutatenbeständen fragen. Fehlende Inventurwerte werden als nicht erfasst behandelt; die KI erhält nur die Bestandsdaten für ihre Antwort und ändert sie nicht ohne eine separate Bestätigung.
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
 * Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
 * Über **Produkte & Preise** im Admin-Panel oder **Produkte & Flatrates verwalten** in der Kasse öffnest du die zentrale Katalogverwaltung.
