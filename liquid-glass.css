@@ -353,6 +353,33 @@ html[data-design="liquid"] .admin-app-shell {
     user-select: text !important;
 }
 
+html[data-design="liquid"] [data-lg-root="true"] {
+    position: relative;
+    isolation: isolate;
+}
+
+html[data-design="liquid"] .liquid-glass-scene {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(ellipse at 14% 18%, rgba(91, 145, 255, 0.45), transparent 40%),
+        radial-gradient(ellipse at 82% 17%, rgba(230, 104, 189, 0.27), transparent 42%),
+        radial-gradient(ellipse at 72% 84%, rgba(39, 196, 173, 0.31), transparent 44%),
+        radial-gradient(ellipse at 24% 88%, rgba(235, 155, 73, 0.23), transparent 38%),
+        linear-gradient(145deg, #18213c, #21182f 54%, #10272a);
+}
+
+html[data-design="liquid"][data-theme="light"] .liquid-glass-scene {
+    background:
+        radial-gradient(ellipse at 14% 18%, rgba(91, 145, 255, 0.38), transparent 40%),
+        radial-gradient(ellipse at 82% 17%, rgba(230, 104, 189, 0.24), transparent 42%),
+        radial-gradient(ellipse at 72% 84%, rgba(39, 196, 173, 0.25), transparent 44%),
+        radial-gradient(ellipse at 24% 88%, rgba(235, 155, 73, 0.20), transparent 38%),
+        linear-gradient(145deg, #dce8ff, #f3e8f4 54%, #d8eee9);
+}
+
 /* Die von WebGL eingefügten Canvas bleiben interaktiv neutral */
 html[data-design="liquid"] .app-bar > canvas,
 html[data-design="liquid"] .app-menu > canvas,
@@ -369,7 +396,6 @@ html[data-design="liquid"] [data-lg-active="true"] {
     box-shadow: none !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
-    overflow: visible !important;
 }
 
 html[data-design="liquid"] [data-lg-active="true"]::after {

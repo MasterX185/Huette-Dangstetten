@@ -3,27 +3,25 @@ import { LiquidGlass } from 'https://cdn.jsdelivr.net/npm/@ybouane/liquidglass@1
 
 const html = document.documentElement;
 
-const ROOT_CONFIGS = [
-    {
-        getRoot: () => document.querySelector('#app-section'),
-        selectors: [
-            '.app-bar',
-            '.app-menu',
-            '#bottom-nav'
-        ]
-    },
-    {
-        getRoot: () => document.querySelector('.admin-app-shell'),
-        selectors: [
-            '.admin-topbar',
-            '.admin-panel-tabs'
-        ]
-    }
-];
+const GLASS_SELECTOR = [
+    '.app-bar',
+    '.app-menu',
+    '#bottom-nav',
+    '.admin-topbar',
+    '.admin-panel-tabs',
+    '.home-overview-card',
+    '.card',
+    '.chat-container',
+    '.modal-box',
+    '.blog-preview',
+    '.admin-card',
+    '.admin-form-card',
+    '.portal-tour'
+].join(',');
 
 const instances = new Map();
 const pending = new Map();
-const activeElements = new WeakMap();
+const activeElements = new Map();
 
 function isVisible(element) {
     if (!element || !element.isConnected) return false;
@@ -37,12 +35,6 @@ function isVisible(element) {
         && rect.height > 0;
 }
 
-function getGlassElements(root, selectors) {
-    return selectors
-        .flatMap(selector => [...root.querySelectorAll(selector)])
-        .filter(element => element.parentElement === root);
-}
-
 function configureGlass(element) {
     const radius = parseFloat(
         getComputedStyle(element).borderTopLeftRadius
@@ -54,24 +46,24 @@ function configureGlass(element) {
         || element.classList.contains('admin-panel-tabs');
 
     element.dataset.config = JSON.stringify({
-        blurAmount: compact ? 0.14 : 0.20,
-        refraction: compact ? 0.72 : 0.58,
-        chromAberration: compact ? 0.028 : 0.018,
-        edgeHighlight: compact ? 0.22 : 0.14,
-        specular: compact ? 0.28 : 0.18,
-        fresnel: 0.92,
-        distortion: 0.012,
+        blurAmount: compact ? 0.12 : 0.16,
+        refraction: compact ? 0.98 : 0.82,
+        chromAberration: 0.018,
+        edgeHighlight: compact ? 0.20 : 0.15,
+        specular: compact ? 0.24 : 0.18,
+        fresnel: 1,
+        distortion: 0.008,
 
         cornerRadius: radius,
-        zRadius: Math.min(24, radius),
+        zRadius: Math.min(24, radius * 0.55),
 
-        opacity: 0.96,
-        saturation: 0.12,
-        tintStrength: 0.04,
-        brightness: 0.02,
+        opacity: compact ? 0.70 : 0.66,
+        saturation: 0.16,
+        tintStrength: 0.025,
+        brightness: 0.015,
 
-        shadowOpacity: compact ? 0.22 : 0.16,
-        shadowSpread: compact ? 12 : 16,
+        shadowOpacity: compact ? 0.22 : 0.18,
+        shadowSpread: compact ? 12 : 14,
         shadowOffsetY: compact ? 3 : 4,
 
         floating: false,
@@ -79,57 +71,94 @@ function configureGlass(element) {
     });
 }
 
-function discoverDynamicRoots() {
-    const configs = [];
+function isNearViewport(element) {
+    const rect = element.getBoundingClientRect();
+    const margin = 160;
 
-    for (const config of ROOT_CONFIGS) {
-        configs.push(config);
-    }
+    return rect.width > 0
+        && rect.height > 0
+        && rect.bottom >= -margin
+        && rect.top <= window.innerHeight + margin
+        && rect.right >= -margin
+        && rect.left <= window.innerWidth + margin;
+}
 
-    const rootSelectors = [
-        '#auth-section',
-        '#guest-request-section',
-        '.modal-overlay',
-        '.container'
-    ];
+function discoverGlassRoots() {
+    const groupedElements = new Map();
 
-    for (const rootSelector of rootSelectors) {
-        for (const root of document.querySelectorAll(rootSelector)) {
-            const glassSelectors = [
-                ':scope > .card',
-                ':scope > .chat-container',
-                ':scope > .modal-box'
-            ];
+    for (const element of document.querySelectorAll(GLASS_SELECTOR)) {
+        const root = element.parentElement;
+        if (!root || !isVisible(root) || !isNearViewport(root)) continue;
 
-            configs.push({
-                getRoot: () => root,
-                selectors: glassSelectors,
-                dynamic: true
-            });
+        if (element.parentElement.closest(GLASS_SELECTOR)) continue;
+
+        if (!groupedElements.has(root)) {
+            groupedElements.set(root, []);
         }
+        groupedElements.get(root).push(element);
     }
 
-    return configs;
+    return groupedElements;
+}
+
+function sameElements(first, second) {
+    return first.length === second.length
+        && first.every((element, index) => element === second[index]);
+}
+
+function prepareRoot(root, elements) {
+    root.dataset.lgRoot = 'true';
+    activeElements.set(root, elements);
+
+    if (!root.querySelector(':scope > .liquid-glass-scene')) {
+        const scene = document.createElement('div');
+        scene.className = 'liquid-glass-scene';
+        scene.setAttribute('aria-hidden', 'true');
+        root.prepend(scene);
+    }
+
+    elements.forEach(element => {
+        element.dataset.lgActive = 'true';
+        configureGlass(element);
+    });
+}
+
+function cleanupRoot(root) {
+    activeElements.get(root)?.forEach(element => {
+        delete element.dataset.lgActive;
+    });
+    activeElements.delete(root);
+    root.querySelector(':scope > .liquid-glass-scene')?.remove();
+    delete root.dataset.lgRoot;
 }
 
 async function startGlass(root, elements) {
     if (instances.has(root) || pending.has(root)) return;
 
-    elements.forEach(configureGlass);
+    prepareRoot(root, elements);
 
-    const task = LiquidGlass.init({
-        root,
-        glassElements: elements,
-        defaults: {
-            blurAmount: 0.18,
-            refraction: 0.78,
-            chromAberration: 0.035,
-            edgeHighlight: 0.18,
-            specular: 0.22,
-            fresnel: 0.95,
-            shadowOpacity: 0.20
-        }
-    });
+    let task;
+    try {
+        task = LiquidGlass.init({
+            root,
+            glassElements: elements,
+            defaults: {
+                blurAmount: 0.14,
+                refraction: 0.9,
+                chromAberration: 0.018,
+                edgeHighlight: 0.18,
+                specular: 0.20,
+                fresnel: 1,
+                shadowOpacity: 0.18,
+                opacity: 0.68,
+                tintStrength: 0.025
+            }
+        });
+    } catch (error) {
+        cleanupRoot(root);
+        console.error('[LiquidGlass] Initialisierung fehlgeschlagen:', error);
+        return;
+    }
 
     pending.set(root, task);
 
@@ -142,16 +171,16 @@ async function startGlass(root, elements) {
             html.dataset.design !== 'liquid'
             || !root.isConnected
             || !isVisible(root)
+            || !isNearViewport(root)
+            || elements.some(element => element.parentElement !== root)
         ) {
             instance.destroy();
+            cleanupRoot(root);
             return;
         }
 
+        prepareRoot(root, elements);
         instances.set(root, instance);
-        activeElements.set(root, elements);
-        elements.forEach(element => {
-            element.dataset.lgActive = 'true';
-        });
 
         console.info(
             '[LiquidGlass] Aktiviert:',
@@ -160,6 +189,7 @@ async function startGlass(root, elements) {
 
     } catch (error) {
         pending.delete(root);
+        cleanupRoot(root);
 
         console.error(
             '[LiquidGlass] Initialisierung fehlgeschlagen:',
@@ -169,15 +199,12 @@ async function startGlass(root, elements) {
 }
 
 function stopGlass() {
-    for (const instance of instances.values()) {
-        instance.destroy();
+    for (const root of new Set([
+        ...instances.keys(),
+        ...activeElements.keys()
+    ])) {
+        stopRoot(root);
     }
-
-    for (const elements of [...document.querySelectorAll('[data-lg-active="true"]')]) {
-        delete elements.dataset.lgActive;
-    }
-
-    instances.clear();
 }
 
 function stopRoot(root) {
@@ -188,13 +215,7 @@ function stopRoot(root) {
         instances.delete(root);
     }
 
-    const elements = activeElements.get(root);
-    if (elements) {
-        elements.forEach(element => {
-            delete element.dataset.lgActive;
-        });
-        activeElements.delete(root);
-    }
+    cleanupRoot(root);
 }
 
 function syncLiquidGlass() {
@@ -203,27 +224,18 @@ function syncLiquidGlass() {
         return;
     }
 
-    const configs = discoverDynamicRoots();
-    const activeRoots = new Set();
+    const glassRoots = discoverGlassRoots();
 
-    for (const config of configs) {
-        const root = config.getRoot();
-
-        if (!isVisible(root)) continue;
-
-        const elements = getGlassElements(
-            root,
-            config.selectors
-        );
-
-        if (elements.length === 0) continue;
-
-        activeRoots.add(root);
+    for (const [root, elements] of glassRoots) {
+        const currentElements = activeElements.get(root);
+        if (instances.has(root) && currentElements && !sameElements(currentElements, elements)) {
+            stopRoot(root);
+        }
         startGlass(root, elements);
     }
 
     for (const root of instances.keys()) {
-        if (!activeRoots.has(root)) {
+        if (!glassRoots.has(root)) {
             stopRoot(root);
         }
     }
@@ -265,9 +277,8 @@ const resizeObserver = new ResizeObserver(() => {
 });
 
 function observeRoots() {
-    for (const config of ROOT_CONFIGS) {
-        const root = config.getRoot();
-
+    for (const element of document.querySelectorAll(GLASS_SELECTOR)) {
+        const root = element.parentElement;
         if (root && !root.dataset.lgObserved) {
             root.dataset.lgObserved = 'true';
             resizeObserver.observe(root);
@@ -284,6 +295,8 @@ function initialize() {
         observeRoots();
         syncLiquidGlass();
     }, 500);
+
+    window.addEventListener('scroll', scheduleSync, { passive: true });
 }
 
 if (document.readyState === 'loading') {
