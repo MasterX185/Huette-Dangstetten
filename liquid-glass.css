@@ -346,3 +346,18 @@ html:root[data-design="liquid"] .modal-overlay {
 @media (prefers-reduced-motion: reduce) {
     html:root[data-design="liquid"] button:active { transform: none; }
 }
+/* Ybouane LiquidGlass: Textauswahl weiterhin ermöglichen */
+html[data-design="liquid"] #app-section,
+html[data-design="liquid"] .admin-app-shell {
+    -webkit-user-select: text !important;
+    user-select: text !important;
+}
+
+/* Die von WebGL eingefügten Canvas bleiben interaktiv neutral */
+html[data-design="liquid"] .app-bar > canvas,
+html[data-design="liquid"] .app-menu > canvas,
+html[data-design="liquid"] #bottom-nav > canvas,
+html[data-design="liquid"] .admin-topbar > canvas,
+html[data-design="liquid"] .admin-panel-tabs > canvas {
+    pointer-events: none;
+}
