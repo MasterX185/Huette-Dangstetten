@@ -175,13 +175,21 @@ html:root[data-design="liquid"] .menu-scrim { background: var(--lg-scrim) !impor
 
 /* ── Tab-Bar: schwebende Glas-Kapsel wie iOS 26 ───────────────────────── */
 html:root[data-design="liquid"][data-navigation="bottom"] #bottom-nav {
-    right: 12px;
+    right: auto;
     bottom: calc(10px + env(safe-area-inset-bottom));
-    left: 12px;
+    left: 50%;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    transform: translateX(-50%);
     gap: 2px;
     padding: 6px;
     border-radius: 34px !important;
     overflow-x: auto;
+    overflow-y: hidden;
+    justify-content: safe center;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
     scrollbar-width: none;
 }
 html:root[data-design="liquid"][data-navigation="bottom"] #bottom-nav::-webkit-scrollbar { display: none; }
