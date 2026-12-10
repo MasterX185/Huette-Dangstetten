@@ -2046,9 +2046,9 @@ assistantForm?.addEventListener('submit', async event => {
         assistantConversation.push({ role: 'model', text: result.reply });
         appendAssistantMessage('assistant', result.reply);
         if (result.action) showAssistantAction(result.action);
-        setAssistantStatus(result.chatContextUsed
+        setAssistantStatus(result.actionWarning || (result.chatContextUsed
             ? 'Der aktuell geöffnete Chatraum wurde entsprechend deiner Profileinstellung berücksichtigt.'
-            : '');
+            : ''));
     } catch (error) {
         assistantConversation.pop();
         console.error('KI-Assistent konnte nicht antworten:', error);
