@@ -87,7 +87,9 @@ let homeInvitationError = '';
 let homeAttendedFestivalCount = null;
 let activeSupportDocument = 'help';
 let activeWikiPage = 'Home';
-let assistantConversation = [];
+let assistantThreads = [];
+let assistantActiveThreadId = '';
+let assistantActiveRequestController = null;
 let assistantPendingAction = null;
 let portalTourStarted = false;
 let portalTourIndex = 0;
@@ -1539,14 +1541,205 @@ const assistantStatus = document.getElementById('ai-assistant-status');
 const assistantActionPanel = document.getElementById('ai-assistant-action');
 const assistantActionDescription = document.getElementById('ai-assistant-action-description');
 const assistantConfirmButton = document.getElementById('ai-assistant-confirm');
+const assistantThreadList = document.getElementById('ai-assistant-thread-list');
+const assistantSuggestions = document.getElementById('ai-assistant-suggestions');
+const assistantSendButton = document.getElementById('ai-assistant-send');
+const assistantStopButton = document.getElementById('ai-assistant-stop');
+const assistantAdminPrompt = document.getElementById('ai-assistant-admin-prompt');
+const ASSISTANT_MAX_THREADS = 12;
+const ASSISTANT_MAX_MESSAGES = 60;
 
-function appendAssistantMessage(role, text) {
+function assistantStorageKey(uid = auth.currentUser?.uid) {
+    return uid ? `huettenportal-ai-chats-${uid}` : '';
+}
+
+function getActiveAssistantThread() {
+    return assistantThreads.find(thread => thread.id === assistantActiveThreadId) || null;
+}
+
+function createAssistantThread() {
+    const thread = {
+        id: crypto.randomUUID(),
+        title: 'Neue Unterhaltung',
+        updatedAt: new Date().toISOString(),
+        messages: []
+    };
+    assistantThreads.unshift(thread);
+    assistantThreads = assistantThreads.slice(0, ASSISTANT_MAX_THREADS);
+    assistantActiveThreadId = thread.id;
+    persistAssistantThreads();
+    renderAssistant();
+    return thread;
+}
+
+function loadAssistantThreads(uid) {
+    assistantThreads = [];
+    assistantActiveThreadId = '';
+    try {
+        const serialized = localStorage.getItem(assistantStorageKey(uid));
+        const stored = serialized ? JSON.parse(serialized) : [];
+        if (Array.isArray(stored)) {
+            assistantThreads = stored
+                .filter(thread => thread && typeof thread.id === 'string' && Array.isArray(thread.messages))
+                .slice(0, ASSISTANT_MAX_THREADS)
+                .map(thread => ({
+                    id: thread.id.slice(0, 100),
+                    title: typeof thread.title === 'string' ? thread.title.slice(0, 80) : 'Unterhaltung',
+                    updatedAt: typeof thread.updatedAt === 'string' ? thread.updatedAt : new Date().toISOString(),
+                    messages: thread.messages
+                        .filter(message => message &&
+                            ['user', 'assistant'].includes(message.role) &&
+                            typeof message.text === 'string')
+                        .slice(-ASSISTANT_MAX_MESSAGES)
+                        .map(message => ({
+                            id: typeof message.id === 'string' ? message.id : crypto.randomUUID(),
+                            role: message.role,
+                            text: message.text.slice(0, 4000),
+                            createdAt: typeof message.createdAt === 'string' ? message.createdAt : new Date().toISOString(),
+                            ...(message.failed === true ? { failed: true } : {})
+                        }))
+                }));
+        }
+    } catch (error) {
+        console.error('Gesprächsverlauf des Assistenten konnte nicht geladen werden:', error);
+        setAssistantStatus('Der lokale Gesprächsverlauf konnte nicht geladen werden.');
+    }
+    if (!assistantThreads.length) createAssistantThread();
+    else {
+        assistantActiveThreadId = assistantThreads[0].id;
+        renderAssistant();
+    }
+}
+
+function persistAssistantThreads() {
+    const key = assistantStorageKey();
+    if (!key) return;
+    try {
+        const data = assistantThreads.slice(0, ASSISTANT_MAX_THREADS).map(thread => ({
+            id: thread.id,
+            title: thread.title.slice(0, 80),
+            updatedAt: thread.updatedAt,
+            messages: thread.messages.slice(-ASSISTANT_MAX_MESSAGES).map(message => ({
+                id: message.id,
+                role: message.role,
+                text: message.text.slice(0, 4000),
+                createdAt: message.createdAt,
+                ...(message.failed ? { failed: true } : {})
+            }))
+        }));
+        localStorage.setItem(key, JSON.stringify(data));
+    } catch (error) {
+        console.error('Gesprächsverlauf des Assistenten konnte nicht gespeichert werden:', error);
+        setAssistantStatus('Der Gesprächsverlauf konnte nicht lokal gespeichert werden. Prüfe den freien Browser-Speicher.');
+    }
+}
+
+function formatAssistantTimestamp(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleString('de-DE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderAssistantThreadList() {
+    if (!assistantThreadList) return;
+    assistantThreadList.replaceChildren();
+    assistantThreads.forEach(thread => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `ai-assistant-thread${thread.id === assistantActiveThreadId ? ' active' : ''}`;
+        button.dataset.assistantThread = thread.id;
+        const title = document.createElement('span');
+        title.textContent = thread.title;
+        const time = document.createElement('small');
+        time.textContent = formatAssistantTimestamp(thread.updatedAt);
+        button.append(title, time);
+        assistantThreadList.appendChild(button);
+    });
+}
+
+function renderAssistantMessages() {
     if (!assistantMessagesElement) return;
-    const message = document.createElement('p');
-    message.className = `ai-assistant-message ${role}`;
-    message.textContent = text;
-    assistantMessagesElement.appendChild(message);
+    const thread = getActiveAssistantThread();
+    assistantMessagesElement.replaceChildren();
+    const messages = thread?.messages || [];
+    if (!messages.length) {
+        const welcome = document.createElement('section');
+        welcome.className = 'ai-assistant-welcome';
+        const icon = document.createElement('span');
+        icon.className = 'ai-assistant-welcome-icon';
+        icon.textContent = '✦';
+        const heading = document.createElement('h3');
+        heading.textContent = 'Dein Assistent für die Hütte';
+        const description = document.createElement('p');
+        description.textContent = 'Ich helfe dir mit Fragen zur App. Admins können Aktionen vorbereiten – ausgeführt wird erst nach deiner Bestätigung.';
+        welcome.append(icon, heading, description);
+        assistantMessagesElement.appendChild(welcome);
+    }
+    messages.forEach((message, index) => {
+        const row = document.createElement('article');
+        row.className = `ai-assistant-message-row ${message.role}`;
+        const bubble = document.createElement('div');
+        bubble.className = `ai-assistant-message ${message.role}`;
+        const meta = document.createElement('div');
+        meta.className = 'ai-assistant-message-meta';
+        const speaker = document.createElement('strong');
+        speaker.textContent = message.role === 'user' ? 'Du' : 'HüttenPortal-Assistent';
+        const timestamp = document.createElement('time');
+        timestamp.dateTime = message.createdAt;
+        timestamp.textContent = formatAssistantTimestamp(message.createdAt);
+        meta.append(speaker, timestamp);
+        const content = document.createElement('div');
+        content.className = 'ai-assistant-message-content';
+        if (message.role === 'assistant') content.innerHTML = renderMarkdownToHtml(message.text);
+        else content.textContent = message.text;
+        bubble.append(meta, content);
+        if (message.failed) {
+            const failed = document.createElement('span');
+            failed.className = 'ai-assistant-message-error';
+            failed.textContent = 'Nicht gesendet';
+            bubble.appendChild(failed);
+        }
+        row.appendChild(bubble);
+        if (message.role === 'assistant') {
+            const toolbar = document.createElement('div');
+            toolbar.className = 'ai-assistant-message-toolbar';
+            const copyButton = document.createElement('button');
+            copyButton.type = 'button';
+            copyButton.className = 'ai-assistant-message-tool';
+            copyButton.dataset.assistantCopy = message.id;
+            copyButton.textContent = 'Kopieren';
+            toolbar.appendChild(copyButton);
+            if (index === messages.length - 1) {
+                const regenerateButton = document.createElement('button');
+                regenerateButton.type = 'button';
+                regenerateButton.className = 'ai-assistant-message-tool';
+                regenerateButton.dataset.assistantRegenerate = 'true';
+                regenerateButton.textContent = 'Neu generieren';
+                toolbar.appendChild(regenerateButton);
+            }
+            row.appendChild(toolbar);
+        } else if (message.failed) {
+            const toolbar = document.createElement('div');
+            toolbar.className = 'ai-assistant-message-toolbar';
+            const retryButton = document.createElement('button');
+            retryButton.type = 'button';
+            retryButton.className = 'ai-assistant-message-tool';
+            retryButton.dataset.assistantRetry = message.id;
+            retryButton.textContent = 'Erneut versuchen';
+            toolbar.appendChild(retryButton);
+            row.appendChild(toolbar);
+        }
+        assistantMessagesElement.appendChild(row);
+    });
     assistantMessagesElement.scrollTop = assistantMessagesElement.scrollHeight;
+    if (assistantSuggestions) assistantSuggestions.classList.toggle('hidden', messages.length > 0);
+    if (assistantAdminPrompt) assistantAdminPrompt.classList.toggle('hidden', currentUserData?.role !== 'admin');
+}
+
+function renderAssistant() {
+    renderAssistantThreadList();
+    renderAssistantMessages();
+    hideAssistantAction();
 }
 
 function setAssistantStatus(message) {
@@ -1609,9 +1802,12 @@ function getAssistantSettingsContext() {
     };
 }
 
-async function askAssistant(message) {
+async function askAssistant(message, currentMessageId) {
     const contextEnabled = currentUserData?.assistantChatContextEnabled === true;
-    const conversation = assistantConversation.slice(0, -1).slice(-6);
+    const conversation = (getActiveAssistantThread()?.messages || [])
+        .filter(item => item.id !== currentMessageId && !item.failed)
+        .slice(-6)
+        .map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', text: item.text }));
     const chatContext = contextEnabled ? getAssistantChatContext() : [];
     const body = {
         message,
@@ -1620,6 +1816,7 @@ async function askAssistant(message) {
         ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext } : {})
     };
     const requestController = new AbortController();
+    assistantActiveRequestController = requestController;
     const requestTimeout = setTimeout(() => requestController.abort(), 35000);
     let response;
     let result;
@@ -1636,11 +1833,16 @@ async function askAssistant(message) {
         result = await response.json().catch(() => null);
     } catch (error) {
         if (requestController.signal.aborted) {
-            throw new Error('Der Assistent hat nach 35 Sekunden nicht geantwortet. Bitte versuche es erneut.');
+            throw new Error(requestController.signal.reason === 'user-stop'
+                ? 'Antwort gestoppt.'
+                : 'Der Assistent hat nach 35 Sekunden nicht geantwortet. Bitte versuche es erneut.');
         }
         throw error;
     } finally {
         clearTimeout(requestTimeout);
+        if (assistantActiveRequestController === requestController) {
+            assistantActiveRequestController = null;
+        }
     }
     if (!response.ok) {
         throw new Error(result?.error || `Der Assistent ist nicht erreichbar (HTTP ${response.status}).`);
@@ -2009,22 +2211,186 @@ async function executeAssistantAction(action) {
     }
 }
 
+async function sendAssistantMessage(text, messageId = '') {
+    if (!auth.currentUser || !currentUserData || assistantActiveRequestController) return;
+    const thread = getActiveAssistantThread() || createAssistantThread();
+    let userMessage = messageId
+        ? thread.messages.find(message => message.id === messageId && message.role === 'user')
+        : null;
+    if (!userMessage) {
+        userMessage = {
+            id: crypto.randomUUID(),
+            role: 'user',
+            text,
+            createdAt: new Date().toISOString()
+        };
+        thread.messages.push(userMessage);
+    } else {
+        userMessage.failed = false;
+    }
+    if (thread.messages.filter(message => message.role === 'user').length === 1) {
+        thread.title = text.trim().replace(/\s+/g, ' ').slice(0, 48) || 'Neue Unterhaltung';
+    }
+    thread.messages = thread.messages.slice(-ASSISTANT_MAX_MESSAGES);
+    thread.updatedAt = new Date().toISOString();
+    persistAssistantThreads();
+    hideAssistantAction();
+    renderAssistant();
+    if (assistantSendButton) assistantSendButton.disabled = true;
+    assistantStopButton?.classList.remove('hidden');
+    setAssistantStatus('Gemini formuliert eine Antwort …');
+    const typing = document.createElement('div');
+    typing.className = 'ai-assistant-typing';
+    typing.setAttribute('role', 'status');
+    typing.setAttribute('aria-label', 'Assistent schreibt');
+    typing.innerHTML = '<span></span><span></span><span></span>';
+    assistantMessagesElement?.appendChild(typing);
+    assistantMessagesElement.scrollTop = assistantMessagesElement.scrollHeight;
+    try {
+        const result = await askAssistant(text, userMessage.id);
+        const assistantMessage = {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            text: result.reply,
+            createdAt: new Date().toISOString()
+        };
+        thread.messages.push(assistantMessage);
+        thread.updatedAt = assistantMessage.createdAt;
+        assistantPendingAction = thread.id === assistantActiveThreadId ? result.action || null : null;
+        persistAssistantThreads();
+        renderAssistant();
+        if (result.action && thread.id === assistantActiveThreadId) showAssistantAction(result.action);
+        if (thread.id === assistantActiveThreadId) {
+            setAssistantStatus(result.actionWarning || (result.chatContextUsed
+                ? 'Der aktuell geöffnete Chatraum wurde entsprechend deiner Profileinstellung berücksichtigt.'
+                : ''));
+        }
+    } catch (error) {
+        userMessage.failed = true;
+        persistAssistantThreads();
+        renderAssistant();
+        console.error('KI-Assistent konnte nicht antworten:', error);
+        setAssistantStatus(error.message === 'Antwort gestoppt.'
+            ? 'Antwort gestoppt. Du kannst es erneut versuchen.'
+            : `Anfrage fehlgeschlagen: ${error.message}`);
+    } finally {
+        typing.remove();
+        assistantActiveRequestController = null;
+        if (assistantSendButton) assistantSendButton.disabled = false;
+        assistantStopButton?.classList.add('hidden');
+        assistantInput?.focus();
+    }
+}
+
 document.getElementById('ai-assistant-open')?.addEventListener('click', () => {
+    if (!getActiveAssistantThread()) createAssistantThread();
     assistantModal?.classList.remove('hidden');
     assistantInput?.focus();
+    renderAssistant();
+});
+document.getElementById('ai-assistant-new-chat')?.addEventListener('click', () => {
+    hideAssistantAction();
+    createAssistantThread();
+    assistantModal?.classList.remove('history-open');
+    assistantInput?.focus();
+});
+document.getElementById('ai-assistant-history-toggle')?.addEventListener('click', () => {
+    assistantModal?.classList.toggle('history-open');
+});
+document.getElementById('ai-assistant-history-back')?.addEventListener('click', () => {
+    assistantModal?.classList.remove('history-open');
+});
+assistantThreadList?.addEventListener('click', event => {
+    const button = event.target.closest('[data-assistant-thread]');
+    if (!button) return;
+    assistantActiveThreadId = button.dataset.assistantThread;
+    assistantModal?.classList.remove('history-open');
+    renderAssistant();
+});
+document.getElementById('ai-assistant-clear-chat')?.addEventListener('click', () => {
+    const thread = getActiveAssistantThread();
+    if (!thread) return;
+    if (!window.confirm(`Unterhaltung „${thread.title}“ löschen?`)) return;
+    assistantThreads = assistantThreads.filter(item => item.id !== thread.id);
+    assistantActiveThreadId = assistantThreads[0]?.id || '';
+    if (!assistantActiveThreadId) createAssistantThread();
+    else {
+        persistAssistantThreads();
+        renderAssistant();
+    }
+    setAssistantStatus('Unterhaltung gelöscht.');
+});
+assistantStopButton?.addEventListener('click', () => assistantActiveRequestController?.abort('user-stop'));
+document.getElementById('ai-assistant-suggestions')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-assistant-prompt]');
+    if (!button || assistantActiveRequestController) return;
+    assistantInput.value = button.dataset.assistantPrompt;
+    assistantForm?.requestSubmit();
+});
+assistantMessagesElement?.addEventListener('click', async event => {
+    const copyButton = event.target.closest('[data-assistant-copy]');
+    if (copyButton) {
+        const message = getActiveAssistantThread()?.messages.find(item => item.id === copyButton.dataset.assistantCopy);
+        if (!message) return;
+        try {
+            await navigator.clipboard.writeText(message.text);
+            setAssistantStatus('Antwort in die Zwischenablage kopiert.');
+        } catch (error) {
+            console.error('Antwort konnte nicht kopiert werden:', error);
+            setAssistantStatus('Kopieren ist in diesem Browser nicht verfügbar.');
+        }
+        return;
+    }
+    if (event.target.closest('[data-assistant-regenerate]')) {
+        const thread = getActiveAssistantThread();
+        if (!thread || assistantActiveRequestController) return;
+        const latestAssistantIndex = thread.messages.findLastIndex(message => message.role === 'assistant');
+        const lastUser = thread.messages[latestAssistantIndex - 1];
+        if (latestAssistantIndex < 0 || lastUser?.role !== 'user') return;
+        thread.messages = thread.messages.slice(0, latestAssistantIndex);
+        persistAssistantThreads();
+        renderAssistant();
+        await sendAssistantMessage(lastUser.text, lastUser.id);
+        return;
+    }
+    const retryButton = event.target.closest('[data-assistant-retry]');
+    if (retryButton) {
+        const thread = getActiveAssistantThread();
+        const message = thread?.messages.find(item => item.id === retryButton.dataset.assistantRetry);
+        if (message && !assistantActiveRequestController) await sendAssistantMessage(message.text, message.id);
+    }
+});
+assistantInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        assistantForm?.requestSubmit();
+    }
+});
+assistantInput?.addEventListener('input', () => {
+    assistantInput.style.height = 'auto';
+    assistantInput.style.height = `${Math.min(assistantInput.scrollHeight, 160)}px`;
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && assistantModal && !assistantModal.classList.contains('hidden')) {
+        assistantModal.classList.add('hidden');
+        assistantModal.classList.remove('history-open');
+        hideAssistantAction();
+    }
 });
 document.getElementById('ai-assistant-close')?.addEventListener('click', () => {
     assistantModal?.classList.add('hidden');
+    assistantModal?.classList.remove('history-open');
     hideAssistantAction();
 });
 assistantModal?.addEventListener('click', event => {
     if (event.target === assistantModal) {
         assistantModal.classList.add('hidden');
+        assistantModal.classList.remove('history-open');
         hideAssistantAction();
     }
 });
 document.getElementById('ai-assistant-cancel-action')?.addEventListener('click', hideAssistantAction);
-assistantForm?.addEventListener('submit', async event => {
+assistantForm?.addEventListener('submit', event => {
     event.preventDefault();
     const message = assistantInput?.value.trim() || '';
     if (!message || message.length > 1600 || !auth.currentUser || !currentUserData) {
@@ -2033,30 +2399,10 @@ assistantForm?.addEventListener('submit', async event => {
             : 'Gib eine Nachricht mit höchstens 1.600 Zeichen ein.');
         return;
     }
-    hideAssistantAction();
+    if (assistantActiveRequestController) return;
     assistantInput.value = '';
-    assistantConversation.push({ role: 'user', text: message });
-    assistantConversation = assistantConversation.slice(-16);
-    appendAssistantMessage('user', message);
-    const sendButton = document.getElementById('ai-assistant-send');
-    if (sendButton) sendButton.disabled = true;
-    setAssistantStatus('Gemini formuliert eine Antwort …');
-    try {
-        const result = await askAssistant(message);
-        assistantConversation.push({ role: 'model', text: result.reply });
-        appendAssistantMessage('assistant', result.reply);
-        if (result.action) showAssistantAction(result.action);
-        setAssistantStatus(result.chatContextUsed
-            ? 'Der aktuell geöffnete Chatraum wurde entsprechend deiner Profileinstellung berücksichtigt.'
-            : '');
-    } catch (error) {
-        assistantConversation.pop();
-        console.error('KI-Assistent konnte nicht antworten:', error);
-        setAssistantStatus(`Anfrage fehlgeschlagen: ${error.message}`);
-    } finally {
-        if (sendButton) sendButton.disabled = false;
-        assistantInput?.focus();
-    }
+    assistantInput.style.height = 'auto';
+    void sendAssistantMessage(message);
 });
 assistantConfirmButton?.addEventListener('click', async () => {
     const action = assistantPendingAction;
@@ -2065,11 +2411,33 @@ assistantConfirmButton?.addEventListener('click', async () => {
     assistantConfirmButton.disabled = true;
     setAssistantStatus('Aktion wird ausgeführt …');
     try {
-        appendAssistantMessage('assistant', await executeAssistantAction(action));
+        const confirmation = await executeAssistantAction(action);
+        const thread = getActiveAssistantThread();
+        if (thread) {
+            thread.messages.push({
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                text: confirmation,
+                createdAt: new Date().toISOString()
+            });
+            thread.updatedAt = new Date().toISOString();
+            persistAssistantThreads();
+            renderAssistant();
+        }
         setAssistantStatus('Bestätigte Aktion erfolgreich ausgeführt.');
     } catch (error) {
         console.error('Bestätigte KI-Aktion konnte nicht ausgeführt werden:', error);
-        appendAssistantMessage('assistant', `Die Aktion konnte nicht ausgeführt werden: ${error.message}`);
+        const thread = getActiveAssistantThread();
+        if (thread) {
+            thread.messages.push({
+                id: crypto.randomUUID(),
+                role: 'assistant',
+                text: `Die Aktion konnte nicht ausgeführt werden: ${error.message}`,
+                createdAt: new Date().toISOString()
+            });
+            persistAssistantThreads();
+            renderAssistant();
+        }
         setAssistantStatus('Es wurden keine weiteren Aktionen ausgeführt.');
     } finally {
         assistantConfirmButton.disabled = false;
@@ -3316,6 +3684,7 @@ onAuthStateChanged(auth, async (user) => {
         guestRequestSection.classList.add('hidden');
         try {
             currentUserData = await ensureUserDocument(user);
+            loadAssistantThreads(user.uid);
         } catch (error) {
             console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
             authMessage.style.color = 'var(--danger)';
@@ -3339,9 +3708,14 @@ onAuthStateChanged(auth, async (user) => {
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
-        assistantConversation = [];
+        assistantActiveRequestController?.abort('user-logout');
+        assistantActiveRequestController = null;
+        assistantThreads = [];
+        assistantActiveThreadId = '';
         assistantPendingAction = null;
         document.getElementById('ai-assistant-modal')?.classList.add('hidden');
+        assistantMessagesElement?.replaceChildren();
+        assistantThreadList?.replaceChildren();
         portalTourStarted = false;
         portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
         portalTourHighlightedElement = null;
