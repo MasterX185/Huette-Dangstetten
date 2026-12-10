@@ -11,6 +11,7 @@ npx wrangler login
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GITHUB_TOKEN
 npx wrangler secret put GITHUB_PHOTOS_TOKEN
+npx wrangler secret put GEMINI_API_KEY
 openssl rand -hex 32 | npx wrangler secret put MEDIA_SIGNING_SECRET
 npx wrangler deploy
 ```
@@ -22,6 +23,8 @@ Der produktive Worker ist unter `https://huettenportal-image-worker.j-s-schulze.
 Empfängeradressen und Namen stehen im Frontmatter der archivierten Markdown-Datei. `category` und `notification_type` unterscheiden unter anderem Blogbeiträge (`blog`), Chatnachrichten (`chat`) und Einladungen (`invitations`); das Mail-Repository muss deshalb privat bleiben. Bei Einladungen werden nur ausgewählte Empfänger archiviert und angeschrieben; dieselben Adressen bestimmen weiterhin den Zugriff auf die Einladung im Portal.
 
 Der Worker akzeptiert Firebase-ID-Tokens. Für Blog- und Auszeichnungsbild-Uploads sowie globale E-Mail-Einstellungen prüft er `role == "admin"`; Profil-, Chat- und Albumuploads sind für angemeldete Nutzer erlaubt. Profilmedien können Bilder oder unterstützte Videos sein. Auszeichnungs-Thumbnails bleiben Bilder unter `/photo/achievement/...`. Albummedien erscheinen sofort für alle angemeldeten Mitglieder. Nur die hochladende Person oder ein Admin kann ein Albummedium löschen. Vorhandene ImgBB-Bilder werden nicht automatisch verschoben und bleiben bis zum erneuten Hochladen bei ImgBB. Der globale Schalter pausiert neue E-Mail-Aufträge, bricht aber keine bereits laufenden E-Mail-Versände ab und verändert keine In-App-Inhalte.
+
+`GEMINI_API_KEY` ist ausschließlich ein Cloudflare-Worker-Secret und wird für den authentifizierten Endpunkt `/ai/chat` benötigt. Der Assistent liefert Antworten und erlaubte Aktionsvorschläge, führt aber selbst keine Datenänderungen aus. Der Browser zeigt jede Aktion zur Bestätigung an und schreibt sie anschließend mit dem angemeldeten Firebase-Konto; Firestore-Regeln bleiben maßgeblich. Eine Nutzerpräferenz `assistantChatContextEnabled` muss ausdrücklich aktiviert sein, damit höchstens die letzten 20 Textnachrichten des aktuell ausgewählten und für den Nutzer zugänglichen Chatraums an Gemini übermittelt werden. Ist die Präferenz nicht aktiv, ignoriert der Worker mitgesendeten Chat-Kontext.
 
 Für Push bei geschlossener App muss ein Nutzer Push im Profil aktivieren und die Browser-Berechtigung erteilen. Ein Admin hinterlegt dafür unter **Profil > Push-Schlüssel (VAPID) für Offline-Push** den öffentlichen Web-Push-Schlüssel aus den Firebase-Projekteinstellungen. Der Worker versendet Push über FCM; das Gerät benötigt weiterhin eine Internetverbindung. Der Service Worker `firebase-messaging-sw.js` muss an der Website-Wurzel erreichbar sein.
 

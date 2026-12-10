@@ -337,6 +337,39 @@
             </button>
         </nav>
 
+        <button id="ai-assistant-open" class="ai-assistant-launcher" type="button" aria-label="KI-Assistent öffnen" aria-controls="ai-assistant-modal">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg>
+            <span>KI</span>
+        </button>
+        <section id="ai-assistant-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ai-assistant-title">
+            <div class="modal-box ai-assistant-modal">
+                <header class="ai-assistant-header">
+                    <div>
+                        <h2 id="ai-assistant-title">HüttenPortal-Assistent</h2>
+                        <p class="settings-hint">Fragen zur App und Hilfe bei Einstellungen. Aktionen werden erst nach deiner Bestätigung ausgeführt.</p>
+                    </div>
+                    <button id="ai-assistant-close" class="small-btn btn-secondary" type="button" aria-label="Assistent schließen">×</button>
+                </header>
+                <div id="ai-assistant-messages" class="ai-assistant-messages" role="log" aria-live="polite" aria-relevant="additions">
+                    <p class="ai-assistant-message assistant">Hallo! Ich kann Fragen zum HüttenPortal beantworten und dir bei deinen Einstellungen helfen. Admins können außerdem Aufgaben, Getränkebuchungen und Lagerbestände vorbereiten.</p>
+                </div>
+                <section id="ai-assistant-action" class="ai-assistant-action hidden" aria-label="Vorgeschlagene Aktion">
+                    <strong>Vorschau – noch nichts wurde geändert</strong>
+                    <p id="ai-assistant-action-description"></p>
+                    <div class="ai-assistant-action-buttons">
+                        <button id="ai-assistant-confirm" class="btn-primary" type="button">Bestätigen und ausführen</button>
+                        <button id="ai-assistant-cancel-action" class="small-btn btn-secondary" type="button">Verwerfen</button>
+                    </div>
+                </section>
+                <form id="ai-assistant-form" class="ai-assistant-form">
+                    <label class="sr-only" for="ai-assistant-input">Nachricht an den Assistenten</label>
+                    <textarea id="ai-assistant-input" rows="2" maxlength="1600" placeholder="Was möchtest du wissen oder ändern?" required></textarea>
+                    <button id="ai-assistant-send" class="btn-primary" type="submit">Senden</button>
+                </form>
+                <p id="ai-assistant-status" class="ai-assistant-status" role="status" aria-live="polite"></p>
+            </div>
+        </section>
+
         <!-- Tab: Startseite -->
         <div id="tab-home-content" class="container">
             <header style="margin-bottom:20px; padding:0 4px;">
@@ -708,6 +741,15 @@
         <div id="tab-profile-content" class="container hidden">
             <div class="card">
                 <h3>Einstellungen</h3>
+                <div class="settings-section">
+                    <h4 class="settings-title">KI-Assistent</h4>
+                    <p class="settings-hint">Optional: Wenn aktiviert, kann der Assistent die letzten Textnachrichten des aktuell geöffneten Chatraums an Googles Gemini senden. Standardmäßig aus; Medien und andere Chatrooms werden nicht einbezogen.</p>
+                    <label class="notification-option">
+                        <input type="checkbox" id="assistant-chat-context-enabled">
+                        <span>Aktuellen Chatverlauf für Antworten verwenden</span>
+                    </label>
+                    <span id="assistant-chat-context-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
+                </div>
                 <div class="settings-section">
                     <h4 class="settings-title">Navigation</h4>
                     <p class="settings-hint">Zeige die Hauptnavigation kompakt am unteren Bildschirmrand statt im Seitenmenü.</p>

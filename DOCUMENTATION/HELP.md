@@ -13,6 +13,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
 * **Darstellung:** Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design mit mehrschichtigen Lichtreflexen und einem Browser-kompatiblen Fallback. Über **Erscheinungsbild** kannst du weiterhin ein anderes Design sowie den hellen oder dunklen Modus auswählen.
 * **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
+* **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Änderungen werden zunächst als Vorschau angezeigt und erst nach deiner Bestätigung ausgeführt.
 
 ---
 
@@ -82,6 +83,7 @@ Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien 
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
+* **Chat-Kontext für den KI-Assistenten:** Optional und standardmäßig deaktiviert. Wenn du zustimmst, kann Gemini die letzten Textnachrichten des aktuell geöffneten Chatraums für eine Antwort erhalten. Medien und andere Chatrooms werden nicht einbezogen. Du kannst die Zustimmung jederzeit wieder ausschalten.
 * **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Deine Auswahl wird für dein Konto gespeichert.
 * **Zurück navigieren:** Der Zurück-Pfeil im Browser oder die Zurück-Taste auf Android führt durch zuvor geöffnete Bereiche. Im Chat führt Zurück zuerst von einem geöffneten Chatraum zur Chatliste; ein geöffnetes Seitenmenü wird zuerst geschlossen. Am Anfang des Verlaufs greift die normale Browsernavigation.
 * **Profilbild:** Lade ein eigenes Bild (bis 10 MB) oder Video (bis 50 MB) hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
@@ -112,6 +114,7 @@ Im Tab **Rangliste** sehen alle angemeldeten Mitglieder die Ausgaben und Geträn
 Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einzelkäufe, Flatrate-Getränke, Geschenke und gekaufte Flatrates. Getränke und Flatrate-Käufe werden als getrennte Buchungen gespeichert.
 
 ### Getränkesystem verwalten (Nur für Admins)
+* Der KI-Assistent kann nach ausdrücklicher Bestätigung Aufgaben erstellen, Getränkekäufe für Mitglieder buchen sowie Inventurwerte für Getränke und Zutaten speichern. Namen und Mengen werden vor dem Speichern in einer Vorschau angezeigt; die vorhandenen Admin-Berechtigungen gelten weiterhin.
 * Ein Hüttenfest wird durch eine bestehende Einladung identifiziert. Für ein neues Fest muss daher eine Einladung angelegt werden.
 * Getränke und Flatrates lassen sich erstellen, bearbeiten, archivieren oder endgültig löschen. Löschungen und Änderungen werden im Admin-Auditprotokoll festgehalten; aktive Flatrates müssen zuerst von einem Getränk getrennt werden, bevor dieses gelöscht oder archiviert werden kann.
 * Über **Produkte & Preise** im Admin-Panel oder **Produkte & Flatrates verwalten** in der Kasse öffnest du die zentrale Katalogverwaltung.
