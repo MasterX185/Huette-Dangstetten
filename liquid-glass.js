@@ -23,6 +23,7 @@ const ROOT_CONFIGS = [
 
 const instances = new Map();
 const pending = new Map();
+const activeElements = new WeakMap();
 
 function isVisible(element) {
     if (!element || !element.isConnected) return false;
@@ -46,31 +47,69 @@ function configureGlass(element) {
     const radius = parseFloat(
         getComputedStyle(element).borderTopLeftRadius
     ) || 24;
+    const compact = element.classList.contains('app-bar')
+        || element.classList.contains('app-menu')
+        || element.id === 'bottom-nav'
+        || element.classList.contains('admin-topbar')
+        || element.classList.contains('admin-panel-tabs');
 
     element.dataset.config = JSON.stringify({
-        blurAmount: 0.18,
-        refraction: 0.78,
-        chromAberration: 0.035,
-        edgeHighlight: 0.18,
-        specular: 0.22,
-        fresnel: 0.95,
-        distortion: 0.015,
+        blurAmount: compact ? 0.14 : 0.20,
+        refraction: compact ? 0.72 : 0.58,
+        chromAberration: compact ? 0.028 : 0.018,
+        edgeHighlight: compact ? 0.22 : 0.14,
+        specular: compact ? 0.28 : 0.18,
+        fresnel: 0.92,
+        distortion: 0.012,
 
         cornerRadius: radius,
         zRadius: Math.min(24, radius),
 
         opacity: 0.96,
-        saturation: 0.15,
-        tintStrength: 0.05,
+        saturation: 0.12,
+        tintStrength: 0.04,
         brightness: 0.02,
 
-        shadowOpacity: 0.20,
-        shadowSpread: 12,
-        shadowOffsetY: 3,
+        shadowOpacity: compact ? 0.22 : 0.16,
+        shadowSpread: compact ? 12 : 16,
+        shadowOffsetY: compact ? 3 : 4,
 
         floating: false,
         button: false
     });
+}
+
+function discoverDynamicRoots() {
+    const configs = [];
+
+    for (const config of ROOT_CONFIGS) {
+        configs.push(config);
+    }
+
+    const rootSelectors = [
+        '#auth-section',
+        '#guest-request-section',
+        '.modal-overlay',
+        '.container'
+    ];
+
+    for (const rootSelector of rootSelectors) {
+        for (const root of document.querySelectorAll(rootSelector)) {
+            const glassSelectors = [
+                ':scope > .card',
+                ':scope > .chat-container',
+                ':scope > .modal-box'
+            ];
+
+            configs.push({
+                getRoot: () => root,
+                selectors: glassSelectors,
+                dynamic: true
+            });
+        }
+    }
+
+    return configs;
 }
 
 async function startGlass(root, elements) {
@@ -102,12 +141,17 @@ async function startGlass(root, elements) {
         if (
             html.dataset.design !== 'liquid'
             || !root.isConnected
+            || !isVisible(root)
         ) {
             instance.destroy();
             return;
         }
 
         instances.set(root, instance);
+        activeElements.set(root, elements);
+        elements.forEach(element => {
+            element.dataset.lgActive = 'true';
+        });
 
         console.info(
             '[LiquidGlass] Aktiviert:',
@@ -129,7 +173,28 @@ function stopGlass() {
         instance.destroy();
     }
 
+    for (const elements of [...document.querySelectorAll('[data-lg-active="true"]')]) {
+        delete elements.dataset.lgActive;
+    }
+
     instances.clear();
+}
+
+function stopRoot(root) {
+    const instance = instances.get(root);
+
+    if (instance) {
+        instance.destroy();
+        instances.delete(root);
+    }
+
+    const elements = activeElements.get(root);
+    if (elements) {
+        elements.forEach(element => {
+            delete element.dataset.lgActive;
+        });
+        activeElements.delete(root);
+    }
 }
 
 function syncLiquidGlass() {
@@ -138,7 +203,10 @@ function syncLiquidGlass() {
         return;
     }
 
-    for (const config of ROOT_CONFIGS) {
+    const configs = discoverDynamicRoots();
+    const activeRoots = new Set();
+
+    for (const config of configs) {
         const root = config.getRoot();
 
         if (!isVisible(root)) continue;
@@ -150,7 +218,14 @@ function syncLiquidGlass() {
 
         if (elements.length === 0) continue;
 
+        activeRoots.add(root);
         startGlass(root, elements);
+    }
+
+    for (const root of instances.keys()) {
+        if (!activeRoots.has(root)) {
+            stopRoot(root);
+        }
     }
 }
 
