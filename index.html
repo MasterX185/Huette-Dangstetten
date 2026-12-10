@@ -343,30 +343,59 @@
         </button>
         <section id="ai-assistant-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ai-assistant-title">
             <div class="modal-box ai-assistant-modal">
-                <header class="ai-assistant-header">
-                    <div>
-                        <h2 id="ai-assistant-title">HüttenPortal-Assistent</h2>
-                        <p class="settings-hint">Fragen zur App und Hilfe bei Einstellungen. Aktionen werden erst nach deiner Bestätigung ausgeführt.</p>
+                <aside id="ai-assistant-sidebar" class="ai-assistant-sidebar" aria-label="Gesprächsverlauf">
+                    <div class="ai-assistant-sidebar-head">
+                        <strong>Deine Unterhaltungen</strong>
+                        <button id="ai-assistant-new-chat" class="small-btn btn-secondary" type="button" aria-label="Neue Unterhaltung" title="Neue Unterhaltung">+</button>
                     </div>
-                    <button id="ai-assistant-close" class="small-btn btn-secondary" type="button" aria-label="Assistent schließen">×</button>
-                </header>
-                <div id="ai-assistant-messages" class="ai-assistant-messages" role="log" aria-live="polite" aria-relevant="additions">
-                    <p class="ai-assistant-message assistant">Hallo! Ich kann Fragen zum HüttenPortal beantworten und dir bei deinen Einstellungen helfen. Admins können außerdem Aufgaben, Getränkebuchungen und Lagerbestände vorbereiten.</p>
-                </div>
-                <section id="ai-assistant-action" class="ai-assistant-action hidden" aria-label="Vorgeschlagene Aktion">
-                    <strong>Vorschau – noch nichts wurde geändert</strong>
-                    <p id="ai-assistant-action-description"></p>
-                    <div class="ai-assistant-action-buttons">
-                        <button id="ai-assistant-confirm" class="btn-primary" type="button">Bestätigen und ausführen</button>
-                        <button id="ai-assistant-cancel-action" class="small-btn btn-secondary" type="button">Verwerfen</button>
+                    <div id="ai-assistant-thread-list" class="ai-assistant-thread-list"></div>
+                    <p class="ai-assistant-privacy-note">Gespräche werden nur in diesem Browser gespeichert und beim Abmelden nicht übertragen.</p>
+                    <button id="ai-assistant-history-back" class="small-btn btn-secondary ai-assistant-history-back" type="button">Zur Unterhaltung</button>
+                </aside>
+                <main class="ai-assistant-main">
+                    <header class="ai-assistant-header">
+                        <button id="ai-assistant-history-toggle" class="small-btn btn-secondary ai-assistant-history-toggle" type="button" aria-label="Gesprächsverlauf öffnen" aria-controls="ai-assistant-sidebar">☰</button>
+                        <div class="ai-assistant-heading">
+                            <span class="ai-assistant-eyebrow">HÜTTENPORTAL · KI-ASSISTENT</span>
+                            <h2 id="ai-assistant-title">Wie kann ich helfen?</h2>
+                            <p class="settings-hint">Fragen, Einstellungen und Admin-Aufgaben – Änderungen erst nach deiner Bestätigung.</p>
+                        </div>
+                        <div class="ai-assistant-header-actions">
+                            <button id="ai-assistant-clear-chat" class="small-btn btn-secondary" type="button" aria-label="Diese Unterhaltung löschen" title="Diese Unterhaltung löschen">Löschen</button>
+                            <button id="ai-assistant-close" class="small-btn btn-secondary" type="button" aria-label="Assistent schließen">×</button>
+                        </div>
+                    </header>
+                    <div id="ai-assistant-messages" class="ai-assistant-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+                    <section id="ai-assistant-action" class="ai-assistant-action hidden" aria-label="Vorgeschlagene Aktion">
+                        <strong>Vorschau – noch nichts wurde geändert</strong>
+                        <p id="ai-assistant-action-description"></p>
+                        <div class="ai-assistant-action-buttons">
+                            <button id="ai-assistant-confirm" class="btn-primary" type="button">Bestätigen und ausführen</button>
+                            <button id="ai-assistant-cancel-action" class="small-btn btn-secondary" type="button">Verwerfen</button>
+                        </div>
                     </div>
-                </section>
-                <form id="ai-assistant-form" class="ai-assistant-form">
-                    <label class="sr-only" for="ai-assistant-input">Nachricht an den Assistenten</label>
-                    <textarea id="ai-assistant-input" rows="2" maxlength="1600" placeholder="Was möchtest du wissen oder ändern?" required></textarea>
-                    <button id="ai-assistant-send" class="btn-primary" type="submit">Senden</button>
-                </form>
-                <p id="ai-assistant-status" class="ai-assistant-status" role="status" aria-live="polite"></p>
+                    <div id="ai-assistant-suggestions" class="ai-assistant-suggestions" aria-label="Vorschläge">
+                        <button type="button" data-assistant-prompt="Wie ändere ich mein Design und den Dark Mode?">🎨 Design ändern</button>
+                        <button type="button" data-assistant-prompt="Wie funktionieren Einladungen und Zusagen?">📅 Einladungen</button>
+                        <button type="button" data-assistant-prompt="Was kann ich in der App machen?">✨ App entdecken</button>
+                        <button id="ai-assistant-admin-prompt" class="hidden" type="button" data-assistant-prompt="Hilf mir, eine Hütten-Aufgabe zu erstellen. Welche Angaben brauchst du?">🧰 Admin-Aufgabe</button>
+                    </div>
+                    <form id="ai-assistant-form" class="ai-assistant-form">
+                        <label class="sr-only" for="ai-assistant-input">Nachricht an den Assistenten</label>
+                        <textarea id="ai-assistant-input" rows="2" maxlength="1600" placeholder="Frag mich etwas …" required></textarea>
+                        <div class="ai-assistant-composer-footer">
+                            <span>Enter zum Senden · Shift + Enter für neue Zeile</span>
+                            <div>
+                                <button id="ai-assistant-stop" class="small-btn btn-secondary hidden" type="button">Antwort stoppen</button>
+                                <button id="ai-assistant-send" class="btn-primary" type="submit" aria-label="Nachricht senden">
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                                    <span>Senden</span>
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                    <p id="ai-assistant-status" class="ai-assistant-status" role="status" aria-live="polite"></p>
+                </main>
             </div>
         </section>
 
