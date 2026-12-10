@@ -662,9 +662,11 @@ service cloud.firestore {
         changedFields.hasOnly([
           'name', 'email', 'notificationPreferences', 'pushPreferences', 'pushTokens',
           'photoURL', 'design', 'bottomNavigation', 'bottomNavigationItems',
-          'onboardingCompleted'
+          'assistantChatContextEnabled', 'onboardingCompleted'
         ]) &&
         validOwnOnboardingTransition() &&
+        (!changedFields.hasAny(['assistantChatContextEnabled']) ||
+          request.resource.data.assistantChatContextEnabled is bool) &&
         (!changedFields.hasAny(['bottomNavigation']) ||
           request.resource.data.bottomNavigation is bool) &&
         (!changedFields.hasAny(['bottomNavigationItems']) ||
@@ -710,8 +712,10 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           'name', 'email', 'role', 'tags', 'design', 'notificationPreferences',
           'pushPreferences', 'pushTokens', 'bottomNavigation', 'bottomNavigationItems',
-          'onboardingCompleted'
+          'assistantChatContextEnabled', 'onboardingCompleted'
         ]) &&
+        (!request.resource.data.keys().hasAny(['assistantChatContextEnabled']) ||
+          request.resource.data.assistantChatContextEnabled is bool) &&
         (!request.resource.data.keys().hasAny(['onboardingCompleted']) ||
           request.resource.data.get('onboardingCompleted', false) is bool) &&
         (!request.resource.data.keys().hasAny(['bottomNavigation']) ||

@@ -38,6 +38,7 @@ const firebaseConfig = {
 
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
+const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -86,6 +87,8 @@ let homeInvitationError = '';
 let homeAttendedFestivalCount = null;
 let activeSupportDocument = 'help';
 let activeWikiPage = 'Home';
+let assistantConversation = [];
+let assistantPendingAction = null;
 let portalTourStarted = false;
 let portalTourIndex = 0;
 let portalTourRenderSequence = 0;
@@ -481,6 +484,7 @@ async function ensureUserDocument(user, profileDetails = {}) {
                 design: DEFAULT_DESIGN,
                 bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
                 bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
+                assistantChatContextEnabled: false,
                 notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
                 pushPreferences: { ...DEFAULT_PUSH_PREFERENCES },
                 onboardingCompleted: false
@@ -1358,6 +1362,8 @@ const bottomNavigationCheckbox = document.getElementById('bottom-navigation-enab
 const bottomNavigationStatus = document.getElementById('bottom-navigation-status');
 const bottomNavigationItemsStatus = document.getElementById('bottom-navigation-items-status');
 const bottomNavigationItemCheckboxes = document.querySelectorAll('[data-bottom-navigation-item]');
+const assistantChatContextCheckbox = document.getElementById('assistant-chat-context-enabled');
+const assistantChatContextStatus = document.getElementById('assistant-chat-context-status');
 
 function applyNavigationMode(useBottomNavigation) {
     document.documentElement.dataset.navigation = useBottomNavigation ? 'bottom' : 'menu';
@@ -1491,6 +1497,570 @@ async function saveDesignPreference() {
         designSelect.disabled = false;
     }
 }
+
+function renderAssistantChatContextPreference() {
+    if (assistantChatContextCheckbox) {
+        assistantChatContextCheckbox.checked = currentUserData?.assistantChatContextEnabled === true;
+    }
+}
+
+async function saveAssistantChatContextPreference() {
+    if (!assistantChatContextCheckbox || !auth.currentUser || !currentUserData) {
+        if (assistantChatContextStatus) assistantChatContextStatus.innerText = 'Bitte erneut anmelden, um die Einstellung zu speichern.';
+        return;
+    }
+
+    const enabled = assistantChatContextCheckbox.checked;
+    assistantChatContextCheckbox.disabled = true;
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { assistantChatContextEnabled: enabled });
+        currentUserData.assistantChatContextEnabled = enabled;
+        if (assistantChatContextStatus) {
+            assistantChatContextStatus.innerText = enabled
+                ? 'Einwilligung gespeichert. Nur der aktuell geöffnete Chatraum kann für eine Antwort verwendet werden.'
+                : 'Einwilligung widerrufen. Chatverläufe werden nicht an Gemini gesendet.';
+        }
+    } catch (error) {
+        assistantChatContextCheckbox.checked = currentUserData.assistantChatContextEnabled === true;
+        if (assistantChatContextStatus) assistantChatContextStatus.innerText = `Speichern fehlgeschlagen: ${error.message}`;
+        console.error('Einwilligung zur Chat-Kontextnutzung konnte nicht gespeichert werden:', error);
+    } finally {
+        assistantChatContextCheckbox.disabled = false;
+    }
+}
+
+assistantChatContextCheckbox?.addEventListener('change', saveAssistantChatContextPreference);
+
+const assistantModal = document.getElementById('ai-assistant-modal');
+const assistantMessagesElement = document.getElementById('ai-assistant-messages');
+const assistantForm = document.getElementById('ai-assistant-form');
+const assistantInput = document.getElementById('ai-assistant-input');
+const assistantStatus = document.getElementById('ai-assistant-status');
+const assistantActionPanel = document.getElementById('ai-assistant-action');
+const assistantActionDescription = document.getElementById('ai-assistant-action-description');
+const assistantConfirmButton = document.getElementById('ai-assistant-confirm');
+
+function appendAssistantMessage(role, text) {
+    if (!assistantMessagesElement) return;
+    const message = document.createElement('p');
+    message.className = `ai-assistant-message ${role}`;
+    message.textContent = text;
+    assistantMessagesElement.appendChild(message);
+    assistantMessagesElement.scrollTop = assistantMessagesElement.scrollHeight;
+}
+
+function setAssistantStatus(message) {
+    if (assistantStatus) assistantStatus.textContent = message;
+}
+
+function hideAssistantAction() {
+    assistantPendingAction = null;
+    assistantActionPanel?.classList.add('hidden');
+    if (assistantActionDescription) assistantActionDescription.textContent = '';
+}
+
+function summarizeAssistantAction(action) {
+    switch (action?.type) {
+        case 'set_setting':
+            return `Einstellung „${action.setting}“ auf ${JSON.stringify(action.value)} setzen.`;
+        case 'create_task':
+            return `Aufgabe: ${action.title}\nZugewiesen an: ${action.assignedTo.join(', ')}${action.dueDate ? `\nFällig: ${action.dueDate}` : ''}${action.description ? `\n\n${action.description}` : ''}`;
+        case 'record_drink_purchase':
+            return `${action.quantity} × ${action.drinkName} für ${action.memberName} beim Fest „${action.eventName}“ buchen.`;
+        case 'set_inventory_count':
+            return `Inventur für ${action.drinkName}: ${action.stockQuantity} ${action.stockUnit}.`;
+        case 'set_ingredient_inventory':
+            return `Lagerbestand für ${action.ingredientName} auf ${action.bottleCount} Flaschen setzen.`;
+        default:
+            return '';
+    }
+}
+
+function showAssistantAction(action) {
+    const description = summarizeAssistantAction(action);
+    if (!description || !assistantActionPanel || !assistantActionDescription) {
+        hideAssistantAction();
+        return;
+    }
+    assistantPendingAction = action;
+    assistantActionDescription.textContent = description;
+    assistantActionPanel.classList.remove('hidden');
+}
+
+function getAssistantChatContext() {
+    if (currentUserData?.assistantChatContextEnabled !== true) return [];
+    return activeChatMessages
+        .filter(message => !message.hasPendingWrites && typeof message.data?.text === 'string')
+        .slice(-20)
+        .map(message => ({
+            sender: String(message.data.senderName || 'Nutzer').slice(0, 80),
+            text: message.data.text.slice(0, 400)
+        }));
+}
+
+function getAssistantSettingsContext() {
+    return {
+        design: currentUserData?.design || DEFAULT_DESIGN,
+        theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+        bottomNavigation: Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION),
+        bottomNavigationItems: normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems),
+        emailNotifications: currentUserData?.notificationPreferences?.emailEnabled !== false,
+        pushNotifications: currentUserData?.pushPreferences?.pushEnabled === true
+    };
+}
+
+async function askAssistant(message) {
+    const contextEnabled = currentUserData?.assistantChatContextEnabled === true;
+    const conversation = assistantConversation.slice(0, -1).slice(-6);
+    const chatContext = contextEnabled ? getAssistantChatContext() : [];
+    const body = {
+        message,
+        conversation,
+        settings: getAssistantSettingsContext(),
+        ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext } : {})
+    };
+    const response = await fetch(AI_ASSISTANT_WORKER_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+        throw new Error(result?.error || `Der Assistent ist nicht erreichbar (HTTP ${response.status}).`);
+    }
+    if (typeof result?.reply !== 'string' || !result.reply.trim()) {
+        throw new Error('Der Assistent hat keine gültige Antwort zurückgegeben.');
+    }
+    return result;
+}
+
+function findUniqueNamedRecord(records, requestedName, fields, label) {
+    if (typeof requestedName !== 'string' || !requestedName.trim()) {
+        throw new Error(`Bitte gib einen Namen für ${label} an.`);
+    }
+    const normalizedName = requestedName.trim().toLocaleLowerCase('de');
+    const matches = records.filter(record =>
+        fields.some(field =>
+            typeof record[field] === 'string' &&
+            record[field].trim().toLocaleLowerCase('de') === normalizedName
+        )
+    );
+    if (matches.length !== 1) {
+        throw new Error(matches.length
+            ? `„${requestedName}“ ist nicht eindeutig. Bitte verwende einen vollständigen Namen.`
+            : `„${requestedName}“ wurde nicht gefunden. Bitte prüfe die Bezeichnung.`);
+    }
+    return matches[0];
+}
+
+function requireAssistantAdmin() {
+    if (currentUserData?.role !== 'admin' || !auth.currentUser) {
+        throw new Error('Diese Aktion ist nur für angemeldete Admins verfügbar.');
+    }
+}
+
+async function executeAssistantSetting(action) {
+    if (!auth.currentUser || !currentUserData) throw new Error('Bitte melde dich erneut an.');
+    const userRef = doc(db, 'users', auth.currentUser.uid);
+    const value = action.value;
+    switch (action.setting) {
+        case 'design':
+            if (typeof value !== 'string' || !AVAILABLE_DESIGNS.includes(value)) {
+                throw new Error('Dieses Design ist nicht verfügbar.');
+            }
+            await updateDoc(userRef, { design: value });
+            currentUserData.design = value;
+            applyDesign(value);
+            return `Das Design wurde auf „${value}“ geändert.`;
+        case 'theme':
+            if (!['light', 'dark'].includes(value)) throw new Error('Dieses Farbschema ist ungültig.');
+            applyTheme(value);
+            return `Das Farbschema wurde auf „${value === 'dark' ? 'Dunkel' : 'Hell'}“ geändert.`;
+        case 'bottomNavigation':
+            if (typeof value !== 'boolean') throw new Error('Die Navigations-Einstellung ist ungültig.');
+            await updateDoc(userRef, { bottomNavigation: value });
+            currentUserData.bottomNavigation = value;
+            applyNavigationMode(value);
+            return `Die untere Navigationsleiste wurde ${value ? 'aktiviert' : 'deaktiviert'}.`;
+        case 'bottomNavigationItems': {
+            if (!Array.isArray(value) || !value.length ||
+                value.some(item => typeof item !== 'string' || !BOTTOM_NAV_ITEMS.some(option => option.id === item))) {
+                throw new Error('Die Auswahl der Navigationsbereiche ist ungültig.');
+            }
+            const selectedItems = [...new Set(value)];
+            if (selectedItems.length !== value.length ||
+                (currentUserData.role !== 'admin' && selectedItems.some(item =>
+                    BOTTOM_NAV_ITEMS.find(option => option.id === item)?.adminOnly))) {
+                throw new Error('Die Navigationsauswahl enthält ungültige oder nicht verfügbare Bereiche.');
+            }
+            await updateDoc(userRef, { bottomNavigationItems: selectedItems });
+            currentUserData.bottomNavigationItems = selectedItems;
+            applyBottomNavigationItems();
+            return 'Die Bereiche der unteren Navigation wurden aktualisiert.';
+        }
+        case 'emailNotifications':
+            if (typeof value !== 'boolean') throw new Error('Die E-Mail-Einstellung ist ungültig.');
+            {
+                const notificationPreferences = {
+                ...DEFAULT_NOTIFICATION_PREFERENCES,
+                ...(currentUserData.notificationPreferences || {}),
+                emailEnabled: value
+                };
+                await updateDoc(userRef, { notificationPreferences });
+                currentUserData.notificationPreferences = notificationPreferences;
+            }
+            renderNotificationSettings();
+            return `E-Mail-Benachrichtigungen wurden ${value ? 'aktiviert' : 'deaktiviert'}.`;
+        case 'pushNotifications':
+            if (typeof value !== 'boolean') throw new Error('Die Push-Einstellung ist ungültig.');
+            {
+                const pushPreferences = {
+                ...DEFAULT_PUSH_PREFERENCES,
+                ...(currentUserData.pushPreferences || {}),
+                pushEnabled: value
+                };
+                await updateDoc(userRef, { pushPreferences });
+                currentUserData.pushPreferences = pushPreferences;
+            }
+            renderNotificationSettings();
+            return `Push-Benachrichtigungen wurden ${value ? 'aktiviert' : 'deaktiviert'}.`;
+        default:
+            throw new Error('Diese Einstellung darf der Assistent nicht ändern.');
+    }
+}
+
+async function executeAssistantTask(action) {
+    requireAssistantAdmin();
+    if (typeof action.title !== 'string' || !action.title.trim() || action.title.length > 200 ||
+        typeof action.description !== 'string' || action.description.length > 2000 ||
+        typeof action.dueDate !== 'string' ||
+        (action.dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(action.dueDate) ||
+            new Date(`${action.dueDate}T00:00:00Z`).toISOString().slice(0, 10) !== action.dueDate)) ||
+        !Array.isArray(action.assignedTo) || !action.assignedTo.length || action.assignedTo.length > 100) {
+        throw new Error('Die Aufgabendaten sind unvollständig oder ungültig.');
+    }
+    const userSnapshot = await getDocs(collection(db, 'users'));
+    const users = userSnapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
+    const assignedUsers = action.assignedTo.map(name =>
+        findUniqueNamedRecord(users, name, ['name', 'email'], 'die Zuweisung')
+    );
+    const assignedUserIds = [...new Set(assignedUsers.map(user => user.id))];
+    if (assignedUserIds.length !== assignedUsers.length) {
+        throw new Error('Eine Person wurde mehrfach zugewiesen.');
+    }
+    await addDoc(collection(db, 'hutTasks'), {
+        title: action.title.trim(),
+        description: action.description.trim(),
+        dueDate: action.dueDate,
+        assignedUserIds,
+        createdBy: auth.currentUser.uid,
+        createdByName: currentUserData.name || auth.currentUser.email || 'Admin',
+        createdAt: serverTimestamp()
+    });
+
+    try {
+        const result = await dispatchNotifications(
+            auth.currentUser,
+            'taskAssignments',
+            assignedUserIds,
+            'Du wurdest einer Hütten-Aufgabe zugewiesen',
+            `Aufgabe: ${action.title.trim()}${action.dueDate ? ` · Fällig am ${new Date(`${action.dueDate}T00:00:00`).toLocaleDateString('de-DE')}` : ''}`,
+            { url: new URL('admin.html?view=tasks', document.baseURI).href }
+        );
+        const deliveryErrors = [...(result?.emailErrors || []), ...(result?.pushErrors || [])];
+        if (deliveryErrors.length) {
+            const firstError = deliveryErrors[0];
+            const message = typeof firstError === 'string'
+                ? firstError
+                : firstError.message || firstError.code || 'Unbekannter Fehler';
+            return `Die Aufgabe wurde erstellt, aber eine Benachrichtigung ist fehlgeschlagen: ${message}`;
+        }
+    } catch (error) {
+        console.error('Aufgabe wurde erstellt, Benachrichtigung konnte aber nicht versendet werden:', error);
+        return `Die Aufgabe wurde erstellt, aber Benachrichtigungen konnten nicht versendet werden: ${error.message}`;
+    }
+    return `Die Aufgabe „${action.title.trim()}“ wurde erstellt.`;
+}
+
+async function executeAssistantDrinkBooking(action) {
+    requireAssistantAdmin();
+    if (!Number.isInteger(action.quantity) || action.quantity < 1 || action.quantity > 20) {
+        throw new Error('Die Buchungsmenge muss zwischen 1 und 20 liegen.');
+    }
+    const [usersSnapshot, drinksSnapshot, invitationsSnapshot] = await Promise.all([
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'drinks')),
+        getDocs(collection(db, 'invitations'))
+    ]);
+    const users = usersSnapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
+    const drinks = drinksSnapshot.docs.map(drinkDoc => ({ id: drinkDoc.id, ...drinkDoc.data() }));
+    const invitations = invitationsSnapshot.docs.map(invitationDoc => ({ id: invitationDoc.id, ...invitationDoc.data() }));
+    const targetUser = findUniqueNamedRecord(users, action.memberName, ['name', 'email'], 'das Mitglied');
+    const drink = findUniqueNamedRecord(drinks, action.drinkName, ['name'], 'das Getränk');
+    const invitation = findUniqueNamedRecord(invitations, action.eventName, ['subject', 'title', 'eventName', 'name'], 'das Hüttenfest');
+    if (invitation.endedAt) throw new Error('Dieses Hüttenfest wurde bereits beendet.');
+    if (drink.active === false) throw new Error('Dieses Getränk ist nicht mehr aktiv.');
+
+    const entryRefs = Array.from({ length: action.quantity }, () => doc(collection(db, 'drinkEntries')));
+    await runTransaction(db, async transaction => {
+        const drinkRef = doc(db, 'drinks', drink.id);
+        const userRef = doc(db, 'users', targetUser.id);
+        const invitationRef = doc(db, 'invitations', invitation.id);
+        const [drinkSnapshot, userDoc, invitationDoc] = await Promise.all([
+            transaction.get(drinkRef),
+            transaction.get(userRef),
+            transaction.get(invitationRef)
+        ]);
+        if (!drinkSnapshot.exists() || !userDoc.exists() || !invitationDoc.exists()) {
+            throw new Error('Getränk, Mitglied oder Hüttenfest ist nicht mehr vorhanden.');
+        }
+        const currentDrink = drinkSnapshot.data();
+        const currentInvitation = invitationDoc.data();
+        if (currentDrink.active === false || !Number.isInteger(currentDrink.priceCents) || currentDrink.priceCents <= 0) {
+            throw new Error('Das Getränk ist nicht mehr buchbar oder hat keinen gültigen Preis.');
+        }
+        if (currentInvitation.endedAt) throw new Error('Dieses Hüttenfest wurde bereits beendet.');
+
+        const recipe = Array.isArray(currentDrink.ingredientRecipe) ? currentDrink.ingredientRecipe : [];
+        if (recipe.length > 20 || recipe.some(component =>
+            typeof component.ingredientId !== 'string' || !Number.isInteger(component.amountMl) || component.amountMl < 1)) {
+            throw new Error('Das Getränkerezept ist ungültig und kann nicht sicher gebucht werden.');
+        }
+        const ingredientIds = [...new Set(recipe.map(component => component.ingredientId))];
+        const ingredientSnapshots = await Promise.all(ingredientIds.map(ingredientId =>
+            transaction.get(doc(db, 'drinkIngredients', ingredientId))
+        ));
+        const ingredientsById = new Map(ingredientSnapshots.map(snapshot =>
+            [snapshot.id, snapshot.exists() ? snapshot.data() : null]
+        ));
+        const ingredientConsumption = recipe.map(component => {
+            const ingredient = ingredientsById.get(component.ingredientId);
+            if (!ingredient || !['auto', 'manual'].includes(ingredient.stockMode)) {
+                throw new Error('Ein Rezeptbestandteil fehlt oder ist ungültig.');
+            }
+            return {
+                ingredientId: component.ingredientId,
+                amountMl: component.amountMl,
+                stockMode: ingredient.stockMode
+            };
+        });
+        const automaticUsage = new Map();
+        ingredientConsumption.forEach(component => {
+            if (component.stockMode === 'auto') {
+                automaticUsage.set(component.ingredientId,
+                    (automaticUsage.get(component.ingredientId) || 0) + component.amountMl * action.quantity);
+            }
+        });
+        automaticUsage.forEach((amountMl, ingredientId) => {
+            const ingredient = ingredientsById.get(ingredientId);
+            const remainingMl = Number(ingredient.remainingMl) - amountMl;
+            if (!Number.isInteger(remainingMl) || remainingMl < -1000000000) {
+                throw new Error(`Der Bestand von „${ingredient.name}“ würde den zulässigen Lagerbereich unterschreiten.`);
+            }
+            transaction.update(doc(db, 'drinkIngredients', ingredientId), {
+                remainingMl,
+                updatedAt: serverTimestamp()
+            });
+        });
+
+        const eventName = currentInvitation.subject || currentInvitation.title ||
+            currentInvitation.eventName || currentInvitation.name;
+        const recordedByName = currentUserData.name || auth.currentUser.email || 'Admin';
+        entryRefs.forEach(entryRef => {
+            transaction.set(entryRef, {
+                recordType: 'drinkIssue',
+                invitationId: invitation.id,
+                eventName,
+                userId: targetUser.id,
+                userName: userDoc.data().name,
+                drinkId: drink.id,
+                drinkName: currentDrink.name,
+                drinkPriceCents: currentDrink.priceCents,
+                drinkAlcoholFree: currentDrink.alcoholFree === true,
+                ...(Number.isInteger(currentDrink.costMilliEuros)
+                    ? { drinkCostMilliEuros: currentDrink.costMilliEuros }
+                    : Number.isInteger(currentDrink.costCents)
+                        ? { drinkCostCents: currentDrink.costCents }
+                        : {}),
+                ...(ingredientConsumption.length ? { ingredientConsumption } : {}),
+                issueType: 'single',
+                flatRatePurchaseId: null,
+                chargedCents: currentDrink.priceCents,
+                checkoutDiscountCents: 0,
+                createdAt: serverTimestamp(),
+                recordedBy: auth.currentUser.uid,
+                recordedByName
+            });
+        });
+    });
+    return `${action.quantity} × ${drink.name} wurde für ${targetUser.name || targetUser.email} gebucht.`;
+}
+
+async function executeAssistantInventoryCount(action) {
+    requireAssistantAdmin();
+    if (!Number.isInteger(action.stockQuantity) || action.stockQuantity < 0 ||
+        action.stockQuantity > 1000000 || typeof action.stockUnit !== 'string' ||
+        !action.stockUnit.trim() || action.stockUnit.trim().length > 32) {
+        throw new Error('Der gezählte Bestand oder die Einheit ist ungültig.');
+    }
+    const drinksSnapshot = await getDocs(collection(db, 'drinks'));
+    const drinks = drinksSnapshot.docs.map(drinkDoc => ({ id: drinkDoc.id, ...drinkDoc.data() }));
+    const drink = findUniqueNamedRecord(drinks, action.drinkName, ['name'], 'das Getränk');
+    const stockUnit = action.stockUnit.trim();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'drinks', drink.id), {
+        stockQuantity: action.stockQuantity,
+        stockUnit,
+        stockCountedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+    });
+    batch.set(doc(collection(db, 'beverageAuditLogs')), {
+        type: 'drink',
+        itemId: drink.id,
+        action: 'updated',
+        before: {
+            stockQuantity: Number.isInteger(drink.stockQuantity) ? drink.stockQuantity : null,
+            stockUnit: drink.stockUnit || 'Stück'
+        },
+        after: { stockQuantity: action.stockQuantity, stockUnit },
+        recordedBy: auth.currentUser.uid,
+        recordedByName: currentUserData.name || auth.currentUser.email || 'Admin',
+        createdAt: serverTimestamp()
+    });
+    await batch.commit();
+    return `Der Bestand von ${drink.name} wurde auf ${action.stockQuantity} ${stockUnit} gesetzt.`;
+}
+
+async function executeAssistantIngredientInventory(action) {
+    requireAssistantAdmin();
+    if (typeof action.bottleCount !== 'number' || !Number.isFinite(action.bottleCount) ||
+        action.bottleCount < 0 || action.bottleCount > 1000000) {
+        throw new Error('Die Flaschenanzahl ist ungültig.');
+    }
+    const ingredientsSnapshot = await getDocs(collection(db, 'drinkIngredients'));
+    const ingredients = ingredientsSnapshot.docs.map(ingredientDoc => ({
+        id: ingredientDoc.id,
+        ...ingredientDoc.data()
+    }));
+    const ingredient = findUniqueNamedRecord(ingredients, action.ingredientName, ['name'], 'den Lagerbestand');
+    const remainingMl = Math.round(action.bottleCount * ingredient.bottleVolumeMl);
+    if (!Number.isSafeInteger(remainingMl) || remainingMl > 1000000000) {
+        throw new Error('Die berechnete Lagermenge liegt außerhalb des zulässigen Bereichs.');
+    }
+    const before = {
+        name: ingredient.name,
+        bottlePriceMilliEuros: ingredient.bottlePriceMilliEuros,
+        bottleVolumeMl: ingredient.bottleVolumeMl,
+        remainingMl: ingredient.remainingMl,
+        stockMode: ingredient.stockMode
+    };
+    const after = { ...before, remainingMl };
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'drinkIngredients', ingredient.id), {
+        remainingMl,
+        updatedAt: serverTimestamp()
+    });
+    batch.set(doc(collection(db, 'beverageAuditLogs')), {
+        type: 'ingredient',
+        itemId: ingredient.id,
+        action: 'updated',
+        before,
+        after,
+        recordedBy: auth.currentUser.uid,
+        recordedByName: currentUserData.name || auth.currentUser.email || 'Admin',
+        createdAt: serverTimestamp()
+    });
+    await batch.commit();
+    return `Der Bestand von ${ingredient.name} wurde auf ${action.bottleCount} Flaschen gesetzt.`;
+}
+
+async function executeAssistantAction(action) {
+    if (!action || typeof action !== 'object') throw new Error('Die vorgeschlagene Aktion ist ungültig.');
+    switch (action.type) {
+        case 'set_setting':
+            return executeAssistantSetting(action);
+        case 'create_task':
+            return executeAssistantTask(action);
+        case 'record_drink_purchase':
+            return executeAssistantDrinkBooking(action);
+        case 'set_inventory_count':
+            return executeAssistantInventoryCount(action);
+        case 'set_ingredient_inventory':
+            return executeAssistantIngredientInventory(action);
+        default:
+            throw new Error('Diese Aktion wird nicht unterstützt.');
+    }
+}
+
+document.getElementById('ai-assistant-open')?.addEventListener('click', () => {
+    assistantModal?.classList.remove('hidden');
+    assistantInput?.focus();
+});
+document.getElementById('ai-assistant-close')?.addEventListener('click', () => {
+    assistantModal?.classList.add('hidden');
+    hideAssistantAction();
+});
+assistantModal?.addEventListener('click', event => {
+    if (event.target === assistantModal) {
+        assistantModal.classList.add('hidden');
+        hideAssistantAction();
+    }
+});
+document.getElementById('ai-assistant-cancel-action')?.addEventListener('click', hideAssistantAction);
+assistantForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const message = assistantInput?.value.trim() || '';
+    if (!message || message.length > 1600 || !auth.currentUser || !currentUserData) {
+        setAssistantStatus(!auth.currentUser
+            ? 'Bitte melde dich an, um den Assistenten zu verwenden.'
+            : 'Gib eine Nachricht mit höchstens 1.600 Zeichen ein.');
+        return;
+    }
+    hideAssistantAction();
+    assistantInput.value = '';
+    assistantConversation.push({ role: 'user', text: message });
+    assistantConversation = assistantConversation.slice(-16);
+    appendAssistantMessage('user', message);
+    const sendButton = document.getElementById('ai-assistant-send');
+    if (sendButton) sendButton.disabled = true;
+    setAssistantStatus('Gemini formuliert eine Antwort …');
+    try {
+        const result = await askAssistant(message);
+        assistantConversation.push({ role: 'model', text: result.reply });
+        appendAssistantMessage('assistant', result.reply);
+        if (result.action) showAssistantAction(result.action);
+        setAssistantStatus(result.chatContextUsed
+            ? 'Der aktuell geöffnete Chatraum wurde entsprechend deiner Profileinstellung berücksichtigt.'
+            : '');
+    } catch (error) {
+        assistantConversation.pop();
+        console.error('KI-Assistent konnte nicht antworten:', error);
+        setAssistantStatus(`Anfrage fehlgeschlagen: ${error.message}`);
+    } finally {
+        if (sendButton) sendButton.disabled = false;
+        assistantInput?.focus();
+    }
+});
+assistantConfirmButton?.addEventListener('click', async () => {
+    const action = assistantPendingAction;
+    if (!action) return;
+    hideAssistantAction();
+    assistantConfirmButton.disabled = true;
+    setAssistantStatus('Aktion wird ausgeführt …');
+    try {
+        appendAssistantMessage('assistant', await executeAssistantAction(action));
+        setAssistantStatus('Bestätigte Aktion erfolgreich ausgeführt.');
+    } catch (error) {
+        console.error('Bestätigte KI-Aktion konnte nicht ausgeführt werden:', error);
+        appendAssistantMessage('assistant', `Die Aktion konnte nicht ausgeführt werden: ${error.message}`);
+        setAssistantStatus('Es wurden keine weiteren Aktionen ausgeführt.');
+    } finally {
+        assistantConfirmButton.disabled = false;
+    }
+});
 
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 applyDesign(DEFAULT_DESIGN);
@@ -2755,6 +3325,9 @@ onAuthStateChanged(auth, async (user) => {
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
+        assistantConversation = [];
+        assistantPendingAction = null;
+        document.getElementById('ai-assistant-modal')?.classList.add('hidden');
         portalTourStarted = false;
         portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
         portalTourHighlightedElement = null;
@@ -2825,6 +3398,7 @@ function updateUIForCurrentUser() {
 
     renderProfileTags();
     renderNotificationSettings();
+    renderAssistantChatContextPreference();
     applyNavigationMode(Boolean(currentUserData.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION));
     const adminEmailControl = document.getElementById('admin-email-control');
     adminEmailControl?.classList.toggle('hidden', !isAdmin);

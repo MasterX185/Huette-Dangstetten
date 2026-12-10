@@ -3214,13 +3214,15 @@
             right: 0;
             bottom: 0;
             left: 0;
-            display: grid;
-            grid-auto-columns: minmax(72px, 1fr);
-            grid-auto-flow: column;
-            grid-template-columns: none;
+            display: flex;
+            align-items: stretch;
             gap: 4px;
             padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
             overflow-x: auto;
+            overflow-y: hidden;
+            overscroll-behavior-x: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-x;
             border-top: 1px solid var(--border);
             background: color-mix(in srgb, var(--surface) 94%, transparent);
             box-shadow: 0 -8px 28px rgba(0, 0, 0, .1);
@@ -3230,7 +3232,8 @@
         :root[data-navigation="bottom"] .bottom-nav-item {
             position: relative;
             display: flex;
-            min-width: 0;
+            flex: 0 0 72px;
+            min-width: 72px;
             min-height: 48px;
             flex-direction: column;
             align-items: center;
@@ -6897,5 +6900,148 @@ input[type="file"]:focus-visible {
 @media (prefers-reduced-motion: reduce) {
     #portal-tour-progress-fill {
         transition: none;
+    }
+}
+
+.ai-assistant-launcher {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 1260;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    min-height: 48px;
+    padding: 0 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--on-primary, #fff);
+    box-shadow: var(--shadow);
+    font-weight: 800;
+}
+
+.ai-assistant-launcher .icon {
+    width: 20px;
+    height: 20px;
+}
+
+:root[data-navigation="bottom"] .ai-assistant-launcher {
+    bottom: calc(86px + env(safe-area-inset-bottom));
+}
+
+.ai-assistant-modal {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(680px, calc(100vw - 28px));
+    max-height: min(86dvh, 760px);
+    overflow: hidden;
+}
+
+.ai-assistant-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.ai-assistant-header h2 {
+    margin-bottom: 5px;
+}
+
+.ai-assistant-header .settings-hint {
+    margin: 0;
+}
+
+.ai-assistant-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 120px;
+    max-height: min(48dvh, 440px);
+    overflow-y: auto;
+    padding: 4px;
+    overscroll-behavior: contain;
+}
+
+.ai-assistant-message {
+    max-width: 90%;
+    margin: 0;
+    padding: 11px 14px;
+    border-radius: 16px;
+    background: var(--surface-container);
+    color: var(--text);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.ai-assistant-message.user {
+    align-self: flex-end;
+    background: var(--primary);
+    color: var(--on-primary, #fff);
+}
+
+.ai-assistant-action {
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    background: var(--surface-container);
+}
+
+.ai-assistant-action p {
+    margin: 6px 0 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.ai-assistant-action-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ai-assistant-action-buttons button {
+    width: auto;
+}
+
+.ai-assistant-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+}
+
+.ai-assistant-form textarea {
+    min-height: 48px;
+    max-height: 140px;
+    resize: vertical;
+}
+
+.ai-assistant-form button {
+    width: auto;
+    min-height: 48px;
+}
+
+.ai-assistant-status {
+    min-height: 1.2em;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+@media (max-width: 520px) {
+    .ai-assistant-modal {
+        padding: 16px;
+    }
+
+    .ai-assistant-form {
+        grid-template-columns: 1fr;
+    }
+
+    .ai-assistant-form button {
+        justify-self: end;
     }
 }
