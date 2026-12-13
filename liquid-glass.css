@@ -1,17 +1,8 @@
-/* ==========================================================================
-   LIQUID GLASS – Apple-Look (iOS 26 / macOS Tahoe)
-   Muss NACH style.css geladen werden. Überschreibt alle früheren
-   data-design="liquid"-Schichten. Dafür wird bewusst !important genutzt,
-   weil style.css das Design über mehrere Ebenen gestapelt hat.
-
-   Zutaten des Apple-Looks:
-   1. Echte Transparenz (wenig Tint, Hintergrund scheint durch)
-   2. Leichte Unschärfe + hohe Sättigung des Hintergrunds
-   3. Refraktion an den Kanten (liquid-glass.js, nur Chromium)
-   4. Spekulares Rim-Light: hell oben links / unten rechts
-   5. Inneres Leuchten entlang der Kante + weicher Schatten
-   6. Schwebende Kapseln (Tab-Bar, App-Bar), Tinted-Glass-Buttons
-   ========================================================================== */
+/* ========================================================================
+   LIQUID GLASS – zurückhaltende, CSS-basierte Glasflächen
+   Muss NACH style.css geladen werden. Unschärfe wird nur auf schwebenden
+   Leisten eingesetzt, um die Darstellung flüssig und gut lesbar zu halten.
+   ======================================================================== */
 
 /* ── Tokens ───────────────────────────────────────────────────────────── */
 html:root[data-design="liquid"] {
@@ -357,45 +348,96 @@ html:root[data-design="liquid"] .modal-overlay {
 @media (prefers-reduced-motion: reduce) {
     html:root[data-design="liquid"] button:active { transform: none; }
 }
-/* Ybouane LiquidGlass: Textauswahl weiterhin ermöglichen */
-html[data-design="liquid"] #app-section,
-html[data-design="liquid"] .admin-app-shell {
-    -webkit-user-select: text !important;
-    user-select: text !important;
+/* Lightweight, restrained glass: reserve backdrop blur for floating chrome. */
+html:root[data-design="liquid"] {
+    --lg-blur: 10px;
+    --lg-sat: 1.25;
+    --lg-panel-fill: color-mix(in srgb, var(--surface) 94%, transparent);
+    --lg-bar-fill: color-mix(in srgb, var(--surface) 78%, transparent);
 }
 
-html[data-design="liquid"] [data-lg-root="true"] {
-    position: relative;
-    isolation: isolate;
+html:root[data-design="liquid"][data-theme="dark"] {
+    --lg-panel-fill: color-mix(in srgb, var(--surface) 92%, transparent);
+    --lg-bar-fill: color-mix(in srgb, var(--surface) 76%, transparent);
 }
 
-html[data-design="liquid"] canvas.liquid-glass-scene {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
+html:root[data-design="liquid"] body {
+    background:
+        radial-gradient(ellipse at 12% 0%, color-mix(in srgb, var(--primary-light) 35%, transparent), transparent 38%),
+        linear-gradient(180deg, var(--background), color-mix(in srgb, var(--background) 96%, var(--primary-light))) !important;
+    background-attachment: scroll !important;
 }
 
-/* Die von WebGL eingefügten Canvas bleiben interaktiv neutral */
-html[data-design="liquid"] .app-bar > canvas,
-html[data-design="liquid"] .app-menu > canvas,
-html[data-design="liquid"] #bottom-nav > canvas,
-html[data-design="liquid"] .admin-topbar > canvas,
-html[data-design="liquid"] .admin-panel-tabs > canvas {
-    pointer-events: none;
+html:root[data-design="liquid"] body::before {
+    display: none !important;
 }
 
-/* Ybouane übernimmt bei aktiver Initialisierung Hintergrund, Licht und Schatten. */
-html[data-design="liquid"] [data-lg-active="true"] {
-    background: transparent !important;
-    border-color: transparent !important;
-    box-shadow: none !important;
+html:root[data-design="liquid"] :is(.card, .chat-container, .blog-preview, .admin-card, .admin-form-card, .portal-tour) {
+    background: var(--lg-panel-fill) !important;
+    border: 1px solid color-mix(in srgb, var(--text) 9%, transparent) !important;
+    box-shadow: 0 6px 22px rgba(15, 23, 42, 0.06) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
 }
 
-html[data-design="liquid"] [data-lg-active="true"]::after {
+html:root[data-design="liquid"] :is(.app-bar, .app-menu, #bottom-nav, .admin-topbar, .admin-panel-tabs, .modal-box) {
+    background: var(--lg-bar-fill) !important;
+    border: 1px solid color-mix(in srgb, var(--text) 10%, transparent) !important;
+    box-shadow: 0 8px 26px rgba(15, 23, 42, 0.11), inset 0 1px rgba(255, 255, 255, 0.52) !important;
+    -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) !important;
+    backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-sat)) !important;
+}
+
+html:root[data-design="liquid"] :is(.card, .app-bar, .app-menu, .chat-container, .blog-preview, .admin-card, .admin-form-card)::after,
+html:root[data-design="liquid"] #bottom-nav::after {
     display: none !important;
+}
+
+html:root[data-design="liquid"][data-navigation="bottom"] .bottom-nav-item {
+    transition: background-color 180ms ease, box-shadow 180ms ease, color 180ms ease;
+}
+
+html:root[data-design="liquid"][data-navigation="bottom"] .bottom-nav-item.active {
+    background: color-mix(in srgb, var(--primary-light) 72%, var(--surface)) !important;
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.6), 0 1px 4px rgba(15, 23, 42, 0.08) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+html:root[data-design="liquid"] :is(.app-bar-link, .small-btn, .chat-tool-btn, .btn-secondary, button.btn-secondary, .admin-secondary-button, .delete-btn, .btn-danger, .admin-danger-button) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08) !important;
+}
+
+html:root[data-design="liquid"] :is(button.btn-primary, .btn-primary, .admin-primary-button, .app-bar-menu) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 20%, transparent) !important;
+}
+
+html:root[data-design="liquid"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea),
+html:root[data-design="liquid"] .other-message {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+html:root[data-design="liquid"] .modal-overlay {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+@media (max-width: 767px) {
+    html:root[data-design="liquid"] :is(.app-bar, .app-menu, #bottom-nav, .admin-topbar, .admin-panel-tabs, .modal-box) {
+        --lg-blur: 8px;
+        box-shadow: 0 5px 18px rgba(15, 23, 42, 0.1), inset 0 1px rgba(255, 255, 255, 0.46) !important;
+    }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    html:root[data-design="liquid"] :is(.app-bar, .app-menu, #bottom-nav, .admin-topbar, .admin-panel-tabs, .modal-box) {
+        background: var(--surface) !important;
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+    }
 }
