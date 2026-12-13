@@ -49,6 +49,7 @@
             <button type="button" class="admin-tab-button" data-panel-tab="achievements" data-admin-only="true">Auszeichnungen</button>
             <button type="button" class="admin-tab-button" data-panel-tab="inventory" data-admin-only="true">Lagerverwaltung</button>
             <button type="button" class="admin-tab-button" data-panel-tab="finance" data-admin-only="true">Finanzübersicht</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="announcements" data-admin-only="true">Startseiten-Hinweis</button>
             <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
             <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
         </nav>
@@ -533,6 +534,45 @@
                     <h3>Einkaufsliste &amp; erfasster Lagerwert</h3>
                     <div id="finance-purchases-summary" class="cash-summary-values"></div>
                     <p class="cash-cost-disclaimer">Einkaufslistenwerte sind Planungsschätzungen und werden nicht zusätzlich vom Kassenüberschuss abgezogen. Es werden nur hinterlegte Getränkekosten berücksichtigt; Steuern und sonstige Ausgaben sind nicht enthalten.</p>
+                </section>
+            </section>
+
+            <section id="admin-view-announcements" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Informationen für Mitglieder</p>
+                        <h2>Startseiten-Hinweis</h2>
+                        <p>Veröffentliche einen Hinweis, eine Warnung oder Informationen zu Wartungsarbeiten auf der Mitglieder-Startseite.</p>
+                    </div>
+                </div>
+                <p id="announcement-status" class="admin-status" role="status" aria-live="polite"></p>
+                <section class="admin-card">
+                    <form id="announcement-form" class="announcement-form">
+                        <label class="admin-field">
+                            <span>Titel</span>
+                            <input id="announcement-title-input" type="text" maxlength="120" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Nachricht</span>
+                            <textarea id="announcement-message-input" rows="5" maxlength="2000" required></textarea>
+                        </label>
+                        <label class="admin-field">
+                            <span>Art des Hinweises</span>
+                            <select id="announcement-type-input">
+                                <option value="info">Hinweis</option>
+                                <option value="warning">Warnung</option>
+                                <option value="maintenance">Wartungsarbeiten</option>
+                            </select>
+                        </label>
+                        <label class="notification-option">
+                            <input id="announcement-active-input" type="checkbox" checked>
+                            <span>Auf der Mitglieder-Startseite anzeigen</span>
+                        </label>
+                        <div class="admin-form-actions">
+                            <button type="submit" class="admin-primary-button">Hinweis speichern</button>
+                            <button id="delete-announcement-button" type="button" class="admin-danger-button" disabled>Hinweis entfernen</button>
+                        </div>
+                    </form>
                 </section>
             </section>
 

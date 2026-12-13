@@ -12,7 +12,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
 * **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Über **Erscheinungsbild** kannst du ein anderes Design sowie den hellen oder dunklen Modus auswählen.
-* **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
+* **Startseite:** Neben Nachrichten, Einladungen, Terminen und Gutscheinen siehst du den gemeinsam genutzten Hüttenfest-Kalender sowie aktuelle Hinweise oder Wartungswarnungen des Admin-Teams. Über **In Kalender-App abonnieren** kannst du den Kalender auch in einer Kalender-App abonnieren.
 * **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Änderungen werden in einem eigenen Bestätigungsfenster angezeigt und erst nach deiner Bestätigung ausgeführt.
 
 ---
@@ -173,6 +173,11 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 4. (Optional) Lade eine gespeicherte **Vorlage** für Betreff und Text.
 5. Setze den Karten-Pin auf der interaktiven Karte oder wähle einen gespeicherten Ort aus.
 6. Klicke auf **Einladung senden**. Die Empfänger erhalten eine E-Mail sowie eine In-App-Benachrichtigung.
+
+### Hinweise auf der Mitglieder-Startseite
+* Öffne im Admin-Panel den Tab **Startseiten-Hinweis**.
+* Trage Titel und Nachricht ein und wähle **Hinweis**, **Warnung** oder **Wartungsarbeiten**.
+* Aktiviere **Auf der Mitglieder-Startseite anzeigen**, um die Meldung live für angemeldete Mitglieder einzublenden. Deaktiviere die Option, um sie vorübergehend auszublenden, oder entferne sie vollständig.
 
 ### Blogbeiträge verfassen
 * Gehe zu **Blog** → **Neuen Blogbeitrag erstellen**.
