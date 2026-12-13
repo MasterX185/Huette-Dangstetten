@@ -47,13 +47,14 @@ test("provides inventory context to admins independently of chat-context consent
     assert.equal(canUseAiAdminContext({ role: "user", assistantChatContextEnabled: true }), false);
 });
 
-test("infers a confirmation action for explicit design changes only", () => {
-    assert.deepEqual(inferAiSettingAction("Bitte ändere mein Design auf Liquid Glass"), {
+test("infers confirmation actions only for available designs", () => {
+    assert.deepEqual(inferAiSettingAction("Bitte ändere mein Design auf Wald"), {
         type: "set_setting",
         setting: "design",
-        value: "liquid"
+        value: "forest"
     });
-    assert.equal(inferAiSettingAction("Wechsle mein Design von Forest auf Liquid Glass")?.value, "liquid");
+    assert.equal(inferAiSettingAction("Wechsle mein Design von Forest auf Slate")?.value, "slate");
+    assert.equal(inferAiSettingAction("Bitte ändere mein Design auf Liquid Glass"), null);
     assert.equal(inferAiSettingAction("Wie ändere ich mein Design?"), null);
     assert.equal(inferAiSettingAction("Ändere mein Design"), null);
 });

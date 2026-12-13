@@ -5,7 +5,7 @@ function aiText(value, maxLength) {
 export const AI_ALLOWED_DESIGNS = [
     "forest", "slate", "terracotta", "dashboard", "pixel", "nordic",
     "terminal", "newspaper", "blueprint", "botanical", "sunset",
-    "monochrome", "postcard", "copper", "minimal", "liquid", "frosted",
+    "monochrome", "postcard", "copper", "minimal", "frosted",
     "material3", "brutalist", "bauhaus", "aurora", "zen", "retro",
     "highcontrast", "compact", "cyberpunk", "clay", "swiss", "sketchbook",
     "gallery"
@@ -22,7 +22,6 @@ const AI_DESIGN_ALIASES = {
     postcard: ["postkarte"],
     copper: ["kupfer"],
     minimal: ["minimalistisch"],
-    liquid: ["liquid glass"],
     brutalist: ["brutalistisch"],
     highcontrast: ["high contrast", "kontrastreich"],
     compact: ["kompakt"],
