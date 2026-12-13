@@ -357,7 +357,7 @@
                         <div class="ai-assistant-heading">
                             <span class="ai-assistant-eyebrow">HÜTTENPORTAL · KI-ASSISTENT</span>
                             <h2 id="ai-assistant-title">Wie kann ich helfen?</h2>
-                            <p class="settings-hint">Fragen, Einstellungen und Admin-Aufgaben – Änderungen erst nach deiner Bestätigung.</p>
+                            <p class="settings-hint">Fragen und Aufgaben ausführen – Änderungen erst nach deiner Bestätigung.</p>
                         </div>
                         <div class="ai-assistant-header-actions">
                             <button id="ai-assistant-clear-chat" class="small-btn btn-secondary" type="button" aria-label="Diese Unterhaltung löschen" title="Diese Unterhaltung löschen">Löschen</button>
@@ -372,6 +372,7 @@
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Hilf mir, eine Hütten-Aufgabe zu erstellen. Welche Angaben brauchst du?">🧰 Admin-Aufgabe</button>
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Zeig mir den aktuellen Lagerbestand für alle Getränke und Zutaten.">📦 Lagerbestand</button>
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Ich möchte einen Getränkekauf buchen. Frag mich nach Mitglied, Getränk, Hüttenfest und Anzahl.">🥤 Getränk buchen</button>
+                        <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Hilf mir, eine Hüttenfest-Einladung zu erstellen. Frag nach Empfängern, Datum, Betreff, Nachricht und optional einem gespeicherten Ort.">✉️ Einladung erstellen</button>
                     </div>
                     <form id="ai-assistant-form" class="ai-assistant-form">
                         <label class="sr-only" for="ai-assistant-input">Nachricht an den Assistenten</label>
@@ -780,10 +781,10 @@
                 <h3>Einstellungen</h3>
                 <div class="settings-section">
                     <h4 class="settings-title">KI-Assistent</h4>
-                    <p class="settings-hint">Optional: Wenn aktiviert, kann der Assistent die letzten Textnachrichten des aktuell geöffneten Chatraums an Googles Gemini senden. Standardmäßig aus; Medien und andere Chatrooms werden nicht einbezogen.</p>
+                    <p class="settings-hint">Optional und standardmäßig aus: Mit deiner Einwilligung werden die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen an Gemini gesendet. Bei Admins kommen aktuelle Lager- und Buchungsdaten hinzu. Medien werden nie einbezogen.</p>
                     <label class="notification-option">
                         <input type="checkbox" id="assistant-chat-context-enabled">
-                        <span>Aktuellen Chatverlauf für Antworten verwenden</span>
+                        <span>Freigegebenen Portal-Kontext an Gemini senden</span>
                     </label>
                     <span id="assistant-chat-context-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                 </div>

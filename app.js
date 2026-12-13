@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
-    query, orderBy, where, serverTimestamp, deleteDoc, updateDoc, getDocs, writeBatch,
+    query, orderBy, where, limit, serverTimestamp, deleteDoc, updateDoc, getDocs, writeBatch,
     runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import {
@@ -1402,6 +1402,15 @@ function applyBottomNavigationItems() {
     });
 }
 
+document.getElementById('bottom-nav')?.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.currentTarget.scrollBy({
+        left: event.key === 'ArrowRight' ? 180 : -180,
+        behavior: 'smooth'
+    });
+});
+
 async function saveNavigationPreference() {
     if (!bottomNavigationCheckbox || !auth.currentUser || !currentUserData) {
         if (bottomNavigationStatus) bottomNavigationStatus.innerText = 'Bitte erneut anmelden, um die Einstellung zu speichern.';
@@ -1519,8 +1528,8 @@ async function saveAssistantChatContextPreference() {
         currentUserData.assistantChatContextEnabled = enabled;
         if (assistantChatContextStatus) {
             assistantChatContextStatus.innerText = enabled
-                ? 'Einwilligung gespeichert. Nur der aktuell geöffnete Chatraum kann für eine Antwort verwendet werden.'
-                : 'Einwilligung widerrufen. Chatverläufe werden nicht an Gemini gesendet.';
+                ? 'Einwilligung gespeichert. Der aktuelle Chatraum und deine zugänglichen Einladungen werden einbezogen; Admins teilen zusätzlich Lager- und Buchungsdaten.'
+                : 'Einwilligung widerrufen. Chat-, Einladungs-, Lager- und Buchungsdaten werden nicht an Gemini gesendet.';
         }
     } catch (error) {
         assistantChatContextCheckbox.checked = currentUserData.assistantChatContextEnabled === true;
@@ -1767,6 +1776,8 @@ function summarizeAssistantAction(action) {
             return `Inventur für ${action.drinkName}: ${action.stockQuantity} ${action.stockUnit}.`;
         case 'set_ingredient_inventory':
             return `Lagerbestand für ${action.ingredientName} auf ${action.bottleCount} Flaschen setzen.`;
+        case 'create_invitation':
+            return `Einladung „${action.subject}“ am ${action.datetime} an ${action.recipientNames.join(', ')} senden${action.locationName ? ` · Ort: ${action.locationName}` : ''}${action.details ? `\n\n${action.details}` : ''}.`;
         default:
             return '';
     }
@@ -1788,10 +1799,10 @@ function getAssistantChatContext() {
     if (currentUserData?.assistantChatContextEnabled !== true) return [];
     return activeChatMessages
         .filter(message => !message.hasPendingWrites && typeof message.data?.text === 'string')
-        .slice(-20)
+        .slice(-12)
         .map(message => ({
             sender: String(message.data.senderName || 'Nutzer').slice(0, 80),
-            text: message.data.text.slice(0, 400)
+            text: message.data.text.slice(0, 300)
         }));
 }
 
@@ -1808,38 +1819,70 @@ function getAssistantSettingsContext() {
 }
 
 async function getAssistantInventoryContext() {
-    if (currentUserData?.role !== 'admin') return null;
-    setAssistantStatus('Aktuelle Lagerbestände werden geladen …');
-    const [drinksSnapshot, ingredientsSnapshot] = await Promise.all([
+    if (currentUserData?.role !== 'admin' || currentUserData?.assistantChatContextEnabled !== true) return null;
+    setAssistantStatus('Aktuelle Lager- und Buchungsdaten werden geladen …');
+    const [drinksSnapshot, ingredientsSnapshot, bookingsSnapshot] = await Promise.all([
         getDocs(collection(db, 'drinks')),
-        getDocs(collection(db, 'drinkIngredients'))
+        getDocs(collection(db, 'drinkIngredients')),
+        getDocs(query(collection(db, 'drinkEntries'), orderBy('createdAt', 'desc'), limit(20)))
     ]);
     if (drinksSnapshot.size > 60 || ingredientsSnapshot.size > 60) {
         throw new Error('Der Lagerbestand ist für eine vollständige KI-Abfrage zu groß. Bitte frage gezielt nach einzelnen Produkten.');
     }
     return {
-        drinks: drinksSnapshot.docs.map(snapshot => {
-            const drink = snapshot.data();
+        inventory: {
+            drinks: drinksSnapshot.docs.map(snapshot => {
+                const drink = snapshot.data();
+                return {
+                    name: String(drink.name || '').slice(0, 100),
+                    active: drink.active !== false,
+                    ...(Number.isInteger(drink.stockQuantity) ? { stockQuantity: drink.stockQuantity } : {}),
+                    ...(typeof drink.stockUnit === 'string' ? { stockUnit: drink.stockUnit.slice(0, 32) } : {}),
+                    ...(drink.stockCountedAt?.toDate
+                        ? { stockCountedAt: drink.stockCountedAt.toDate().toISOString() }
+                        : {})
+                };
+            }),
+            ingredients: ingredientsSnapshot.docs.map(snapshot => {
+                const ingredient = snapshot.data();
+                return {
+                    name: String(ingredient.name || '').slice(0, 100),
+                    ...(Number.isFinite(ingredient.remainingMl) ? { remainingMl: ingredient.remainingMl } : {}),
+                    ...(Number.isFinite(ingredient.bottleVolumeMl) ? { bottleVolumeMl: ingredient.bottleVolumeMl } : {}),
+                    ...(typeof ingredient.stockMode === 'string' ? { stockMode: ingredient.stockMode } : {})
+                };
+            })
+        },
+        bookings: bookingsSnapshot.docs.map(snapshot => {
+            const booking = snapshot.data();
             return {
-                name: String(drink.name || '').slice(0, 100),
-                active: drink.active !== false,
-                ...(Number.isInteger(drink.stockQuantity) ? { stockQuantity: drink.stockQuantity } : {}),
-                ...(typeof drink.stockUnit === 'string' ? { stockUnit: drink.stockUnit.slice(0, 32) } : {}),
-                ...(drink.stockCountedAt?.toDate
-                    ? { stockCountedAt: drink.stockCountedAt.toDate().toISOString() }
-                    : {})
+                recordType: booking.recordType,
+                memberName: String(booking.userName || 'Unbekannt').slice(0, 120),
+                eventName: String(booking.eventName || 'Unbekannt').slice(0, 200),
+                itemName: String(booking.drinkName || booking.flatRateName || 'Unbekannt').slice(0, 120),
+                quantity: 1,
+                chargedCents: Number.isInteger(booking.chargedCents) ? booking.chargedCents : 0,
+                bookedAt: booking.createdAt?.toDate ? booking.createdAt.toDate().toISOString() : ''
             };
-        }),
-        ingredients: ingredientsSnapshot.docs.map(snapshot => {
-            const ingredient = snapshot.data();
-            return {
-                name: String(ingredient.name || '').slice(0, 100),
-                ...(Number.isFinite(ingredient.remainingMl) ? { remainingMl: ingredient.remainingMl } : {}),
-                ...(Number.isFinite(ingredient.bottleVolumeMl) ? { bottleVolumeMl: ingredient.bottleVolumeMl } : {}),
-                ...(typeof ingredient.stockMode === 'string' ? { stockMode: ingredient.stockMode } : {})
-            };
-        })
+        }).filter(booking => ['drinkIssue', 'flatRatePurchase'].includes(booking.recordType))
     };
+}
+
+async function getAssistantInvitationContext() {
+    if (currentUserData?.assistantChatContextEnabled !== true || !auth.currentUser?.email) return [];
+    const invitationsQuery = currentUserData.role === 'admin'
+        ? query(collection(db, 'invitations'), orderBy('createdAt', 'desc'), limit(8))
+        : query(collection(db, 'invitations'), where('recipients', 'array-contains', auth.currentUser.email));
+    const snapshot = await getDocs(invitationsQuery);
+    return snapshot.docs.map(invitationDoc => {
+        const invitation = invitationDoc.data();
+        return {
+            subject: String(invitation.subject || '').slice(0, 200),
+            datetime: String(invitation.datetime || '').slice(0, 100),
+            details: String(invitation.details || '').slice(0, 500),
+            createdAt: invitation.createdAt?.toDate ? invitation.createdAt.toDate().toISOString() : ''
+        };
+    }).sort((first, second) => Date.parse(second.createdAt || '') - Date.parse(first.createdAt || '')).slice(0, 8);
 }
 
 async function askAssistant(message, currentMessageId) {
@@ -1853,7 +1896,9 @@ async function askAssistant(message, currentMessageId) {
             .slice(-4)
             .map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', text: item.text.slice(0, 1000) }));
         const chatContext = contextEnabled ? getAssistantChatContext() : [];
-        const inventory = await getAssistantInventoryContext();
+        const [adminContext, invitationContext] = contextEnabled
+            ? await Promise.all([getAssistantInventoryContext(), getAssistantInvitationContext()])
+            : [null, []];
         if (requestController.signal.aborted) {
             throw new Error(requestController.signal.reason === 'user-stop' ? 'Antwort gestoppt.' : 'Anfrage abgebrochen.');
         }
@@ -1862,8 +1907,8 @@ async function askAssistant(message, currentMessageId) {
             message,
             conversation,
             settings: getAssistantSettingsContext(),
-            ...(inventory ? { inventory } : {}),
-            ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext } : {})
+            ...(adminContext ? { inventory: adminContext.inventory, bookings: adminContext.bookings } : {}),
+            ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext, invitationContext } : {})
         };
         const token = await auth.currentUser.getIdToken();
         const response = await fetch(AI_ASSISTANT_WORKER_URL, {
@@ -2238,6 +2283,89 @@ async function executeAssistantIngredientInventory(action) {
     return `Der Bestand von ${ingredient.name} wurde auf ${action.bottleCount} Flaschen gesetzt.`;
 }
 
+async function executeAssistantInvitation(action) {
+    requireAssistantAdmin();
+    if (!Array.isArray(action.recipientNames) || !action.recipientNames.length ||
+        action.recipientNames.length > 100 || typeof action.datetime !== 'string' ||
+        !parseInvitationDate(action.datetime) || typeof action.subject !== 'string' ||
+        !action.subject.trim() || action.subject.length > 200 ||
+        typeof action.details !== 'string' || action.details.length > 2000 ||
+        typeof action.locationName !== 'string' || action.locationName.length > 100) {
+        throw new Error('Die Einladungsdaten sind unvollständig oder ungültig.');
+    }
+
+    const usersSnapshot = await getDocs(collection(db, 'users'));
+    const users = usersSnapshot.docs
+        .map(userDoc => ({ id: userDoc.id, ...userDoc.data() }))
+        .filter(user => typeof user.email === 'string' && user.email.trim());
+    const recipients = action.recipientNames.map(name =>
+        findUniqueNamedRecord(users, name, ['name', 'email'], 'den Empfänger')
+    );
+    const recipientIds = [...new Set(recipients.map(user => user.id))];
+    if (recipientIds.length !== recipients.length) {
+        throw new Error('Ein Empfänger wurde mehrfach angegeben.');
+    }
+
+    let center = map?.getCenter() || { lat: 47.5750, lng: 8.2860 };
+    if (action.locationName.trim()) {
+        const locationsSnapshot = await getDocs(collection(db, 'locations'));
+        const locations = locationsSnapshot.docs.map(locationDoc => ({ id: locationDoc.id, ...locationDoc.data() }));
+        const location = findUniqueNamedRecord(locations, action.locationName, ['name'], 'den gespeicherten Ort');
+        center = { lat: Number(location.lat), lng: Number(location.lng) };
+    }
+    if (!Number.isFinite(center.lat) || center.lat < -90 || center.lat > 90 ||
+        !Number.isFinite(center.lng) || center.lng < -180 || center.lng > 180) {
+        throw new Error('Der ausgewählte Einladungsort hat ungültige Koordinaten.');
+    }
+
+    const datetime = action.datetime.trim();
+    const subject = action.subject.trim();
+    const details = action.details.trim();
+    const mapsUrl = `https://www.google.com/maps?q=${center.lat},${center.lng}`;
+    let invitationRef;
+    try {
+        invitationRef = await addDoc(collection(db, 'invitations'), {
+            createdBy: auth.currentUser.email,
+            recipients: recipients.map(user => user.email),
+            datetime,
+            subject,
+            details,
+            mapsUrl,
+            createdAt: serverTimestamp()
+        });
+
+        const portalUrl = 'https://huette-dangstetten.vercel.app/';
+        const result = await dispatchNotifications(
+            auth.currentUser,
+            'invitations',
+            recipientIds,
+            subject || 'Neue Einladung',
+            details || datetime,
+            {
+                invitationId: invitationRef.id,
+                datetime,
+                maps_url: mapsUrl,
+                portal_url: portalUrl,
+                rsvp_yes_url: `${portalUrl}?rsvp_inv=${invitationRef.id}&rsvp_status=yes`,
+                rsvp_no_url: `${portalUrl}?rsvp_inv=${invitationRef.id}&rsvp_status=no`
+            }
+        );
+        if (result?.emailEnabled === false) {
+            return `Einladung „${subject}“ gespeichert. Der E-Mail-Versand ist pausiert; sie ist für ${recipients.length} ausgewählte Personen im Portal verfügbar.`;
+        }
+        if (result?.emailErrors?.length || result?.pushErrors?.length) {
+            return `Einladung „${subject}“ gespeichert, aber eine Benachrichtigung konnte nicht versendet werden.`;
+        }
+        return `Einladung „${subject}“ gespeichert und für ${recipients.length} ausgewählte Personen zum Versand vorgemerkt.`;
+    } catch (error) {
+        if (invitationRef) {
+            console.error('Einladung wurde gespeichert, Benachrichtigung konnte aber nicht versendet werden:', error);
+            return `Einladung „${subject}“ gespeichert, aber Benachrichtigungen konnten nicht versendet werden: ${error.message}`;
+        }
+        throw error;
+    }
+}
+
 async function executeAssistantAction(action) {
     if (!action || typeof action !== 'object') throw new Error('Die vorgeschlagene Aktion ist ungültig.');
     switch (action.type) {
@@ -2251,6 +2379,8 @@ async function executeAssistantAction(action) {
             return executeAssistantInventoryCount(action);
         case 'set_ingredient_inventory':
             return executeAssistantIngredientInventory(action);
+        case 'create_invitation':
+            return executeAssistantInvitation(action);
         default:
             throw new Error('Diese Aktion wird nicht unterstützt.');
     }
@@ -2306,8 +2436,8 @@ async function sendAssistantMessage(text, messageId = '') {
         renderAssistant();
         if (result.action && thread.id === assistantActiveThreadId) showAssistantAction(result.action);
         if (thread.id === assistantActiveThreadId) {
-            setAssistantStatus(result.actionWarning || (result.chatContextUsed
-                ? 'Der aktuell geöffnete Chatraum wurde entsprechend deiner Profileinstellung berücksichtigt.'
+            setAssistantStatus(result.actionWarning || (result.chatContextUsed || result.invitationContextUsed || result.adminContextUsed
+                ? 'Die freigegebenen Chat-, Einladungs-, Lager- und Buchungsdaten wurden entsprechend deiner Profileinstellung berücksichtigt.'
                 : ''));
         }
     } catch (error) {
