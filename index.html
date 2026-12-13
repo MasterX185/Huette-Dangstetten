@@ -31,7 +31,6 @@
     <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
     <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="liquid-glass.css">
 </head>
 <body>
 
@@ -233,7 +232,6 @@
                     <option value="postcard">Postkarte</option>
                     <option value="copper">Kupferwerkstatt</option>
                     <option value="minimal">Minimal</option>
-                    <option value="liquid">Liquid Glass</option>
                     <option value="frosted">Frosted Glass</option>
                     <option value="material3">Material 3 Expressive</option>
                     <option value="brutalist">Neo-Brutalismus</option>
@@ -773,10 +771,10 @@
                 <h3>Einstellungen</h3>
                 <div class="settings-section">
                     <h4 class="settings-title">KI-Assistent</h4>
-                    <p class="settings-hint">Optional und standardmäßig aus: Mit deiner Einwilligung werden die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen an Gemini gesendet. Bei Admins kommen aktuelle Lager- und Buchungsdaten hinzu. Medien werden nie einbezogen.</p>
+                    <p class="settings-hint">Optional und standardmäßig aus: Mit deiner Einwilligung werden die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen an Gemini gesendet. Admins können zusätzlich aktuelle Lager- und Buchungsdaten übermitteln; diese sind von Chat- und Einladungsdaten getrennt. Medien werden nie einbezogen.</p>
                     <label class="notification-option">
                         <input type="checkbox" id="assistant-chat-context-enabled">
-                        <span>Freigegebenen Portal-Kontext an Gemini senden</span>
+                        <span>Chat- und Einladungs-Kontext an Gemini senden</span>
                     </label>
                     <span id="assistant-chat-context-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                 </div>

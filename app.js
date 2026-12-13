@@ -203,7 +203,7 @@ const AVAILABLE_DESIGNS = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
     'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
     'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
-    'liquid', 'frosted', 'material3', 'brutalist', 'bauhaus',
+    'frosted', 'material3', 'brutalist', 'bauhaus',
     'aurora', 'zen', 'retro', 'highcontrast', 'compact',
     'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
 ];
@@ -1528,8 +1528,8 @@ async function saveAssistantChatContextPreference() {
         currentUserData.assistantChatContextEnabled = enabled;
         if (assistantChatContextStatus) {
             assistantChatContextStatus.innerText = enabled
-                ? 'Einwilligung gespeichert. Der aktuelle Chatraum und deine zugänglichen Einladungen werden einbezogen; Admins teilen zusätzlich Lager- und Buchungsdaten.'
-                : 'Einwilligung widerrufen. Chat-, Einladungs-, Lager- und Buchungsdaten werden nicht an Gemini gesendet.';
+                ? 'Einwilligung gespeichert. Der aktuelle Chatraum und deine zugänglichen Einladungen werden einbezogen. Admins können zusätzlich Lager- und Buchungsdaten übermitteln.'
+                : 'Einwilligung widerrufen. Chat- und Einladungsdaten werden nicht an Gemini gesendet. Admins können weiterhin Lager- und Buchungsdaten für ihre Anfragen übermitteln.';
         }
     } catch (error) {
         assistantChatContextCheckbox.checked = currentUserData.assistantChatContextEnabled === true;
@@ -1819,7 +1819,7 @@ function getAssistantSettingsContext() {
 }
 
 async function getAssistantInventoryContext() {
-    if (currentUserData?.role !== 'admin' || currentUserData?.assistantChatContextEnabled !== true) return null;
+    if (currentUserData?.role !== 'admin') return null;
     setAssistantStatus('Aktuelle Lager- und Buchungsdaten werden geladen …');
     const [drinksSnapshot, ingredientsSnapshot, bookingsSnapshot] = await Promise.all([
         getDocs(collection(db, 'drinks')),
@@ -1896,9 +1896,10 @@ async function askAssistant(message, currentMessageId) {
             .slice(-4)
             .map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', text: item.text.slice(0, 1000) }));
         const chatContext = contextEnabled ? getAssistantChatContext() : [];
-        const [adminContext, invitationContext] = contextEnabled
-            ? await Promise.all([getAssistantInventoryContext(), getAssistantInvitationContext()])
-            : [null, []];
+        const [adminContext, invitationContext] = await Promise.all([
+            getAssistantInventoryContext(),
+            contextEnabled ? getAssistantInvitationContext() : Promise.resolve([])
+        ]);
         if (requestController.signal.aborted) {
             throw new Error(requestController.signal.reason === 'user-stop' ? 'Antwort gestoppt.' : 'Anfrage abgebrochen.');
         }
@@ -2436,8 +2437,13 @@ async function sendAssistantMessage(text, messageId = '') {
         renderAssistant();
         if (result.action && thread.id === assistantActiveThreadId) showAssistantAction(result.action);
         if (thread.id === assistantActiveThreadId) {
-            setAssistantStatus(result.actionWarning || (result.chatContextUsed || result.invitationContextUsed || result.adminContextUsed
-                ? 'Die freigegebenen Chat-, Einladungs-, Lager- und Buchungsdaten wurden entsprechend deiner Profileinstellung berücksichtigt.'
+            const usedContexts = [
+                result.chatContextUsed ? 'Chatnachrichten' : '',
+                result.invitationContextUsed ? 'Einladungen' : '',
+                result.adminContextUsed ? 'Lager- und Buchungsdaten' : ''
+            ].filter(Boolean);
+            setAssistantStatus(result.actionWarning || (usedContexts.length
+                ? `Berücksichtigt: ${usedContexts.join(', ')}.`
                 : ''));
         }
     } catch (error) {
