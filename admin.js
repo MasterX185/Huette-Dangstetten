@@ -54,6 +54,7 @@ const availableDesigns = [
 let currentUser;
 let currentUserData;
 let isAdmin = false;
+let currentAnnouncement = null;
 let users = [];
 let guestAccounts = [];
 let invitations = [];
@@ -341,6 +342,7 @@ function configurePanels() {
     const achievementsTab = document.querySelector('[data-panel-tab="achievements"]');
     const inventoryTab = document.querySelector('[data-panel-tab="inventory"]');
     const financeTab = document.querySelector('[data-panel-tab="finance"]');
+    const announcementsTab = document.querySelector('[data-panel-tab="announcements"]');
     const shoppingTab = document.querySelector('[data-panel-tab="shopping"]');
     if (!isAdmin) {
         cashTab?.classList.add('hidden');
@@ -348,12 +350,13 @@ function configurePanels() {
         achievementsTab?.classList.add('hidden');
         inventoryTab?.classList.add('hidden');
         financeTab?.classList.add('hidden');
+        announcementsTab?.classList.add('hidden');
         shoppingTab?.classList.add('hidden');
         setActivePanel('tasks', 'replace');
         byId('admin-panel-title').textContent = 'Hütten-Aufgaben';
     } else {
         const requestedView = new URLSearchParams(window.location.search).get('view');
-        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
+        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'announcements', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
     }
 
     window.addEventListener('popstate', event => {
@@ -492,6 +495,11 @@ async function toggleCompetenceMode() {
 
 function setupSubscriptions() {
     if (isAdmin) {
+        onSnapshot(doc(db, 'announcements', 'current'), snapshot => {
+            currentAnnouncement = snapshot.exists() ? snapshot.data() : null;
+            renderAnnouncementForm();
+        }, error => setStatus('announcement-status', `Hinweis konnte nicht geladen werden: ${error.message}`, 'error'));
+
         onSnapshot(collection(db, 'users'), snapshot => {
             users = snapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
             users.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
@@ -614,6 +622,61 @@ function setupSubscriptions() {
         syncTaskCompletionSubscriptions();
         renderTasks();
     }, error => setStatus('tasks-status', `Aufgaben konnten nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function renderAnnouncementForm() {
+    byId('announcement-title-input').value = currentAnnouncement?.title || '';
+    byId('announcement-message-input').value = currentAnnouncement?.message || '';
+    byId('announcement-type-input').value = currentAnnouncement?.type || 'info';
+    byId('announcement-active-input').checked = currentAnnouncement
+        ? currentAnnouncement.active === true
+        : true;
+    byId('delete-announcement-button').disabled = !currentAnnouncement;
+    setStatus('announcement-status', currentAnnouncement
+        ? currentAnnouncement.active ? 'Der Hinweis wird auf der Mitglieder-Startseite angezeigt.' : 'Der Hinweis ist gespeichert, aber derzeit ausgeblendet.'
+        : 'Noch kein Startseiten-Hinweis gespeichert.', 'info');
+}
+
+async function saveAnnouncement(event) {
+    event.preventDefault();
+    const title = byId('announcement-title-input').value.trim();
+    const message = byId('announcement-message-input').value.trim();
+    const type = byId('announcement-type-input').value;
+    if (!title || title.length > 120 || !message || message.length > 2000 ||
+        !['info', 'warning', 'maintenance'].includes(type)) {
+        setStatus('announcement-status', 'Gib einen Titel, eine Nachricht und eine gültige Hinweisart ein.', 'error');
+        return;
+    }
+
+    const saveButton = byId('announcement-form').querySelector('[type="submit"]');
+    saveButton.disabled = true;
+    try {
+        await setDoc(doc(db, 'announcements', 'current'), {
+            title,
+            message,
+            type,
+            active: byId('announcement-active-input').checked,
+            createdAt: currentAnnouncement?.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp()
+        });
+        setStatus('announcement-status', 'Startseiten-Hinweis gespeichert.', 'success');
+    } catch (error) {
+        console.error('Startseiten-Hinweis konnte nicht gespeichert werden:', error);
+        setStatus('announcement-status', `Hinweis konnte nicht gespeichert werden: ${error.message}`, 'error');
+    } finally {
+        saveButton.disabled = false;
+    }
+}
+
+async function deleteAnnouncement() {
+    if (!currentAnnouncement || !window.confirm('Den Startseiten-Hinweis wirklich entfernen?')) return;
+    try {
+        await deleteDoc(doc(db, 'announcements', 'current'));
+        setStatus('announcement-status', 'Startseiten-Hinweis entfernt.', 'success');
+    } catch (error) {
+        console.error('Startseiten-Hinweis konnte nicht entfernt werden:', error);
+        setStatus('announcement-status', `Hinweis konnte nicht entfernt werden: ${error.message}`, 'error');
+    }
 }
 
 function setupEventHandlers() {
@@ -767,6 +830,8 @@ function setupEventHandlers() {
     byId('shopping-item-form').addEventListener('submit', saveShoppingItem);
     byId('cancel-shopping-item-edit-button').addEventListener('click', resetShoppingItemForm);
     byId('shopping-item-list').addEventListener('click', handleShoppingAction);
+    byId('announcement-form').addEventListener('submit', saveAnnouncement);
+    byId('delete-announcement-button').addEventListener('click', deleteAnnouncement);
 }
 
 function renderInvitationOptions() {

@@ -29,6 +29,7 @@ Das Standarddesign ist **Wald & Hütte**. Weitere persönliche Designs sowie ein
 ### Startseite, Einladungen und Event-Anfragen
 
 - Die Startseite fasst ungelesene Chats, offene Einladungen und kommende Termine zusammen.
+- Der öffentliche Hüttenfest-Google-Kalender wird live eingebettet und kann per ICS-Link in einer Kalender-App abonniert werden; aktive Admin-Hinweise erscheinen ebenfalls auf der Startseite.
 - Bei einer Einladung kannst du zu- oder absagen und die Teilnehmerübersicht ansehen.
 - Gäste können ohne Konto eine Event-Anfrage stellen. Mit ihrem Anfrage-Schlüssel können sie den Status und den Nachrichtenverlauf öffnen.
 
@@ -60,6 +61,7 @@ Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort könne
 - in der **Finanzübersicht** Kassenumsätze, bekannte Getränkekosten und Einkaufslistenwerte getrennt prüfen;
 - Kassenrabatte für den gesamten Warenkorb oder ausgewählte Artikel in Prozent oder Euro vergeben;
 - Auszeichnungen für mehrere alkoholische oder alkoholfreie Getränke oder vergangene Hüttenfest-Zusagen einrichten und zwischen Nachricht, Gratisgetränk oder Einmalrabatt als Belohnung wählen.
+- Im Tab **Startseiten-Hinweis** eine Nachricht, Warnung oder Wartungsinformation für Mitglieder veröffentlichen, ausblenden oder entfernen.
 
 Eine Buchung enthält einen Snapshot der damals gültigen Preise und Artikel. Gekaufte Flatrates machen die enthaltenen Getränke für dieselbe Person und dasselbe Fest automatisch kostenlos; die Getränke bleiben in der Statistik sichtbar. Stornierungen werden aus der Rangliste herausgerechnet; Auditdaten bleiben erhalten.
 

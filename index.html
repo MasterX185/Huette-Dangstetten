@@ -404,6 +404,13 @@
                 <h2>Startseite</h2>
                 <span style="font-size:.88rem; color:var(--text-muted);">Dein kompakter Überblick</span>
             </header>
+            <section id="home-announcement-card" class="card home-announcement hidden" role="status" aria-live="polite" aria-atomic="true">
+                <div class="home-announcement-heading">
+                    <span id="home-announcement-label" class="home-announcement-label"></span>
+                    <h3 id="home-announcement-title"></h3>
+                </div>
+                <p id="home-announcement-message"></p>
+            </section>
             <div class="home-overview-grid">
                 <section class="card home-overview-card">
                     <h3>
@@ -432,6 +439,25 @@
                     <div id="home-vouchers-list" class="home-overview-list"><span class="home-overview-empty">Gutscheine werden geladen …</span></div>
                 </section>
             </div>
+            <section class="card home-calendar-card" aria-labelledby="home-calendar-title">
+                <div class="home-calendar-heading">
+                    <div>
+                        <h3 id="home-calendar-title">Hüttenfest-Kalender</h3>
+                        <p>Termine werden direkt aus dem gemeinsamen Google-Kalender angezeigt.</p>
+                    </div>
+                    <div class="home-calendar-links">
+                        <a href="webcal://calendar.google.com/calendar/ical/7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com/public/basic.ics">In Kalender-App abonnieren</a>
+                        <a href="https://calendar.google.com/calendar/ical/7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com/public/basic.ics" target="_blank" rel="noopener noreferrer">ICS-Feed öffnen</a>
+                    </div>
+                </div>
+                <iframe
+                    class="home-calendar-embed"
+                    title="Öffentlicher Hüttenfest-Kalender"
+                    src="https://calendar.google.com/calendar/embed?src=7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com&amp;ctz=UTC"
+                    loading="lazy"
+                    referrerpolicy="strict-origin-when-cross-origin">
+                </iframe>
+            </section>
         </div>
 
         <!-- Tab 1: Einladungen -->

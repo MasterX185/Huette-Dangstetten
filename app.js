@@ -84,6 +84,7 @@ let homePendingInvitations = [];
 let homeUpcomingEvents = [];
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
+let activeHomeAnnouncement = null;
 let homeAttendedFestivalCount = null;
 let activeSupportDocument = 'help';
 let activeWikiPage = 'Home';
@@ -3917,6 +3918,8 @@ onAuthStateChanged(auth, async (user) => {
         homePendingInvitations = [];
         homeUpcomingEvents = [];
         homeInvitationError = '';
+        activeHomeAnnouncement = null;
+        renderHomeAnnouncement();
         homeAttendedFestivalCount = null;
         homeInvitationRequestId++;
         applyNavigationMode(false);
@@ -4461,6 +4464,7 @@ function initApp() {
     loadTemplates();
     loadLocations();
     loadInvitations();
+    loadHomeAnnouncement();
     loadBlogs();
     loadGalleryPhotos();
     loadDrinkLeaderboardData();
@@ -7380,7 +7384,41 @@ function setOverviewBadge(elementId, count) {
     badge.classList.toggle('hidden', count === 0);
 }
 
+function renderHomeAnnouncement() {
+    const card = document.getElementById('home-announcement-card');
+    if (!card) return;
+    const announcement = activeHomeAnnouncement;
+    card.classList.toggle('hidden', !announcement);
+    card.classList.toggle('is-warning', announcement?.type === 'warning');
+    card.classList.toggle('is-maintenance', announcement?.type === 'maintenance');
+    card.classList.toggle('is-info', announcement?.type === 'info');
+    if (!announcement) return;
+
+    const labels = {
+        info: 'Hinweis',
+        warning: 'Warnung',
+        maintenance: 'Wartungsarbeiten'
+    };
+    document.getElementById('home-announcement-label').textContent = labels[announcement.type] || labels.info;
+    document.getElementById('home-announcement-title').textContent = announcement.title;
+    document.getElementById('home-announcement-message').textContent = announcement.message;
+}
+
+function loadHomeAnnouncement() {
+    const unsubscribe = onSnapshot(doc(db, 'announcements', 'current'), snapshot => {
+        const announcement = snapshot.exists() ? snapshot.data() : null;
+        activeHomeAnnouncement = announcement?.active === true ? announcement : null;
+        renderHomeAnnouncement();
+    }, error => {
+        console.error('Startseiten-Hinweis konnte nicht geladen werden:', error);
+        activeHomeAnnouncement = null;
+        renderHomeAnnouncement();
+    });
+    activeUnsubscribes.push(unsubscribe);
+}
+
 function renderHomeOverview() {
+    renderHomeAnnouncement();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');
