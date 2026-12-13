@@ -40,7 +40,7 @@ Unter **Einstellungen** kannst du einen angemeldeten Faktor nach erneuter Bestä
 
 ## Darstellung und Navigation
 
-Das Liquid-Glass-inspirierte Design ist die Voreinstellung. In **Erscheinungsbild** kannst du ein anderes Design wählen und den hellen oder dunklen Modus verwenden. Die Auswahl wird für dein Konto gespeichert.
+**Wald & Hütte** ist das Standarddesign. In **Erscheinungsbild** kannst du ein anderes Design wählen und den hellen oder dunklen Modus verwenden. Die Auswahl wird für dein Konto gespeichert.
 
 Über das Menü erreichst du Startseite, Einladungen, Blog, Fotoalbum, Rangliste, Nutzer, Chat, Einstellungen, Aufgaben und Hilfe. Alternativ kannst du die untere Navigationsleiste konfigurieren. Die Browser-Zurück-Taste navigiert durch zuvor geöffnete App-Bereiche.
 

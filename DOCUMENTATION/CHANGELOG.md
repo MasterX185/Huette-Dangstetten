@@ -26,6 +26,7 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - Browser- und Android-Zurücknavigation durchläuft die App-Bereiche sowie Menü- und mobile Chat-Ansichten über den History-Stack.
 - Neue Profil-, Blog-, Chat- und Albumfotos werden im privaten GitHub-Repository gespeichert und nur über Firebase-authentifizierte Worker-Anfragen ausgeliefert.
 - Die Auszeichnungsverwaltung zeigt auch Getränke an, die nicht als alkoholfrei markiert oder archiviert sind, und kennzeichnet, warum sie nicht auswählbar sind.
+- Liquid Glass wurde aus der Designauswahl und den zugehörigen Styles entfernt; alte gespeicherte Auswahlen fallen auf „Wald & Hütte“ zurück.
 
 ### Behoben
 

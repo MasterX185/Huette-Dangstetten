@@ -45,7 +45,7 @@ const db = getFirestore(app);
 const availableDesigns = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel', 'nordic',
     'terminal', 'newspaper', 'blueprint', 'botanical', 'sunset',
-    'monochrome', 'postcard', 'copper', 'minimal', 'liquid', 'frosted',
+    'monochrome', 'postcard', 'copper', 'minimal', 'frosted',
     'material3', 'brutalist', 'bauhaus', 'aurora', 'zen', 'retro',
     'highcontrast', 'compact', 'cyberpunk', 'clay', 'swiss',
     'sketchbook', 'gallery'
@@ -287,7 +287,7 @@ function dateKey(date) {
 function applyDesignAndTheme() {
     const design = availableDesigns.includes(currentUserData?.design)
         ? currentUserData.design
-        : 'liquid';
+        : 'forest';
     document.documentElement.dataset.design = design;
 
     const savedTheme = localStorage.getItem('huettenportal-theme');

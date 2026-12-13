@@ -24,7 +24,7 @@ Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen
 
 Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
 
-Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design mit mehrschichtigen Reflexen und bevel-artigen Lichtkanten; es nutzt CSS statt Chrome-exklusiver SVG-Backdrop-Filter und bietet dadurch auch einen weichen Browser-Fallback. Weitere persönliche Designs sowie ein heller und dunkler Modus bleiben verfügbar. Die Einstellungen werden für dein Konto gespeichert.
+Das Standarddesign ist **Wald & Hütte**. Weitere persönliche Designs sowie ein heller und dunkler Modus stehen zur Auswahl. Die Einstellungen werden für dein Konto gespeichert.
 
 ### Startseite, Einladungen und Event-Anfragen
 

@@ -11,7 +11,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
-* **Darstellung:** Das Portal verwendet standardmäßig ein Liquid-Glass-inspiriertes Design mit mehrschichtigen Lichtreflexen und einem Browser-kompatiblen Fallback. Über **Erscheinungsbild** kannst du weiterhin ein anderes Design sowie den hellen oder dunklen Modus auswählen.
+* **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Über **Erscheinungsbild** kannst du ein anderes Design sowie den hellen oder dunklen Modus auswählen.
 * **Startseite:** Nach der Anmeldung findest du dort neue Chatnachrichten, unbeantwortete Einladungen, bestätigte anstehende Termine und deine aktiven Gutscheine samt Fortschritt.
 * **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Änderungen werden in einem eigenen Bestätigungsfenster angezeigt und erst nach deiner Bestätigung ausgeführt.
 
