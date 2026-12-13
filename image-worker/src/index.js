@@ -1,5 +1,10 @@
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
-import { validateAiInvitationAction } from "./ai-assistant-validation.js";
+import {
+    AI_ALLOWED_DESIGNS,
+    canUseAiAdminContext,
+    inferAiSettingAction,
+    validateAiInvitationAction
+} from "./ai-assistant-validation.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -939,16 +944,8 @@ function validateAiAction(action, isAdmin) {
     }
     switch (action.type) {
         case "set_setting": {
-            const allowedDesigns = [
-                "forest", "slate", "terracotta", "dashboard", "pixel", "nordic",
-                "terminal", "newspaper", "blueprint", "botanical", "sunset",
-                "monochrome", "postcard", "copper", "minimal", "liquid",
-                "frosted", "material3", "brutalist", "bauhaus", "aurora", "zen",
-                "retro", "highcontrast", "compact", "cyberpunk", "clay",
-                "swiss", "sketchbook", "gallery"
-            ];
             if (action.setting === "design" &&
-                typeof action.value === "string" && allowedDesigns.includes(action.value)) {
+                typeof action.value === "string" && AI_ALLOWED_DESIGNS.includes(action.value)) {
                 return { type: action.type, setting: action.setting, value: action.value };
             }
             if (action.setting === "theme" && ["light", "dark"].includes(action.value)) {
@@ -1203,7 +1200,7 @@ async function handleAiAssistant(request, env, user) {
     const invitationContext = chatContextEnabled
         ? validateAiInvitationContext(payload.invitationContext ?? [])
         : [];
-    const adminContextEnabled = isAdmin && chatContextEnabled;
+    const adminContextEnabled = canUseAiAdminContext(profile);
     const inventory = adminContextEnabled
         ? validateAiInventory(payload.inventory)
         : { drinks: [], ingredients: [] };
@@ -1224,7 +1221,7 @@ async function handleAiAssistant(request, env, user) {
         "Du bist der deutschsprachige Assistent des HüttenPortals Dangstetten.",
         "Beantworte Fragen zur App knapp und hilfreich. Bei einer reinen Informationsfrage muss action null sein. Erfinde keine Funktionen oder Kontodaten; wenn du etwas nicht sicher weißt, sage das offen und verweise auf Hilfe & Anleitung.",
         "Behaupte niemals, dass eine Änderung bereits ausgeführt wurde. Änderungen werden erst nach ausdrücklicher Bestätigung im Portal ausgeführt.",
-        "Nutzer können ihre eigenen Darstellungs- und Benachrichtigungseinstellungen ändern. Admins können zusätzlich Hütten-Aufgaben erstellen, Getränkekäufe buchen, Getränk- und Zutatenbestände erfassen sowie Einladungen erstellen. Mit erteilter Kontextfreigabe darfst du aktuelle Chatnachrichten und zugängliche Einladungen berücksichtigen; Admins erhalten zusätzlich die übermittelten Lager- und Buchungsdaten.",
+        "Nutzer können ihre eigenen Darstellungs- und Benachrichtigungseinstellungen ändern. Admins können zusätzlich Hütten-Aufgaben erstellen, Getränkekäufe buchen, Getränk- und Zutatenbestände erfassen sowie Einladungen erstellen. Nur aktuelle Chatnachrichten und zugängliche Einladungen benötigen die gespeicherte Kontextfreigabe; Admins erhalten Lager- und Buchungsdaten unabhängig davon.",
         "Beantworte Lagerfragen ausschließlich aus currentInventory und Buchungsfragen ausschließlich aus currentBookings. Nenne fehlende Bestandswerte als nicht erfasst; leite den Flaschenbestand nur aus remainingMl und bottleVolumeMl ab, wenn beide vorhanden sind. Erwähne bei Nachfrage auch stockCountedAt. Erfinde keine Mitglieder, Getränke, Festnamen, Lagerzahlen oder Buchungen.",
         "Erstelle niemals selbst Aktionen. Schlage nur dann genau eine Aktion vor, wenn der Nutzer ausdrücklich eine Änderung verlangt und alle dafür erforderlichen Angaben im Gespräch stehen. Bei fehlenden Angaben frage nach und setze action auf null. Sobald alle erforderlichen Angaben vorhanden sind, muss eine passende erlaubte Aktion als JSON-action vorgeschlagen werden.",
         "Aktionsnamen und Formate: set_setting {setting,value}; create_task {title,description,dueDate,assignedTo:[Namen]}; record_drink_purchase {memberName,drinkName,eventName,quantity}; set_inventory_count {drinkName,stockQuantity,stockUnit}; set_ingredient_inventory {ingredientName,bottleCount}; create_invitation {recipientNames:[Namen],datetime,subject,details,locationName}. Bei create_task sind description und dueDate immer Strings (wenn leer: ''), assignedTo ist immer ein Array von Namen. Bei create_invitation müssen Empfänger, Datum, Betreff und Nachricht eindeutig geklärt sein; details und locationName sind Strings und dürfen leer sein. Verwende das Datum als TT.MM.JJJJ [HH:mm] oder ISO-Datum. Verwende keine null-Werte für Aktionsfelder. Wenn Angaben fehlen oder du das exakte Format nicht sicher einhalten kannst, frage nach und setze action auf null.",
@@ -1306,7 +1303,8 @@ async function handleAiAssistant(request, env, user) {
     let action = null;
     let actionWarning = "";
     try {
-        action = validateAiAction(answer.action ?? null, isAdmin);
+        const proposedAction = answer.action ?? inferAiSettingAction(payload.message);
+        action = validateAiAction(proposedAction, isAdmin);
     } catch (error) {
         console.warn("Gemini-Aktion wurde aus Sicherheitsgründen verworfen:", {
             type: typeof answer.action?.type === "string" ? answer.action.type : "unbekannt",
