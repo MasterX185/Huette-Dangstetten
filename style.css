@@ -7500,3 +7500,284 @@ input[type="file"]:focus-visible {
     .ai-assistant-messages { scroll-behavior: auto; }
     .ai-assistant-typing span { animation: none; }
 }
+
+@media (max-width: 600px) {
+    body {
+        min-height: 100dvh;
+        padding-bottom: max(16px, env(safe-area-inset-bottom));
+    }
+
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+        font-size: 16px;
+    }
+
+    .admin-app-shell {
+        padding-bottom: calc(24px + env(safe-area-inset-bottom));
+    }
+
+    .admin-primary-button,
+    .admin-secondary-button,
+    .admin-danger-button,
+    .btn-primary,
+    .btn-secondary {
+        min-height: 44px;
+    }
+
+    #confirm-booking-button {
+        position: sticky;
+        bottom: calc(8px + env(safe-area-inset-bottom));
+        z-index: 3;
+        box-shadow: 0 -8px 20px color-mix(in srgb, var(--surface) 84%, transparent);
+    }
+
+    #admin-view-cash.competence-mode:fullscreen,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode {
+        box-sizing: border-box;
+        display: flex;
+        width: 100%;
+        height: 100dvh;
+        min-height: 100dvh;
+        max-height: none;
+        flex-direction: column;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        padding: max(10px, env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+    }
+
+    #admin-view-cash.competence-mode:fullscreen > .booking-step-panel,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode > .booking-step-panel {
+        min-height: 0;
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen #booking-names-step > .admin-card,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode #booking-names-step > .admin-card {
+        min-height: 0;
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen #booking-user-list,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode #booking-user-list {
+        max-height: 42dvh;
+        flex: 0 1 auto;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-layout,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode .booking-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-catalogue-card,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode .booking-catalogue-card {
+        min-height: 0;
+        grid-template-rows: auto auto auto;
+        overflow: visible;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-product-grid,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode .booking-product-grid {
+        max-height: 42dvh;
+        overflow-y: auto;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 132px), 1fr));
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-sidebar,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode .booking-sidebar {
+        height: auto;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-cart-card,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode .booking-cart-card {
+        min-height: 0;
+        grid-template-rows: none;
+        overflow: visible;
+    }
+
+    #admin-view-cash.competence-mode:fullscreen .booking-cart-list,
+    html.cash-competence-mode-fallback #admin-view-cash.competence-mode .booking-cart-list {
+        max-height: 28dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+}
+
+@media (max-width: 767px) {
+    #tab-chat-content {
+        width: 100%;
+        max-width: none;
+        padding: 8px 8px 104px !important;
+    }
+
+    #app-section:has(#tab-chat-content:not(.hidden)) #ai-assistant-open {
+        display: none;
+    }
+
+    .chat-container {
+        min-height: 280px;
+        border-radius: 20px;
+        overscroll-behavior: contain;
+    }
+
+    #chat-rooms-list {
+        overscroll-behavior-y: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .chat-room-item {
+        min-height: 68px;
+        padding: 12px;
+    }
+
+    .chat-header-bar {
+        min-height: 64px;
+        gap: 8px;
+        padding: 8px;
+    }
+
+    .chat-header-bar > div:first-child {
+        flex: 1;
+        min-width: 0;
+        gap: 8px !important;
+    }
+
+    #mobile-back-btn,
+    #toggle-chat-settings-btn {
+        display: inline-flex;
+        flex: 0 0 44px;
+        width: 44px;
+        height: 44px;
+        align-items: center;
+        justify-content: center;
+        padding: 8px !important;
+    }
+
+    .chat-messages {
+        gap: 10px;
+        padding: 12px 10px;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .message-content-col {
+        max-width: 88%;
+    }
+
+    .message-bubble {
+        padding: 10px 12px;
+        font-size: .92rem;
+        overflow-wrap: anywhere;
+    }
+
+    .msg-react-btn,
+    .msg-delete-btn,
+    .msg-reply-btn {
+        flex-basis: 34px;
+        width: 34px;
+        height: 34px;
+        opacity: 1;
+    }
+
+    .chat-input-area {
+        display: grid;
+        grid-template-columns: repeat(3, 38px) minmax(0, 1fr) 44px;
+        gap: 5px;
+        padding: 8px;
+    }
+
+    .chat-tool-btn {
+        width: 38px;
+        height: 44px;
+        border-radius: 14px;
+    }
+
+    #chat-input {
+        grid-column: 4;
+        min-width: 0;
+        min-height: 44px;
+        padding: 10px 12px;
+        font-size: 16px;
+    }
+
+    #chat-send-btn {
+        grid-column: 5;
+        width: 44px !important;
+        min-width: 44px;
+        min-height: 44px;
+        padding: 8px !important;
+    }
+
+    .chat-input-status {
+        min-height: 0;
+        padding: 2px 10px max(6px, env(safe-area-inset-bottom));
+    }
+
+    #chat-settings-panel {
+        max-height: 35dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    #app-section:has(#tab-chat-content:not(.hidden) .chat-container.mobile-chat-open) > #bottom-nav {
+        display: none !important;
+    }
+
+    #tab-chat-content:has(.chat-container.mobile-chat-open) {
+        padding-bottom: max(8px, env(safe-area-inset-bottom)) !important;
+    }
+
+    #chat-container.mobile-chat-open {
+        height: calc(100dvh - 86px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+        min-height: 240px;
+    }
+}
+
+@media (max-width: 600px) {
+    .app-bar {
+        min-height: 58px;
+        padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+        gap: 8px;
+    }
+
+    .app-bar-link {
+        display: none;
+    }
+
+    .app-menu {
+        max-height: 100dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: max(12px, env(safe-area-inset-top)) 12px max(22px, env(safe-area-inset-bottom));
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .container {
+        width: 100%;
+        padding: 12px;
+    }
+
+    .card {
+        padding: 16px;
+        margin-bottom: 12px;
+    }
+
+    .menu-item {
+        min-height: 46px;
+    }
+
+    .btn-primary,
+    .btn-secondary,
+    .btn-danger {
+        min-height: 44px;
+    }
+}

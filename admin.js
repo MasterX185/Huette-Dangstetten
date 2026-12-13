@@ -2981,19 +2981,19 @@ function renderAchievementDrinkOptions() {
             </label>
         `).join('')
         : '<p class="admin-empty-state">Noch keine Getränke im Katalog.</p>';
-    rewardSelect.innerHTML = '<option value="">Alkoholfreies Getränk auswählen</option>' +
+    rewardSelect.innerHTML = '<option value="">Getränk auswählen</option>' +
         sortedDrinks.map(drink =>
-            `<option value="${escapeHtml(drink.id)}" ${drink.active === false || drink.alcoholFree !== true ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : drink.alcoholFree !== true ? ' · nicht alkoholfrei' : ''}</option>`
+            `<option value="${escapeHtml(drink.id)}" ${drink.active === false ? 'disabled' : ''}>${escapeHtml(drink.name)}${drink.active === false ? ' · archiviert' : ''}</option>`
         ).join('');
     rewardSelect.value = drinks.some(drink =>
-        drink.id === previousReward && drink.active !== false && drink.alcoholFree === true
+        drink.id === previousReward && drink.active !== false
     ) ? previousReward : '';
 
     const hint = byId('achievement-drink-hint');
     if (hint) {
         const selectableCount = drinks.filter(drink => drink.active !== false).length;
         hint.textContent = selectableCount
-            ? 'Getränke können mehrfach ausgewählt werden; alkoholische Getränke und verschiedene Größen zählen gemeinsam. Ein eingelöster Gutschein bleibt auf alkoholfreie Getränke beschränkt.'
+            ? 'Getränke können mehrfach ausgewählt werden; alkoholische Getränke und verschiedene Größen zählen gemeinsam. Als Gutscheinpreis sind alle aktiven Getränke verfügbar.'
             : 'Keine aktiven Getränke verfügbar. Lege Getränke unter „Produkte & Preise“ an oder aktiviere archivierte Getränke.';
     }
 }
@@ -3140,7 +3140,7 @@ async function saveAchievement(event) {
         .map(input => input.dataset.achievementIssueType);
     const rewardType = byId('achievement-reward-type').value;
     const voucherType = byId('achievement-voucher-type').value;
-    const rewardDrink = drinks.find(item => item.id === byId('achievement-reward-drink-select').value && item.active !== false && item.alcoholFree === true);
+    const rewardDrink = drinks.find(item => item.id === byId('achievement-reward-drink-select').value && item.active !== false);
     if (!name || name.length > 100 ||
         !['drinks', 'festivalAttendance'].includes(goalType) ||
         (goalType === 'drinks' && (!drinkIds.length || selectedDrinks.length !== drinkIds.length || !countIssueTypes.length)) ||
@@ -3150,7 +3150,7 @@ async function saveAchievement(event) {
     }
     if (!['message', 'voucher'].includes(rewardType) ||
         (rewardType === 'voucher' && (!rewardDrink || !['freeDrink', 'discount'].includes(voucherType)))) {
-        setStatus('achievements-status', 'Wähle für den Gutschein ein aktives alkoholfreies Getränk und eine gültige Gutscheinart.', 'error');
+        setStatus('achievements-status', 'Wähle für den Gutschein ein aktives Getränk und eine gültige Gutscheinart.', 'error');
         return;
     }
     const discountType = byId('achievement-discount-type').value;
@@ -3275,7 +3275,7 @@ async function evaluateAchievementAwards() {
                 const goalDrinks = drinks.filter(drink =>
                     goalDrinkIds.includes(drink.id) && drink.active !== false);
                 const rewardDrink = achievement.rewardType === 'voucher'
-                    ? drinks.find(drink => drink.id === achievement.rewardDrinkId && drink.active !== false && drink.alcoholFree === true)
+                    ? drinks.find(drink => drink.id === achievement.rewardDrinkId && drink.active !== false)
                     : true;
                 if ((goalType === 'drinks' && !goalDrinks.length) || !rewardDrink) continue;
                 const targetCount = Number(achievement.targetCount) || 1;

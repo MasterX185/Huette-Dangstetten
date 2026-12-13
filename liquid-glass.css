@@ -178,22 +178,25 @@ html:root[data-design="liquid"][data-navigation="bottom"] #bottom-nav {
     right: auto;
     bottom: calc(10px + env(safe-area-inset-bottom));
     left: 50%;
-    width: max-content;
-    max-width: calc(100vw - 24px);
+    width: calc(100vw - 24px);
+    max-width: 600px;
     transform: translateX(-50%);
     gap: 2px;
     padding: 6px;
     border-radius: 34px !important;
     overflow-x: auto;
     overflow-y: hidden;
-    justify-content: safe center;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
-    touch-action: pan-x pan-y;
+    touch-action: pan-x;
     scrollbar-width: none;
 }
 html:root[data-design="liquid"][data-navigation="bottom"] #bottom-nav::-webkit-scrollbar { display: none; }
 html:root[data-design="liquid"][data-navigation="bottom"] .bottom-nav-item {
+    flex: 0 0 72px;
+    min-width: 72px;
     min-height: 52px;
     border-radius: 28px;
     transition: background-color 220ms ease, box-shadow 220ms ease, color 220ms ease, transform 220ms cubic-bezier(.3, 1.4, .5, 1);
