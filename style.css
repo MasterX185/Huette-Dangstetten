@@ -3116,6 +3116,15 @@
         .announcement-form .admin-form-actions {
             flex-wrap: wrap;
         }
+        .newsletter-form {
+            display: grid;
+            gap: 14px;
+            max-width: 760px;
+        }
+        .newsletter-form textarea {
+            min-height: 220px;
+            resize: vertical;
+        }
 
         @media (max-width: 760px) {
             .home-calendar-heading { align-items: flex-start; }

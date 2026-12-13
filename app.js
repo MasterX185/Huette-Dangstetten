@@ -39,6 +39,8 @@ const firebaseConfig = {
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
+const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
+const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -137,6 +139,7 @@ const homeUnreadLoading = new Set();
 
 const DEFAULT_NOTIFICATION_PREFERENCES = {
     emailEnabled: true,
+    newsletter: false,
     blog: true,
     chat: true,
     invitations: true,
@@ -3222,6 +3225,30 @@ authToggleBtn?.addEventListener('click', () => {
     authMessage.innerText = '';
 });
 
+async function verifyRegistrationRecaptcha() {
+    if (!window.grecaptcha) {
+        throw new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.');
+    }
+    const captchaToken = await new Promise((resolve, reject) => {
+        window.grecaptcha.ready(async () => {
+            try {
+                resolve(await window.grecaptcha.execute(RECAPTCHA_SITE_KEY, { action: 'register' }));
+            } catch {
+                reject(new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht gestartet werden. Bitte versuche es erneut.'));
+            }
+        });
+    });
+    const response = await fetch(RECAPTCHA_VERIFY_WORKER_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: captchaToken })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success !== true) {
+        throw new Error(result.error || 'Die Sicherheitsprüfung war nicht erfolgreich. Bitte versuche es erneut.');
+    }
+}
+
 authSubmitBtn?.addEventListener('click', async () => {
     const email = authEmail.value.trim();
     const password = authPassword.value;
@@ -3234,12 +3261,18 @@ authSubmitBtn?.addEventListener('click', async () => {
         return;
     }
 
+    authSubmitBtn.disabled = true;
     try {
         if (isRegistering) {
             if (!name) { 
                 authMessage.innerText = 'Bitte Namen eingeben.'; 
                 return; 
             }
+            authMessage.style.color = 'var(--text-muted)';
+            authMessage.innerText = 'Sicherheitsprüfung läuft …';
+            await verifyRegistrationRecaptcha();
+            authMessage.style.color = 'var(--danger)';
+            authMessage.innerText = '';
             const cred = await createUserWithEmailAndPassword(auth, email, password);
             await ensureUserDocument(cred.user, { name });
             await sendEmailVerification(cred.user);
@@ -3264,6 +3297,8 @@ authSubmitBtn?.addEventListener('click', async () => {
             'auth/invalid-credential': 'E-Mail-Adresse oder Passwort ist nicht korrekt.'
         };
         authMessage.innerText = authErrors[error.code] || 'Fehler: ' + error.message;
+    } finally {
+        authSubmitBtn.disabled = false;
     }
 });
 
@@ -3584,6 +3619,12 @@ async function linkGithubToCurrentUser() {
 
 async function signInWithProvider(provider, providerName) {
     if (authMessage) authMessage.innerText = '';
+    try {
+        await verifyRegistrationRecaptcha();
+    } catch (error) {
+        setAuthStatusText(error.message);
+        return;
+    }
     try {
         const result = await signInWithPopup(auth, provider);
         await ensureUserDocument(result.user);
@@ -3992,6 +4033,7 @@ function updateUIForCurrentUser() {
 
 const notificationPreferenceFields = {
     emailEnabled: 'notify-email-enabled',
+    newsletter: 'notify-newsletter',
     blog: 'notify-blog',
     chat: 'notify-chat',
     invitations: 'notify-invitations',
@@ -4056,7 +4098,7 @@ function setEmailNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests'].forEach(id => {
+    ['notify-newsletter', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -4299,7 +4341,7 @@ async function loadAdminEmailSetting() {
     }
 }
 
-['notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
+['notify-newsletter', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
     document.getElementById(id)?.addEventListener('change', saveNotificationPreferences);
 });
 document.getElementById('notify-email-enabled')?.addEventListener('change', (event) => {

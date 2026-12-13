@@ -14,3 +14,4 @@ WORKER_BASE_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev"
 # wrangler secret put GITHUB_TOKEN
 # wrangler secret put GITHUB_PHOTOS_TOKEN
 # wrangler secret put MEDIA_SIGNING_SECRET
+# wrangler secret put RECAPTCHA_SECRET_KEY
