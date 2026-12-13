@@ -140,7 +140,7 @@
         .menu-link { display: flex; align-items: center; gap: 14px; color: var(--text); text-decoration: none; }
         .menu-link:hover { color: var(--primary-dark); }
         .menu-divider { height: 1px; background: var(--border); margin: 16px 10px; }
-        .app-credits { position: relative; z-index: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; margin-top: 16px; padding: 10px 16px 24px; color: var(--text-muted); font-size: 0.72rem; text-align: center; pointer-events: none; }
+        .app-credits { position: relative; z-index: 0; display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px 16px; margin-top: 10px; padding: 0; color: var(--text-muted); font-size: 0.78rem; text-align: left; pointer-events: none; }
         .app-credits a { color: var(--text-muted); text-decoration: none; opacity: 0.82; pointer-events: auto; }
         .app-credits a:hover { color: var(--primary); opacity: 1; }
 
