@@ -3187,6 +3187,9 @@
             backdrop-filter: blur(18px) saturate(1.35);
             -webkit-backdrop-filter: blur(18px) saturate(1.35);
         }
+        :root[data-navigation="bottom"] .grecaptcha-badge {
+            bottom: calc(64px + env(safe-area-inset-bottom)) !important;
+        }
         :root[data-navigation="bottom"] .bottom-nav-item {
             position: relative;
             display: flex;
