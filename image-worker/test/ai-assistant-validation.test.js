@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isValidAiInvitationDate, validateAiInvitationAction } from "../src/ai-assistant-validation.js";
+import {
+    canUseAiAdminContext,
+    inferAiSettingAction,
+    isValidAiInvitationDate,
+    validateAiInvitationAction
+} from "../src/ai-assistant-validation.js";
 
 const validInvitation = {
     type: "create_invitation",
@@ -35,4 +40,20 @@ test("rejects invitations for non-admins and incomplete or oversized actions", (
     assert.equal(validateAiInvitationAction({ ...validInvitation, recipientNames: [] }, true), null);
     assert.equal(validateAiInvitationAction({ ...validInvitation, datetime: "31.02.2027" }, true), null);
     assert.equal(validateAiInvitationAction({ ...validInvitation, details: "x".repeat(2001) }, true), null);
+});
+
+test("provides inventory context to admins independently of chat-context consent", () => {
+    assert.equal(canUseAiAdminContext({ role: "admin", assistantChatContextEnabled: false }), true);
+    assert.equal(canUseAiAdminContext({ role: "user", assistantChatContextEnabled: true }), false);
+});
+
+test("infers a confirmation action for explicit design changes only", () => {
+    assert.deepEqual(inferAiSettingAction("Bitte ändere mein Design auf Liquid Glass"), {
+        type: "set_setting",
+        setting: "design",
+        value: "liquid"
+    });
+    assert.equal(inferAiSettingAction("Wechsle mein Design von Forest auf Liquid Glass")?.value, "liquid");
+    assert.equal(inferAiSettingAction("Wie ändere ich mein Design?"), null);
+    assert.equal(inferAiSettingAction("Ändere mein Design"), null);
 });
