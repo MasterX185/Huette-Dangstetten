@@ -37,7 +37,7 @@ Das Standarddesign ist **Wald & Hütte**. Weitere persönliche Designs sowie ein
 
 Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Auf einzelne Nachrichten kann mit einem Antwort-Zitat geantwortet werden; ein Klick auf das Zitat springt zur ursprünglichen Nachricht. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
 
-Im Blog veröffentlicht das Team Neuigkeiten. Beiträge werden in der App angezeigt; E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen.
+Im Blog veröffentlicht das Team Neuigkeiten. Beiträge werden in der App angezeigt; E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen. Den separat versendeten Newsletter des Hütten-Teams kannst du dort ausdrücklich abonnieren oder abbestellen.
 
 Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Neue Profil-, Chat-, Blog- und Albumfotos liegen im privaten GitHub-Repository und werden über den authentifizierten Cloudflare Worker geladen. Nur angemeldete Mitglieder sehen diese Bilder; die hochladende Person und Admins können Albumfotos löschen. Bereits vorhandene ImgBB-Bilder werden nicht automatisch migriert und bleiben bis zum erneuten Hochladen beim bisherigen Anbieter.
 
@@ -62,6 +62,7 @@ Das Admin-Panel ist über den Menüpunkt **Admin-Panel** erreichbar. Dort könne
 - Kassenrabatte für den gesamten Warenkorb oder ausgewählte Artikel in Prozent oder Euro vergeben;
 - Auszeichnungen für mehrere alkoholische oder alkoholfreie Getränke oder vergangene Hüttenfest-Zusagen einrichten und zwischen Nachricht, Gratisgetränk oder Einmalrabatt als Belohnung wählen.
 - Im Tab **Startseiten-Hinweis** eine Nachricht, Warnung oder Wartungsinformation für Mitglieder veröffentlichen, ausblenden oder entfernen.
+- Im Admin-Tab **Newsletter** unabhängige E-Mails an Mitglieder mit aktivem Newsletter-Abonnement verfassen und an den Versand übergeben.
 
 Eine Buchung enthält einen Snapshot der damals gültigen Preise und Artikel. Gekaufte Flatrates machen die enthaltenen Getränke für dieselbe Person und dasselbe Fest automatisch kostenlos; die Getränke bleiben in der Statistik sichtbar. Stornierungen werden aus der Rangliste herausgerechnet; Auditdaten bleiben erhalten.
 
@@ -132,12 +133,15 @@ npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GITHUB_TOKEN
 npx wrangler secret put GITHUB_PHOTOS_TOKEN
 npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put RECAPTCHA_SECRET_KEY
 npx wrangler deploy
 ```
 
 Erstelle zuvor das private Repository `MasterX185/huette-dangstetten-fotos`. `GITHUB_PHOTOS_TOKEN` muss ein Fine-grained Personal Access Token mit `Contents: Read and write` sein, das ausschließlich dieses Foto-Repository erreicht. Das bestehende `GITHUB_TOKEN` bleibt separat für das private E-Mail-Repository. Der Worker verwendet außerdem die in `image-worker/wrangler.toml` hinterlegte Repository- und Firebase-Projekt-Konfiguration. Secrets werden bei Wrangler interaktiv eingegeben und niemals in die TOML-Datei oder den Quellcode geschrieben. Alte Bilder bei ImgBB werden nicht automatisch migriert.
 
 Der KI-Assistent nutzt `GEMINI_API_KEY` ausschließlich als Cloudflare-Worker-Secret. Ohne dieses Secret liefert der Worker für KI-Anfragen einen klaren Konfigurationsfehler. Der Worker prüft Firebase-Anmeldung und Adminrolle; er schlägt nur erlaubte Aktionen vor. Einstellungen, Aufgaben, Buchungen und Inventuränderungen werden erst nach ausdrücklicher Bestätigung in einem eigenen Bestätigungsfenster über Firestore ausgeführt. Admins können außerdem den aktuellen Getränkekatalog und die erfassten Getränke- und Zutatenbestände abfragen. Chat-Kontext ist standardmäßig deaktiviert. Bei Zustimmung wird nur der Textverlauf des aktuell geöffneten Chatraums an Gemini übermittelt; Medien und andere Räume werden nicht einbezogen.
+
+Für die Registrierung wird reCAPTCHA v3 mit dem öffentlichen Website-Schlüssel in `index.html` geladen. Hinterlege den dazugehörigen geheimen Schlüssel ausschließlich als Cloudflare-Worker-Secret `RECAPTCHA_SECRET_KEY` (im Ordner `image-worker/` mit `npx wrangler secret put RECAPTCHA_SECRET_KEY` oder im Cloudflare-Dashboard unter Worker → Settings → Variables and Secrets). Trage ihn weder in `wrangler.toml` noch in die Website ein. In der reCAPTCHA-Konsole müssen die tatsächlich verwendeten Website-Domains für diesen Website-Schlüssel freigegeben sein.
 
 ### Push-Mitteilungen
 
@@ -146,6 +150,8 @@ Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlic
 ## Benachrichtigungen und E-Mail-Versand
 
 Mitglieder können E-Mail- und Push-Mitteilungen einzeln verwalten. Der globale E-Mail-Schalter im Admin-Profil pausiert den regulären E-Mail-Versand; Push und In-App-Mitteilungen sind davon unabhängig. Bei aktiviertem globalem Versand werden die vorgesehenen Empfänger berücksichtigt.
+
+Der Newsletter ist eine separate Versandart und unabhängig von Blogbeiträgen. Mitglieder müssen ihn unter **Einstellungen → E-Mail-Benachrichtigungen** ausdrücklich aktivieren; der Admin-Tab zeigt die Zahl der erreichbaren Abonnenten. Newsletter werden nur bei aktiviertem globalem E-Mail-Versand angenommen und im privaten E-Mail-Repository an GitHub Actions zur Zustellung übergeben.
 
 Ausdrücklich freigegebene Empfänger können auch bei pausiertem globalem Versand E-Mails erhalten. Dafür muss `EMAIL_ALWAYS_ALLOWED_RECIPIENTS` sowohl als Cloudflare-Worker-Secret als auch als GitHub-Actions-Secret im privaten E-Mail-Repository gesetzt sein. Trage nur die gewünschten Adressen ein und trenne mehrere Einträge durch Kommas oder Semikolons. Bei pausiertem Versand filtert der Mail-Workflow die archivierten Empfänger anhand dieser Liste; nicht freigegebene Empfänger erhalten keine E-Mail. Ist die Liste leer oder gibt es keinen Treffer, wird nichts versendet.
 

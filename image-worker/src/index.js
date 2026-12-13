@@ -5,6 +5,8 @@ import {
     inferAiSettingAction,
     validateAiInvitationAction
 } from "./ai-assistant-validation.js";
+import { isValidRegistrationRecaptchaResult } from "./recaptcha-validation.js";
+import { selectNewsletterRecipients, validateNewsletterPayload } from "./newsletter-validation.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -615,6 +617,90 @@ async function setEmailEnabled(enabled, env) {
 function notificationPreference(user, type) {
     const preferences = user.notificationPreferences || {};
     return preferences[type] !== false && preferences.emailEnabled !== false;
+}
+
+async function verifyRegistrationRecaptcha(request, env) {
+    if (!env.RECAPTCHA_SECRET_KEY) {
+        throw Object.assign(new Error("reCAPTCHA ist serverseitig noch nicht konfiguriert."), { statusCode: 503 });
+    }
+    const contentLength = Number(request.headers.get("Content-Length") || 0);
+    if (contentLength > 8192) {
+        throw Object.assign(new Error("Die reCAPTCHA-Anfrage ist zu groß."), { statusCode: 413 });
+    }
+    const origin = request.headers.get("Origin");
+    let expectedHostname;
+    try {
+        expectedHostname = new URL(origin).hostname;
+    } catch {
+        throw Object.assign(new Error("Die Registrierungsanfrage konnte nicht geprüft werden."), { statusCode: 400 });
+    }
+    let payload;
+    try {
+        payload = await request.json();
+    } catch {
+        throw Object.assign(new Error("Ungültige reCAPTCHA-Anfrage."), { statusCode: 400 });
+    }
+    if (typeof payload?.token !== "string" || payload.token.length < 1 || payload.token.length > 4096) {
+        throw Object.assign(new Error("Die reCAPTCHA-Prüfung ist abgelaufen. Bitte versuche es erneut."), { statusCode: 400 });
+    }
+
+    let verification;
+    try {
+        const response = await fetch("https://www.google.com/recaptcha/api/siteverify", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ secret: env.RECAPTCHA_SECRET_KEY, response: payload.token })
+        });
+        if (!response.ok) throw new Error("Google reCAPTCHA antwortete nicht erfolgreich.");
+        verification = await response.json();
+    } catch {
+        throw Object.assign(new Error("Der CAPTCHA-Dienst ist momentan nicht erreichbar."), { statusCode: 502 });
+    }
+    if (!isValidRegistrationRecaptchaResult(verification, expectedHostname)) {
+        throw Object.assign(new Error("Die Sicherheitsprüfung war nicht erfolgreich. Bitte versuche es erneut."), { statusCode: 400 });
+    }
+    return { success: true };
+}
+
+async function getNewsletterUsers(accessToken, env) {
+    const users = [];
+    let pageToken = "";
+    do {
+        const query = new URLSearchParams({ pageSize: "1000" });
+        if (pageToken) query.set("pageToken", pageToken);
+        const result = await firestoreApi(`/users?${query.toString()}`, { method: "GET" }, accessToken, env);
+        users.push(...(result.documents || []).map(firestoreDocument));
+        if (users.length > 5000) {
+            throw Object.assign(new Error("Der Newsletter-Empfängerkreis überschreitet die Grenze von 5000 Personen."), { statusCode: 413 });
+        }
+        pageToken = result.nextPageToken || "";
+    } while (pageToken);
+    return users;
+}
+
+async function sendNewsletter(request, env, user) {
+    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        throw Object.assign(new Error("Nur Admins dürfen Newsletter versenden."), { statusCode: 403 });
+    }
+    let payload;
+    try {
+        payload = await request.json();
+    } catch {
+        throw Object.assign(new Error("Ungültige Newsletter-Daten."), { statusCode: 400 });
+    }
+    const newsletter = validateNewsletterPayload(payload);
+    if (!(await getEmailEnabled(env))) {
+        throw Object.assign(new Error("Der globale E-Mail-Versand ist derzeit pausiert."), { statusCode: 409 });
+    }
+    const { token } = await getGoogleAccessToken(env);
+    const recipients = selectNewsletterRecipients(await getNewsletterUsers(token, env));
+    if (!recipients.length) {
+        throw Object.assign(new Error("Es gibt derzeit keine aktiven Newsletter-Abonnenten."), { statusCode: 409 });
+    }
+    const body = `${newsletter.body}\n\n---\nDu erhältst diese Nachricht, weil du den Newsletter des HüttenPortals abonniert hast. Du kannst ihn jederzeit in den Profileinstellungen des HüttenPortals abbestellen.`;
+    const archived = await archiveEmail("Newsletter", recipients, newsletter.title, body, { notificationType: "newsletter" }, env, true);
+    if (!archived) throw Object.assign(new Error("Der Newsletter konnte nicht zur Zustellung übergeben werden."), { statusCode: 502 });
+    return { success: true, recipientCount: recipients.length };
 }
 
 function pushPreference(user, type) {
@@ -1539,7 +1625,7 @@ export default {
 
         const url = new URL(request.url);
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", eventRequest: "/event-request", aiAssistant: "/ai/chat" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", aiAssistant: "/ai/chat" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
@@ -1547,7 +1633,7 @@ export default {
             ? !["GET", "DELETE"].includes(request.method)
             : mediaRoute
                 ? !["GET", "DELETE"].includes(request.method)
-                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/event-request", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
+                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -1556,6 +1642,14 @@ export default {
                 return json(await handleEventRequest(request, env), 200, request, env);
             } catch (error) {
                 return json({ error: error.message || "Anfrage konnte nicht verarbeitet werden" }, 400, request, env);
+            }
+        }
+
+        if (url.pathname === "/recaptcha/verify-registration") {
+            try {
+                return json(await verifyRegistrationRecaptcha(request, env), 200, request, env);
+            } catch (error) {
+                return json({ error: error.message || "Die Sicherheitsprüfung konnte nicht abgeschlossen werden" }, error.statusCode || 400, request, env);
             }
         }
 
@@ -1655,6 +1749,15 @@ export default {
                 return json(await handleEmailSettings(request, env, user), 200, request, env);
             } catch (error) {
                 return json({ error: error.message || "E-Mail-Einstellung konnte nicht verarbeitet werden" }, 400, request, env);
+            }
+        }
+
+        if (url.pathname === "/newsletter") {
+            try {
+                return json(await sendNewsletter(request, env, user), 200, request, env);
+            } catch (error) {
+                console.error("Newsletter konnte nicht archiviert werden:", error.message);
+                return json({ error: error.message || "Newsletter konnte nicht versendet werden" }, error.statusCode || 502, request, env);
             }
         }
 

@@ -50,6 +50,7 @@
             <button type="button" class="admin-tab-button" data-panel-tab="inventory" data-admin-only="true">Lagerverwaltung</button>
             <button type="button" class="admin-tab-button" data-panel-tab="finance" data-admin-only="true">Finanzübersicht</button>
             <button type="button" class="admin-tab-button" data-panel-tab="announcements" data-admin-only="true">Startseiten-Hinweis</button>
+            <button type="button" class="admin-tab-button" data-panel-tab="newsletter" data-admin-only="true">Newsletter</button>
             <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
             <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
         </nav>
@@ -572,6 +573,32 @@
                             <button type="submit" class="admin-primary-button">Hinweis speichern</button>
                             <button id="delete-announcement-button" type="button" class="admin-danger-button" disabled>Hinweis entfernen</button>
                         </div>
+                    </form>
+                </section>
+            </section>
+
+            <section id="admin-view-newsletter" class="admin-panel-view hidden">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Direkt an Abonnenten</p>
+                        <h2>Newsletter</h2>
+                        <p>Versende eine eigene Nachricht unabhängig von Blogbeiträgen. Erreicht werden nur Mitglieder, die den Newsletter in ihren Profileinstellungen abonniert haben.</p>
+                    </div>
+                </div>
+                <p id="newsletter-recipient-count" class="admin-status" role="status" aria-live="polite">Abonnenten werden geladen …</p>
+                <p id="newsletter-status" class="admin-status" role="status" aria-live="polite"></p>
+                <section class="admin-card">
+                    <form id="newsletter-form" class="newsletter-form">
+                        <label class="admin-field">
+                            <span>Betreff</span>
+                            <input id="newsletter-title-input" type="text" maxlength="120" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Nachricht</span>
+                            <textarea id="newsletter-body-input" rows="12" maxlength="4500" required placeholder="Du kannst Markdown für Überschriften, Links und Listen verwenden."></textarea>
+                        </label>
+                        <p class="settings-hint">Der Versand wird im privaten E-Mail-Repository protokolliert. Die globale E-Mail-Einstellung muss aktiviert sein.</p>
+                        <button id="send-newsletter-button" type="submit" class="admin-primary-button">Newsletter versenden</button>
                     </form>
                 </section>
             </section>

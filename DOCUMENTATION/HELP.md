@@ -6,7 +6,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 
 ## 1. Erste Schritte & Anmeldung
 
-* **Registrierung & Login:** Du kannst dich mit deiner E-Mail-Adresse und einem Passwort registrieren oder direkt den **Mit Google anmelden**-Button nutzen.
+* **Registrierung & Login:** Bei einer Registrierung mit E-Mail-Adresse und Passwort prüft reCAPTCHA v3 die Sicherheitsanfrage. Du kannst dich alternativ direkt mit dem **Mit Google anmelden**-Button anmelden.
 * **Passwort vergessen:** Gib deine E-Mail-Adresse im Anmeldefeld ein und klicke auf **Passwort vergessen?**. Du erhältst umgehend einen Link zum Zurücksetzen per E-Mail.
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
@@ -89,6 +89,7 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 * **Profilbild:** Lade ein eigenes Bild (bis 10 MB) oder Video (bis 50 MB) hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
+  - Newsletter des Hütten-Teams (freiwilliges Abonnement; unabhängig von Blogbeiträgen)
   - Neue & geänderte Blogbeiträge
   - Neue Chatnachrichten
   - Neue & geänderte Einladungen
@@ -178,6 +179,11 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 * Öffne im Admin-Panel den Tab **Startseiten-Hinweis**.
 * Trage Titel und Nachricht ein und wähle **Hinweis**, **Warnung** oder **Wartungsarbeiten**.
 * Aktiviere **Auf der Mitglieder-Startseite anzeigen**, um die Meldung live für angemeldete Mitglieder einzublenden. Deaktiviere die Option, um sie vorübergehend auszublenden, oder entferne sie vollständig.
+
+### Newsletter versenden
+* Der Tab **Newsletter** ist nur für Admins sichtbar. Verfasse dort eine Nachricht unabhängig von Blogbeiträgen; Markdown wird unterstützt.
+* Der Versand geht nur an Mitglieder, die den Newsletter unter **Einstellungen → E-Mail-Benachrichtigungen** ausdrücklich abonniert und E-Mail-Mitteilungen aktiviert haben.
+* Nach Bestätigung wird der Auftrag im privaten E-Mail-Repository gespeichert und von GitHub Actions versendet. Der globale E-Mail-Schalter muss eingeschaltet sein.
 
 ### Blogbeiträge verfassen
 * Gehe zu **Blog** → **Neuen Blogbeitrag erstellen**.

@@ -42,6 +42,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
 const availableDesigns = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel', 'nordic',
     'terminal', 'newspaper', 'blueprint', 'botanical', 'sunset',
@@ -343,6 +344,7 @@ function configurePanels() {
     const inventoryTab = document.querySelector('[data-panel-tab="inventory"]');
     const financeTab = document.querySelector('[data-panel-tab="finance"]');
     const announcementsTab = document.querySelector('[data-panel-tab="announcements"]');
+    const newsletterTab = document.querySelector('[data-panel-tab="newsletter"]');
     const shoppingTab = document.querySelector('[data-panel-tab="shopping"]');
     if (!isAdmin) {
         cashTab?.classList.add('hidden');
@@ -351,12 +353,13 @@ function configurePanels() {
         inventoryTab?.classList.add('hidden');
         financeTab?.classList.add('hidden');
         announcementsTab?.classList.add('hidden');
+        newsletterTab?.classList.add('hidden');
         shoppingTab?.classList.add('hidden');
         setActivePanel('tasks', 'replace');
         byId('admin-panel-title').textContent = 'Hütten-Aufgaben';
     } else {
         const requestedView = new URLSearchParams(window.location.search).get('view');
-        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'announcements', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
+        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'announcements', 'newsletter', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
     }
 
     window.addEventListener('popstate', event => {
@@ -504,6 +507,7 @@ function setupSubscriptions() {
             users = snapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
             users.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
             renderUserChoices();
+            renderNewsletterAudience();
             renderCashGuests();
             renderTaskAssignees();
             renderTasks();
@@ -679,6 +683,61 @@ async function deleteAnnouncement() {
     }
 }
 
+function renderNewsletterAudience() {
+    const countElement = byId('newsletter-recipient-count');
+    if (!countElement) return;
+    const recipients = new Set(users
+        .filter(user => user.notificationPreferences?.newsletter === true &&
+            user.notificationPreferences?.emailEnabled !== false &&
+            /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(String(user.email || '').trim()))
+        .map(user => String(user.email).trim().toLowerCase()));
+    const count = recipients.size;
+    countElement.textContent = `${count} ${count === 1 ? 'aktiver Newsletter-Abonnent' : 'aktive Newsletter-Abonnenten'} (mit E-Mail-Benachrichtigungen).`;
+    byId('send-newsletter-button').disabled = !isAdmin || count === 0;
+}
+
+async function sendNewsletter(event) {
+    event.preventDefault();
+    if (!isAdmin) return;
+    const title = byId('newsletter-title-input').value.trim();
+    const body = byId('newsletter-body-input').value.trim();
+    if (!title || title.length > 120 || !body || body.length > 4500) {
+        setStatus('newsletter-status', 'Gib einen Betreff und eine Nachricht mit maximal 4500 Zeichen ein.', 'error');
+        return;
+    }
+    const audienceCount = new Set(users
+        .filter(user => user.notificationPreferences?.newsletter === true &&
+            user.notificationPreferences?.emailEnabled !== false &&
+            /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(String(user.email || '').trim()))
+        .map(user => String(user.email).trim().toLowerCase())).size;
+    if (!audienceCount || !window.confirm(`Den Newsletter „${title}“ jetzt an ${audienceCount} Abonnenten übergeben?`)) return;
+
+    const button = byId('send-newsletter-button');
+    button.disabled = true;
+    setStatus('newsletter-status', 'Newsletter wird sicher archiviert und an den Versand übergeben …', 'info');
+    try {
+        const response = await fetch(NEWSLETTER_WORKER_URL, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${await currentUser.getIdToken()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ title, body })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true) {
+            throw new Error(result.error || 'Der Newsletter konnte nicht zur Zustellung übergeben werden.');
+        }
+        byId('newsletter-form').reset();
+        setStatus('newsletter-status', `Newsletter wurde für ${result.recipientCount} Abonnenten an den E-Mail-Versand übergeben.`, 'success');
+    } catch (error) {
+        console.error('Newsletter konnte nicht versendet werden:', error);
+        setStatus('newsletter-status', `Newsletter konnte nicht versendet werden: ${error.message}`, 'error');
+    } finally {
+        button.disabled = !isAdmin || audienceCount === 0;
+    }
+}
+
 function setupEventHandlers() {
     updateDiscountInputLabel();
     updateAchievementRewardFields();
@@ -832,6 +891,7 @@ function setupEventHandlers() {
     byId('shopping-item-list').addEventListener('click', handleShoppingAction);
     byId('announcement-form').addEventListener('submit', saveAnnouncement);
     byId('delete-announcement-button').addEventListener('click', deleteAnnouncement);
+    byId('newsletter-form').addEventListener('submit', sendNewsletter);
 }
 
 function renderInvitationOptions() {
