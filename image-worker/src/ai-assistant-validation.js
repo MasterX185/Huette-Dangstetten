@@ -43,6 +43,64 @@ export function canUseAiAdminContext(profile) {
     return profile?.role === "admin";
 }
 
+const PERSONAL_STATISTIC_FIELDS = [
+    'spentCents', 'discountCents', 'drinkCount', 'singleCount',
+    'flatRateDrinkCount', 'giftCount', 'flatRatePurchaseCount',
+    'nonAlcoholicDrinkCount', 'achievementsEarned', 'achievementsAvailable'
+];
+const PORTAL_STATISTIC_FIELDS = ['memberCount', 'drinkCount', 'spentCents', 'eventCount'];
+
+function validStatisticNumber(value) {
+    return Number.isSafeInteger(value) && value >= 0 && value <= 1000000000000;
+}
+
+function validStatisticGroup(value, fields) {
+    return value && typeof value === 'object' && !Array.isArray(value) &&
+        Object.keys(value).every(field => fields.includes(field)) &&
+        fields.every(field => validStatisticNumber(value[field]));
+}
+
+export function validateAiStatistics(value, isAdmin = false) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        !validStatisticGroup(value.personal, PERSONAL_STATISTIC_FIELDS) ||
+        !validStatisticGroup(value.portal, PORTAL_STATISTIC_FIELDS) ||
+        !Array.isArray(value.events) || value.events.length > 12 ||
+        !value.events.every(event => event && typeof event === 'object' && !Array.isArray(event) &&
+            Object.keys(event).every(field => ['name', 'drinkCount', 'spentCents', 'discountCents'].includes(field)) &&
+            typeof event.name === 'string' && event.name.trim().length > 0 && event.name.length <= 120 &&
+            validStatisticNumber(event.drinkCount) &&
+            validStatisticNumber(event.spentCents) &&
+            validStatisticNumber(event.discountCents))) {
+        return null;
+    }
+
+    const result = {
+        personal: Object.fromEntries(PERSONAL_STATISTIC_FIELDS.map(field => [field, value.personal[field]])),
+        portal: Object.fromEntries(PORTAL_STATISTIC_FIELDS.map(field => [field, value.portal[field]])),
+        events: value.events.map(event => ({
+            name: event.name.trim(),
+            drinkCount: event.drinkCount,
+            spentCents: event.spentCents,
+            discountCents: event.discountCents
+        }))
+    };
+    if (isAdmin && value.topMembers !== undefined) {
+        if (!Array.isArray(value.topMembers) || value.topMembers.length > 5 ||
+            !value.topMembers.every(member => member && typeof member === 'object' && !Array.isArray(member) &&
+                Object.keys(member).every(field => ['name', 'drinkCount', 'spentCents'].includes(field)) &&
+                typeof member.name === 'string' && member.name.trim().length > 0 && member.name.length <= 120 &&
+                validStatisticNumber(member.drinkCount) && validStatisticNumber(member.spentCents))) {
+            return null;
+        }
+        result.topMembers = value.topMembers.map(member => ({
+            name: member.name.trim(),
+            drinkCount: member.drinkCount,
+            spentCents: member.spentCents
+        }));
+    }
+    return result;
+}
+
 export function inferAiSettingAction(message) {
     if (typeof message !== "string") return null;
     const normalizedMessage = normalizeAiText(message.trim());

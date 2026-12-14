@@ -10,6 +10,10 @@
 // recipients: legacy list of recipient emails, UIDs, or "all"; retained for existing invitations.
 // Collection: invitations/{invitationId}/responses/{userId}
 // Each RSVP belongs to its userId; only admins and recipients of the parent invitation may read it.
+// Collection: blogs/{blogId}/comments/{commentId}
+// userId, text, createdAt, and optional updatedAt; no profile email or other PII is stored.
+// Collection: blogs/{blogId}/reactions/{userId}
+// One reaction per authenticated user, chosen from like, love, laugh, or wow.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -783,6 +787,29 @@ service cloud.firestore {
         ]);
     }
 
+    function validBlogComment(data, userId) {
+      return data.keys().hasOnly(['userId', 'text', 'createdAt', 'updatedAt']) &&
+        data.keys().hasAll(['userId', 'text', 'createdAt']) &&
+        data.userId is string &&
+        data.userId == userId &&
+        data.text is string &&
+        data.text.size() > 0 &&
+        data.text.size() <= 1000 &&
+        data.createdAt is timestamp &&
+        (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function validBlogReaction(data, userId) {
+      return data.keys().hasOnly(['userId', 'reaction', 'updatedAt']) &&
+        data.keys().hasAll(['userId', 'reaction', 'updatedAt']) &&
+        data.userId is string &&
+        data.userId == userId &&
+        data.reaction is string &&
+        data.reaction in ['like', 'love', 'laugh', 'wow'] &&
+        data.updatedAt is timestamp &&
+        data.updatedAt == request.time;
+    }
+
     match /users/{userId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
@@ -879,6 +906,40 @@ service cloud.firestore {
     match /blogs/{blogId} {
       allow read: if isAuthenticated();
       allow create, update, delete: if isAdmin();
+
+      match /comments/{commentId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/blogs/$(blogId));
+        allow create: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/blogs/$(blogId)) &&
+          validBlogComment(request.resource.data, request.auth.uid) &&
+          request.resource.data.createdAt == request.time;
+        allow update: if isAuthenticated() &&
+          resource.data.userId == request.auth.uid &&
+          validBlogComment(request.resource.data, request.auth.uid) &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt']);
+        allow delete: if isAuthenticated() &&
+          (isAdmin() || resource.data.userId == request.auth.uid);
+      }
+
+      match /reactions/{userId} {
+        allow read: if isAuthenticated() &&
+          exists(/databases/$(database)/documents/blogs/$(blogId));
+        allow create: if isAuthenticated() &&
+          userId == request.auth.uid &&
+          exists(/databases/$(database)/documents/blogs/$(blogId)) &&
+          validBlogReaction(request.resource.data, request.auth.uid);
+        allow update: if isAuthenticated() &&
+          userId == request.auth.uid &&
+          resource.data.userId == request.auth.uid &&
+          validBlogReaction(request.resource.data, request.auth.uid) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reaction', 'updatedAt']);
+        allow delete: if isAuthenticated() &&
+          userId == request.auth.uid &&
+          resource.data.userId == request.auth.uid;
+      }
     }
 
     match /locations/{locationId} {

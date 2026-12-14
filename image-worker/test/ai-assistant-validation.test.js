@@ -4,7 +4,8 @@ import {
     canUseAiAdminContext,
     inferAiSettingAction,
     isValidAiInvitationDate,
-    validateAiInvitationAction
+    validateAiInvitationAction,
+    validateAiStatistics
 } from "../src/ai-assistant-validation.js";
 
 const validInvitation = {
@@ -57,4 +58,48 @@ test("infers confirmation actions only for available designs", () => {
     assert.equal(inferAiSettingAction("Bitte ändere mein Design auf Liquid Glass"), null);
     assert.equal(inferAiSettingAction("Wie ändere ich mein Design?"), null);
     assert.equal(inferAiSettingAction("Ändere mein Design"), null);
+});
+
+const validStatistics = {
+    personal: {
+        spentCents: 3200,
+        discountCents: 200,
+        drinkCount: 6,
+        singleCount: 3,
+        flatRateDrinkCount: 2,
+        giftCount: 1,
+        flatRatePurchaseCount: 1,
+        nonAlcoholicDrinkCount: 2,
+        achievementsEarned: 3,
+        achievementsAvailable: 8
+    },
+    portal: { memberCount: 12, drinkCount: 250, spentCents: 128000, eventCount: 4 },
+    events: [{ name: "Sommerfest", drinkCount: 4, spentCents: 1800, discountCents: 200 }],
+    topMembers: [{ name: "Mitglied A", drinkCount: 18, spentCents: 9200 }]
+};
+
+test("accepts bounded statistics and only forwards member rankings for admins", () => {
+    const userStatistics = validateAiStatistics(validStatistics, false);
+    assert.ok(userStatistics);
+    assert.equal("topMembers" in userStatistics, false);
+    assert.deepEqual(validateAiStatistics(validStatistics, true).topMembers, validStatistics.topMembers);
+});
+
+test("rejects malformed or privacy-leaking statistics", () => {
+    assert.equal(validateAiStatistics({
+        ...validStatistics,
+        personal: { ...validStatistics.personal, email: "member@example.com" }
+    }, false), null);
+    assert.equal(validateAiStatistics({
+        ...validStatistics,
+        personal: { ...validStatistics.personal, drinkCount: -1 }
+    }, false), null);
+    assert.equal(validateAiStatistics({
+        ...validStatistics,
+        events: Array(13).fill(validStatistics.events[0])
+    }, false), null);
+    assert.equal(validateAiStatistics({
+        ...validStatistics,
+        topMembers: [{ ...validStatistics.topMembers[0], email: "member@example.com" }]
+    }, true), null);
 });
