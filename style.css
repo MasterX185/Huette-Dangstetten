@@ -3100,39 +3100,82 @@
             color: var(--text-muted);
             font-size: .88rem;
         }
-        .home-calendar-links {
+        .home-calendar-controls {
             display: flex;
-            flex-wrap: wrap;
-            gap: 8px;
-        }
-        .home-calendar-links a {
-            display: inline-flex;
             align-items: center;
-            min-height: 40px;
-            padding: 8px 12px;
-            border: 1px solid var(--border-strong);
-            border-radius: 999px;
-            background: var(--surface);
+            gap: 10px;
+        }
+        .home-calendar-controls strong {
+            min-width: 150px;
             color: var(--primary-dark);
-            font-size: .84rem;
-            font-weight: 700;
-            text-decoration: none;
+            text-align: center;
+            text-transform: capitalize;
         }
-        .home-calendar-links a:hover {
-            background: var(--primary-light);
-        }
-        .home-calendar-links a:focus-visible {
-            outline: 3px solid var(--focus-ring);
-            outline-offset: 2px;
-        }
-        .home-calendar-embed {
-            display: block;
-            width: 100%;
-            height: clamp(440px, 68vh, 660px);
+        .home-calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 1px;
+            overflow: hidden;
             border: 1px solid var(--border-strong);
             border-radius: var(--radius-sm);
-            background: var(--surface);
+            background: var(--border-strong);
             box-shadow: 0 2px 10px color-mix(in srgb, var(--primary) 10%, transparent);
+        }
+        .home-calendar-weekday {
+            padding: 9px 5px;
+            background: var(--primary-light);
+            color: var(--primary-dark);
+            font-size: .78rem;
+            font-weight: 800;
+            text-align: center;
+        }
+        .home-calendar-day {
+            display: flex;
+            min-width: 0;
+            min-height: 108px;
+            flex-direction: column;
+            align-items: stretch;
+            gap: 4px;
+            padding: 6px;
+            background: var(--surface);
+        }
+        .home-calendar-day.is-empty {
+            background: color-mix(in srgb, var(--surface) 72%, var(--background));
+        }
+        .home-calendar-day-number {
+            align-self: flex-end;
+            color: var(--text-muted);
+            font-size: .78rem;
+            font-weight: 700;
+        }
+        .home-calendar-day.has-events .home-calendar-day-number {
+            color: var(--primary-dark);
+        }
+        .home-calendar-event {
+            overflow: hidden;
+            padding: 5px 6px;
+            border: 0;
+            border-radius: 6px;
+            background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+            color: var(--primary-dark);
+            cursor: pointer;
+            font: inherit;
+            font-size: .72rem;
+            font-weight: 700;
+            text-align: left;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .home-calendar-event:hover,
+        .home-calendar-event:focus-visible {
+            outline: 2px solid var(--focus-ring);
+            outline-offset: 1px;
+            background: var(--primary-light);
+        }
+        .home-calendar-more {
+            color: var(--text-muted);
+            font-size: .68rem;
+            font-weight: 700;
         }
         .announcement-form {
             display: grid;
@@ -3158,7 +3201,10 @@
 
         @media (max-width: 760px) {
             .home-calendar-heading { align-items: flex-start; }
-            .home-calendar-embed { height: min(68vh, 560px); min-height: 400px; }
+            .home-calendar-controls { width: 100%; justify-content: space-between; }
+            .home-calendar-day { min-height: 84px; padding: 4px; }
+            .home-calendar-event { padding: 4px; font-size: .62rem; }
+            .home-calendar-weekday { padding: 7px 2px; font-size: .7rem; }
         }
         .leaderboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
         .bottom-nav { display: none; }
