@@ -11,7 +11,7 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
-* **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Unter **Erscheinungsbild → Design** kannst du aus 29 fest gestalteten und 200 zusätzlichen Designs wählen. Viele Designs unterscheiden sich nicht nur durch ihre Farbpalette, sondern auch durch Breite, Abstände und Kartenanordnung. Deine Designauswahl wird mit deinem Profil gespeichert; **Darstellung** schaltet getrennt davon den hellen oder dunklen Modus um und merkt sich diese Auswahl im jeweiligen Browser.
+* **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Unter **Erscheinungsbild → Design** kannst du aus **229 Designs** wählen: 29 fest gestaltete und 200 zusätzliche Designs. Diese 200 umfassen 100 Farb- und Formvarianten sowie 100 Layoutdesigns aus zehn Familien. Layoutdesigns variieren zusätzlich Breite, Abstände, Karten und Raster. Hell und Dunkel sind getrennte Darstellungsmodi und zählen nicht als weitere Designs. Die Designauswahl wird mit deinem Profil gespeichert; die Modusauswahl wird im jeweiligen Browser gespeichert.
 * **Startseite:** Neben Nachrichten, Einladungen, Terminen und Gutscheinen siehst du den persönlichen Hüttenfest-Kalender sowie aktuelle Hinweise oder Wartungswarnungen des Admin-Teams. Über **Kalender abonnieren** kannst du deinen persönlichen Kalender in einer Kalender-App abonnieren; der Link darf nicht weitergegeben werden.
 * **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App und Dokumentation sowie zu deinen Statistiken stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Passende Hilfeauszüge und bei Statistikfragen deine eigenen Kennzahlen sowie anonyme Portal-Gesamtsummen werden an Gemini übermittelt; Admins können zusätzlich eine Mitglieder-Topliste abfragen. Profil-E-Mail-Adressen werden nicht als Statistikfelder übermittelt, aber Chat-Nachrichten können selbst eingegebene Angaben enthalten. Änderungen werden erst nach deiner Bestätigung ausgeführt.
 
@@ -100,8 +100,8 @@ Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Sync
 * **Profilbild:** Lade ein eigenes Bild (bis 10 MB) oder Video (bis 50 MB) hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
-  - **Newsletter abonnieren:** Schalte zuerst **E-Mail-Benachrichtigungen** und danach **Newsletter des Hütten-Teams** ein. Das Abonnement ist freiwillig und zunächst ausgeschaltet; nur Nutzer mit gültiger E-Mail-Adresse werden im Admin-Newsletter angezeigt.
-  - Neue allgemeine Kalendertermine, die für dich sichtbar sind
+  - **Newsletter abonnieren:** Schalte zuerst **E-Mail-Benachrichtigungen** und danach **Newsletter des Hütten-Teams** ein. Das Abonnement ist freiwillig und zunächst ausgeschaltet. Im Admin-Newsletter werden nur Konten mit aktivem Opt-in und formal gültiger E-Mail-Adresse angeboten; wenn der globale E-Mail-Versand pausiert ist, werden keine regulären Newsletter zugestellt.
+  - Neue allgemeine Kalendertermine, die für dich sichtbar sind. Bei einem Termin nur für ausgewählte Personen erhalten nur diese Mitglieder den Auftrag; Admins können den Termin unabhängig davon sehen.
   - Neue & geänderte Blogbeiträge
   - Neue Chatnachrichten
   - Neue & geänderte Einladungen
@@ -109,7 +109,8 @@ Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Sync
   - Abschlussstatistik eines Hüttenfests
   - Neue Auszeichnungen
   - Neue Event-Anfragen (nur Admins)
-* **Push-Benachrichtigungen:** Aktiviere Push im Browser und wähle anschließend im Profil die gewünschten Push-Kategorien aus, darunter neue allgemeine Kalendertermine. Push-Mitteilungen funktionieren auch, wenn die App nicht geöffnet ist, sofern Browser und Betriebssystem Hintergrundbenachrichtigungen erlauben.
+* **Push-Benachrichtigungen:** Aktiviere Push im Browser und wähle anschließend im Profil die gewünschten Push-Kategorien aus, darunter neue allgemeine Kalendertermine. Für den Empfang müssen Push im Profil und die Browserberechtigung aktiviert sein; Push ist unabhängig vom globalen E-Mail-Schalter. Hintergrundzustellung hängt außerdem von Browser, Betriebssystem und Netzwerk ab.
+* **Globaler E-Mail-Schalter:** Ein Admin kann den regulären E-Mail-Versand vorübergehend pausieren. Push- und In-App-Mitteilungen bleiben davon unberührt. Für Newsletter muss dieser Schalter ebenfalls aktiv sein; ausdrücklich konfigurierte Ausnahmeadressen können je nach Versandart weiterhin E-Mails erhalten.
 * **Automatische Button-Anpassung in E-Mails:** E-Mails werden dynamisch optimiert. Links und Buttons (wie Google Maps oder Status-Buttons) werden nur dann in der E-Mail angezeigt, wenn für die jeweilige Benachrichtigung entsprechende Daten vorhanden sind[cite: 6].
 
 ### Chat
@@ -189,10 +190,11 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 6. Klicke auf **Einladung senden**. Die Empfänger erhalten eine E-Mail sowie eine In-App-Benachrichtigung.
 
 ### Allgemeine Kalendertermine erstellen
-* Wähle auf der Startseite im Bereich **Kalender & Termine** die Schaltfläche **Termin erstellen**.
-* Gib Titel und Datum ein. Eine Uhrzeit ist optional; ohne Uhrzeit wird der Termin als ganztägig gespeichert. Details sind ebenfalls optional.
-* Wähle, ob der Termin für alle Mitglieder oder nur für bestimmte Personen sichtbar sein soll. Bei ausgewählten Personen erscheint er nur für diese Mitglieder und Admins im Portal sowie in deren persönlichen Kalender-Abos; er wird nicht in den gemeinsamen Google Kalender übertragen.
-* Termine für alle Mitglieder werden mit dem gemeinsamen Google Kalender synchronisiert. Beide Terminarten erzeugen keine RSVP-Abfrage. Mitglieder der Zielgruppe erhalten eine E-Mail- oder Push-Benachrichtigung, sofern sie den jeweiligen Kanal in ihren Einstellungen aktiviert haben; der E-Mail-Versand muss außerdem global eingeschaltet sein.
+* Wähle auf der Startseite im Bereich **Kalender & Termine** die Schaltfläche **Termin erstellen**. Nur Admins sehen und verwenden diese Verwaltung.
+* Trage einen Titel (maximal 200 Zeichen) und ein Datum ein. Eine Uhrzeit ist optional; ohne Uhrzeit wird der Termin ganztägig angelegt. Details sind optional und auf 2.000 Zeichen begrenzt.
+* Wähle **Alle Mitglieder** oder **Nur ausgewählte Personen**. Bei einer gezielten Auswahl muss mindestens ein Mitglied gewählt werden. Nur diese Personen und Admins sehen den Termin im Portal; er erscheint außerdem in den persönlichen Kalender-Abos der berechtigten Mitglieder. Gezielte Termine werden nicht in den gemeinsamen Google Kalender übertragen.
+* Termine für alle Mitglieder werden zusätzlich mit dem gemeinsamen Google Kalender synchronisiert. Beide Terminarten sind unabhängige Kalendereinträge und lösen keine Einladung oder RSVP-Abfrage aus.
+* Die Zielgruppe erhält einen Benachrichtigungsauftrag. E-Mail und Push richten sich nach den jeweiligen persönlichen Einstellungen; reguläre E-Mails setzen zusätzlich den globalen E-Mail-Schalter voraus. Eine fehlgeschlagene Google-Synchronisierung oder Benachrichtigung löscht den bereits im Portal gespeicherten Termin nicht; die Statusmeldung nach dem Speichern zeigt den jeweiligen Fehler an.
 
 ### Hinweise auf der Mitglieder-Startseite
 * Öffne im Admin-Panel den Tab **Startseiten-Hinweis**.
@@ -200,9 +202,10 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 * Aktiviere **Auf der Mitglieder-Startseite anzeigen**, um die Meldung live für angemeldete Mitglieder einzublenden. Deaktiviere die Option, um sie vorübergehend auszublenden, oder entferne sie vollständig.
 
 ### Newsletter versenden
-* Der Tab **Newsletter** ist nur für Admins sichtbar. Verfasse dort eine Nachricht unabhängig von Blogbeiträgen; Markdown wird unterstützt.
-* Wähle die Empfänger aus der Liste aus. Angezeigt werden nur Mitglieder, die den Newsletter unter **Einstellungen → E-Mail-Benachrichtigungen** ausdrücklich abonniert und E-Mail-Mitteilungen aktiviert haben; diese Einstellungen werden vor dem Versand erneut geprüft.
-* Nach Bestätigung wird der Auftrag im privaten E-Mail-Repository gespeichert und von GitHub Actions versendet. Der globale E-Mail-Schalter muss eingeschaltet sein.
+* Der Tab **Newsletter** ist nur für Admins sichtbar. Verfasse eine eigene Nachricht unabhängig von Blogbeiträgen; Markdown wird unterstützt. Der Betreff darf höchstens 120 Zeichen, der Text höchstens 4.500 Zeichen enthalten.
+* Wähle Empfänger einzeln aus oder nutze **Alle auswählen** beziehungsweise **Auswahl aufheben**. Zur Auswahl stehen nur Mitglieder mit aktivem Newsletter-Opt-in, eingeschalteten E-Mail-Mitteilungen und einer formal gültigen E-Mail-Adresse. Eine gleiche E-Mail-Adresse wird beim Versand nicht mehrfach angeschrieben.
+* Prüfe die Empfängerauswahl und bestätige den Versand. Der Worker prüft Opt-in, E-Mail-Einstellung und Adressen erneut, bevor er den Auftrag annimmt. Der globale E-Mail-Schalter muss eingeschaltet sein.
+* Der Auftrag wird im privaten E-Mail-Repository archiviert und von GitHub Actions verarbeitet. Die Erfolgsmeldung bedeutet, dass der Auftrag zur Zustellung übergeben wurde; sie bestätigt nicht, dass die E-Mail im Posteingang angekommen ist. Prüfe bei fehlender Zustellung auch Spam-Ordner und Mailserver-Protokolle.
 
 ### Blogbeiträge verfassen
 * Gehe zu **Blog** → **Neuen Blogbeitrag erstellen**.
