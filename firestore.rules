@@ -13,6 +13,9 @@
 // Collection: calendarEvents/{eventId}
 // subject: required string, 1-200 characters; datetime: required bounded calendar date/time string.
 // details: required string, up to 2000 characters; createdByUid and createdAt are immutable.
+// Collection: targetedCalendarEvents/{eventId}
+// Same fields as calendarEvents plus audienceUserIds: 1-500 unique recipient UIDs.
+// Only admins and listed recipients may read; these events are excluded from the shared Google Calendar.
 // Collection: blogs/{blogId}/comments/{commentId}
 // userId, text, createdAt, and optional updatedAt; no profile email or other PII is stored.
 // Collection: blogs/{blogId}/reactions/{userId}
@@ -591,6 +594,23 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function validTargetedCalendarEvent(data) {
+      return data.keys().hasOnly([
+          'subject', 'datetime', 'details', 'createdByUid', 'createdAt', 'audienceUserIds'
+        ]) &&
+        data.keys().hasAll([
+          'subject', 'datetime', 'details', 'createdByUid', 'createdAt', 'audienceUserIds'
+        ]) &&
+        data.subject is string && data.subject.size() > 0 && data.subject.size() <= 200 &&
+        data.datetime is string && data.datetime.size() > 0 && data.datetime.size() <= 32 &&
+        data.details is string && data.details.size() <= 2000 &&
+        data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.audienceUserIds is list &&
+        data.audienceUserIds.size() > 0 && data.audienceUserIds.size() <= 500 &&
+        data.audienceUserIds.toSet().size() == data.audienceUserIds.size();
+    }
+
     function validFlatRateDrinkEntitlement(data) {
       let purchasePath = /databases/$(database)/documents/drinkEntries/$(data.flatRatePurchaseId);
       return data.flatRatePurchaseId is string &&
@@ -1120,6 +1140,20 @@ service cloud.firestore {
         request.resource.data.createdAt == request.time;
       allow update: if isAdmin() &&
         validCalendarEvent(request.resource.data) &&
+        request.resource.data.createdByUid == resource.data.createdByUid &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /targetedCalendarEvents/{eventId} {
+      allow read: if isAdmin() ||
+        (isAuthenticated() && request.auth.uid in resource.data.audienceUserIds);
+      allow create: if isAdmin() &&
+        validTargetedCalendarEvent(request.resource.data) &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() &&
+        validTargetedCalendarEvent(request.resource.data) &&
         request.resource.data.createdByUid == resource.data.createdByUid &&
         request.resource.data.createdAt == resource.data.createdAt;
       allow delete: if isAdmin();

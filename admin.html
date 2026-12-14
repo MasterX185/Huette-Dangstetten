@@ -589,6 +589,15 @@
                 <p id="newsletter-status" class="admin-status" role="status" aria-live="polite"></p>
                 <section class="admin-card">
                     <form id="newsletter-form" class="newsletter-form">
+                        <fieldset class="admin-fieldset newsletter-audience-fieldset">
+                            <legend>Empfänger auswählen</legend>
+                            <p class="settings-hint">Nur Mitglieder mit aktivem Newsletter-Abonnement und eingeschalteten E-Mail-Benachrichtigungen stehen zur Auswahl.</p>
+                            <div class="admin-form-actions">
+                                <button id="newsletter-select-all" type="button" class="admin-secondary-button">Alle auswählen</button>
+                                <button id="newsletter-clear-selection" type="button" class="admin-secondary-button">Auswahl aufheben</button>
+                            </div>
+                            <div id="newsletter-audience-options" class="newsletter-audience-options"></div>
+                        </fieldset>
                         <label class="admin-field">
                             <span>Betreff</span>
                             <input id="newsletter-title-input" type="text" maxlength="120" required>

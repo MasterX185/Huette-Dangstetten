@@ -86,7 +86,7 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 ### Kalender abonnieren
 Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Tippe auf **Abo-Link erstellen / erneuern**; danach wird die URL im Feld **Persönlicher Kalender-Link** angezeigt. Das Feld ist auf Mobilgeräten antippbar und kann zum Markieren oder Kopieren verwendet werden; alternativ tippe auf **Link kopieren**. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.
-Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender. Allgemeine Termine, die Admins erstellen, sind für alle Mitglieder sichtbar und ebenfalls im Abo enthalten.
+Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender. Es enthält allgemeine Termine sowie gezielte Termine, für die du ausgewählt wurdest; Admins sehen alle Termine.
 
 * **Google Kalender:** Erstelle und kopiere zuerst den Link im Portal. Öffne dann `calendar.google.com` in einem Browser am Computer und wähle **Weitere Kalender → + → Per URL**. Das Feld **URL des Kalenders** auf der Google-Seite ist zunächst leer: Füge dort den zuvor kopierten Portal-Link ein und bestätige mit **Kalender hinzufügen**. Google übernimmt den Link nicht automatisch aus dem Portal. Die Google-Kalender-App kann ein Abo nicht selbst einrichten; nach dem Hinzufügen erscheint es bei aktiviertem Sync im selben Google-Konto auch in der App.
 * **iPhone oder iPad:** In der Kalender-App **Kalender → Hinzufügen → Kalenderabonnement hinzufügen** wählen und den kopierten Link einfügen. Alternativ im Portal **In Kalender-App öffnen** verwenden.
@@ -188,7 +188,8 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 ### Allgemeine Kalendertermine erstellen
 * Wähle auf der Startseite im Bereich **Kalender & Termine** die Schaltfläche **Termin erstellen**.
 * Gib Titel und Datum ein. Eine Uhrzeit ist optional; ohne Uhrzeit wird der Termin als ganztägig gespeichert. Details sind ebenfalls optional.
-* Diese Termine sind für alle Mitglieder sichtbar und werden mit dem gemeinsamen Google Kalender synchronisiert. Sie erzeugen keine Einladung, RSVP-Abfrage oder Benachrichtigung.
+* Wähle, ob der Termin für alle Mitglieder oder nur für bestimmte Personen sichtbar sein soll. Bei ausgewählten Personen erscheint er nur für diese Mitglieder und Admins im Portal sowie in deren persönlichen Kalender-Abos; er wird nicht in den gemeinsamen Google Kalender übertragen.
+* Termine für alle Mitglieder werden mit dem gemeinsamen Google Kalender synchronisiert. Beide Terminarten erzeugen keine Einladung, RSVP-Abfrage oder Benachrichtigung.
 
 ### Hinweise auf der Mitglieder-Startseite
 * Öffne im Admin-Panel den Tab **Startseiten-Hinweis**.
@@ -197,7 +198,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 
 ### Newsletter versenden
 * Der Tab **Newsletter** ist nur für Admins sichtbar. Verfasse dort eine Nachricht unabhängig von Blogbeiträgen; Markdown wird unterstützt.
-* Der Versand geht nur an Mitglieder, die den Newsletter unter **Einstellungen → E-Mail-Benachrichtigungen** ausdrücklich abonniert und E-Mail-Mitteilungen aktiviert haben.
+* Wähle die Empfänger aus der Liste aus. Angezeigt werden nur Mitglieder, die den Newsletter unter **Einstellungen → E-Mail-Benachrichtigungen** ausdrücklich abonniert und E-Mail-Mitteilungen aktiviert haben; diese Einstellungen werden vor dem Versand erneut geprüft.
 * Nach Bestätigung wird der Auftrag im privaten E-Mail-Repository gespeichert und von GitHub Actions versendet. Der globale E-Mail-Schalter muss eingeschaltet sein.
 
 ### Blogbeiträge verfassen

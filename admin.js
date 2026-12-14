@@ -57,6 +57,7 @@ let currentUserData;
 let isAdmin = false;
 let currentAnnouncement = null;
 let users = [];
+let newsletterAudienceInitialized = false;
 let guestAccounts = [];
 let invitations = [];
 let drinks = [];
@@ -685,15 +686,51 @@ async function deleteAnnouncement() {
 
 function renderNewsletterAudience() {
     const countElement = byId('newsletter-recipient-count');
-    if (!countElement) return;
-    const recipients = new Set(users
+    const optionsElement = byId('newsletter-audience-options');
+    if (!countElement || !optionsElement) return;
+    const eligibleUsers = users
         .filter(user => user.notificationPreferences?.newsletter === true &&
             user.notificationPreferences?.emailEnabled !== false &&
-            /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(String(user.email || '').trim()))
-        .map(user => String(user.email).trim().toLowerCase()));
-    const count = recipients.size;
-    countElement.textContent = `${count} ${count === 1 ? 'aktiver Newsletter-Abonnent' : 'aktive Newsletter-Abonnenten'} (mit E-Mail-Benachrichtigungen).`;
-    byId('send-newsletter-button').disabled = !isAdmin || count === 0;
+            /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(String(user.email || '').trim()));
+    const selectedIds = newsletterAudienceInitialized
+        ? new Set(getSelectedNewsletterUserIds())
+        : new Set(eligibleUsers.map(user => user.id));
+    const eligibleIds = new Set(eligibleUsers.map(user => user.id));
+    const selectedEligibleIds = new Set([...selectedIds].filter(id => eligibleIds.has(id)));
+    optionsElement.innerHTML = eligibleUsers.length
+        ? eligibleUsers.map(user => `
+            <label class="task-assignee-option newsletter-recipient-option ${selectedEligibleIds.has(user.id) ? 'selected' : ''}">
+                <input type="checkbox" data-newsletter-recipient value="${escapeHtml(user.id)}" ${selectedEligibleIds.has(user.id) ? 'checked' : ''}>
+                <span>${escapeHtml(userDisplayName(user))}<small>${escapeHtml(user.email || '')}</small></span>
+            </label>
+        `).join('')
+        : '<p class="admin-empty-state">Keine aktiven Newsletter-Abonnenten mit gültiger E-Mail-Adresse.</p>';
+    newsletterAudienceInitialized = true;
+    updateNewsletterAudienceStatus();
+}
+
+function getSelectedNewsletterUserIds() {
+    return Array.from(document.querySelectorAll('[data-newsletter-recipient]:checked'))
+        .map(input => input.value);
+}
+
+function updateNewsletterAudienceStatus() {
+    const countElement = byId('newsletter-recipient-count');
+    if (!countElement) return;
+    const eligibleCount = users.filter(user => user.notificationPreferences?.newsletter === true &&
+        user.notificationPreferences?.emailEnabled !== false &&
+        /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(String(user.email || '').trim())).length;
+    const selectedCount = getSelectedNewsletterUserIds().length;
+    countElement.textContent = `${selectedCount} ausgewählt von ${eligibleCount} aktiven Newsletter-Abonnenten mit E-Mail-Benachrichtigungen.`;
+    byId('send-newsletter-button').disabled = !isAdmin || selectedCount === 0;
+}
+
+function setNewsletterAudienceSelection(checked) {
+    byId('newsletter-audience-options').querySelectorAll('[data-newsletter-recipient]').forEach(input => {
+        input.checked = checked;
+        input.closest('label')?.classList.toggle('selected', checked);
+    });
+    updateNewsletterAudienceStatus();
 }
 
 async function sendNewsletter(event) {
@@ -705,12 +742,12 @@ async function sendNewsletter(event) {
         setStatus('newsletter-status', 'Gib einen Betreff und eine Nachricht mit maximal 4500 Zeichen ein.', 'error');
         return;
     }
-    const audienceCount = new Set(users
-        .filter(user => user.notificationPreferences?.newsletter === true &&
-            user.notificationPreferences?.emailEnabled !== false &&
-            /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(String(user.email || '').trim()))
-        .map(user => String(user.email).trim().toLowerCase())).size;
-    if (!audienceCount || !window.confirm(`Den Newsletter „${title}“ jetzt an ${audienceCount} Abonnenten übergeben?`)) return;
+    const selectedUserIds = getSelectedNewsletterUserIds();
+    if (!selectedUserIds.length) {
+        setStatus('newsletter-status', 'Wähle mindestens eine abonnierende Person aus.', 'error');
+        return;
+    }
+    if (!window.confirm(`Den Newsletter „${title}“ jetzt an ${selectedUserIds.length} ausgewählte Abonnenten übergeben?`)) return;
 
     const button = byId('send-newsletter-button');
     button.disabled = true;
@@ -722,19 +759,20 @@ async function sendNewsletter(event) {
                 Authorization: `Bearer ${await currentUser.getIdToken()}`,
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ title, body })
+            body: JSON.stringify({ title, body, selectedUserIds })
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || result.success !== true) {
             throw new Error(result.error || 'Der Newsletter konnte nicht zur Zustellung übergeben werden.');
         }
         byId('newsletter-form').reset();
+        renderNewsletterAudience();
         setStatus('newsletter-status', `Newsletter wurde für ${result.recipientCount} Abonnenten an den E-Mail-Versand übergeben.`, 'success');
     } catch (error) {
         console.error('Newsletter konnte nicht versendet werden:', error);
         setStatus('newsletter-status', `Newsletter konnte nicht versendet werden: ${error.message}`, 'error');
     } finally {
-        button.disabled = !isAdmin || audienceCount === 0;
+        updateNewsletterAudienceStatus();
     }
 }
 
@@ -892,6 +930,13 @@ function setupEventHandlers() {
     byId('announcement-form').addEventListener('submit', saveAnnouncement);
     byId('delete-announcement-button').addEventListener('click', deleteAnnouncement);
     byId('newsletter-form').addEventListener('submit', sendNewsletter);
+    byId('newsletter-audience-options').addEventListener('change', event => {
+        if (!(event.target instanceof HTMLInputElement) || !event.target.matches('[data-newsletter-recipient]')) return;
+        event.target.closest('label')?.classList.toggle('selected', event.target.checked);
+        updateNewsletterAudienceStatus();
+    });
+    byId('newsletter-select-all').addEventListener('click', () => setNewsletterAudienceSelection(true));
+    byId('newsletter-clear-selection').addEventListener('click', () => setNewsletterAudienceSelection(false));
 }
 
 function renderInvitationOptions() {
