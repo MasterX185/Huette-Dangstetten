@@ -41,6 +41,54 @@ const DESIGN_FAMILIES = [
     }
 ];
 
+const LAYOUT_DESIGN_FAMILIES = [
+    {
+        id: 'atlas', category: 'Atlas & Kartografie', hueStart: 202, hueStep: 2.5, saturation: 57,
+        names: ['Küstenatlas', 'Höhenlinien', 'Kompassrose', 'Passstraße', 'Wanderkarte', 'Basaltpfad', 'Gipfelroute', 'Wegweiser', 'Sternenkompass', 'Landkartenblau']
+    },
+    {
+        id: 'editorial', category: 'Papier & Druck', hueStart: 18, hueStep: 2.5, saturation: 48,
+        names: ['Kupferdruck', 'Leinenpapier', 'Buchdruck', 'Magazinlicht', 'Sepiafilm', 'Tintenfass', 'Briefmarke', 'Notizrand', 'Druckerschwärze', 'Goldschnitt']
+    },
+    {
+        id: 'orchard', category: 'Obstgarten', hueStart: 92, hueStep: 2.5, saturation: 55,
+        names: ['Apfelhain', 'Birnenblüte', 'Kirschkern', 'Quittenzweig', 'Pflaumenmus', 'Holunderbeere', 'Traubenlaub', 'Mirabellengold', 'Mostkeller', 'Birkenapfel']
+    },
+    {
+        id: 'mineral', category: 'Mineralien & Gestein', hueStart: 272, hueStep: 2.5, saturation: 54,
+        names: ['Amethystkluft', 'Labradorit', 'Fluoritband', 'Achatmuster', 'Mondstein', 'Lapislazuli', 'Jaspisglanz', 'Obsidianrand', 'Quarzader', 'Malachitkern']
+    },
+    {
+        id: 'seaside', category: 'Hafen & Meer', hueStart: 178, hueStep: 2.5, saturation: 58,
+        names: ['Leuchtturmhafen', 'Segeltuch', 'Gezeitenbuch', 'Ankerplatz', 'Perlmuschel', 'Küstenwind', 'Treibholz', 'Morgenfähre', 'Tiefseeperle', 'Strandglas']
+    },
+    {
+        id: 'ceramic', category: 'Keramik & Glasur', hueStart: 346, hueStep: 2.5, saturation: 51,
+        names: ['Tonwerkstatt', 'Emailleblau', 'Porzellanrose', 'Glasurbrand', 'Steinzeug', 'Kobaltpinsel', 'Keramikofen', 'Töpfergold', 'Rakuabend', 'Mosaikglas']
+    },
+    {
+        id: 'meadow', category: 'Wiesen & Wildblumen', hueStart: 70, hueStep: 2.5, saturation: 52,
+        names: ['Kornblumenfeld', 'Margeritenweg', 'Kleezeichen', 'Mohnwiese', 'Wiesensalbei', 'Löwenzahnuhr', 'Gänseblümchen', 'Kornähre', 'Heckenrose', 'Sommerwiese']
+    },
+    {
+        id: 'nocturne', category: 'Nachtatelier', hueStart: 238, hueStep: 2.5, saturation: 64,
+        names: ['Samtmitternacht', 'Mondarchiv', 'Nachtzug', 'Blaue Stunde', 'Sternenfenster', 'Dunkelkammer', 'Tintenmond', 'Spätlicht', 'Polarhimmel', 'Nachtbibliothek']
+    },
+    {
+        id: 'citrus', category: 'Zitrus & Gewürze', hueStart: 38, hueStep: 2.5, saturation: 72,
+        names: ['Bergamotte', 'Zitronenblatt', 'Kardamomkapsel', 'Limettenschale', 'Mandarinenhain', 'Safranfaden', 'Yuzuschale', 'Ingwerwurzel', 'Zimtstern', 'Grapefruitlicht']
+    },
+    {
+        id: 'festival', category: 'Fest & Konfetti', hueStart: 312, hueStep: 2.5, saturation: 67,
+        names: ['Konfettiregen', 'Lichtergirlande', 'Bühnenvorhang', 'Tanzparkett', 'Papierlaterne', 'Feierabendgold', 'Funkelband', 'Festzeltlicht', 'Lampionnacht', 'Feuerwerksfinale']
+    }
+];
+
+const LAYOUT_FAMILIES = Object.freeze([
+    'atlas', 'editorial', 'orchard', 'mineral', 'seaside',
+    'ceramic', 'meadow', 'nocturne', 'citrus', 'festival'
+]);
+
 const SHAPES = [
     { small: '8px', medium: '16px', large: '24px', shadow: 0.1 },
     { small: '3px', medium: '8px', large: '12px', shadow: 0.07 },
@@ -57,7 +105,7 @@ const COLOR_STYLES = [
     { secondaryOffset: 24, accentOffset: 88, backgroundOffset: 205, surfaceLightness: 99, containerLightness: 96 }
 ];
 
-export const EXTRA_DESIGNS = Object.freeze(DESIGN_FAMILIES.flatMap((family, familyIndex) =>
+const COLOR_DESIGNS = DESIGN_FAMILIES.flatMap((family, familyIndex) =>
     family.names.map((name, index) => {
         const designIndex = familyIndex * family.names.length + index;
         return Object.freeze({
@@ -70,13 +118,46 @@ export const EXTRA_DESIGNS = Object.freeze(DESIGN_FAMILIES.flatMap((family, fami
             colorStyle: designIndex % COLOR_STYLES.length
         });
     })
+);
+
+export const EXTRA_LAYOUT_DESIGNS = Object.freeze(LAYOUT_DESIGN_FAMILIES.flatMap((family, familyIndex) =>
+    family.names.map((name, index) => {
+        const layoutIndex = familyIndex * family.names.length + index;
+        const designIndex = COLOR_DESIGNS.length + layoutIndex;
+        const layout = Object.freeze({
+            id: `layout-${String(layoutIndex + 1).padStart(3, '0')}`,
+            family: LAYOUT_FAMILIES[familyIndex],
+            contentWidth: `${980 + ((layoutIndex * 137) % 521)}px`,
+            pageGutter: `${14 + ((layoutIndex * 7) % 25)}px`,
+            sectionGap: `${12 + ((layoutIndex * 5) % 21)}px`,
+            cardPadding: `${14 + ((layoutIndex * 3) % 17)}px`,
+            cardRadius: `${8 + ((layoutIndex * 11) % 33)}px`,
+            cardBorderWidth: `${1 + (layoutIndex % 3)}px`,
+            gridMinWidth: `${205 + ((layoutIndex * 13) % 101)}px`,
+            headerHeight: `${62 + ((layoutIndex * 11) % 25)}px`
+        });
+        return Object.freeze({
+            id: `${family.id}-${String(index + 1).padStart(2, '0')}`,
+            name,
+            category: family.category,
+            hue: Number(((designIndex * 137.50776405003785 + 11) % 360).toFixed(3)),
+            saturation: 45 + ((designIndex * 19) % 46),
+            shape: (designIndex * 3 + familyIndex) % SHAPES.length,
+            colorStyle: designIndex % COLOR_STYLES.length,
+            layout
+        });
+    })
 ));
+
+export const EXTRA_DESIGNS = Object.freeze([...COLOR_DESIGNS, ...EXTRA_LAYOUT_DESIGNS]);
 
 export const EXTRA_DESIGN_VARIABLES = Object.freeze([
     '--primary', '--primary-dark', '--primary-light', '--on-primary', '--secondary', '--accent',
     '--background', '--surface', '--surface-container', '--surface-container-high', '--text',
     '--text-muted', '--border', '--border-strong', '--danger', '--success', '--radius-sm',
-    '--radius-md', '--radius-lg', '--shadow', '--focus-ring'
+    '--radius-md', '--radius-lg', '--shadow', '--focus-ring', '--layout-content-width',
+    '--layout-page-gutter', '--layout-section-gap', '--layout-card-padding', '--layout-card-radius',
+    '--layout-card-border-width', '--layout-grid-min-width', '--layout-header-height'
 ]);
 
 function hsl(hue, saturation, lightness) {
@@ -93,6 +174,26 @@ export function getDesignPalette(designId, isDark = false) {
     const secondaryHue = (hue + colorStyle.secondaryOffset) % 360;
     const accentHue = (hue + colorStyle.accentOffset) % 360;
     const shape = SHAPES[design.shape];
+    const layout = design.layout || {
+        contentWidth: '1080px',
+        pageGutter: '28px',
+        sectionGap: '18px',
+        cardPadding: '24px',
+        cardRadius: shape.large,
+        cardBorderWidth: '1px',
+        gridMinWidth: '240px',
+        headerHeight: '68px'
+    };
+    const layoutVariables = {
+        '--layout-content-width': layout.contentWidth,
+        '--layout-page-gutter': layout.pageGutter,
+        '--layout-section-gap': layout.sectionGap,
+        '--layout-card-padding': layout.cardPadding,
+        '--layout-card-radius': layout.cardRadius,
+        '--layout-card-border-width': layout.cardBorderWidth,
+        '--layout-grid-min-width': layout.gridMinWidth,
+        '--layout-header-height': layout.headerHeight
+    };
 
     if (isDark) {
         const backgroundHue = (hue + colorStyle.backgroundOffset) % 360;
@@ -117,7 +218,8 @@ export function getDesignPalette(designId, isDark = false) {
             '--radius-md': shape.medium,
             '--radius-lg': shape.large,
             '--shadow': `0 8px 26px hsla(${Math.round(hue)}, 28%, 2%, ${shape.shadow + 0.08})`,
-            '--focus-ring': `hsla(${Math.round(hue)}, ${saturation}%, 72%, 0.32)`
+            '--focus-ring': `hsla(${Math.round(hue)}, ${saturation}%, 72%, 0.32)`,
+            ...layoutVariables
         };
     }
 
@@ -143,6 +245,11 @@ export function getDesignPalette(designId, isDark = false) {
         '--radius-md': shape.medium,
         '--radius-lg': shape.large,
         '--shadow': `0 8px 26px hsla(${Math.round(hue)}, 28%, 14%, ${shape.shadow})`,
-        '--focus-ring': `hsla(${Math.round(hue)}, ${saturation}%, 38%, 0.24)`
+        '--focus-ring': `hsla(${Math.round(hue)}, ${saturation}%, 38%, 0.24)`,
+        ...layoutVariables
     };
+}
+
+export function getDesignLayout(designId) {
+    return EXTRA_LAYOUT_DESIGNS.find(design => design.id === designId)?.layout || null;
 }

@@ -9,10 +9,11 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 ### Hinzugefügt
 
 - Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
+- 100 zusätzliche Layoutdesigns mit individuellen Abständen, Kartenmaßen und zehn responsiven Layoutfamilien; ausführliche Designübersicht in der Wiki-Dokumentation.
 - Live-Einbettung des öffentlichen Hüttenfest-Google-Kalenders mit abonnierbarem ICS-Feed sowie Admin-Hinweisen auf der Mitglieder-Startseite.
 - Admin-Newsletter unabhängig von Blogbeiträgen, mit Mitglieder-Opt-in und Versand über das private E-Mail-Repository; Registrierung durch serverseitig geprüfte Google-reCAPTCHA-v3-Tokens geschützt.
 - Umschaltbare kompakte Bottom-Navigation; die Einstellung wird pro Nutzer in Firestore gespeichert.
-- 30 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
+- 229 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
 - Ausnahmeliste für den E-Mail-Versand: ausdrücklich konfigurierte Empfänger können auch bei global pausiertem Versand E-Mails erhalten.
 - Kennzahlenauswahl und Balken-, Säulen- oder Kuchendiagramm für persönliche Statistiken je Hüttenfest.
 - Lagerverwaltung mit manueller Inventur, automatischem Abzug nicht stornierter Getränkeausgaben und 90-Tage-Verbrauchsprognose.

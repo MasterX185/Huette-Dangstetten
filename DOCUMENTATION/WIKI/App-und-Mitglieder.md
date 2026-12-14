@@ -6,9 +6,19 @@ Die Startseite fasst ungelesene Chats, unbeantwortete Einladungen, kommende Term
 
 Bei der ersten Registrierung führt dich eine kurze, überspringbare Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe.
 
+## Design und Darstellung
+
+Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein persönliches Design. Es gibt 29 fest gestaltete und 200 zusätzliche Designs. Die Designauswahl wird mit deinem Nutzerkonto gespeichert. Der helle oder dunkle Modus ist eine getrennte Darstellungseinstellung und wird im jeweiligen Browser gespeichert.
+
+Bei den 100 neuen Layoutdesigns ändern sich neben Farben auch Inhaltsbreite, Abstände, Kartenränder und die Anordnung der Startseitenkacheln. Die Familien reichen von einer editorialen Papiergestaltung bis zum zweispaltigen Küstenraster. Die Layoutprofile passen sich an schmale Bildschirme an; Funktionen und Berechtigungen bleiben dabei unverändert. Eine vollständige Liste der Designnamen sowie Erläuterungen zu Layoutfamilien und Fehlerbehebung stehen im [Wiki zu Designs und Darstellung](Designs-und-Darstellung.md).
+
 ## Einladungen und Rückmeldungen
 
 Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. Öffne eine Einladung, lies Details und Standort und wähle **Ich komme** oder **Ich kann nicht**. Die Teilnehmerübersicht zeigt die gespeicherten Zu- und Absagen. Ein RSVP-Link aus einer E-Mail kann die Rückmeldung direkt im Portal öffnen.
+
+Admins können Einladungen an ausgewählte Mitglieder oder an alle erstellen. Daneben können sie unabhängige Kalendertermine anlegen, ohne RSVP-Abfrage oder Einladung. Ein allgemeiner Termin ist für alle sichtbar und wird mit dem gemeinsamen Google Kalender synchronisiert; ein gezielter Termin wird nur Admins und den ausgewählten Mitgliedern angezeigt und bleibt aus dem gemeinsamen Kalender ausgeschlossen.
+
+Im Kalenderbereich können Mitglieder außerdem einen persönlichen, schreibgeschützten iCalendar-Link erzeugen. Er enthält allgemeine Termine und Termine, zu denen das jeweilige Konto eingeladen oder gezielt ausgewählt ist. Admins sehen alle Termine. Erneutes Erstellen des Abolinks widerruft den vorherigen; behandle den Link daher wie ein vertrauliches Zugangsmittel.
 
 ## Chat
 
@@ -23,6 +33,8 @@ Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. 
 
 Im Blog veröffentlicht das Team Neuigkeiten. Neue Beiträge können entsprechend deiner Benachrichtigungseinstellungen E-Mail- oder Push-Mitteilungen auslösen.
 
+Mitglieder können einen Blogbeitrag mit einer der angebotenen Reaktionen versehen und Kommentare mit bis zu 1.000 Zeichen schreiben. Eigene Kommentare lassen sich löschen; Admins können Kommentare moderieren. Reaktionen und Kommentare werden am jeweiligen Beitrag gespeichert und sind für angemeldete Mitglieder sichtbar.
+
 Angemeldete Mitglieder können Fotos, Videos und Dateien zu Festen und Highlights hochladen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Die hochladende Person und Administratoren können ein Medium löschen. Bilder werden im privaten GitHub-Fotorepository gespeichert; Videos und Dateien liegen als private GitHub-Release-Assets vor und werden über den Worker ausgeliefert. Sie landen dadurch nicht in der Git-Dateihistorie. Dateien, die nicht als bekannte Videoformate abgespielt werden, werden als Download bereitgestellt. Ältere Bilder bei externen Anbietern werden nicht automatisch migriert.
 
 Administratoren können im Blog neben Bildern auch Videos und Dateien hochladen. Videos und Dateien werden als Link in den Beitrag eingefügt und benötigen eine Anmeldung zum Abruf.
@@ -32,6 +44,8 @@ Im eigenen Profil lassen sich Bilder oder unterstützte Videos als Profilmedium 
 ## Rangliste und Nutzerprofile
 
 Die Rangliste lässt sich nach Zeitraum oder Hüttenfest betrachten. Nutzerprofile zeigen Kassenstatistiken, Festübersichten, aktive Auszeichnungen und bereits erhaltene Auszeichnungen. Feststatistiken können als Balken-, Säulen- oder Kuchendiagramm dargestellt werden.
+
+Im Nutzerbereich kannst du Mitglieder nach Namen oder Gruppen suchen. Die gemeinsame Aktivitätsübersicht beruht auf protokollierten Buchungen und Auszeichnungen; sie zeigt keine fremden RSVP-Antworten oder Profil-E-Mail-Adressen. Öffne ein Profil, um die freigegebenen Statistiken und den Fortschritt von Auszeichnungen anzusehen. Teilnahmefortschritt ist nur im eigenen Profil sichtbar.
 
 Auszeichnungsfortschritt ist bei Getränkezielen aus den erfassten, nicht stornierten Buchungen berechnet. Teilnahmefortschritt ist im eigenen Profil sichtbar; fremde RSVP-Details werden nicht als Profilfortschritt offengelegt.
 
