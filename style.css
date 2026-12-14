@@ -140,9 +140,16 @@
         .menu-link { display: flex; align-items: center; gap: 14px; color: var(--text); text-decoration: none; }
         .menu-link:hover { color: var(--primary-dark); }
         .menu-divider { height: 1px; background: var(--border); margin: 16px 10px; }
-        .app-credits { position: relative; z-index: 0; display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px 16px; margin-top: 10px; padding: 0; color: var(--text-muted); font-size: 0.78rem; text-align: left; pointer-events: none; }
-        .app-credits a { color: var(--text-muted); text-decoration: none; opacity: 0.82; pointer-events: auto; }
-        .app-credits a:hover { color: var(--primary); opacity: 1; }
+        .app-credits { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+        .app-credit-card { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-container); color: var(--text); text-align: left; text-decoration: none; transition: border-color 160ms ease, background-color 160ms ease; }
+        .app-credit-card:hover { border-color: var(--primary); background: var(--primary-light); }
+        .app-credit-card:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+        .app-credit-icon { display: grid; flex: 0 0 36px; width: 36px; height: 36px; place-items: center; border-radius: 11px; background: var(--primary-light); color: var(--primary-dark); }
+        .app-credit-icon .icon { width: 19px; height: 19px; }
+        .app-credit-copy { display: grid; flex: 1; min-width: 0; gap: 2px; }
+        .app-credit-copy strong { font-size: 0.82rem; line-height: 1.3; }
+        .app-credit-copy span { color: var(--text-muted); font-size: 0.74rem; line-height: 1.4; }
+        .app-credit-external { flex: 0 0 16px; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; color: var(--text-muted); }
 
         /* Typography & Header */
         h2 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
