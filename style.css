@@ -3118,6 +3118,40 @@
             text-align: center;
             text-transform: capitalize;
         }
+        .home-calendar-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+        .calendar-feed-dialog {
+            width: min(620px, calc(100vw - 28px));
+        }
+        .calendar-feed-dialog-heading,
+        .calendar-feed-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .calendar-feed-dialog-heading h2 { margin: 0; }
+        .calendar-feed-dialog > p {
+            color: var(--text-muted);
+            line-height: 1.55;
+        }
+        .calendar-feed-link-field { display: grid; gap: 6px; }
+        .calendar-feed-link-field input {
+            width: 100%;
+            min-width: 0;
+            font-size: .82rem;
+        }
+        .calendar-feed-warning {
+            margin-bottom: 0;
+            font-size: .82rem;
+        }
+        .calendar-feed-open { text-decoration: none; }
         .home-calendar-grid {
             display: grid;
             grid-template-columns: repeat(7, minmax(0, 1fr));

@@ -41,6 +41,7 @@ const firebaseConfig = {
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 const GOOGLE_CALENDAR_EVENTS_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-events`;
+const CALENDAR_FEED_LINK_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-feed-link`;
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
 const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
 const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
@@ -4107,6 +4108,10 @@ onAuthStateChanged(auth, async (user) => {
         } else {
             if (guestRequestSession) return;
             currentUserData = null;
+            calendarFeedUrl = '';
+            if (calendarFeedUrlInput) calendarFeedUrlInput.value = '';
+            calendarFeedOpenLink?.removeAttribute('href');
+            calendarFeedModal?.classList.add('hidden');
             invitationsCache = {};
             invitationSnapshotSources = new Map();
             renderHomeCalendar();
@@ -4186,6 +4191,7 @@ function updateUIForCurrentUser() {
     const adminElements = [
         document.getElementById('admin-section'),
         document.getElementById('admin-invite-creator-card'),
+        document.getElementById('home-calendar-create-event'),
         document.getElementById('blog-admin-create')
     ];
 
@@ -7394,7 +7400,7 @@ function renderHomeCalendar() {
             const time = hasTime
                 ? date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
                 : 'Ganztägig';
-            const title = `${invitation.subject || 'Hüttenfest'} · ${time}`;
+            const title = `${invitation.subject || 'Termin'} · ${time}`;
             return `<button type="button" class="home-calendar-event" data-home-invitation="${escapeHtml(invitationId)}" title="${escapeHtml(title)}">${escapeHtml(title)}</button>`;
         }).join('');
         const moreMarkup = events.length > 3
@@ -7419,6 +7425,107 @@ document.getElementById('home-calendar-grid')?.addEventListener('click', event =
     if (!(event.target instanceof Element)) return;
     const invitationButton = event.target.closest('[data-home-invitation]');
     if (invitationButton) window.openInvitationModal(invitationButton.dataset.homeInvitation);
+});
+
+let calendarFeedUrl = '';
+const calendarFeedModal = document.getElementById('calendar-feed-modal');
+const calendarFeedUrlInput = document.getElementById('calendar-feed-url');
+const calendarFeedStatus = document.getElementById('calendar-feed-status');
+const calendarFeedGenerateButton = document.getElementById('calendar-feed-generate');
+const calendarFeedCopyButton = document.getElementById('calendar-feed-copy');
+const calendarFeedOpenLink = document.getElementById('calendar-feed-open');
+
+function renderCalendarFeedLink() {
+    if (!calendarFeedUrlInput || !calendarFeedOpenLink) return;
+    calendarFeedUrlInput.value = calendarFeedUrl;
+    calendarFeedCopyButton?.classList.toggle('hidden', !calendarFeedUrl);
+    calendarFeedOpenLink.classList.toggle('hidden', !calendarFeedUrl);
+    if (calendarFeedUrl) {
+        const webcalUrl = new URL(calendarFeedUrl);
+        webcalUrl.protocol = 'webcal:';
+        calendarFeedOpenLink.href = webcalUrl.toString();
+    } else {
+        calendarFeedOpenLink.removeAttribute('href');
+    }
+}
+
+function openCalendarFeedModal() {
+    if (!calendarFeedModal) return;
+    calendarFeedStatus.textContent = '';
+    renderCalendarFeedLink();
+    calendarFeedModal.classList.remove('hidden');
+    calendarFeedGenerateButton?.focus();
+}
+
+function closeCalendarFeedModal() {
+    calendarFeedModal?.classList.add('hidden');
+}
+
+document.getElementById('home-calendar-subscribe')?.addEventListener('click', openCalendarFeedModal);
+document.getElementById('calendar-feed-close')?.addEventListener('click', closeCalendarFeedModal);
+calendarFeedModal?.addEventListener('click', event => {
+    if (event.target === calendarFeedModal) closeCalendarFeedModal();
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !calendarFeedModal?.classList.contains('hidden')) closeCalendarFeedModal();
+});
+
+calendarFeedGenerateButton?.addEventListener('click', async () => {
+    if (!auth.currentUser) {
+        calendarFeedStatus.textContent = 'Bitte melde dich erneut an und versuche es noch einmal.';
+        return;
+    }
+    if (calendarFeedUrl && !window.confirm('Der bisherige Abo-Link wird sofort ungültig. Möchtest du wirklich einen neuen erstellen?')) return;
+
+    calendarFeedGenerateButton.disabled = true;
+    calendarFeedStatus.textContent = 'Persönlicher Kalender-Link wird erstellt …';
+    try {
+        const response = await fetch(CALENDAR_FEED_LINK_WORKER_URL, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${await auth.currentUser.getIdToken()}` }
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || typeof result.url !== 'string') {
+            throw new Error(result.error || 'Der Abo-Link konnte nicht erstellt werden.');
+        }
+        const feedUrl = new URL(result.url);
+        if (feedUrl.origin !== new URL(IMAGE_WORKER_BASE_URL).origin || feedUrl.pathname !== '/calendar-feed') {
+            throw new Error('Der Worker hat einen ungültigen Kalender-Link zurückgegeben.');
+        }
+        calendarFeedUrl = feedUrl.toString();
+        renderCalendarFeedLink();
+        calendarFeedStatus.textContent = 'Link erstellt. Füge ihn in deinem Kalenderdienst über „Per URL“ hinzu.';
+    } catch (error) {
+        console.error('Persönlicher Kalender-Link konnte nicht erstellt werden:', error);
+        calendarFeedStatus.textContent = error.message || 'Der Abo-Link konnte nicht erstellt werden.';
+    } finally {
+        calendarFeedGenerateButton.disabled = false;
+    }
+});
+
+calendarFeedCopyButton?.addEventListener('click', async () => {
+    if (!calendarFeedUrl || !calendarFeedUrlInput) return;
+    try {
+        await navigator.clipboard.writeText(calendarFeedUrl);
+        calendarFeedStatus.textContent = 'Kalender-Link in die Zwischenablage kopiert.';
+    } catch {
+        calendarFeedUrlInput.focus();
+        calendarFeedUrlInput.select();
+        const copied = document.execCommand('copy');
+        calendarFeedStatus.textContent = copied
+            ? 'Kalender-Link in die Zwischenablage kopiert.'
+            : 'Markiere den Link im Feld und kopiere ihn manuell.';
+    }
+});
+
+document.getElementById('home-calendar-create-event')?.addEventListener('click', () => {
+    if (currentUserData?.role !== 'admin') return;
+    selectAppMenuTab('invite');
+    window.setTimeout(() => {
+        const subjectInput = document.getElementById('email-subject-input');
+        subjectInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        subjectInput?.focus();
+    }, 250);
 });
 
 async function refreshHomeInvitationOverview() {

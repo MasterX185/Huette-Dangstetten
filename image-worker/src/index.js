@@ -693,6 +693,267 @@ function buildGoogleCalendarEvent(payload) {
     return event;
 }
 
+function calendarFeedToken() {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function isValidCalendarFeedUid(uid) {
+    return typeof uid === "string" && uid.length > 0 && uid.length <= 128 &&
+        !uid.includes("/") && !/[\u0000-\u001f\u007f]/.test(uid);
+}
+
+async function hashCalendarFeedToken(value) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function constantTimeStringEqual(first, second) {
+    if (typeof first !== "string" || typeof second !== "string" || first.length !== second.length) return false;
+    let difference = 0;
+    for (let index = 0; index < first.length; index++) {
+        difference |= first.charCodeAt(index) ^ second.charCodeAt(index);
+    }
+    return difference === 0;
+}
+
+async function storeCalendarFeedToken(uid, token, accessToken, env) {
+    const path = `/calendarFeedTokens/${encodeURIComponent(uid)}`;
+    const body = JSON.stringify({ fields: firestoreFields({ tokenHash: await hashCalendarFeedToken(token) }) });
+    try {
+        await firestoreApi(path, { method: "GET" }, accessToken, env);
+        await firestoreApi(`${path}?updateMask.fieldPaths=tokenHash`, { method: "PATCH", body }, accessToken, env);
+    } catch (error) {
+        if (error.statusCode !== 404) throw error;
+        await firestoreApi(`/calendarFeedTokens?documentId=${encodeURIComponent(uid)}`, {
+            method: "POST",
+            body
+        }, accessToken, env);
+    }
+}
+
+async function createCalendarFeedLink(request, env, user) {
+    const uid = user.payload.sub;
+    if (!isValidCalendarFeedUid(uid)) {
+        throw Object.assign(new Error("Nutzerkonto ist ungültig."), { statusCode: 403 });
+    }
+
+    const { token: accessToken } = await getGoogleAccessToken(env);
+    try {
+        await firestoreApi(`/users/${encodeURIComponent(uid)}`, { method: "GET" }, accessToken, env);
+    } catch (error) {
+        if (error.statusCode !== 404) throw error;
+        throw Object.assign(new Error("Für dieses Konto ist kein Portalprofil vorhanden."), { statusCode: 403 });
+    }
+
+    const token = calendarFeedToken();
+    await storeCalendarFeedToken(uid, token, accessToken, env);
+    const feedUrl = new URL("/calendar-feed", new URL(request.url).origin);
+    feedUrl.searchParams.set("uid", uid);
+    feedUrl.searchParams.set("token", token);
+    return { url: feedUrl.toString() };
+}
+
+function invitationIdFromDocument(document) {
+    return document?.name?.split("/").pop() || "";
+}
+
+async function queryInvitations(field, value, accessToken, env) {
+    const result = await firestoreApi(":runQuery", {
+        method: "POST",
+        body: JSON.stringify({ structuredQuery: {
+            from: [{ collectionId: "invitations" }],
+            where: { fieldFilter: {
+                field: { fieldPath: field },
+                op: "ARRAY_CONTAINS",
+                value: { stringValue: value }
+            } }
+        } })
+    }, accessToken, env);
+    return result.filter(item => item.document).map(item => item.document);
+}
+
+async function listAllInvitations(accessToken, env) {
+    const documents = [];
+    let pageToken = "";
+    do {
+        const query = new URLSearchParams({ pageSize: "1000" });
+        if (pageToken) query.set("pageToken", pageToken);
+        const result = await firestoreApi(`/invitations?${query}`, { method: "GET" }, accessToken, env);
+        documents.push(...(result.documents || []));
+        pageToken = result.nextPageToken || "";
+        if (documents.length >= 10000 && pageToken) {
+            throw Object.assign(new Error("Der Kalender enthält zu viele Termine für einen Abo-Feed."), { statusCode: 503 });
+        }
+    } while (pageToken);
+    return documents;
+}
+
+function isCalendarFeedInvitationVisible(invitation, uid, email, isAdmin) {
+    if (isAdmin) return true;
+    const recipientIds = Array.isArray(invitation.recipientIds) ? invitation.recipientIds : [];
+    const recipients = Array.isArray(invitation.recipients) ? invitation.recipients : [];
+    return recipientIds.includes(uid) || recipients.includes(uid) || recipients.includes("all") ||
+        (typeof email === "string" && recipients.includes(email));
+}
+
+async function getCalendarFeedInvitations(uid, email, isAdmin, accessToken, env) {
+    let documents;
+    if (isAdmin) {
+        documents = await listAllInvitations(accessToken, env);
+    } else {
+        const queries = [queryInvitations("recipientIds", uid, accessToken, env)];
+        for (const recipient of new Set([uid, email, "all"].filter(value => typeof value === "string" && value))) {
+            queries.push(queryInvitations("recipients", recipient, accessToken, env));
+        }
+        documents = (await Promise.all(queries)).flat();
+    }
+
+    const uniqueDocuments = new Map(documents.map(document => [invitationIdFromDocument(document), document]));
+    return [...uniqueDocuments.entries()]
+        .map(([id, document]) => ({ id, ...firestoreDocument(document) }))
+        .filter(invitation => invitation.id && isCalendarFeedInvitationVisible(invitation, uid, email, isAdmin));
+}
+
+function escapeCalendarText(value) {
+    return String(value || "")
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+        .replace(/\\/g, "\\\\")
+        .replace(/\r\n|\r|\n/g, "\\n")
+        .replace(/;/g, "\\;")
+        .replace(/,/g, "\\,");
+}
+
+function foldCalendarLine(line) {
+    const folded = [];
+    let current = "";
+    let byteCount = 0;
+    for (const character of line) {
+        const characterBytes = new TextEncoder().encode(character).length;
+        if (byteCount + characterBytes > 75) {
+            folded.push(current);
+            current = ` ${character}`;
+            byteCount = 1 + characterBytes;
+        } else {
+            current += character;
+            byteCount += characterBytes;
+        }
+    }
+    folded.push(current);
+    return folded.join("\r\n");
+}
+
+function formatIcsUtcDate(date) {
+    return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+function nextCalendarFeedDate(date) {
+    const [year, month, day] = date.split("-").map(Number);
+    const next = new Date(Date.UTC(year, month - 1, day + 1));
+    return `${String(next.getUTCFullYear()).padStart(4, "0")}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
+}
+
+async function calendarFeedEvent(invitation) {
+    const dateTime = parseCalendarInvitationDateTime(invitation.datetime);
+    if (!dateTime || typeof invitation.subject !== "string" || !invitation.subject.trim()) return null;
+
+    const idHash = await hashCalendarFeedToken(`huettenportal-invitation:${invitation.id}`);
+    const lines = [
+        "BEGIN:VEVENT",
+        `UID:${idHash}@huettenportal`,
+        `DTSTAMP:${formatIcsUtcDate(new Date())}`,
+        `SUMMARY:${escapeCalendarText(invitation.subject.trim().slice(0, 200))}`
+    ];
+    if (dateTime.hour === null) {
+        lines.push(`DTSTART;VALUE=DATE:${dateTime.date.replace(/-/g, "")}`);
+        lines.push(`DTEND;VALUE=DATE:${nextCalendarFeedDate(dateTime.date).replace(/-/g, "")}`);
+    } else {
+        let start;
+        try {
+            start = localCalendarDateTimeToUtc(dateTime);
+        } catch {
+            return null;
+        }
+        lines.push(`DTSTART:${formatIcsUtcDate(start)}`);
+        lines.push(`DTEND:${formatIcsUtcDate(new Date(start.getTime() + GOOGLE_CALENDAR_EVENT_DURATION_MS))}`);
+    }
+
+    let mapsUrl = "";
+    if (typeof invitation.mapsUrl === "string" && invitation.mapsUrl.length <= 2048) {
+        try {
+            const url = new URL(invitation.mapsUrl);
+            if (url.protocol === "https:" && url.hostname === "www.google.com" && url.pathname === "/maps") {
+                mapsUrl = url.toString();
+            }
+        } catch {}
+    }
+    const details = typeof invitation.details === "string" ? invitation.details.slice(0, 2000) : "";
+    const description = [details, mapsUrl ? `Kartenlink: ${mapsUrl}` : ""].filter(Boolean).join("\n\n");
+    if (description) lines.push(`DESCRIPTION:${escapeCalendarText(description)}`);
+    if (mapsUrl) lines.push(`URL:${mapsUrl}`);
+    lines.push("END:VEVENT");
+    return lines;
+}
+
+async function buildCalendarFeed(invitations) {
+    const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Huettenportal//Kalender//DE",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        "X-WR-CALNAME:Hüttenportal",
+        "X-WR-TIMEZONE:Europe/Zurich"
+    ];
+    for (const invitation of invitations.slice(0, 10000)) {
+        const eventLines = await calendarFeedEvent(invitation);
+        if (eventLines) lines.push(...eventLines);
+    }
+    lines.push("END:VCALENDAR");
+    return `${lines.map(foldCalendarLine).join("\r\n")}\r\n`;
+}
+
+async function serveCalendarFeed(url, env) {
+    const uid = url.searchParams.get("uid") || "";
+    const token = url.searchParams.get("token") || "";
+    const notFound = () => new Response("Kalenderfeed nicht gefunden", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }
+    });
+    if (!isValidCalendarFeedUid(uid) || !/^[A-Za-z0-9_-]{43}$/.test(token)) return notFound();
+
+    try {
+        const { token: accessToken } = await getGoogleAccessToken(env);
+        const [tokenDocument, userDocument] = await Promise.all([
+            firestoreApi(`/calendarFeedTokens/${encodeURIComponent(uid)}`, { method: "GET" }, accessToken, env),
+            firestoreApi(`/users/${encodeURIComponent(uid)}`, { method: "GET" }, accessToken, env)
+        ]);
+        const storedHash = firestoreDocument(tokenDocument).tokenHash;
+        if (!constantTimeStringEqual(storedHash, await hashCalendarFeedToken(token))) return notFound();
+
+        const profile = firestoreDocument(userDocument);
+        const isAdmin = profile.role === "admin";
+        const invitations = await getCalendarFeedInvitations(uid, profile.email, isAdmin, accessToken, env);
+        const calendar = await buildCalendarFeed(invitations);
+        return new Response(calendar, {
+            status: 200,
+            headers: {
+                "Content-Type": "text/calendar; charset=utf-8",
+                "Content-Disposition": "inline; filename=huettenportal.ics",
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff"
+            }
+        });
+    } catch (error) {
+        if (error.statusCode === 404) return notFound();
+        console.error("Persönlicher Kalenderfeed konnte nicht geladen werden:", error.message);
+        return new Response("Kalenderfeed vorübergehend nicht verfügbar", {
+            status: 503,
+            headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }
+        });
+    }
+}
+
 async function calendarEventId(invitationId) {
     const bytes = new TextEncoder().encode(`huettenportal-invitation:${invitationId}`);
     const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -1674,7 +1935,7 @@ async function firestoreApi(path, options, accessToken, env) {
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", ...(options.headers || {}) }
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data?.error?.message || "Firestore-Anfrage fehlgeschlagen");
+    if (!response.ok) throw Object.assign(new Error(data?.error?.message || "Firestore-Anfrage fehlgeschlagen"), { statusCode: response.status });
     return data;
 }
 
@@ -1846,13 +2107,17 @@ export default {
             return new Response(null, { status: 204, headers: corsHeaders(request, env) });
         }
 
+        const url = new URL(request.url);
+        if (url.pathname === "/calendar-feed" && request.method === "GET") {
+            return await serveCalendarFeed(url, env);
+        }
+
         if (!isOriginAllowed(request, env)) {
             return json({ error: "Origin nicht erlaubt" }, 403, request, env);
         }
 
-        const url = new URL(request.url);
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", calendarEvents: "/calendar-events", aiAssistant: "/ai/chat" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", aiAssistant: "/ai/chat" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
@@ -1860,7 +2125,7 @@ export default {
             ? !["GET", "DELETE"].includes(request.method)
             : mediaRoute
                 ? !["GET", "DELETE"].includes(request.method)
-                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
+                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -1899,6 +2164,14 @@ export default {
             user = await authenticate(request, env);
         } catch {
             return json({ error: "Authentifizierung fehlgeschlagen" }, 401, request, env);
+        }
+
+        if (url.pathname === "/calendar-feed-link") {
+            try {
+                return json(await createCalendarFeedLink(request, env, user), 200, request, env, { "Cache-Control": "no-store" });
+            } catch (error) {
+                return json({ error: error.message || "Kalender-Abo-Link konnte nicht erstellt werden" }, error.statusCode || 500, request, env);
+            }
         }
 
         if (photoRoute) {
