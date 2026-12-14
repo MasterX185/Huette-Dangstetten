@@ -233,6 +233,7 @@ const homeUnreadLoading = new Set();
 const DEFAULT_NOTIFICATION_PREFERENCES = {
     emailEnabled: true,
     newsletter: false,
+    calendarEvents: true,
     blog: true,
     chat: true,
     invitations: true,
@@ -243,6 +244,7 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
 };
 const DEFAULT_PUSH_PREFERENCES = {
     pushEnabled: false,
+    calendarEvents: true,
     blog: true,
     chat: true,
     invitations: true,
@@ -4344,6 +4346,7 @@ function updateUIForCurrentUser() {
 const notificationPreferenceFields = {
     emailEnabled: 'notify-email-enabled',
     newsletter: 'notify-newsletter',
+    calendarEvents: 'notify-calendar-events',
     blog: 'notify-blog',
     chat: 'notify-chat',
     invitations: 'notify-invitations',
@@ -4355,6 +4358,7 @@ const notificationPreferenceFields = {
 
 const pushPreferenceFields = {
     pushEnabled: 'notify-push-enabled',
+    calendarEvents: 'notify-push-calendar-events',
     blog: 'notify-push-blog',
     chat: 'notify-push-chat',
     invitations: 'notify-push-invitations',
@@ -4408,7 +4412,7 @@ function setEmailNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-newsletter', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests'].forEach(id => {
+    ['notify-newsletter', 'notify-calendar-events', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -4420,7 +4424,7 @@ function setPushNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests'].forEach(id => {
+    ['notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -7975,17 +7979,56 @@ calendarEventForm?.addEventListener('submit', async event => {
         };
         if (selectedAudience) eventData.audienceUserIds = audienceUserIds;
         const eventRef = await addDoc(collection(db, eventCollection), eventData);
+        let calendarStatus = '';
         if (selectedAudience) {
-            calendarEventFormStatus.textContent = 'Termin wurde für die ausgewählten Personen gespeichert. Er erscheint nicht im gemeinsamen Google Kalender.';
+            calendarStatus = 'Der Termin erscheint nicht im gemeinsamen Google Kalender.';
         } else {
             try {
                 await syncCalendarEventWithGoogleCalendar({ id: eventRef.id, subject, datetime, details });
-                calendarEventFormStatus.textContent = 'Termin wurde im Portal und im gemeinsamen Google Kalender gespeichert.';
+                calendarStatus = 'Er wurde außerdem im gemeinsamen Google Kalender gespeichert.';
             } catch (error) {
                 console.error('Allgemeiner Termin konnte nicht nach Google Kalender synchronisiert werden:', error);
-                calendarEventFormStatus.textContent = `Im Portal gespeichert, aber Google Kalender konnte nicht synchronisiert werden: ${error.message}`;
+                calendarStatus = `Google Kalender konnte nicht synchronisiert werden: ${error.message}`;
             }
         }
+        let notificationStatus = '';
+        try {
+            const recipientUids = selectedAudience ? audienceUserIds : usersList.map(user => user.id);
+            const notificationResults = [];
+            for (let index = 0; index < recipientUids.length; index += 100) {
+                notificationResults.push(await dispatchNotifications(
+                    auth.currentUser,
+                    'calendarEvents',
+                    recipientUids.slice(index, index + 100),
+                    `Neuer Termin: ${subject}`,
+                    `${datetime}${details ? `\n\n${details}` : ''}`,
+                    {
+                        calendarEventId: eventRef.id,
+                        eventTitle: subject,
+                        datetime,
+                        portal_url: 'https://huette-dangstetten.vercel.app/'
+                    }
+                ));
+            }
+            const notificationEmailCount = notificationResults.reduce((count, result) => count + (result?.email || 0), 0);
+            const notificationEmailErrors = notificationResults.flatMap(result => result?.emailErrors || []);
+            if (notificationEmailErrors.length) {
+                notificationStatus = `E-Mail-Auftrag konnte nicht vollständig verarbeitet werden: ${notificationEmailErrors[0]}`;
+            } else if (notificationResults.some(result => result?.emailEnabled === false)) {
+                notificationStatus = 'Der globale E-Mail-Versand ist pausiert.';
+            } else if (notificationEmailCount) {
+                notificationStatus = `E-Mail-Auftrag für ${notificationEmailCount} Person(en) wurde vorgemerkt.`;
+            } else {
+                notificationStatus = 'Keine E-Mail wurde vorgemerkt; Empfänger können ihre Benachrichtigungseinstellungen prüfen.';
+            }
+        } catch (error) {
+            console.error('Allgemeiner Termin wurde gespeichert, Benachrichtigung konnte aber nicht versendet werden:', error);
+            notificationStatus = `Benachrichtigung konnte nicht versendet werden: ${error.message}`;
+        }
+        const audienceStatus = selectedAudience
+            ? `Termin wurde für ${audienceUserIds.length} ausgewählte Personen gespeichert.`
+            : 'Termin wurde für alle Mitglieder gespeichert.';
+        calendarEventFormStatus.textContent = [audienceStatus, calendarStatus, notificationStatus].filter(Boolean).join(' ');
         calendarEventForm.reset();
         updateCalendarEventAudienceForm();
     } catch (error) {
