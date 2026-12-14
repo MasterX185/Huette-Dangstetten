@@ -65,6 +65,22 @@ async function syncInvitationWithGoogleCalendar(invitation) {
     }
 }
 
+async function deleteInvitationFromGoogleCalendar(invitationId) {
+    if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
+    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'delete', invitationId })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result?.deleted !== true) {
+        throw new Error(result?.error || `Google Kalendertermin konnte nicht gelöscht werden (HTTP ${response.status}).`);
+    }
+}
+
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
@@ -1082,12 +1098,13 @@ window.deleteLocation = async (locationId) => {
 
 window.deleteInvitation = async (invitationId) => {
     if (!currentUserData || currentUserData.role !== 'admin') return;
-    if (confirm("Möchtest du diesen Einladungs-Eintrag wirklich löschen?")) {
+    if (confirm("Möchtest du diese Einladung und den Termin im Google Kalender wirklich löschen?")) {
         try {
+            await deleteInvitationFromGoogleCalendar(invitationId);
             await deleteDoc(doc(db, "invitations", invitationId));
             window.closeModal();
         } catch (err) {
-            alert('Fehler: ' + err.message);
+            alert('Einladung konnte nicht vollständig gelöscht werden: ' + err.message);
         }
     }
 };

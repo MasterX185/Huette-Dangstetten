@@ -735,6 +735,22 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
     } catch {
         throw Object.assign(new Error("Ungültige Kalenderdaten."), { statusCode: 400 });
     }
+    if (payload?.action === "delete") {
+        if (typeof payload.invitationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(payload.invitationId)) {
+            throw Object.assign(new Error("Die Einladungs-ID ist ungültig."), { statusCode: 400 });
+        }
+        const eventId = await calendarEventId(payload.invitationId);
+        const encodedCalendarId = encodeURIComponent(env.GOOGLE_CALENDAR_ID.trim());
+        const eventUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events/${eventId}`;
+        const { token } = await getGoogleAccessToken(env, ["https://www.googleapis.com/auth/calendar.events"]);
+        try {
+            await calendarApiRequest(`${eventUrl}?sendUpdates=none`, "DELETE", null, token);
+        } catch (error) {
+            if (error.googleStatus !== 404) throw error;
+        }
+        return { deleted: true };
+    }
+
     const event = buildGoogleCalendarEvent(payload);
     const eventId = await calendarEventId(payload.invitationId);
     const encodedCalendarId = encodeURIComponent(env.GOOGLE_CALENDAR_ID.trim());

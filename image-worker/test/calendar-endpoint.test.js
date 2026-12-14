@@ -67,17 +67,22 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             if (failCalendarInsert && options.method === "POST") {
                 return new Response(JSON.stringify({ error: { message: "The user does not have permission to access this calendar." } }), { status: 403 });
             }
+            const eventId = new URL(requestUrl).pathname.split("/").at(-1);
             if (options.method === "GET") {
-                const eventId = requestUrl.split("/").at(-1);
                 const existing = storedEvents.get(eventId);
                 return existing
                     ? new Response(JSON.stringify(existing), { status: 200 })
                     : new Response("", { status: 404 });
             }
+            if (options.method === "DELETE") {
+                if (!storedEvents.has(eventId)) return new Response("", { status: 404 });
+                storedEvents.delete(eventId);
+                return new Response(null, { status: 204 });
+            }
             const event = JSON.parse(options.body);
-            const eventId = event.id || requestUrl.split("/events/").at(-1).split("?")[0];
-            storedEvents.set(eventId, { ...event, id: eventId });
-            return new Response(JSON.stringify({ id: eventId }), { status: 200 });
+            const storedEventId = event.id || eventId;
+            storedEvents.set(storedEventId, { ...event, id: storedEventId });
+            return new Response(JSON.stringify({ id: storedEventId }), { status: 200 });
         }
         throw new Error(`Unexpected fetch: ${requestUrl}`);
     };
@@ -160,6 +165,32 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         const calendarError = (await failedInsert.json()).error;
         assert.match(calendarError, /HTTP 403/);
         assert.match(calendarError, /The user does not have permission to access this calendar\./);
+
+        const deniedDelete = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${memberToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "delete", invitationId: "invitation-123" })
+        }), env);
+        assert.equal(deniedDelete.status, 403);
+        assert.equal(calendarRequests.length, 8);
+
+        const deleted = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "delete", invitationId: "invitation-123" })
+        }), env);
+        assert.equal(deleted.status, 200);
+        assert.deepEqual(await deleted.json(), { deleted: true });
+        assert.equal(calendarRequests.at(-1).options.method, "DELETE");
+        assert.equal(storedEvents.has(googleEvent.id), false);
+
+        const repeatedDelete = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "delete", invitationId: "invitation-123" })
+        }), env);
+        assert.equal(repeatedDelete.status, 200);
+        assert.deepEqual(await repeatedDelete.json(), { deleted: true });
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;
