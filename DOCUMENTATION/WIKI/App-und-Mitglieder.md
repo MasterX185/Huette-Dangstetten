@@ -8,7 +8,7 @@ Bei der ersten Registrierung führt dich eine kurze, überspringbare Tour mit Hi
 
 ## Design und Darstellung
 
-Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein persönliches Design. Es gibt 29 fest gestaltete und 200 zusätzliche Designs. Die Designauswahl wird mit deinem Nutzerkonto gespeichert. Der helle oder dunkle Modus ist eine getrennte Darstellungseinstellung und wird im jeweiligen Browser gespeichert.
+Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein persönliches Design. Insgesamt gibt es **229 Designs**: 29 fest gestaltete und 200 zusätzliche Designs. Die Designauswahl wird mit deinem Nutzerkonto gespeichert. Der helle oder dunkle Modus ist eine getrennte Darstellungseinstellung und wird im jeweiligen Browser gespeichert.
 
 Bei den 100 neuen Layoutdesigns ändern sich neben Farben auch Inhaltsbreite, Abstände, Kartenränder und die Anordnung der Startseitenkacheln. Die Familien reichen von einer editorialen Papiergestaltung bis zum zweispaltigen Küstenraster. Die Layoutprofile passen sich an schmale Bildschirme an; Funktionen und Berechtigungen bleiben dabei unverändert. Eine vollständige Liste der Designnamen sowie Erläuterungen zu Layoutfamilien und Fehlerbehebung stehen im [Wiki zu Designs und Darstellung](Designs-und-Darstellung.md).
 
