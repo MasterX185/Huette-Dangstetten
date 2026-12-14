@@ -39,6 +39,7 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
     const calendarRequests = [];
     const storedEvents = new Map();
     let tokenRequest;
+    let failCalendarInsert = false;
     https.get = url => {
         assert.equal(String(url), "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
         const request = new EventEmitter();
@@ -63,6 +64,9 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         }
         if (requestUrl.startsWith("https://www.googleapis.com/calendar/v3/")) {
             calendarRequests.push({ url: requestUrl, options });
+            if (failCalendarInsert && options.method === "POST") {
+                return new Response(JSON.stringify({ error: { message: "The user does not have permission to access this calendar." } }), { status: 403 });
+            }
             if (options.method === "GET") {
                 const eventId = requestUrl.split("/").at(-1);
                 const existing = storedEvents.get(eventId);
@@ -145,6 +149,17 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         }), env);
         assert.equal(denied.status, 403);
         assert.equal(calendarRequests.length, 6);
+
+        failCalendarInsert = true;
+        const failedInsert = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ invitationId: "permission-denied", datetime: "23.06.2027 18:30", subject: "Test" })
+        }), env);
+        assert.equal(failedInsert.status, 502);
+        const calendarError = (await failedInsert.json()).error;
+        assert.match(calendarError, /HTTP 403/);
+        assert.match(calendarError, /The user does not have permission to access this calendar\./);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;
