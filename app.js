@@ -22,7 +22,7 @@ import {
     getMessaging, getToken, onMessage, isSupported as isMessagingSupported
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging.js";
 import { dispatchNotifications } from "./notifications.js";
-import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignPalette } from './design-presets.mjs';
+import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignLayout, getDesignPalette } from './design-presets.mjs';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
     initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
@@ -1610,7 +1610,16 @@ function applyDesignPalette(design, isDark) {
 
 function applyDesign(design) {
     const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
-    document.documentElement.dataset.design = selectedDesign;
+    const root = document.documentElement;
+    root.dataset.design = selectedDesign;
+    const layout = getDesignLayout(selectedDesign);
+    if (layout) {
+        root.dataset.layout = layout.id;
+        root.dataset.layoutFamily = layout.family;
+    } else {
+        delete root.dataset.layout;
+        delete root.dataset.layoutFamily;
+    }
     applyDesignPalette(selectedDesign, document.documentElement.dataset.theme === 'dark');
     if (designSelect) designSelect.value = selectedDesign;
     return selectedDesign;

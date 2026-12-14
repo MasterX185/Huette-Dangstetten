@@ -7729,3 +7729,107 @@ input[type="file"]:focus-visible {
         max-width: 100%;
     }
 }
+
+/* Layout presets used by the additional design collection. */
+:root[data-layout] .container {
+    max-width: var(--layout-content-width, 1080px);
+    padding-right: var(--layout-page-gutter, 24px);
+    padding-left: var(--layout-page-gutter, 24px);
+}
+
+:root[data-layout] .app-bar {
+    min-height: var(--layout-header-height, 68px);
+    padding-right: var(--layout-page-gutter, 24px);
+    padding-left: var(--layout-page-gutter, 24px);
+}
+
+:root[data-layout] .card {
+    padding: var(--layout-card-padding, 24px);
+    border-width: var(--layout-card-border-width, 1px);
+    border-radius: var(--layout-card-radius, var(--radius-md));
+}
+
+:root[data-layout] .home-overview-grid {
+    gap: var(--layout-section-gap, 18px);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--layout-grid-min-width, 240px)), 1fr));
+}
+
+:root[data-layout-family="atlas"] .home-overview-card {
+    border-top: 3px solid var(--primary);
+}
+
+:root[data-layout-family="editorial"] .container {
+    max-width: min(var(--layout-content-width, 1080px), 1180px);
+}
+
+:root[data-layout-family="editorial"] #tab-home-content > header h2,
+:root[data-layout-family="editorial"] h2,
+:root[data-layout-family="editorial"] h3 {
+    font-family: Georgia, "Times New Roman", serif;
+}
+
+:root[data-layout-family="orchard"] .home-overview-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(230px, var(--layout-grid-min-width, 240px))), 1fr));
+}
+
+:root[data-layout-family="orchard"] .home-overview-card {
+    border-bottom: 3px solid var(--secondary);
+}
+
+:root[data-layout-family="mineral"] .card {
+    box-shadow: none;
+    outline: 1px solid color-mix(in srgb, var(--primary) 12%, transparent);
+    outline-offset: -5px;
+}
+
+:root[data-layout-family="seaside"] .home-overview-grid {
+    grid-template-columns: minmax(0, 1.35fr) minmax(min(100%, var(--layout-grid-min-width, 240px)), 0.85fr);
+}
+
+:root[data-layout-family="seaside"] .home-overview-card:nth-child(3n) {
+    grid-column: 1 / -1;
+}
+
+:root[data-layout-family="ceramic"] .card {
+    border-style: double;
+    border-width: max(2px, var(--layout-card-border-width, 1px));
+}
+
+:root[data-layout-family="meadow"] .home-overview-card {
+    background: linear-gradient(145deg, var(--surface), color-mix(in srgb, var(--secondary) 7%, var(--surface)));
+}
+
+:root[data-layout-family="nocturne"] .app-bar {
+    border-bottom-width: 3px;
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+:root[data-layout-family="citrus"] .home-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:root[data-layout-family="citrus"] .home-overview-card:nth-child(3n) {
+    grid-column: 1 / -1;
+}
+
+:root[data-layout-family="festival"] .home-overview-card {
+    border-left: max(4px, var(--layout-card-border-width, 1px)) solid var(--accent);
+}
+
+@media (max-width: 760px) {
+    :root[data-layout] .container {
+        max-width: 100%;
+        padding-right: min(var(--layout-page-gutter, 16px), 20px);
+        padding-left: min(var(--layout-page-gutter, 16px), 20px);
+    }
+
+    :root[data-layout-family="seaside"] .home-overview-grid,
+    :root[data-layout-family="citrus"] .home-overview-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    :root[data-layout-family="seaside"] .home-overview-card:nth-child(3n),
+    :root[data-layout-family="citrus"] .home-overview-card:nth-child(3n) {
+        grid-column: auto;
+    }
+}

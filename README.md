@@ -5,6 +5,7 @@ Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladu
 ## Inhaltsverzeichnis
 
 - [Für Mitglieder](#für-mitglieder)
+- [Darstellung, Designs und Layouts](#darstellung-designs-und-layouts)
 - [Für Administratoren](#für-administratoren)
 - [Hilfe und Support](#hilfe-und-support)
 - [Technischer Überblick](#technischer-überblick)
@@ -24,7 +25,13 @@ Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen
 
 Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
 
-Das Standarddesign ist **Wald & Hütte**. Weitere persönliche Designs sowie ein heller und dunkler Modus stehen zur Auswahl. Die Einstellungen werden für dein Konto gespeichert.
+Das Standarddesign ist **Wald & Hütte**. Die Auswahl umfasst 29 fest gestaltete und 200 zusätzliche Designs; 100 davon haben eigene, responsive Layoutprofile. Die Designauswahl wird mit deinem Konto gespeichert. Den hellen oder dunklen Modus kannst du unabhängig davon wechseln; diese Auswahl wird im jeweiligen Browser gespeichert.
+
+## Darstellung, Designs und Layouts
+
+Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein Design aus. Die Designs sind nach Familien geordnet und unterscheiden sich durch Farbsysteme, Formen und – bei den 100 Layoutdesigns – durch individuelle Inhaltsbreiten, Abstände, Kartenränder und Raster. Die Auswahl wirkt nur auf die Darstellung und ändert weder Inhalte noch Zugriffsrechte. Auf mobilen Bildschirmen werden mehrspaltige Startseitenraster zusammengeführt.
+
+Die [ausführliche Design- und Layoutdokumentation](DOCUMENTATION/WIKI/Designs-und-Darstellung.md) führt alle neuen Designfamilien auf, erklärt helle und dunkle Darstellung, Fehlerbehebung und die Erweiterung der Presets. Die [Benutzerhilfe](DOCUMENTATION/HELP.md) enthält die wichtigsten Schritte innerhalb der App.
 
 ### Startseite, Einladungen und Event-Anfragen
 

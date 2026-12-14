@@ -6,6 +6,7 @@ Willkommen im ausführlichen Handbuch des HüttenPortals. Hier findest du Anleit
 
 - [Anmeldung und Kontosicherheit](https://github.com/MasterX185/Huette-Dangstetten/wiki/Anmeldung-und-Sicherheit) – Registrierung, Passwort, E-Mail-Bestätigung und Zwei-Faktor-Authentifizierung.
 - [App und Mitgliederfunktionen](https://github.com/MasterX185/Huette-Dangstetten/wiki/App-und-Mitglieder) – Navigation, Einladungen, Chat, Blog, Fotoalbum, Nutzerprofile und Benachrichtigungen.
+- [Designs, Layouts und Darstellung](https://github.com/MasterX185/Huette-Dangstetten/blob/main/DOCUMENTATION/WIKI/Designs-und-Darstellung.md) – Designauswahl, alle zehn neuen Layoutfamilien, mobile Darstellung und Fehlerbehebung.
 
 ## Kasse und Administration
 

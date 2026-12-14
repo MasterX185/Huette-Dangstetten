@@ -1,12 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignPalette } from '../design-presets.mjs';
+import {
+    EXTRA_DESIGNS,
+    EXTRA_DESIGN_VARIABLES,
+    EXTRA_LAYOUT_DESIGNS,
+    getDesignLayout,
+    getDesignPalette
+} from '../design-presets.mjs';
 
-test('provides exactly 100 additional uniquely named designs', () => {
-    assert.equal(EXTRA_DESIGNS.length, 100);
-    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.id)).size, 100);
-    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.name)).size, 100);
-    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.hue)).size, 100);
+test('provides 200 extra designs, including 100 new layout designs', () => {
+    assert.equal(EXTRA_DESIGNS.length, 200);
+    assert.equal(EXTRA_LAYOUT_DESIGNS.length, 100);
+    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.id)).size, 200);
+    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.name)).size, 200);
+    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.hue)).size, 200);
+});
+
+test('all new layout designs have a unique, complete layout signature', () => {
+    const layoutSignatures = new Set();
+    for (const design of EXTRA_LAYOUT_DESIGNS) {
+        const layout = getDesignLayout(design.id);
+        assert.deepEqual(layout, design.layout);
+        assert.ok(layout.id);
+        assert.ok(layout.family);
+        const dimensions = Object.fromEntries(Object.entries(layout).filter(([key]) => key !== 'id' && key !== 'family'));
+        layoutSignatures.add(JSON.stringify(dimensions));
+        for (const value of Object.values(layout)) assert.match(value, /^(layout-\d{3}|atlas|editorial|orchard|mineral|seaside|ceramic|meadow|nocturne|citrus|festival|\d+px)$/);
+    }
+    assert.equal(layoutSignatures.size, 100);
+    assert.equal(getDesignLayout(EXTRA_DESIGNS[0].id), null);
 });
 
 test('every design has complete, distinct light and dark palettes', () => {
@@ -31,4 +53,5 @@ test('every design has complete, distinct light and dark palettes', () => {
 
 test('returns no palette for an unknown design', () => {
     assert.equal(getDesignPalette('not-a-design'), null);
+    assert.equal(getDesignLayout('not-a-design'), null);
 });

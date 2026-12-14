@@ -11,9 +11,11 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **E-Mail ändern:** Eingeloggte Nutzer können unter **Einstellungen** ihre E-Mail-Adresse aktualisieren.
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
-* **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Über **Erscheinungsbild** kannst du ein anderes Design sowie den hellen oder dunklen Modus auswählen.
+* **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Unter **Erscheinungsbild → Design** kannst du aus 29 fest gestalteten und 200 zusätzlichen Designs wählen. Viele Designs unterscheiden sich nicht nur durch ihre Farbpalette, sondern auch durch Breite, Abstände und Kartenanordnung. Deine Designauswahl wird mit deinem Profil gespeichert; **Darstellung** schaltet getrennt davon den hellen oder dunklen Modus um und merkt sich diese Auswahl im jeweiligen Browser.
 * **Startseite:** Neben Nachrichten, Einladungen, Terminen und Gutscheinen siehst du den persönlichen Hüttenfest-Kalender sowie aktuelle Hinweise oder Wartungswarnungen des Admin-Teams. Über **Kalender abonnieren** kannst du deinen persönlichen Kalender in einer Kalender-App abonnieren; der Link darf nicht weitergegeben werden.
 * **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App und Dokumentation sowie zu deinen Statistiken stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Passende Hilfeauszüge und bei Statistikfragen deine eigenen Kennzahlen sowie anonyme Portal-Gesamtsummen werden an Gemini übermittelt; Admins können zusätzlich eine Mitglieder-Topliste abfragen. Profil-E-Mail-Adressen werden nicht als Statistikfelder übermittelt, aber Chat-Nachrichten können selbst eingegebene Angaben enthalten. Änderungen werden erst nach deiner Bestätigung ausgeführt.
+
+Eine vollständige Übersicht der Designfamilien, Layoutunterschiede und Hinweise zur Fehlerbehebung findest du in der [Design- und Layoutdokumentation](https://github.com/MasterX185/Huette-Dangstetten/blob/main/DOCUMENTATION/WIKI/Designs-und-Darstellung.md).
 
 ---
 
