@@ -6993,7 +6993,7 @@ input[type="file"]:focus-visible {
     font-size: .8rem;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 600px) {
     .ai-assistant-modal {
         grid-template-columns: minmax(0, 1fr);
         width: calc(100vw - 16px);
@@ -7019,11 +7019,11 @@ input[type="file"]:focus-visible {
         display: inline-flex;
     }
 
-    .ai-assistant-modal.history-open .ai-assistant-main {
+    #ai-assistant-modal.history-open .ai-assistant-main {
         display: none;
     }
 
-    .ai-assistant-modal.history-open .ai-assistant-sidebar {
+    #ai-assistant-modal.history-open .ai-assistant-sidebar {
         display: flex;
         grid-column: 1;
         grid-row: 1;
@@ -7343,5 +7343,66 @@ input[type="file"]:focus-visible {
     .btn-secondary,
     .btn-danger {
         min-height: 44px;
+    }
+}
+
+@media (max-width: 600px) {
+    body {
+        overflow-x: hidden;
+    }
+
+    .modal-overlay {
+        padding-right: 8px;
+        padding-left: 8px;
+    }
+
+    .modal-box {
+        max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .settings-row {
+        align-items: stretch;
+    }
+
+    .settings-row > input,
+    .settings-row > select {
+        flex: 1 1 180px;
+        min-width: 0;
+    }
+
+    .settings-row > button {
+        max-width: 100%;
+    }
+
+    .mfa-factor {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .mfa-factor > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .ai-assistant-modal {
+        width: calc(100vw - 16px);
+        min-width: 0;
+    }
+
+    .ai-assistant-heading,
+    .ai-assistant-header-actions {
+        min-width: 0;
+    }
+
+    .ai-assistant-header-actions button {
+        min-height: 40px;
+    }
+
+    img,
+    video,
+    iframe {
+        max-width: 100%;
     }
 }
