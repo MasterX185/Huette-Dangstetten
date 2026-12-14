@@ -109,6 +109,7 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         assert.equal(calendarRequests[1].options.method, "POST");
         const googleEvent = JSON.parse(calendarRequests[1].options.body);
         assert.equal(googleEvent.summary, "Sommerfest");
+        assert.equal(googleEvent.visibility, "private");
         assert.equal(googleEvent.start.timeZone, "Europe/Zurich");
         assert.equal(googleEvent.end.timeZone, "Europe/Zurich");
         assert.equal(googleEvent.start.dateTime, "2027-06-21T16:30:00.000Z");

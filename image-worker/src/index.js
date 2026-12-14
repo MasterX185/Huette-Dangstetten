@@ -669,6 +669,7 @@ function buildGoogleCalendarEvent(payload) {
     const event = {
         summary: payload.subject.trim(),
         description,
+        visibility: "private",
         extendedProperties: { private: { invitationId: payload.invitationId } }
     };
     if (mapsUrl) event.location = mapsUrl;
