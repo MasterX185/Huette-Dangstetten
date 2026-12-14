@@ -11,6 +11,20 @@
             document.documentElement.dataset.theme = 'dark';
         }
     </script>
+    <script>
+        window.setTimeout(() => {
+            const loadingScreen = document.getElementById('loading-screen');
+            if (!loadingScreen || loadingScreen.classList.contains('fade-out') || loadingScreen.classList.contains('hidden')) return;
+            document.getElementById('auth-section')?.classList.remove('hidden');
+            document.getElementById('app-section')?.classList.add('hidden');
+            const authMessage = document.getElementById('auth-message');
+            if (authMessage && !authMessage.textContent.trim()) {
+                authMessage.textContent = 'Der App-Code konnte nicht vollständig geladen werden. Prüfe deine Internetverbindung und aktualisiere die Seite.';
+            }
+            loadingScreen.classList.add('fade-out');
+            window.setTimeout(() => loadingScreen.classList.add('hidden'), 280);
+        }, 12000);
+    </script>
 
     <!-- CSS Dependencies -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">

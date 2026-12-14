@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignPalette } from '../design-presets.mjs';
+
+test('provides exactly 100 additional uniquely named designs', () => {
+    assert.equal(EXTRA_DESIGNS.length, 100);
+    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.id)).size, 100);
+    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.name)).size, 100);
+    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.hue)).size, 100);
+});
+
+test('every design has complete, distinct light and dark palettes', () => {
+    for (const design of EXTRA_DESIGNS) {
+        const lightPalette = getDesignPalette(design.id);
+        const darkPalette = getDesignPalette(design.id, true);
+
+        assert.deepEqual(Object.keys(lightPalette).sort(), [...EXTRA_DESIGN_VARIABLES].sort());
+        assert.deepEqual(Object.keys(darkPalette).sort(), [...EXTRA_DESIGN_VARIABLES].sort());
+        assert.notEqual(lightPalette['--background'], darkPalette['--background']);
+        assert.notEqual(lightPalette['--primary'], darkPalette['--primary']);
+        assert.ok(Object.values(lightPalette).every(value => typeof value === 'string' && value.length > 0));
+        assert.ok(Object.values(darkPalette).every(value => typeof value === 'string' && value.length > 0));
+    }
+});
+
+test('returns no palette for an unknown design', () => {
+    assert.equal(getDesignPalette('not-a-design'), null);
+});

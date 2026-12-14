@@ -22,6 +22,7 @@ import {
     getMessaging, getToken, onMessage, isSupported as isMessagingSupported
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging.js";
 import { dispatchNotifications } from "./notifications.js";
+import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignPalette } from './design-presets.mjs';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
     initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
@@ -251,7 +252,8 @@ const AVAILABLE_DESIGNS = [
     'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
     'frosted', 'material3', 'brutalist', 'bauhaus',
     'aurora', 'zen', 'retro', 'highcontrast', 'compact',
-    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery'
+    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery',
+    ...EXTRA_DESIGNS.map(design => design.id)
 ];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
@@ -1539,15 +1541,43 @@ function applyTheme(theme) {
     const isDark = theme === 'dark';
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
     localStorage.setItem('huettenportal-theme', isDark ? 'dark' : 'light');
+    applyDesignPalette(document.documentElement.dataset.design, isDark);
     themeToggleBtn?.setAttribute('aria-pressed', String(isDark));
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
+}
+
+function applyDesignPalette(design, isDark) {
+    const root = document.documentElement;
+    EXTRA_DESIGN_VARIABLES.forEach(variable => root.style.removeProperty(variable));
+    const palette = getDesignPalette(design, isDark);
+    if (!palette) return;
+    Object.entries(palette).forEach(([variable, value]) => root.style.setProperty(variable, value));
 }
 
 function applyDesign(design) {
     const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
     document.documentElement.dataset.design = selectedDesign;
+    applyDesignPalette(selectedDesign, document.documentElement.dataset.theme === 'dark');
     if (designSelect) designSelect.value = selectedDesign;
     return selectedDesign;
+}
+
+function populateExtraDesignOptions() {
+    if (!designSelect || designSelect.querySelector('[data-extra-design-options]')) return;
+    const groups = new Map();
+    EXTRA_DESIGNS.forEach(design => {
+        if (!groups.has(design.category)) {
+            const group = document.createElement('optgroup');
+            group.label = design.category;
+            group.dataset.extraDesignOptions = 'true';
+            groups.set(design.category, group);
+            designSelect.appendChild(group);
+        }
+        const option = document.createElement('option');
+        option.value = design.id;
+        option.textContent = design.name;
+        groups.get(design.category).appendChild(option);
+    });
 }
 
 async function saveDesignPreference() {
@@ -2726,6 +2756,7 @@ assistantConfirmButton?.addEventListener('click', async () => {
     }
 });
 
+populateExtraDesignOptions();
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 applyDesign(DEFAULT_DESIGN);
 themeToggleBtn?.addEventListener('click', () => {
@@ -4049,74 +4080,81 @@ messages.scrollTop = messages.scrollHeight;
 }
 
 onAuthStateChanged(auth, async (user) => {
-    if (user) {
-        guestRequestSection.classList.add('hidden');
-        try {
-            currentUserData = await ensureUserDocument(user);
-            loadAssistantThreads(user.uid);
-        } catch (error) {
-            console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
-            authMessage.style.color = 'var(--danger)';
-            authMessage.innerText = `Du bist angemeldet, aber dein Nutzerprofil konnte nicht eingerichtet werden: ${error.message}`;
+    try {
+        if (user) {
+            guestRequestSection.classList.add('hidden');
+            try {
+                currentUserData = await ensureUserDocument(user);
+                loadAssistantThreads(user.uid);
+            } catch (error) {
+                console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
+                authMessage.style.color = 'var(--danger)';
+                authMessage.innerText = `Du bist angemeldet, aber dein Nutzerprofil konnte nicht eingerichtet werden: ${error.message}`;
+                authSection.classList.remove('hidden');
+                appSection.classList.add('hidden');
+                return;
+            }
+            await consumePendingGithubCredential(user);
+            renderMfaSettings(user);
+            startPresenceTracking(user);
+            applyDesign(currentUserData.design || DEFAULT_DESIGN);
+            authSection.classList.add('hidden');
+            appSection.classList.remove('hidden');
+            updateUIForCurrentUser();
+            initApp();
+            await handleRSVPFromURL();
+            maybeStartPortalTour();
+        } else {
+            if (guestRequestSession) return;
+            currentUserData = null;
+            invitationsCache = {};
+            invitationSnapshotSources = new Map();
+            renderHomeCalendar();
+            assistantActiveRequestController?.abort('user-logout');
+            assistantActiveRequestController = null;
+            assistantThreads = [];
+            assistantActiveThreadId = '';
+            assistantPendingAction = null;
+            document.getElementById('ai-assistant-modal')?.classList.add('hidden');
+            assistantMessagesElement?.replaceChildren();
+            assistantThreadList?.replaceChildren();
+            portalTourStarted = false;
+            portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
+            portalTourHighlightedElement = null;
+            document.getElementById('portal-tour')?.classList.add('hidden');
+            document.getElementById('portal-tour-backdrop')?.classList.add('hidden');
+            document.getElementById('portal-tour-pointer')?.classList.add('hidden');
+            document.body.classList.remove('portal-tour-active');
+            pendingTotpSecret = null;
+            homePendingInvitations = [];
+            homeUpcomingEvents = [];
+            homeInvitationError = '';
+            activeHomeAnnouncement = null;
+            renderHomeAnnouncement();
+            homeAttendedFestivalCount = null;
+            homeInvitationRequestId++;
+            applyNavigationMode(false);
+            leaderboardEventsList = [];
+            drinkCatalog = [];
+            flatRatesList = [];
+            drinkEntriesList = [];
+            achievementDefinitionsList = [];
+            userAchievementAwardsList = [];
+            ownAchievementVouchers = [];
+            ownRegistrationVoucher = null;
+            beverageAuditLogs = [];
+            appInitialized = false;
+            stopAllListeners();
             authSection.classList.remove('hidden');
             appSection.classList.add('hidden');
-            hideLoadingScreen();
-            return;
         }
-        await consumePendingGithubCredential(user);
-        renderMfaSettings(user);
-        startPresenceTracking(user);
-        applyDesign(currentUserData.design || DEFAULT_DESIGN);
-        authSection.classList.add('hidden');
-        appSection.classList.remove('hidden');
-        updateUIForCurrentUser();
-        initApp();
-        await handleRSVPFromURL();
-        hideLoadingScreen();
-        maybeStartPortalTour();
-    } else {
-        if (guestRequestSession) return;
-        currentUserData = null;
-        invitationsCache = {};
-        invitationSnapshotSources = new Map();
-        renderHomeCalendar();
-        assistantActiveRequestController?.abort('user-logout');
-        assistantActiveRequestController = null;
-        assistantThreads = [];
-        assistantActiveThreadId = '';
-        assistantPendingAction = null;
-        document.getElementById('ai-assistant-modal')?.classList.add('hidden');
-        assistantMessagesElement?.replaceChildren();
-        assistantThreadList?.replaceChildren();
-        portalTourStarted = false;
-        portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
-        portalTourHighlightedElement = null;
-        document.getElementById('portal-tour')?.classList.add('hidden');
-        document.getElementById('portal-tour-backdrop')?.classList.add('hidden');
-        document.getElementById('portal-tour-pointer')?.classList.add('hidden');
-        document.body.classList.remove('portal-tour-active');
-        pendingTotpSecret = null;
-        homePendingInvitations = [];
-        homeUpcomingEvents = [];
-        homeInvitationError = '';
-        activeHomeAnnouncement = null;
-        renderHomeAnnouncement();
-        homeAttendedFestivalCount = null;
-        homeInvitationRequestId++;
-        applyNavigationMode(false);
-        leaderboardEventsList = [];
-        drinkCatalog = [];
-        flatRatesList = [];
-        drinkEntriesList = [];
-        achievementDefinitionsList = [];
-        userAchievementAwardsList = [];
-        ownAchievementVouchers = [];
-        ownRegistrationVoucher = null;
-        beverageAuditLogs = [];
-        appInitialized = false;
-        stopAllListeners();
+    } catch (error) {
+        console.error('Portal konnte nicht vollständig geladen werden:', error);
+        authMessage.style.color = 'var(--danger)';
+        authMessage.innerText = `Portalstart fehlgeschlagen: ${error.message || 'Unbekannter Fehler'}. Bitte lade die Seite neu.`;
         authSection.classList.remove('hidden');
         appSection.classList.add('hidden');
+    } finally {
         hideLoadingScreen();
     }
 });
@@ -4699,7 +4737,16 @@ function hideLoadingScreen() {
 }
 
 // Sicherheitsnetz, falls Netzwerk oder Auth ungewöhnlich lange dauert
-setTimeout(() => hideLoadingScreen(), 8000);
+setTimeout(() => {
+    if (loadingScreenHidden) return;
+    if (authMessage && !authMessage.innerText.trim()) {
+        authMessage.style.color = 'var(--danger)';
+        authMessage.innerText = 'Das Laden dauert ungewöhnlich lange. Prüfe deine Internetverbindung und lade die Seite neu.';
+    }
+    authSection?.classList.remove('hidden');
+    appSection?.classList.add('hidden');
+    hideLoadingScreen();
+}, 8000);
 
 function loadUsers() {
     const unsub = onSnapshot(collection(db, "users"), (snapshot) => {
