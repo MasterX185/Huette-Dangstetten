@@ -86,7 +86,7 @@ Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 ### Kalender abonnieren
 Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Das Linkfeld ist schreibgeschützt; tippe auf **Link kopieren**, statt den Link dort einzugeben. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.
-Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender.
+Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender. Allgemeine Termine, die Admins erstellen, sind für alle Mitglieder sichtbar und ebenfalls im Abo enthalten.
 
 * **Google Kalender:** Das URL-Abo muss auf `calendar.google.com` in einem Browser am Computer über **Weitere Kalender → + → Per URL** hinzugefügt werden. Die Google-Kalender-App kann ein Abo nicht selbst einrichten; nach dem Hinzufügen erscheint es bei aktiviertem Sync im selben Google-Konto auch in der App.
 * **iPhone oder iPad:** In der Kalender-App **Kalender → Hinzufügen → Kalenderabonnement hinzufügen** wählen und den kopierten Link einfügen. Alternativ im Portal **In Kalender-App öffnen** verwenden.
@@ -184,6 +184,11 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 4. (Optional) Lade eine gespeicherte **Vorlage** für Betreff und Text.
 5. Setze den Karten-Pin auf der interaktiven Karte oder wähle einen gespeicherten Ort aus.
 6. Klicke auf **Einladung senden**. Die Empfänger erhalten eine E-Mail sowie eine In-App-Benachrichtigung.
+
+### Allgemeine Kalendertermine erstellen
+* Wähle auf der Startseite im Bereich **Kalender & Termine** die Schaltfläche **Termin erstellen**.
+* Gib Titel und Datum ein. Eine Uhrzeit ist optional; ohne Uhrzeit wird der Termin als ganztägig gespeichert. Details sind ebenfalls optional.
+* Diese Termine sind für alle Mitglieder sichtbar und werden mit dem gemeinsamen Google Kalender synchronisiert. Sie erzeugen keine Einladung, RSVP-Abfrage oder Benachrichtigung.
 
 ### Hinweise auf der Mitglieder-Startseite
 * Öffne im Admin-Panel den Tab **Startseiten-Hinweis**.

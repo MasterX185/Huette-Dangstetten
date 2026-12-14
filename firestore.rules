@@ -10,6 +10,9 @@
 // recipients: legacy list of recipient emails, UIDs, or "all"; retained for existing invitations.
 // Collection: invitations/{invitationId}/responses/{userId}
 // Each RSVP belongs to its userId; only admins and recipients of the parent invitation may read it.
+// Collection: calendarEvents/{eventId}
+// subject: required string, 1-200 characters; datetime: required bounded calendar date/time string.
+// details: required string, up to 2000 characters; createdByUid and createdAt are immutable.
 // Collection: blogs/{blogId}/comments/{commentId}
 // userId, text, createdAt, and optional updatedAt; no profile email or other PII is stored.
 // Collection: blogs/{blogId}/reactions/{userId}
@@ -574,6 +577,20 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function validCalendarEvent(data) {
+      return data.keys().hasOnly([
+          'subject', 'datetime', 'details', 'createdByUid', 'createdAt'
+        ]) &&
+        data.keys().hasAll([
+          'subject', 'datetime', 'details', 'createdByUid', 'createdAt'
+        ]) &&
+        data.subject is string && data.subject.size() > 0 && data.subject.size() <= 200 &&
+        data.datetime is string && data.datetime.size() > 0 && data.datetime.size() <= 32 &&
+        data.details is string && data.details.size() <= 2000 &&
+        data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
     function validFlatRateDrinkEntitlement(data) {
       let purchasePath = /databases/$(database)/documents/drinkEntries/$(data.flatRatePurchaseId);
       return data.flatRatePurchaseId is string &&
@@ -1093,6 +1110,19 @@ service cloud.firestore {
         allow delete: if isAdmin() ||
           (isInvitationReader(invitationId) && request.auth.uid == userId);
       }
+    }
+
+    match /calendarEvents/{eventId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin() &&
+        validCalendarEvent(request.resource.data) &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() &&
+        validCalendarEvent(request.resource.data) &&
+        request.resource.data.createdByUid == resource.data.createdByUid &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
     }
 
     match /tags/{tagId} {

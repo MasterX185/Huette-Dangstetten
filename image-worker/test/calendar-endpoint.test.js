@@ -156,6 +156,19 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         assert.equal(denied.status, 403);
         assert.equal(calendarRequests.length, 6);
 
+        const deniedIndependentEvent = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${memberToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                eventType: "calendarEvent",
+                eventId: "member-created-event",
+                datetime: "21.06.2027 18:30",
+                subject: "Test"
+            })
+        }), env);
+        assert.equal(deniedIndependentEvent.status, 403);
+        assert.equal(calendarRequests.length, 6);
+
         failCalendarInsert = true;
         const failedInsert = await worker.fetch(new Request(endpoint, {
             method: "POST",
@@ -192,6 +205,34 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         }), env);
         assert.equal(repeatedDelete.status, 200);
         assert.deepEqual(await repeatedDelete.json(), { deleted: true });
+
+        failCalendarInsert = false;
+        const independentEvent = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                eventType: "calendarEvent",
+                eventId: "calendar-event-123",
+                datetime: "24.06.2027 18:30",
+                subject: "Helfertreffen",
+                details: "Planung ohne Einladung."
+            })
+        }), env);
+        assert.equal(independentEvent.status, 200);
+        assert.deepEqual(await independentEvent.json(), { synced: true });
+        const standaloneEvent = [...storedEvents.values()].find(event => event.extendedProperties?.private?.calendarEventId === "calendar-event-123");
+        assert.ok(standaloneEvent);
+        assert.equal(standaloneEvent.summary, "Helfertreffen");
+        assert.notEqual(standaloneEvent.id, googleEvent.id);
+
+        const deletedIndependentEvent = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "delete", eventType: "calendarEvent", eventId: "calendar-event-123" })
+        }), env);
+        assert.equal(deletedIndependentEvent.status, 200);
+        assert.deepEqual(await deletedIndependentEvent.json(), { deleted: true });
+        assert.equal(storedEvents.has(standaloneEvent.id), false);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;
