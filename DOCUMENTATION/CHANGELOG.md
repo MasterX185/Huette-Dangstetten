@@ -12,6 +12,8 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - 100 zusätzliche Layoutdesigns mit individuellen Abständen, Kartenmaßen und zehn responsiven Layoutfamilien; ausführliche Designübersicht in der Wiki-Dokumentation.
 - Live-Einbettung des öffentlichen Hüttenfest-Google-Kalenders mit abonnierbarem ICS-Feed sowie Admin-Hinweisen auf der Mitglieder-Startseite.
 - Admin-Newsletter unabhängig von Blogbeiträgen, mit Mitglieder-Opt-in und Versand über das private E-Mail-Repository; Registrierung durch serverseitig geprüfte Google-reCAPTCHA-v3-Tokens geschützt.
+- Neue allgemeine Kalendertermine benachrichtigen die jeweilige Zielgruppe per E-Mail und optional Push; persönliche Einstellungen sowie der globale E-Mail-Schalter werden berücksichtigt.
+- Newsletter-Anmeldung im Profil erklärt: E-Mail-Hauptschalter und freiwilligen Newsletter-Schalter einschalten; nicht abonnierte oder nicht erreichbare Konten werden nicht als aktive Empfänger gezählt.
 - Umschaltbare kompakte Bottom-Navigation; die Einstellung wird pro Nutzer in Firestore gespeichert.
 - 229 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
 - Ausnahmeliste für den E-Mail-Versand: ausdrücklich konfigurierte Empfänger können auch bei global pausiertem Versand E-Mails erhalten.

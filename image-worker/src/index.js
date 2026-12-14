@@ -12,6 +12,12 @@ import {
     validateNewsletterPayload,
     validateNewsletterRecipientUids
 } from "./newsletter-validation.js";
+import {
+    ADMIN_NOTIFICATION_TYPES,
+    NOTIFICATION_TYPES,
+    notificationEmailCategory,
+    shouldSendEmailNotification
+} from "./notification-policy.js";
 import { searchPortalDocumentation } from "./portal-documentation.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
@@ -1168,11 +1174,6 @@ async function setEmailEnabled(enabled, env) {
     return enabled;
 }
 
-function notificationPreference(user, type) {
-    const preferences = user.notificationPreferences || {};
-    return preferences[type] !== false && preferences.emailEnabled !== false;
-}
-
 async function verifyRegistrationRecaptcha(request, env) {
     if (!env.RECAPTCHA_SECRET_KEY) {
         throw Object.assign(new Error("reCAPTCHA ist serverseitig noch nicht konfiguriert."), { statusCode: 503 });
@@ -1425,11 +1426,10 @@ async function sendNotifications(request, env, user) {
     } catch {
         throw new Error("Ungültige Benachrichtigungsdaten");
     }
-    const allowedTypes = new Set(["blog", "chat", "invitations", "taskAssignments", "eventSummary", "achievementAwards", "test"]);
-    if (!allowedTypes.has(payload.type) || !Array.isArray(payload.recipientUids) || payload.recipientUids.length > 100) {
+    if (!NOTIFICATION_TYPES.includes(payload.type) || !Array.isArray(payload.recipientUids) || payload.recipientUids.length > 100) {
         throw new Error("Ungültige Benachrichtigungsdaten");
     }
-    if (["blog", "invitations", "taskAssignments", "eventSummary", "achievementAwards"].includes(payload.type) &&
+    if (ADMIN_NOTIFICATION_TYPES.includes(payload.type) &&
         !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
@@ -1451,7 +1451,7 @@ async function sendNotifications(request, env, user) {
     const body = String(payload.body || "Es gibt neue Aktivitäten.").slice(0, 500);
     const recipientUids = payload.type === "test"
         ? [user.payload.sub]
-        : ["invitations", "taskAssignments", "eventSummary", "achievementAwards"].includes(payload.type)
+        : ["invitations", "calendarEvents", "taskAssignments", "eventSummary", "achievementAwards"].includes(payload.type)
         ? [...new Set(payload.recipientUids)]
         : [...new Set(payload.recipientUids)].filter(uid => uid !== user.payload.sub);
 
@@ -1469,11 +1469,7 @@ async function sendNotifications(request, env, user) {
     for (const uid of recipientUids) {
         const recipient = await getUserDocument(uid, accessToken, env);
         if (!recipient) continue;
-        const shouldSendEmail = payload.type === "invitations"
-            ? true
-            : payload.type === "test"
-                ? false
-                : notificationPreference(recipient, payload.type);
+        const shouldSendEmail = shouldSendEmailNotification(recipient, payload.type);
         const hasEmailOverride = emailOverrideRecipients.has(String(recipient.email || "").trim().toLowerCase());
         if (shouldSendEmail && recipient.email && (emailEnabled || hasEmailOverride)) {
             recipients.push({ email: recipient.email, name: recipient.name || "" });
@@ -1515,15 +1511,7 @@ async function sendNotifications(request, env, user) {
     };
     if (!recipients.length) return { email: 0, emailErrors, ...pushSummary, emailEnabled };
 
-    const category = {
-        blog: "Blogpost",
-        invitations: "Einladung",
-        taskAssignments: "Benachrichtigung",
-        eventSummary: "Benachrichtigung",
-        achievementAwards: "Auszeichnung",
-        chat: "Benachrichtigung",
-        test: "Test"
-    }[payload.type];
+    const category = notificationEmailCategory(payload.type);
     const mapsUrl = extraParams.mapsUrl || extraParams.maps_url || "";
     const context = {
         notificationType: payload.type,

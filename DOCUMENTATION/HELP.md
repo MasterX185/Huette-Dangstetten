@@ -100,7 +100,8 @@ Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Sync
 * **Profilbild:** Lade ein eigenes Bild (bis 10 MB) oder Video (bis 50 MB) hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
 * **Navigation:** Die untere Navigationsleiste ist bei neuen Accounts standardmäßig eingeschaltet.
 * **E-Mail-Benachrichtigungen:** Lege individuell fest, wofür du Benachrichtigungen erhalten möchtest:
-  - Newsletter des Hütten-Teams (freiwilliges Abonnement; unabhängig von Blogbeiträgen)
+  - **Newsletter abonnieren:** Schalte zuerst **E-Mail-Benachrichtigungen** und danach **Newsletter des Hütten-Teams** ein. Das Abonnement ist freiwillig und zunächst ausgeschaltet; nur Nutzer mit gültiger E-Mail-Adresse werden im Admin-Newsletter angezeigt.
+  - Neue allgemeine Kalendertermine, die für dich sichtbar sind
   - Neue & geänderte Blogbeiträge
   - Neue Chatnachrichten
   - Neue & geänderte Einladungen
@@ -108,7 +109,7 @@ Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Sync
   - Abschlussstatistik eines Hüttenfests
   - Neue Auszeichnungen
   - Neue Event-Anfragen (nur Admins)
-* **Push-Benachrichtigungen:** Aktiviere Push im Browser und wähle anschließend im Profil die gewünschten Push-Kategorien aus. Push-Mitteilungen funktionieren auch, wenn die App nicht geöffnet ist, sofern Browser und Betriebssystem Hintergrundbenachrichtigungen erlauben.
+* **Push-Benachrichtigungen:** Aktiviere Push im Browser und wähle anschließend im Profil die gewünschten Push-Kategorien aus, darunter neue allgemeine Kalendertermine. Push-Mitteilungen funktionieren auch, wenn die App nicht geöffnet ist, sofern Browser und Betriebssystem Hintergrundbenachrichtigungen erlauben.
 * **Automatische Button-Anpassung in E-Mails:** E-Mails werden dynamisch optimiert. Links und Buttons (wie Google Maps oder Status-Buttons) werden nur dann in der E-Mail angezeigt, wenn für die jeweilige Benachrichtigung entsprechende Daten vorhanden sind[cite: 6].
 
 ### Chat
@@ -191,7 +192,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 * Wähle auf der Startseite im Bereich **Kalender & Termine** die Schaltfläche **Termin erstellen**.
 * Gib Titel und Datum ein. Eine Uhrzeit ist optional; ohne Uhrzeit wird der Termin als ganztägig gespeichert. Details sind ebenfalls optional.
 * Wähle, ob der Termin für alle Mitglieder oder nur für bestimmte Personen sichtbar sein soll. Bei ausgewählten Personen erscheint er nur für diese Mitglieder und Admins im Portal sowie in deren persönlichen Kalender-Abos; er wird nicht in den gemeinsamen Google Kalender übertragen.
-* Termine für alle Mitglieder werden mit dem gemeinsamen Google Kalender synchronisiert. Beide Terminarten erzeugen keine Einladung, RSVP-Abfrage oder Benachrichtigung.
+* Termine für alle Mitglieder werden mit dem gemeinsamen Google Kalender synchronisiert. Beide Terminarten erzeugen keine RSVP-Abfrage. Mitglieder der Zielgruppe erhalten eine E-Mail- oder Push-Benachrichtigung, sofern sie den jeweiligen Kanal in ihren Einstellungen aktiviert haben; der E-Mail-Versand muss außerdem global eingeschaltet sein.
 
 ### Hinweise auf der Mitglieder-Startseite
 * Öffne im Admin-Panel den Tab **Startseiten-Hinweis**.
