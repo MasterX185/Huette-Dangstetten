@@ -119,6 +119,15 @@ let activeTypingUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let invitationSnapshotSources = new Map();
+const blogReactionOptions = [
+    { id: 'like', label: 'Gefällt mir', emoji: '👍' },
+    { id: 'love', label: 'Herz', emoji: '❤️' },
+    { id: 'laugh', label: 'Lustig', emoji: '😂' },
+    { id: 'wow', label: 'Wow', emoji: '🎉' }
+];
+const blogInteractionUnsubscribes = new Map();
+const blogReactionStates = new Map();
+const blogCommentStates = new Map();
 let homeCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let appInitialized = false;
 let appBackNavigationInitialized = false;
@@ -691,6 +700,10 @@ function stopAllListeners() {
         if (typeof unsub === 'function') unsub();
     });
     activeUnsubscribes = [];
+    blogInteractionUnsubscribes.forEach(unsubscribes => unsubscribes.forEach(unsubscribe => unsubscribe()));
+    blogInteractionUnsubscribes.clear();
+    blogReactionStates.clear();
+    blogCommentStates.clear();
     if (activeChatUnsubscribe) {
         activeChatUnsubscribe();
         activeChatUnsubscribe = null;
@@ -1914,6 +1927,63 @@ function getAssistantSettingsContext() {
     };
 }
 
+function getAssistantStatisticsContext() {
+    const userId = auth.currentUser?.uid;
+    if (!userId) return null;
+    const personal = getUserCashStatistics(userId);
+    const personalAwards = userAchievementAwardsList.filter(award => award.userId === userId).length;
+    const activeEntries = drinkEntriesList.filter(entry => !entry.voidedAt);
+    const eventStats = Array.from(personal.events.values())
+        .sort((first, second) => second.drinkCount - first.drinkCount)
+        .slice(0, 12)
+        .map(event => ({
+            name: String(event.name || 'Hüttenfest').slice(0, 120),
+            drinkCount: Math.max(0, Math.round(event.drinkCount)),
+            spentCents: Math.max(0, Math.round(event.spentCents)),
+            discountCents: Math.max(0, Math.round(event.discountCents))
+        }));
+    const portalSpentCents = activeEntries.reduce((total, entry) =>
+        total + Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)), 0);
+    const statistics = {
+        personal: {
+            spentCents: Math.max(0, Math.round(personal.spentCents)),
+            discountCents: Math.max(0, Math.round(personal.discountCents)),
+            drinkCount: personal.drinkCount,
+            singleCount: personal.singleCount,
+            flatRateDrinkCount: personal.flatRateDrinkCount,
+            giftCount: personal.giftCount,
+            flatRatePurchaseCount: personal.flatRatePurchaseCount,
+            nonAlcoholicDrinkCount: personal.nonAlcoholicDrinkCount,
+            achievementsEarned: personalAwards,
+            achievementsAvailable: achievementDefinitionsList.filter(achievement => achievement.active !== false).length
+        },
+        portal: {
+            memberCount: usersList.length,
+            drinkCount: activeEntries.filter(entry => entry.recordType === 'drinkIssue').length,
+            spentCents: portalSpentCents,
+            eventCount: leaderboardEventsList.length
+        },
+        events: eventStats
+    };
+    if (currentUserData?.role === 'admin') {
+        statistics.topMembers = usersList.map(user => {
+            const stats = getUserCashStatistics(user.id);
+            return {
+                name: String(user.name || user.displayName || 'Mitglied').slice(0, 120),
+                drinkCount: stats.drinkCount,
+                spentCents: Math.max(0, Math.round(stats.spentCents))
+            };
+        }).filter(user => user.drinkCount > 0 || user.spentCents > 0)
+            .sort((first, second) => second.drinkCount - first.drinkCount || second.spentCents - first.spentCents)
+            .slice(0, 5);
+    }
+    return statistics;
+}
+
+function assistantRequestsStatistics(message) {
+    return /statistik|kennzahlen|ausgaben|rangliste|topliste|wie viele|wie viel|anzahl|fortschritt|auszeichnungen/iu.test(message);
+}
+
 async function getAssistantInventoryContext() {
     if (currentUserData?.role !== 'admin') return null;
     setAssistantStatus('Aktuelle Lager- und Buchungsdaten werden geladen …');
@@ -2006,6 +2076,9 @@ async function askAssistant(message, currentMessageId) {
             getAssistantInventoryContext(),
             contextEnabled ? getAssistantInvitationContext() : Promise.resolve([])
         ]);
+        const statisticsContext = assistantRequestsStatistics(message)
+            ? getAssistantStatisticsContext()
+            : null;
         if (requestController.signal.aborted) {
             throw new Error(requestController.signal.reason === 'user-stop' ? 'Antwort gestoppt.' : 'Anfrage abgebrochen.');
         }
@@ -2014,6 +2087,7 @@ async function askAssistant(message, currentMessageId) {
             message,
             conversation,
             settings: getAssistantSettingsContext(),
+            ...(statisticsContext ? { statistics: statisticsContext } : {}),
             ...(adminContext ? { inventory: adminContext.inventory, bookings: adminContext.bookings } : {}),
             ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext, invitationContext } : {})
         };
@@ -5008,6 +5082,87 @@ function renderBlogContent(content) {
     return renderMarkdownToHtml(normalized);
 }
 
+function renderBlogInteractions(blogId) {
+    const article = Array.from(document.querySelectorAll('#blog-list [data-blog-id]'))
+        .find(item => item.dataset.blogId === blogId);
+    const container = article?.querySelector('[data-blog-interactions]');
+    if (!container) return;
+
+    const draft = container.querySelector('textarea')?.value || '';
+    const reactions = blogReactionStates.get(blogId) || [];
+    const ownReaction = reactions.find(reaction => reaction.userId === auth.currentUser?.uid);
+    const comments = blogCommentStates.get(blogId);
+    const reactionButtons = blogReactionOptions.map(option => {
+        const count = reactions.filter(reaction => reaction.reaction === option.id).length;
+        const selected = ownReaction?.reaction === option.id;
+        return `<button type="button" class="blog-reaction-button ${selected ? 'selected' : ''}" data-blog-reaction="${option.id}" aria-pressed="${selected}" aria-label="${option.label}: ${count}"><span aria-hidden="true">${option.emoji}</span><span>${count}</span></button>`;
+    }).join('');
+    const commentMarkup = comments === undefined
+        ? '<p class="blog-comments-empty">Kommentare werden geladen …</p>'
+        : comments.length
+            ? comments.map(comment => {
+                const author = usersList.find(user => user.id === comment.userId);
+                const name = author?.name || author?.displayName || 'Mitglied';
+                const date = activityDate(comment.createdAt);
+                const canDelete = comment.userId === auth.currentUser?.uid || currentUserData?.role === 'admin';
+                return `<article class="blog-comment">
+                    <div class="blog-comment-heading"><strong>${escapeHtml(name)}</strong><time>${escapeHtml(date?.toLocaleString('de-DE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) || 'gerade eben')}</time>
+                        ${canDelete ? `<button type="button" class="blog-comment-delete" data-blog-comment-delete="${escapeHtml(comment.id)}" aria-label="Kommentar von ${escapeHtml(name)} löschen">Löschen</button>` : ''}
+                    </div>
+                    <p>${escapeHtml(comment.text || '')}</p>
+                </article>`;
+            }).join('')
+            : '<p class="blog-comments-empty">Noch keine Kommentare. Starte die Unterhaltung.</p>';
+
+    container.innerHTML = `
+        <div class="blog-reactions" aria-label="Reaktionen">${reactionButtons}</div>
+        <div class="blog-comments">
+            <h5>Kommentare${comments ? ` <span>(${comments.length})</span>` : ''}</h5>
+            <div class="blog-comment-list">${commentMarkup}</div>
+            <form class="blog-comment-form" data-blog-comment-form="${escapeHtml(blogId)}">
+                <label class="sr-only" for="blog-comment-input-${escapeHtml(blogId)}">Kommentar</label>
+                <textarea id="blog-comment-input-${escapeHtml(blogId)}" maxlength="1000" rows="2" placeholder="Schreibe einen Kommentar …" required>${escapeHtml(draft)}</textarea>
+                <div class="blog-comment-form-footer"><small>Maximal 1.000 Zeichen</small><button type="submit" class="small-btn btn-secondary">Kommentieren</button></div>
+                <span class="blog-comment-status" data-blog-comment-status role="status" aria-live="polite"></span>
+            </form>
+        </div>`;
+}
+
+function syncBlogInteractionSubscriptions(blogIds) {
+    const visibleIds = new Set(blogIds);
+    blogInteractionUnsubscribes.forEach((unsubscribes, blogId) => {
+        if (visibleIds.has(blogId)) return;
+        unsubscribes.forEach(unsubscribe => unsubscribe());
+        blogInteractionUnsubscribes.delete(blogId);
+        blogReactionStates.delete(blogId);
+        blogCommentStates.delete(blogId);
+    });
+    visibleIds.forEach(blogId => {
+        if (blogInteractionUnsubscribes.has(blogId)) return;
+        const reactionsUnsubscribe = onSnapshot(
+            collection(db, 'blogs', blogId, 'reactions'),
+            snapshot => {
+                blogReactionStates.set(blogId, snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
+                renderBlogInteractions(blogId);
+            },
+            error => console.error(`Blog-Reaktionen für ${blogId} konnten nicht geladen werden:`, error)
+        );
+        const commentsUnsubscribe = onSnapshot(
+            query(collection(db, 'blogs', blogId, 'comments'), orderBy('createdAt', 'desc'), limit(25)),
+            snapshot => {
+                blogCommentStates.set(blogId, snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
+                renderBlogInteractions(blogId);
+            },
+            error => {
+                console.error(`Blog-Kommentare für ${blogId} konnten nicht geladen werden:`, error);
+                const status = document.querySelector(`#blog-list [data-blog-id="${CSS.escape(blogId)}"] [data-blog-comment-status]`);
+                if (status) status.textContent = 'Kommentare konnten nicht geladen werden. Prüfe die aktualisierten Firestore-Regeln.';
+            }
+        );
+        blogInteractionUnsubscribes.set(blogId, [reactionsUnsubscribe, commentsUnsubscribe]);
+    });
+}
+
 function renderBlogList(snapshot) {
     const container = document.getElementById('blog-list');
     const status = document.getElementById('blog-list-status');
@@ -5016,6 +5171,7 @@ function renderBlogList(snapshot) {
     container.innerHTML = '';
     if (snapshot.empty) {
         container.innerHTML = '<em>Es wurden noch keine Blogbeiträge veröffentlicht.</em>';
+        syncBlogInteractionSubscriptions([]);
         return;
     }
 
@@ -5041,10 +5197,94 @@ function renderBlogList(snapshot) {
             <div class="blog-preview" style="margin-top:0; padding:0; border:none; background:transparent;">
                 <div class="blog-content">${renderBlogContent(blog.content)}</div>
             </div>
+            <section class="blog-interactions" data-blog-interactions aria-label="Reaktionen und Kommentare"></section>
         `;
         container.appendChild(article);
     });
+    syncBlogInteractionSubscriptions(snapshot.docs.map(docSnap => docSnap.id));
 }
+
+document.getElementById('blog-list')?.addEventListener('click', async event => {
+    const reactionButton = event.target.closest('[data-blog-reaction]');
+    const deleteButton = event.target.closest('[data-blog-comment-delete]');
+    const article = event.target.closest('[data-blog-id]');
+    if (!article || !auth.currentUser) return;
+
+    if (reactionButton) {
+        const reaction = reactionButton.dataset.blogReaction;
+        if (!blogReactionOptions.some(option => option.id === reaction)) return;
+        const reactionRef = doc(db, 'blogs', article.dataset.blogId, 'reactions', auth.currentUser.uid);
+        const ownReaction = (blogReactionStates.get(article.dataset.blogId) || [])
+            .find(item => item.userId === auth.currentUser.uid);
+        try {
+            if (ownReaction?.reaction === reaction) {
+                await deleteDoc(reactionRef);
+            } else {
+                await setDoc(reactionRef, {
+                    userId: auth.currentUser.uid,
+                    reaction,
+                    updatedAt: serverTimestamp()
+                });
+            }
+        } catch (error) {
+            const status = article.querySelector('[data-blog-comment-status]');
+            if (status) status.textContent = `Reaktion konnte nicht gespeichert werden: ${error.message}`;
+        }
+        return;
+    }
+
+    if (deleteButton) {
+        const comment = (blogCommentStates.get(article.dataset.blogId) || [])
+            .find(item => item.id === deleteButton.dataset.blogCommentDelete);
+        if (!comment || (comment.userId !== auth.currentUser.uid && currentUserData?.role !== 'admin')) return;
+        try {
+            await deleteDoc(doc(db, 'blogs', article.dataset.blogId, 'comments', comment.id));
+        } catch (error) {
+            const status = article.querySelector('[data-blog-comment-status]');
+            if (status) status.textContent = `Kommentar konnte nicht gelöscht werden: ${error.message}`;
+        }
+    }
+});
+
+document.getElementById('blog-list')?.addEventListener('submit', async event => {
+    const form = event.target.closest('[data-blog-comment-form]');
+    if (!form) return;
+    event.preventDefault();
+    const blogId = form.dataset.blogCommentForm;
+    const textarea = form.querySelector('textarea');
+    const text = textarea?.value.trim() || '';
+    const status = form.querySelector('[data-blog-comment-status]');
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (!auth.currentUser || !currentUserData) {
+        if (status) status.textContent = 'Bitte melde dich erneut an, um zu kommentieren.';
+        return;
+    }
+    if (!text || text.length > 1000) {
+        if (status) status.textContent = 'Kommentare müssen zwischen 1 und 1.000 Zeichen enthalten.';
+        return;
+    }
+    if (submitButton) submitButton.disabled = true;
+    if (status) status.textContent = 'Kommentar wird gespeichert …';
+    try {
+        await addDoc(collection(db, 'blogs', blogId, 'comments'), {
+            userId: auth.currentUser.uid,
+            text,
+            createdAt: serverTimestamp()
+        });
+        const currentForm = Array.from(document.querySelectorAll('[data-blog-comment-form]'))
+            .find(item => item.dataset.blogCommentForm === blogId);
+        if (currentForm) {
+            currentForm.querySelector('textarea').value = '';
+            currentForm.querySelector('[data-blog-comment-status]').textContent = 'Kommentar veröffentlicht.';
+        }
+    } catch (error) {
+        if (status) status.textContent = `Kommentar konnte nicht gespeichert werden: ${error.message}`;
+    } finally {
+        const currentForm = Array.from(document.querySelectorAll('[data-blog-comment-form]'))
+            .find(item => item.dataset.blogCommentForm === blogId);
+        if (currentForm) currentForm.querySelector('button[type="submit"]').disabled = false;
+    }
+});
 
 async function refreshBlogList() {
     const blogQuery = query(collection(db, 'blogs'), orderBy('createdAt', 'desc'));
@@ -6207,6 +6447,95 @@ function getUserCashStatistics(userId) {
     return stats;
 }
 
+function activityDate(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+    if (typeof value?.toDate === 'function') {
+        const date = value.toDate();
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+    if (typeof value?.seconds === 'number') {
+        const date = new Date(value.seconds * 1000);
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+    return null;
+}
+
+function getMemberActivityItems(userId = '') {
+    const purchases = drinkEntriesList
+        .filter(entry => !entry.voidedAt && (!userId || entry.userId === userId))
+        .map(entry => {
+            const user = usersList.find(item => item.id === entry.userId);
+            const name = user?.name || user?.displayName || 'Mitglied';
+            const isFlatrate = entry.recordType === 'flatRatePurchase';
+            const issueLabel = entry.issueType === 'flatRate'
+                ? 'Getränk über Flatrate'
+                : entry.issueType === 'gift'
+                    ? 'Geschenk erhalten'
+                    : 'Einzelkauf';
+            const itemName = isFlatrate
+                ? entry.flatRateName || 'Flatrate'
+                : entry.drinkName || 'Getränk';
+            const cost = Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0));
+            return {
+                date: activityDate(entry.createdAt),
+                icon: isFlatrate ? '🎟️' : entry.issueType === 'gift' ? '🎁' : '🥤',
+                title: `${name} · ${isFlatrate ? 'Flatrate gekauft' : issueLabel}`,
+                detail: `${itemName}${entry.eventName ? ` · ${entry.eventName}` : ''}${cost ? ` · ${formatEuro(cost)}` : ''}`
+            };
+        });
+    const awards = userAchievementAwardsList
+        .filter(award => !userId || award.userId === userId)
+        .map(award => {
+            const user = usersList.find(item => item.id === award.userId);
+            const name = user?.name || user?.displayName || 'Mitglied';
+            return {
+                date: activityDate(award.earnedAt),
+                icon: '🏅',
+                title: `${name} · Auszeichnung erhalten`,
+                detail: award.achievementName || 'Auszeichnung'
+            };
+        });
+    return [...purchases, ...awards]
+        .sort((first, second) => (second.date?.getTime() || 0) - (first.date?.getTime() || 0));
+}
+
+function renderMemberActivity(container, items, emptyMessage, limitCount = 8) {
+    if (!container) return;
+    const visibleItems = items.slice(0, limitCount);
+    container.innerHTML = visibleItems.length
+        ? visibleItems.map(item => `
+            <article class="member-activity-item">
+                <span class="member-activity-icon" aria-hidden="true">${item.icon}</span>
+                <div><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></div>
+                <time>${escapeHtml(item.date?.toLocaleString('de-DE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) || 'Datum unbekannt')}</time>
+            </article>
+        `).join('')
+        : `<p class="home-overview-empty">${escapeHtml(emptyMessage)}</p>`;
+}
+
+function renderMembersOverview() {
+    const statsContainer = document.getElementById('members-overview-statistics');
+    if (!statsContainer) return;
+    const activeEntries = drinkEntriesList.filter(entry => !entry.voidedAt);
+    const paidCents = activeEntries.reduce((total, entry) =>
+        total + Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)), 0);
+    const earnedAchievements = userAchievementAwardsList.length;
+    const summaries = [
+        ['👥', usersList.length, 'Mitglieder'],
+        ['🥤', activeEntries.filter(entry => entry.recordType === 'drinkIssue').length, 'Getränke ausgegeben'],
+        ['🏅', earnedAchievements, 'Auszeichnungen erhalten'],
+        ['💶', formatEuro(paidCents), 'Erfasste Ausgaben']
+    ];
+    statsContainer.innerHTML = summaries.map(([icon, value, label]) => `
+        <div class="user-statistic-card members-overview-statistic"><span aria-hidden="true">${icon}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(label)}</small></div>
+    `).join('');
+    renderMemberActivity(
+        document.getElementById('members-activity-feed'),
+        getMemberActivityItems(),
+        'Noch keine Aktivitäten erfasst.'
+    );
+}
+
 function getAchievementProgressCount(userId, achievement) {
     if (achievement.goalType === 'festivalAttendance') {
         return userId === auth.currentUser?.uid ? homeAttendedFestivalCount : null;
@@ -6492,6 +6821,7 @@ function renderUserProfileEventChart(events) {
 
 function renderUserDirectory() {
     renderHomeVouchers();
+    renderMembersOverview();
     const directory = document.getElementById('user-directory-list');
     const detail = document.getElementById('user-profile-panel');
     const directoryPanel = document.getElementById('user-directory-panel');
@@ -6510,19 +6840,30 @@ function renderUserDirectory() {
     directoryPanel.classList.remove('hidden');
     const searchTerm = document.getElementById('user-directory-search')?.value.trim().toLocaleLowerCase('de-DE') || '';
     const matchingUsers = usersList
-        .filter(user => (user.name || user.displayName || 'Nutzer').toLocaleLowerCase('de-DE').includes(searchTerm))
+        .filter(user => {
+            const tagNames = (user.tags || []).map(tagId =>
+                tagsList.find(tag => tag.id === tagId)?.name || tagId
+            ).join(' ');
+            const searchable = `${user.name || user.displayName || 'Nutzer'} ${tagNames}`.toLocaleLowerCase('de-DE');
+            return searchable.includes(searchTerm);
+        })
         .slice()
         .sort((first, second) =>
             (first.name || first.displayName || '').localeCompare(second.name || second.displayName || '', 'de-DE')
         );
     directory.innerHTML = matchingUsers.length
-        ? matchingUsers.map(user => `
-            <button type="button" class="user-directory-card" data-user-profile="${escapeHtml(user.id)}">
-                ${userAvatarMarkup(user)}
-                <span><strong>${escapeHtml(user.name || user.displayName || 'Nutzer')}</strong><small>Profilstatistik öffnen</small></span>
-                <span class="user-directory-chevron" aria-hidden="true">›</span>
-            </button>
-        `).join('')
+        ? matchingUsers.map(user => {
+            const earnedCount = userAchievementAwardsList.filter(award => award.userId === user.id).length;
+            const drinkCount = getUserCashStatistics(user.id).drinkCount;
+            const tags = (user.tags || []).map(tagId => tagsList.find(tag => tag.id === tagId)?.name || tagId);
+            return `
+                <button type="button" class="user-directory-card" data-user-profile="${escapeHtml(user.id)}">
+                    ${userAvatarMarkup(user)}
+                    <span><strong>${escapeHtml(user.name || user.displayName || 'Nutzer')}</strong><small>${drinkCount} Getränke · ${earnedCount} Auszeichnungen${tags.length ? ` · ${escapeHtml(tags.join(', '))}` : ''}</small></span>
+                    <span class="user-directory-chevron" aria-hidden="true">›</span>
+                </button>
+            `;
+        }).join('')
         : '<p class="home-overview-empty">Keine Nutzer gefunden.</p>';
 }
 
@@ -6559,6 +6900,9 @@ function renderUserProfile(user) {
                 .filter(Boolean)
                 .join(', ') || achievement.drinkName || 'Getränkeziel';
         const thumbnailUrl = award?.thumbnailUrl || achievement.thumbnailUrl;
+        const progressMarkup = progress === null
+            ? '<small>Fortschritt nur im eigenen Profil verfügbar</small>'
+            : `<progress class="achievement-progress-bar" max="${target}" value="${progress}" aria-label="Fortschritt für ${escapeHtml(achievement.name || 'Auszeichnung')}">${progress} von ${target}</progress><small>${progress} von ${target}${award ? ' erreicht' : ''}</small>`;
         return `
             <article class="user-achievement-card ${award ? 'earned' : ''}">
                 ${thumbnailUrl
@@ -6566,7 +6910,8 @@ function renderUserProfile(user) {
                     : `<span class="user-achievement-icon" aria-hidden="true">${award ? '🏅' : '○'}</span>`}
                 <div><strong>${escapeHtml(achievement.name || 'Auszeichnung')}</strong>
                     <small>${escapeHtml(achievement.description || fallbackDescription)}</small>
-                    <small>${award ? `Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}` : progress === null ? 'Fortschritt nur im eigenen Profil verfügbar' : `${progress} von ${target}`}</small>
+                    ${progressMarkup}
+                    ${award ? `<small>Erhalten am ${escapeHtml(award.earnedAt?.toDate?.().toLocaleDateString('de-DE') || 'Datum unbekannt')}</small>` : ''}
                 </div>
             </article>
         `;
@@ -6620,6 +6965,12 @@ function renderUserProfile(user) {
             </article>
         `).join('')
         : '<p class="home-overview-empty">Für diesen Nutzer gibt es noch keine Buchungen.</p>';
+    renderMemberActivity(
+        document.getElementById('user-profile-activity'),
+        getMemberActivityItems(user.id),
+        'Für dieses Mitglied gibt es noch keine erfassten Aktivitäten.',
+        20
+    );
 }
 
 document.getElementById('user-directory-search')?.addEventListener('input', renderUserDirectory);
@@ -7449,6 +7800,8 @@ function renderCalendarFeedLink() {
     }
 }
 
+calendarFeedUrlInput?.addEventListener('focus', () => calendarFeedUrlInput.select());
+
 function openCalendarFeedModal() {
     if (!calendarFeedModal) return;
     calendarFeedStatus.textContent = '';
@@ -7494,7 +7847,7 @@ calendarFeedGenerateButton?.addEventListener('click', async () => {
         }
         calendarFeedUrl = feedUrl.toString();
         renderCalendarFeedLink();
-        calendarFeedStatus.textContent = 'Link erstellt. Füge ihn in deinem Kalenderdienst über „Per URL“ hinzu.';
+        calendarFeedStatus.textContent = 'Link erstellt. Tippe auf „Link kopieren“ und füge ihn in deinem Kalenderdienst ein.';
     } catch (error) {
         console.error('Persönlicher Kalender-Link konnte nicht erstellt werden:', error);
         calendarFeedStatus.textContent = error.message || 'Der Abo-Link konnte nicht erstellt werden.';

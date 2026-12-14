@@ -12,8 +12,8 @@ Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle
 * **Zwei-Faktor-Authentifizierung:** Aktiviere sie unter **Einstellungen** mit einer Authenticator-App. Die Anmeldung benötigt danach zusätzlich zum Passwort den sechsstelligen Einmalcode.
 * **Erste Anmeldung:** Bei einem neuen Konto führt dich eine kurze Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe. Du kannst sie jederzeit überspringen.
 * **Darstellung:** Das Standarddesign ist **Wald & Hütte**. Über **Erscheinungsbild** kannst du ein anderes Design sowie den hellen oder dunklen Modus auswählen.
-* **Startseite:** Neben Nachrichten, Einladungen, Terminen und Gutscheinen siehst du den gemeinsam genutzten Hüttenfest-Kalender sowie aktuelle Hinweise oder Wartungswarnungen des Admin-Teams. Über **In Kalender-App abonnieren** kannst du den Kalender auch in einer Kalender-App abonnieren.
-* **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Änderungen werden in einem eigenen Bestätigungsfenster angezeigt und erst nach deiner Bestätigung ausgeführt.
+* **Startseite:** Neben Nachrichten, Einladungen, Terminen und Gutscheinen siehst du den persönlichen Hüttenfest-Kalender sowie aktuelle Hinweise oder Wartungswarnungen des Admin-Teams. Über **Kalender abonnieren** kannst du deinen persönlichen Kalender in einer Kalender-App abonnieren; der Link darf nicht weitergegeben werden.
+* **KI-Assistent:** Über die schwebende KI-Schaltfläche kannst du Fragen zur App und Dokumentation sowie zu deinen Statistiken stellen und eigene Darstellungs- oder Benachrichtigungseinstellungen ändern. Der Assistent bietet Gesprächsverlauf, Schnellfragen, Kopieren, Neu-generieren und Abbrechen. Passende Hilfeauszüge und bei Statistikfragen deine eigenen Kennzahlen sowie anonyme Portal-Gesamtsummen werden an Gemini übermittelt; Admins können zusätzlich eine Mitglieder-Topliste abfragen. Profil-E-Mail-Adressen werden nicht als Statistikfelder übermittelt, aber Chat-Nachrichten können selbst eingegebene Angaben enthalten. Änderungen werden erst nach deiner Bestätigung ausgeführt.
 
 ---
 
@@ -71,6 +71,7 @@ Das HüttenPortal bietet drei Arten von Chaträumen:
 Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte und Neuigkeiten rund um die Hütte.
 
 * **Artikel lesen:** Neue Beiträge erscheinen chronologisch sortiert mit Erstelldatum und Autor.
+* **Reagieren und kommentieren:** Du kannst Beiträge mit einer Reaktion versehen und einen Kommentar mit bis zu 1.000 Zeichen schreiben. Eigene Kommentare kannst du löschen; Admins können Kommentare moderieren.
 * **Benachrichtigungen:** Du wirst per E-Mail informiert, sobald ein neuer Blogbeitrag oder ein Update veröffentlicht wird (einstellbar im Profil).
 
 ## Fotoalbum
@@ -83,7 +84,15 @@ Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien 
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
-* **Chat-Kontext für den KI-Assistenten:** Optional und standardmäßig deaktiviert. Wenn du zustimmst, kann Gemini die letzten Textnachrichten des aktuell geöffneten Chatraums für eine Antwort erhalten. Medien und andere Chatrooms werden nicht einbezogen. Du kannst die Zustimmung jederzeit wieder ausschalten.
+### Kalender abonnieren
+Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Das Linkfeld ist schreibgeschützt; tippe auf **Link kopieren**, statt den Link dort einzugeben. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.
+Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender.
+
+* **Google Kalender:** Das URL-Abo muss auf `calendar.google.com` in einem Browser am Computer über **Weitere Kalender → + → Per URL** hinzugefügt werden. Die Google-Kalender-App kann ein Abo nicht selbst einrichten; nach dem Hinzufügen erscheint es bei aktiviertem Sync im selben Google-Konto auch in der App.
+* **iPhone oder iPad:** In der Kalender-App **Kalender → Hinzufügen → Kalenderabonnement hinzufügen** wählen und den kopierten Link einfügen. Alternativ im Portal **In Kalender-App öffnen** verwenden.
+* **Mac:** In Kalender **Ablage → Neues Kalenderabonnement** auswählen, den Link einfügen und abonnieren.
+
+* **Chat-Kontext für den KI-Assistenten:** Optional und standardmäßig deaktiviert. Wenn du zustimmst, kann Gemini die letzten Textnachrichten des aktuell geöffneten Chatraums und deine zugänglichen Einladungen für eine Antwort erhalten. Medien und andere Chatrooms werden nicht einbezogen. Dokumentationsauszüge und angefragte Statistiken sind davon getrennt; Profil-E-Mail-Adressen werden nicht als Statistikfelder übermittelt, aber Textnachrichten können selbst eingegebene Angaben enthalten. Du kannst die Zustimmung jederzeit wieder ausschalten.
 * **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Deine Auswahl wird für dein Konto gespeichert.
 * **Zurück navigieren:** Der Zurück-Pfeil im Browser oder die Zurück-Taste auf Android führt durch zuvor geöffnete Bereiche. Im Chat führt Zurück zuerst von einem geöffneten Chatraum zur Chatliste; ein geöffnetes Seitenmenü wird zuerst geschlossen. Am Anfang des Verlaufs greift die normale Browsernavigation.
 * **Profilbild:** Lade ein eigenes Bild (bis 10 MB) oder Video (bis 50 MB) hoch. Es wird neben deinen Chatnachrichten und in Direktchats angezeigt.
@@ -149,7 +158,8 @@ Angezeigt werden Gesamtausgaben nach Rabatten, alle ausgegebenen Getränke, Einz
 * Sobald 10 Käufe erreicht sind, kann ein Admin beim selben Fest den Gutschein für ein alkoholfreies Einzelkauf-Getränk auswählen. Die Einlösung ist einmalig und wird atomar mit der Buchung gespeichert; danach verschwindet der Gutschein aus den aktiven Gutscheinen.
 
 ### Nutzerprofile und Auszeichnungen
-* Unter **Nutzer** kannst du Mitglieder öffnen und deren Kassenstatistiken, Festübersichten, Auszeichnungsfortschritt und erreichte Auszeichnungen ansehen.
+* Unter **Nutzer** kannst du Namen und Gruppen durchsuchen und Mitglieder öffnen. Die Übersicht zeigt gemeinsame Kennzahlen und jüngste Aktivitäten aus erfassten Buchungen und Auszeichnungen; Profile zeigen die jeweiligen Kassenstatistiken, Festübersichten, Auszeichnungsfortschritte und erreichten Auszeichnungen.
+* E-Mail-Adressen und andere private Profildaten werden nicht in der Suche angezeigt. RSVP-Antworten anderer Mitglieder sind kein Bestandteil des öffentlichen Aktivitätsverlaufs.
 * Die Feststatistik lässt sich als Balken-, Säulen- oder Kuchendiagramm darstellen. Wähle dafür zuerst eine Kennzahl wie Ausgaben, Rabatte oder Getränke; das Diagramm vergleicht diese Kennzahl über die Hüttenfeste.
 * Admins richten Auszeichnungen im Admin-Panel ein. Als Ziel kannst du mehrere Getränke (auch alkoholische Sorten und verschiedene Größen) plus Zielmenge wählen oder eine Anzahl vergangener Hüttenfeste festlegen (z. B. Zielmenge 10 für „Schon 10 Hüttenfeste besucht“). Zu jeder Auszeichnung kann ein Thumbnail hochgeladen werden. Bei Getränken wählst du außerdem, ob Einzelkäufe, Geschenke und/oder Flatrate-Getränke zählen.
 * Hüttenfest-Auszeichnungen zählen vergangene Feste mit RSVP-Zusage **„Ich komme“**. Es gibt keine separate Anwesenheitskontrolle; Zusagen sind daher die Datenbasis und können von der tatsächlichen Teilnahme abweichen. Bei Getränke-Zielen werden stornierte Buchungen und eingelöste Gutschein-Getränke nicht mitgezählt.
@@ -191,6 +201,7 @@ Als Administrator stehen dir erweiterte Verwaltungsfunktionen zur Verfügung.
 * **Platzhalter nutzen:** Mit `{{date}}`, `{{time}}` oder `{{datetime}}` fügst du das aktuelle Datum bzw. die Uhrzeit ein. Beim Speichern des Beitrags werden die Platzhalter durch feste Werte ersetzt.
 * **Bilder einbetten:** Nutze eine externe Bild-URL oder die Upload-Funktion direkt im Editor.
 * **E-Mail-Vorschau:** Beim Versenden von Blogbenachrichtigungen werden standortbezogene Buttons automatisch ausgeblendet, damit die E-Mail übersichtlich bleibt[cite: 6].
+* Mitglieder können auf veröffentlichte Beiträge reagieren und kommentieren. Admins können Kommentare entfernen.
 
 ### Nutzer & Gruppen verwalten
 * Unter **Einstellungen** → **Admin-Verwaltung**:

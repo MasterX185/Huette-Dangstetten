@@ -375,10 +375,13 @@
                         <button type="button" data-assistant-prompt="Wie ändere ich mein Design und den Dark Mode?">🎨 Design ändern</button>
                         <button type="button" data-assistant-prompt="Wie funktionieren Einladungen und Zusagen?">📅 Einladungen</button>
                         <button type="button" data-assistant-prompt="Was kann ich in der App machen?">✨ App entdecken</button>
+                        <button type="button" data-assistant-prompt="Wie funktioniert der Fortschritt bei Auszeichnungen und wo finde ich die Hilfe?">📖 Hilfe &amp; Auszeichnungen</button>
+                        <button type="button" data-assistant-prompt="Fasse meine persönliche Getränkestatistik zusammen.">📊 Meine Statistik</button>
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Hilf mir, eine Hütten-Aufgabe zu erstellen. Welche Angaben brauchst du?">🧰 Admin-Aufgabe</button>
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Zeig mir den aktuellen Lagerbestand für alle Getränke und Zutaten.">📦 Lagerbestand</button>
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Ich möchte einen Getränkekauf buchen. Frag mich nach Mitglied, Getränk, Hüttenfest und Anzahl.">🥤 Getränk buchen</button>
                         <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Hilf mir, eine Hüttenfest-Einladung zu erstellen. Frag nach Empfängern, Datum, Betreff, Nachricht und optional einem gespeicherten Ort.">✉️ Einladung erstellen</button>
+                        <button class="hidden" type="button" data-assistant-admin-prompt data-assistant-prompt="Fasse die aktuellen Portal- und Mitgliederstatistiken zusammen.">📈 Gesamtstatistik</button>
                     </div>
                     <form id="ai-assistant-form" class="ai-assistant-form">
                         <label class="sr-only" for="ai-assistant-input">Nachricht an den Assistenten</label>
@@ -482,10 +485,12 @@
                     <button id="calendar-feed-close" class="small-btn btn-secondary" type="button" aria-label="Dialog schließen">×</button>
                 </header>
                 <p>Der persönliche Abo-Link enthält nur Termine, die du im Portal sehen darfst. Behandle ihn wie ein Passwort und teile ihn nicht weiter.</p>
-                <p>In Google Kalender: <strong>Einstellungen → Kalender hinzufügen → Per URL</strong>, dann den HTTPS-Link einfügen. Änderungen werden vom Kalenderdienst regelmäßig übernommen.</p>
+                <p>Das persönliche Abo ist nur zum Anzeigen. Beim Erstellen oder Aktualisieren versucht das Portal weiterhin, Einladungen wie bisher in den gemeinsamen Google Kalender einzutragen.</p>
+                <p>Google Kalender: Öffne <strong>calendar.google.com in einem Browser am Computer</strong> und wähle neben „Weitere Kalender“ <strong>+ → Per URL</strong>. Die Google-Kalender-App kann ein URL-Abo nicht selbst einrichten; nach dem Hinzufügen auf der Website erscheint der Kalender bei aktiviertem Kontosync auch in der App.</p>
                 <label class="form-group calendar-feed-link-field">
                     <span>Persönlicher Kalender-Link</span>
-                    <input id="calendar-feed-url" type="url" readonly autocomplete="off" placeholder="Erstelle zuerst deinen persönlichen Link">
+                    <input id="calendar-feed-url" type="url" readonly inputmode="none" autocomplete="off" aria-describedby="calendar-feed-link-help" placeholder="Erstelle zuerst deinen persönlichen Link">
+                    <small id="calendar-feed-link-help">Das Feld ist schreibgeschützt – deshalb erscheint beim Antippen keine Tastatur. Erstelle den Link und tippe dann auf „Link kopieren“.</small>
                 </label>
                 <p id="calendar-feed-status" role="status" aria-live="polite"></p>
                 <div class="calendar-feed-actions">
@@ -493,6 +498,14 @@
                     <button id="calendar-feed-copy" class="small-btn btn-secondary hidden" type="button">Link kopieren</button>
                     <a id="calendar-feed-open" class="small-btn btn-secondary hidden" rel="noopener">In Kalender-App öffnen</a>
                 </div>
+                <details class="calendar-feed-instructions">
+                    <summary>Apple Kalender einrichten</summary>
+                    <ol>
+                        <li><strong>iPhone oder iPad:</strong> Öffne die Kalender-App → „Kalender“ → „Hinzufügen“ → „Kalenderabonnement hinzufügen“. Füge den kopierten Link ein und bestätige das Abo. Alternativ kannst du nach dem Erstellen auf „In Kalender-App öffnen“ tippen.</li>
+                        <li><strong>Mac:</strong> Öffne Kalender → „Ablage“ → „Neues Kalenderabonnement“, füge den Link ein und wähle „Abonnieren“.</li>
+                    </ol>
+                </details>
+                <p class="calendar-feed-instructions-note">Kalenderdienste aktualisieren abonnierte Termine regelmäßig, nicht zwingend sofort. Der persönliche Link ist vertraulich und gewährt Zugriff auf die für dich sichtbaren Termine.</p>
                 <p class="calendar-feed-warning">Beim Erneuern wird der vorherige Link sofort ungültig. Wer einen alten Link kennt, verliert dadurch den Zugriff.</p>
             </div>
         </section>
@@ -676,13 +689,22 @@
         <div id="tab-members-content" class="container hidden">
             <header style="margin-bottom:20px; padding:0 4px;">
                 <h2>Nutzer</h2>
-                <span style="font-size:.88rem; color:var(--text-muted);">Wähle ein Mitglied für persönliche Statistiken und Auszeichnungen.</span>
+                <span style="font-size:.88rem; color:var(--text-muted);">Mitglieder finden, Aktivität ansehen und Fortschritte entdecken.</span>
             </header>
             <p id="members-status" class="settings-hint" role="status" aria-live="polite"></p>
+            <section class="card members-overview-card" aria-labelledby="members-overview-title">
+                <div>
+                    <h3 id="members-overview-title">Aktivität &amp; Statistiken</h3>
+                    <p class="settings-hint">Ein gemeinsamer Überblick über die erfassten HüttenPortal-Aktivitäten.</p>
+                </div>
+                <div id="members-overview-statistics" class="user-statistics-grid"></div>
+                <h4>Zuletzt passiert</h4>
+                <div id="members-activity-feed" class="members-activity-feed"></div>
+            </section>
             <section id="user-directory-panel" class="card">
                 <label class="admin-search-field">
                     <span class="sr-only">Nutzer suchen</span>
-                    <input id="user-directory-search" type="search" placeholder="Namen suchen …" autocomplete="off">
+                    <input id="user-directory-search" type="search" placeholder="Name oder Gruppe suchen …" autocomplete="off">
                 </label>
                 <div id="user-directory-list" class="user-directory-grid"></div>
             </section>
@@ -696,6 +718,11 @@
                 <section class="card">
                     <h3>Auszeichnungen &amp; Fortschritt</h3>
                     <div id="user-profile-achievements" class="user-achievements-grid"></div>
+                </section>
+                <section class="card">
+                    <h3>Aktivitätsverlauf</h3>
+                    <p class="settings-hint">Erfasste Kassenbuchungen und erhaltene Auszeichnungen.</p>
+                    <div id="user-profile-activity" class="members-activity-feed"></div>
                 </section>
                 <section id="user-profile-vouchers" class="card hidden">
                     <h3>Deine Gutscheine</h3>
@@ -835,7 +862,7 @@
                 <h3>Einstellungen</h3>
                 <div class="settings-section">
                     <h4 class="settings-title">KI-Assistent</h4>
-                    <p class="settings-hint">Optional und standardmäßig aus: Mit deiner Einwilligung werden die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen an Gemini gesendet. Admins können zusätzlich aktuelle Lager- und Buchungsdaten übermitteln; diese sind von Chat- und Einladungsdaten getrennt. Medien werden nie einbezogen.</p>
+                    <p class="settings-hint">Optional und standardmäßig aus: Bei Statistikfragen werden deine eigenen Kennzahlen und anonyme Portal-Gesamtsummen an Gemini gesendet; Admins können zusätzlich eine Mitglieder-Topliste erhalten. Bei Fragen zur App kommen passende Auszüge aus Hilfe und Wiki hinzu. Mit deiner Einwilligung werden außerdem die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen übermittelt. Medien und Profil-E-Mail-Adressen als Datenfelder werden nicht übermittelt.</p>
                     <label class="notification-option">
                         <input type="checkbox" id="assistant-chat-context-enabled">
                         <span>Chat- und Einladungs-Kontext an Gemini senden</span>
@@ -1094,6 +1121,16 @@
         <div id="github-readme-container" class="blog-preview" style="margin-top: 0; border: none; padding: 0; background: transparent;">
             <span style="color: var(--text-muted); font-style: italic;">Anleitung wird geladen...</span>
         </div>
+        <section class="support-contact-card" aria-labelledby="support-contact-title">
+            <div>
+                <h3 id="support-contact-title">Feedback &amp; Support</h3>
+                <p>Idee, Fehler gefunden oder brauchst du Hilfe? Schreib direkt an das Entwicklerteam.</p>
+            </div>
+            <div class="support-contact-actions">
+                <a class="btn-primary" href="mailto:huette-dangstetten@gmx.de?subject=H%C3%BCttenPortal%20%E2%80%93%20Feedback">Feedback senden</a>
+                <a class="small-btn btn-secondary" href="mailto:huette-dangstetten@gmx.de?subject=H%C3%BCttenPortal%20%E2%80%93%20Support">Support kontaktieren</a>
+            </div>
+        </section>
     </div>
 </div>
     </div>

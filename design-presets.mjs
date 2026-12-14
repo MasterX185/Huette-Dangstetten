@@ -49,15 +49,27 @@ const SHAPES = [
     { small: '10px', medium: '20px', large: '28px', shadow: 0.12 }
 ];
 
+const COLOR_STYLES = [
+    { secondaryOffset: 32, accentOffset: 154, backgroundOffset: 0, surfaceLightness: 100, containerLightness: 95 },
+    { secondaryOffset: 48, accentOffset: 208, backgroundOffset: 28, surfaceLightness: 99, containerLightness: 93 },
+    { secondaryOffset: 142, accentOffset: 32, backgroundOffset: 180, surfaceLightness: 100, containerLightness: 94 },
+    { secondaryOffset: 188, accentOffset: 286, backgroundOffset: 340, surfaceLightness: 98, containerLightness: 92 },
+    { secondaryOffset: 24, accentOffset: 88, backgroundOffset: 205, surfaceLightness: 99, containerLightness: 96 }
+];
+
 export const EXTRA_DESIGNS = Object.freeze(DESIGN_FAMILIES.flatMap((family, familyIndex) =>
-    family.names.map((name, index) => Object.freeze({
-        id: `${family.id}-${String(index + 1).padStart(2, '0')}`,
-        name,
-        category: family.category,
-        hue: Number((family.hueStart + index * family.hueStep).toFixed(1)),
-        saturation: family.saturation,
-        shape: familyIndex % SHAPES.length
-    }))
+    family.names.map((name, index) => {
+        const designIndex = familyIndex * family.names.length + index;
+        return Object.freeze({
+            id: `${family.id}-${String(index + 1).padStart(2, '0')}`,
+            name,
+            category: family.category,
+            hue: Number(((designIndex * 137.50776405003785 + 11) % 360).toFixed(3)),
+            saturation: 45 + ((designIndex * 19) % 46),
+            shape: (designIndex * 3 + familyIndex) % SHAPES.length,
+            colorStyle: designIndex % COLOR_STYLES.length
+        });
+    })
 ));
 
 export const EXTRA_DESIGN_VARIABLES = Object.freeze([
@@ -77,26 +89,28 @@ export function getDesignPalette(designId, isDark = false) {
 
     const hue = design.hue;
     const saturation = design.saturation;
-    const secondaryHue = (hue + 36) % 360;
-    const accentHue = (hue + 158) % 360;
+    const colorStyle = COLOR_STYLES[design.colorStyle];
+    const secondaryHue = (hue + colorStyle.secondaryOffset) % 360;
+    const accentHue = (hue + colorStyle.accentOffset) % 360;
     const shape = SHAPES[design.shape];
 
     if (isDark) {
+        const backgroundHue = (hue + colorStyle.backgroundOffset) % 360;
         return {
             '--primary': hsl(hue, saturation, 72),
             '--primary-dark': hsl(hue, saturation, 82),
             '--primary-light': hsl(hue, Math.round(saturation * 0.55), 24),
             '--on-primary': hsl(hue, 20, 14),
-            '--secondary': hsl(secondaryHue, 40, 72),
-            '--accent': hsl(accentHue, 66, 72),
-            '--background': hsl(hue, 18, 10),
-            '--surface': hsl(hue, 16, 15),
-            '--surface-container': hsl(hue, 17, 18),
-            '--surface-container-high': hsl(hue, 17, 22),
+            '--secondary': hsl(secondaryHue, 38 + design.colorStyle * 3, 70 + design.colorStyle),
+            '--accent': hsl(accentHue, 60 + design.colorStyle * 5, 68 + design.colorStyle),
+            '--background': hsl(backgroundHue, 16 + design.colorStyle * 3, 8 + design.colorStyle * 2),
+            '--surface': hsl(backgroundHue, 14 + design.colorStyle * 3, 13 + design.colorStyle * 2),
+            '--surface-container': hsl(backgroundHue, 15 + design.colorStyle * 3, 16 + design.colorStyle * 2),
+            '--surface-container-high': hsl(backgroundHue, 15 + design.colorStyle * 3, 20 + design.colorStyle * 2),
             '--text': hsl(hue, 12, 94),
-            '--text-muted': hsl(hue, 10, 70),
-            '--border': hsl(hue, 15, 26),
-            '--border-strong': hsl(hue, 14, 35),
+            '--text-muted': hsl(backgroundHue, 10, 68 + design.colorStyle),
+            '--border': hsl(backgroundHue, 14 + design.colorStyle * 3, 23 + design.colorStyle * 3),
+            '--border-strong': hsl(backgroundHue, 14 + design.colorStyle * 3, 32 + design.colorStyle * 3),
             '--danger': 'hsl(0 74% 72%)',
             '--success': 'hsl(145 48% 68%)',
             '--radius-sm': shape.small,
@@ -107,21 +121,22 @@ export function getDesignPalette(designId, isDark = false) {
         };
     }
 
+    const backgroundHue = (hue + colorStyle.backgroundOffset) % 360;
     return {
         '--primary': hsl(hue, saturation, 31),
         '--primary-dark': hsl(hue, saturation, 24),
         '--primary-light': hsl(hue, Math.round(saturation * 0.65), 94),
         '--on-primary': '#ffffff',
-        '--secondary': hsl(secondaryHue, 34, 41),
-        '--accent': hsl(accentHue, 58, 39),
-        '--background': hsl(hue, 23, 97),
-        '--surface': hsl(hue, 16, 100),
-        '--surface-container': hsl(hue, 22, 98),
-        '--surface-container-high': hsl(hue, 22, 94),
+        '--secondary': hsl(secondaryHue, 34 + design.colorStyle * 5, 38 + design.colorStyle * 3),
+        '--accent': hsl(accentHue, 52 + design.colorStyle * 7, 34 + design.colorStyle * 4),
+        '--background': hsl(backgroundHue, 18 + design.colorStyle * 4, 97 - design.colorStyle),
+        '--surface': hsl(backgroundHue, 14 + design.colorStyle * 3, colorStyle.surfaceLightness),
+        '--surface-container': hsl(backgroundHue, 17 + design.colorStyle * 4, colorStyle.containerLightness),
+        '--surface-container-high': hsl(backgroundHue, 18 + design.colorStyle * 4, 91 + design.colorStyle),
         '--text': hsl(hue, 18, 14),
-        '--text-muted': hsl(hue, 10, 40),
-        '--border': hsl(hue, 16, 90),
-        '--border-strong': hsl(hue, 14, 80),
+        '--text-muted': hsl(backgroundHue, 10, 37 + design.colorStyle * 2),
+        '--border': hsl(backgroundHue, 14 + design.colorStyle * 4, 87 - design.colorStyle),
+        '--border-strong': hsl(backgroundHue, 13 + design.colorStyle * 4, 76 - design.colorStyle),
         '--danger': 'hsl(0 62% 42%)',
         '--success': 'hsl(145 51% 32%)',
         '--radius-sm': shape.small,

@@ -10,6 +10,8 @@ test('provides exactly 100 additional uniquely named designs', () => {
 });
 
 test('every design has complete, distinct light and dark palettes', () => {
+    const lightPalettes = new Set();
+    const darkPalettes = new Set();
     for (const design of EXTRA_DESIGNS) {
         const lightPalette = getDesignPalette(design.id);
         const darkPalette = getDesignPalette(design.id, true);
@@ -20,7 +22,11 @@ test('every design has complete, distinct light and dark palettes', () => {
         assert.notEqual(lightPalette['--primary'], darkPalette['--primary']);
         assert.ok(Object.values(lightPalette).every(value => typeof value === 'string' && value.length > 0));
         assert.ok(Object.values(darkPalette).every(value => typeof value === 'string' && value.length > 0));
+        lightPalettes.add(JSON.stringify(lightPalette));
+        darkPalettes.add(JSON.stringify(darkPalette));
     }
+    assert.equal(lightPalettes.size, EXTRA_DESIGNS.length);
+    assert.equal(darkPalettes.size, EXTRA_DESIGNS.length);
 });
 
 test('returns no palette for an unknown design', () => {
