@@ -484,7 +484,7 @@
                     <h2 id="calendar-event-form-title">Allgemeinen Termin erstellen</h2>
                     <button id="calendar-event-form-close" class="small-btn btn-secondary" type="button" aria-label="Dialog schließen">×</button>
                 </header>
-                <p>Der Termin erscheint für alle Mitglieder im Portal und im gemeinsamen Google Kalender. Es werden keine Einladungen oder Benachrichtigungen verschickt.</p>
+                <p>Es werden keine Einladungen oder Benachrichtigungen verschickt. Termine für alle erscheinen auch im gemeinsamen Google Kalender; gezielte Termine bleiben im Portal und in den persönlichen Kalender-Abos sichtbar.</p>
                 <label class="form-group">
                     <span>Titel</span>
                     <input id="calendar-event-subject" type="text" maxlength="200" required placeholder="z. B. Helfertreffen">
@@ -501,6 +501,21 @@
                     <span>Details (optional)</span>
                     <textarea id="calendar-event-details" maxlength="2000" rows="4" placeholder="Weitere Informationen"></textarea>
                 </label>
+                <fieldset class="calendar-event-audience-fieldset">
+                    <legend>Wer sieht den Termin?</legend>
+                    <div class="calendar-event-audience-modes">
+                        <label><input type="radio" name="calendar-event-audience" value="all" checked> Alle Mitglieder</label>
+                        <label><input type="radio" name="calendar-event-audience" value="selected"> Nur ausgewählte Personen</label>
+                    </div>
+                    <div id="calendar-event-selected-members" class="hidden">
+                        <p class="settings-hint">Wähle mindestens eine Person aus. Admins können weiterhin alle Termine sehen.</p>
+                        <div class="admin-form-actions">
+                            <button id="calendar-event-select-all" type="button" class="small-btn btn-secondary">Alle auswählen</button>
+                            <button id="calendar-event-clear-selection" type="button" class="small-btn btn-secondary">Auswahl aufheben</button>
+                        </div>
+                        <div id="calendar-event-audience-options" class="calendar-event-audience-options"></div>
+                    </div>
+                </fieldset>
                 <p id="calendar-event-form-status" role="status" aria-live="polite"></p>
                 <div class="calendar-feed-actions">
                     <button class="btn-primary" type="submit">Termin speichern</button>

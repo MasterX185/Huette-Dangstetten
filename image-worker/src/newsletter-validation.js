@@ -8,9 +8,19 @@ export function validateNewsletterPayload(payload) {
     return { title, body };
 }
 
-export function selectNewsletterRecipients(users) {
+export function validateNewsletterRecipientUids(recipientUids) {
+    if (!Array.isArray(recipientUids) || recipientUids.length === 0 || recipientUids.length > 5000 ||
+        recipientUids.some(uid => typeof uid !== "string" || !uid.trim() || uid.length > 128 || uid.includes("/"))) {
+        throw Object.assign(new Error("Wähle mindestens eine gültige Newsletter-Empfängerin oder einen Empfänger aus."), { statusCode: 400 });
+    }
+    return [...new Set(recipientUids.map(uid => uid.trim()))];
+}
+
+export function selectNewsletterRecipients(users, selectedRecipientUids = null) {
+    const selected = selectedRecipientUids ? new Set(selectedRecipientUids) : null;
     const recipientsByEmail = new Map();
     for (const user of users) {
+        if (selected && !selected.has(user?.id)) continue;
         const preferences = user?.notificationPreferences || {};
         const email = typeof user?.email === "string" ? user.email.trim() : "";
         if (preferences.newsletter !== true || preferences.emailEnabled === false || !EMAIL_PATTERN.test(email)) continue;

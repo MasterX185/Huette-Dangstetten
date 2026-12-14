@@ -7,7 +7,11 @@ import {
     validateAiStatistics
 } from "./ai-assistant-validation.js";
 import { isValidRegistrationRecaptchaResult } from "./recaptcha-validation.js";
-import { selectNewsletterRecipients, validateNewsletterPayload } from "./newsletter-validation.js";
+import {
+    selectNewsletterRecipients,
+    validateNewsletterPayload,
+    validateNewsletterRecipientUids
+} from "./newsletter-validation.js";
 import { searchPortalDocumentation } from "./portal-documentation.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
@@ -781,6 +785,24 @@ async function queryInvitations(field, value, accessToken, env) {
     return result.filter(item => item.document).map(item => item.document);
 }
 
+async function queryTargetedCalendarEvents(uid, accessToken, env) {
+    const result = await firestoreApi(":runQuery", {
+        method: "POST",
+        body: JSON.stringify({ structuredQuery: {
+            from: [{ collectionId: "targetedCalendarEvents" }],
+            where: { fieldFilter: {
+                field: { fieldPath: "audienceUserIds" },
+                op: "ARRAY_CONTAINS",
+                value: { stringValue: uid }
+            } }
+        } })
+    }, accessToken, env);
+    return result.filter(item => item.document).map(item => ({
+        id: item.document.name?.split("/").pop() || "",
+        ...firestoreDocument(item.document)
+    })).filter(event => event.id);
+}
+
 async function listAllInvitations(accessToken, env) {
     const documents = [];
     let pageToken = "";
@@ -797,13 +819,13 @@ async function listAllInvitations(accessToken, env) {
     return documents;
 }
 
-async function listAllCalendarEvents(accessToken, env) {
+async function listAllCalendarEvents(accessToken, env, collectionName = "calendarEvents") {
     const documents = [];
     let pageToken = "";
     do {
         const query = new URLSearchParams({ pageSize: "1000" });
         if (pageToken) query.set("pageToken", pageToken);
-        const result = await firestoreApi(`/calendarEvents?${query}`, { method: "GET" }, accessToken, env);
+        const result = await firestoreApi(`/${collectionName}?${query}`, { method: "GET" }, accessToken, env);
         documents.push(...(result.documents || []));
         pageToken = result.nextPageToken || "";
         if (documents.length >= 10000 && pageToken) {
@@ -961,13 +983,19 @@ async function serveCalendarFeed(url, env) {
 
         const profile = firestoreDocument(userDocument);
         const isAdmin = profile.role === "admin";
-        const [invitations, calendarEvents] = await Promise.all([
+        const [invitations, calendarEvents, targetedCalendarEvents] = await Promise.all([
             getCalendarFeedInvitations(uid, profile.email, isAdmin, accessToken, env),
-            listAllCalendarEvents(accessToken, env)
+            listAllCalendarEvents(accessToken, env),
+            isAdmin
+                ? listAllCalendarEvents(accessToken, env, "targetedCalendarEvents")
+                : queryTargetedCalendarEvents(uid, accessToken, env)
         ]);
+        const visibleTargetedEvents = targetedCalendarEvents.filter(event =>
+            isAdmin || (Array.isArray(event.audienceUserIds) && event.audienceUserIds.includes(uid)));
         const calendar = await buildCalendarFeed([
             ...invitations,
-            ...calendarEvents.map(event => ({ ...event, calendarEvent: true }))
+            ...calendarEvents.map(event => ({ ...event, calendarEvent: true })),
+            ...visibleTargetedEvents.map(event => ({ ...event, calendarEvent: true }))
         ]);
         return new Response(calendar, {
             status: 200,
@@ -1195,7 +1223,10 @@ async function getNewsletterUsers(accessToken, env) {
         const query = new URLSearchParams({ pageSize: "1000" });
         if (pageToken) query.set("pageToken", pageToken);
         const result = await firestoreApi(`/users?${query.toString()}`, { method: "GET" }, accessToken, env);
-        users.push(...(result.documents || []).map(firestoreDocument));
+        users.push(...(result.documents || []).map(document => ({
+            ...firestoreDocument(document),
+            id: document.name?.split("/").at(-1) || ""
+        })));
         if (users.length > 5000) {
             throw Object.assign(new Error("Der Newsletter-Empfängerkreis überschreitet die Grenze von 5000 Personen."), { statusCode: 413 });
         }
@@ -1215,11 +1246,14 @@ async function sendNewsletter(request, env, user) {
         throw Object.assign(new Error("Ungültige Newsletter-Daten."), { statusCode: 400 });
     }
     const newsletter = validateNewsletterPayload(payload);
+    const selectedRecipientUids = payload.selectedUserIds === undefined
+        ? null
+        : validateNewsletterRecipientUids(payload.selectedUserIds);
     if (!(await getEmailEnabled(env))) {
         throw Object.assign(new Error("Der globale E-Mail-Versand ist derzeit pausiert."), { statusCode: 409 });
     }
     const { token } = await getGoogleAccessToken(env);
-    const recipients = selectNewsletterRecipients(await getNewsletterUsers(token, env));
+    const recipients = selectNewsletterRecipients(await getNewsletterUsers(token, env), selectedRecipientUids);
     if (!recipients.length) {
         throw Object.assign(new Error("Es gibt derzeit keine aktiven Newsletter-Abonnenten."), { statusCode: 409 });
     }

@@ -66,6 +66,18 @@ test("member calendar feed link is private and includes only invitations visible
             details: "Offen für alle Mitglieder"
         })
     ];
+    const targetedCalendarEvents = [
+        document("projects/project/databases/(default)/documents/targetedCalendarEvents/member-event", {
+            datetime: "24.06.2027 18:00",
+            subject: "Termin für Mitglied",
+            audienceUserIds: [memberUid]
+        }),
+        document("projects/project/databases/(default)/documents/targetedCalendarEvents/other-member-event", {
+            datetime: "25.06.2027 18:00",
+            subject: "Termin für anderes Mitglied",
+            audienceUserIds: ["another-member"]
+        })
+    ];
     const storedFeedTokens = new Map();
     const userProfiles = new Map([
         [memberUid, { role: "user", email: "member@example.com" }],
@@ -128,11 +140,16 @@ test("member calendar feed link is private and includes only invitations visible
         if (firestoreUrl.pathname.endsWith("/documents/calendarEvents") && options.method === "GET") {
             return new Response(JSON.stringify({ documents: calendarEvents }), { status: 200 });
         }
+        if (firestoreUrl.pathname.endsWith("/documents/targetedCalendarEvents") && options.method === "GET") {
+            return new Response(JSON.stringify({ documents: targetedCalendarEvents }), { status: 200 });
+        }
         if (requestUrl.endsWith("/documents:runQuery")) {
             const body = JSON.parse(options.body);
+            const collectionId = body.structuredQuery.from[0].collectionId;
             const filter = body.structuredQuery.where.fieldFilter;
             const expected = filter.value.stringValue;
-            const matches = invitations.filter(invitation => {
+            const source = collectionId === "targetedCalendarEvents" ? targetedCalendarEvents : invitations;
+            const matches = source.filter(invitation => {
                 const values = invitation.fields[filter.field.fieldPath]?.arrayValue?.values || [];
                 return values.some(value => value.stringValue === expected);
             });
@@ -163,6 +180,7 @@ test("member calendar feed link is private and includes only invitations visible
         const calendar = await feedResponse.text();
         assert.match(calendar, /SUMMARY:Arbeitseinsatz/);
         assert.match(calendar, /SUMMARY:Planungstreffen/);
+        assert.match(calendar, /SUMMARY:Termin für Mitglied/);
         assert.match(calendar, /DTSTART:20270623T170000Z/);
         assert.match(calendar, /DTSTART:20270621T163000Z/);
         assert.ok(calendar.includes('DESCRIPTION:Gemeinsame Vorbereitung\\n\\nKartenlink:'));
@@ -170,7 +188,7 @@ test("member calendar feed link is private and includes only invitations visible
         assert.match(calendar, /DTSTART;VALUE=DATE:20270622/);
         assert.match(calendar, /DTEND;VALUE=DATE:20270623/);
         assert.match(calendar, /URL:https:\/\/www\.google\.com\/maps\?q=47\.575,8\.286/);
-        assert.doesNotMatch(calendar, /Nicht sichtbar|Privater Termin/);
+        assert.doesNotMatch(calendar, /Nicht sichtbar|Privater Termin|Termin für anderes Mitglied/);
         for (const line of calendar.split("\r\n")) {
             assert.ok(new TextEncoder().encode(line).length <= 75, `iCalendar line exceeds 75 octets: ${line}`);
         }
@@ -186,7 +204,10 @@ test("member calendar feed link is private and includes only invitations visible
         const { url: adminFeedUrl } = await adminLinkResponse.json();
         const adminFeedResponse = await worker.fetch(new Request(adminFeedUrl), env);
         assert.equal(adminFeedResponse.status, 200);
-        assert.match(await adminFeedResponse.text(), /SUMMARY:Nicht sichtbar/);
+        const adminCalendar = await adminFeedResponse.text();
+        assert.match(adminCalendar, /SUMMARY:Nicht sichtbar/);
+        assert.match(adminCalendar, /SUMMARY:Termin für Mitglied/);
+        assert.match(adminCalendar, /SUMMARY:Termin für anderes Mitglied/);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;

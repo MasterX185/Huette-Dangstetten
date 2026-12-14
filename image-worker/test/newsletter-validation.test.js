@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectNewsletterRecipients, validateNewsletterPayload } from "../src/newsletter-validation.js";
+import {
+    selectNewsletterRecipients,
+    validateNewsletterPayload,
+    validateNewsletterRecipientUids
+} from "../src/newsletter-validation.js";
 
 test("validates and normalizes newsletter subject and body", () => {
     assert.deepEqual(validateNewsletterPayload({ title: "  Hüttenfest\nInfos ", body: "  Hallo zusammen  " }), {
@@ -21,4 +25,21 @@ test("sends only opted-in users with email notifications enabled and valid uniqu
     ]);
 
     assert.deepEqual(recipients, [{ email: "Anna@example.com", name: "Anna" }]);
+});
+
+test("sends only selected opted-in newsletter users", () => {
+    const recipients = selectNewsletterRecipients([
+        { id: "member-one", name: "Anna", email: "anna@example.com", notificationPreferences: { newsletter: true } },
+        { id: "member-two", name: "Bert", email: "bert@example.com", notificationPreferences: { newsletter: true } },
+        { id: "member-three", name: "Chris", email: "chris@example.com", notificationPreferences: { newsletter: false } }
+    ], ["member-two", "member-three"]);
+
+    assert.deepEqual(recipients, [{ email: "bert@example.com", name: "Bert" }]);
+});
+
+test("validates and deduplicates selected newsletter user IDs", () => {
+    assert.deepEqual(validateNewsletterRecipientUids(["member-one", "member-one", "member-two"]), ["member-one", "member-two"]);
+    assert.throws(() => validateNewsletterRecipientUids([]));
+    assert.throws(() => validateNewsletterRecipientUids(["invalid/id"]));
+    assert.throws(() => validateNewsletterRecipientUids(Array(5001).fill("member-one")));
 });
