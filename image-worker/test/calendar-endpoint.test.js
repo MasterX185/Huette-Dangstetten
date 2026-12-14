@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import https from "node:https";
+import { syncBuiltinESMExports } from "node:module";
+import test from "node:test";
+import { Readable } from "node:stream";
+import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
+
+const endpoint = "https://worker.example/calendar-events";
+const origin = "https://portal.example.com";
+const firebaseProjectId = "huette-dangstetten-3a737";
+
+test("calendar endpoint writes admin invitations to the shared calendar", async () => {
+    const { privateKey: firebasePrivateKey, publicKey: firebasePublicKey } = await generateKeyPair("RS256");
+    const firebaseJwk = { ...(await exportJWK(firebasePublicKey)), kid: "calendar-test-key", use: "sig", alg: "RS256" };
+    const { privateKey: servicePrivateKey } = await generateKeyPair("RS256");
+    const servicePrivateKeyPem = await exportPKCS8(servicePrivateKey);
+    const tokenFor = uid => new SignJWT({})
+        .setProtectedHeader({ alg: "RS256", kid: firebaseJwk.kid })
+        .setIssuer(`https://securetoken.google.com/${firebaseProjectId}`)
+        .setAudience(firebaseProjectId)
+        .setSubject(uid)
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(firebasePrivateKey);
+    const adminToken = await tokenFor("calendar-admin");
+    const memberToken = await tokenFor("calendar-member");
+    const env = {
+        ALLOWED_ORIGIN: origin,
+        FIREBASE_PROJECT_ID: firebaseProjectId,
+        FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+            client_email: "calendar-writer@example.iam.gserviceaccount.com",
+            private_key: servicePrivateKeyPem
+        }),
+        GOOGLE_CALENDAR_ID: "huttenfest@example.group.calendar.google.com"
+    };
+    const originalFetch = globalThis.fetch;
+    const originalHttpsGet = https.get;
+    const calendarRequests = [];
+    const storedEvents = new Map();
+    let tokenRequest;
+    https.get = url => {
+        assert.equal(String(url), "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
+        const request = new EventEmitter();
+        request.destroy = () => {};
+        queueMicrotask(() => {
+            const response = Readable.from([Buffer.from(JSON.stringify({ keys: [firebaseJwk] }))]);
+            response.statusCode = 200;
+            request.emit("response", response);
+        });
+        return request;
+    };
+    syncBuiltinESMExports();
+    globalThis.fetch = async (url, options = {}) => {
+        const requestUrl = String(url);
+        if (requestUrl.includes(`/documents/users/`)) {
+            const uid = decodeURIComponent(requestUrl.split("/").at(-1));
+            return new Response(JSON.stringify({ fields: { role: { stringValue: uid === "calendar-admin" ? "admin" : "user" } } }), { status: 200 });
+        }
+        if (requestUrl === "https://oauth2.googleapis.com/token") {
+            tokenRequest = new URLSearchParams(options.body);
+            return new Response(JSON.stringify({ access_token: "google-calendar-access-token" }), { status: 200 });
+        }
+        if (requestUrl.startsWith("https://www.googleapis.com/calendar/v3/")) {
+            calendarRequests.push({ url: requestUrl, options });
+            if (options.method === "GET") {
+                const eventId = requestUrl.split("/").at(-1);
+                const existing = storedEvents.get(eventId);
+                return existing
+                    ? new Response(JSON.stringify(existing), { status: 200 })
+                    : new Response("", { status: 404 });
+            }
+            const event = JSON.parse(options.body);
+            const eventId = event.id || requestUrl.split("/events/").at(-1).split("?")[0];
+            storedEvents.set(eventId, { ...event, id: eventId });
+            return new Response(JSON.stringify({ id: eventId }), { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${requestUrl}`);
+    };
+
+    try {
+        const { default: worker } = await import("../src/index.js");
+        const response = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                invitationId: "invitation-123",
+                datetime: "21.06.2027 18:30",
+                subject: "Sommerfest",
+                details: "Bring gerne etwas mit.",
+                mapsUrl: "https://www.google.com/maps?q=47.575,8.286"
+            })
+        }), env);
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { synced: true });
+        assert.equal(calendarRequests.length, 2);
+        assert.equal(calendarRequests[0].options.method, "GET");
+        assert.match(calendarRequests[0].url, /huttenfest%40example\.group\.calendar\.google\.com\/events\//);
+        assert.equal(calendarRequests[1].options.method, "POST");
+        const googleEvent = JSON.parse(calendarRequests[1].options.body);
+        assert.equal(googleEvent.summary, "Sommerfest");
+        assert.equal(googleEvent.start.timeZone, "Europe/Zurich");
+        assert.equal(googleEvent.end.timeZone, "Europe/Zurich");
+        assert.equal(googleEvent.start.dateTime, "2027-06-21T16:30:00.000Z");
+        assert.equal(Date.parse(googleEvent.end.dateTime) - Date.parse(googleEvent.start.dateTime), 4 * 60 * 60 * 1000);
+        assert.match(googleEvent.description, /Bring gerne etwas mit\./);
+        assert.match(googleEvent.description, /maps\?q=47\.575,8\.286/);
+        assert.ok(tokenRequest);
+        assert.equal(tokenRequest.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
+        const serviceAssertion = JSON.parse(Buffer.from(tokenRequest.get("assertion").split(".")[1], "base64url").toString());
+        assert.match(serviceAssertion.scope, /https:\/\/www\.googleapis\.com\/auth\/calendar\.events/);
+
+        const updated = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                invitationId: "invitation-123",
+                datetime: "21.06.2027 19:00",
+                subject: "Sommerfest verschoben",
+                details: "Neue Uhrzeit."
+            })
+        }), env);
+        assert.equal(updated.status, 200);
+        assert.equal(calendarRequests.length, 4);
+        assert.equal(calendarRequests[3].options.method, "PATCH");
+        assert.equal(JSON.parse(calendarRequests[3].options.body).summary, "Sommerfest verschoben");
+        assert.equal(calendarRequests[3].url.split("/events/").at(-1).split("?")[0], googleEvent.id);
+
+        const allDay = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ invitationId: "all-day-123", datetime: "22.06.2027", subject: "Ganztags" })
+        }), env);
+        assert.equal(allDay.status, 200);
+        assert.equal(calendarRequests.length, 6);
+        const allDayEvent = JSON.parse(calendarRequests[5].options.body);
+        assert.equal(allDayEvent.start.date, "2027-06-22");
+        assert.equal(allDayEvent.end.date, "2027-06-23");
+
+        const denied = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${memberToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ invitationId: "member-invite", datetime: "21.06.2027 18:30", subject: "Test" })
+        }), env);
+        assert.equal(denied.status, 403);
+        assert.equal(calendarRequests.length, 6);
+    } finally {
+        globalThis.fetch = originalFetch;
+        https.get = originalHttpsGet;
+        syncBuiltinESMExports();
+    }
+});
