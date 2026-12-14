@@ -60,6 +60,7 @@ let users = [];
 let newsletterAudienceInitialized = false;
 let guestAccounts = [];
 let invitations = [];
+let invitationsLoaded = false;
 let drinks = [];
 let drinksLoaded = false;
 let drinkIngredients = [];
@@ -72,9 +73,14 @@ let userAchievements = [];
 let achievementVouchers = [];
 let achievementAttendanceByUser = new Map();
 let achievementAttendanceReady = false;
+let achievementAttendanceRequested = false;
 let achievementAttendanceRequestId = 0;
 let taskCompletions = new Map();
 let taskCompletionUnsubscribers = new Map();
+const adminSubscriptionKeys = new Set();
+let ledgerEntriesUnsubscribe = null;
+let ledgerEntriesScope = '';
+let ledgerEntriesComplete = false;
 let shoppingItems = [];
 let shoppingBudgetCents = 0;
 let editingShoppingItemId = '';
@@ -336,6 +342,7 @@ function setActivePanel(panelName, historyMode = 'push') {
         panel.classList.toggle('hidden', panel.id !== `admin-view-${panelName}`);
     });
     if (panelName !== 'catalogue') setStatus('catalogue-status', '');
+    setupSubscriptions(panelName);
 }
 
 function configurePanels() {
@@ -497,37 +504,147 @@ async function toggleCompetenceMode() {
     }
 }
 
-function setupSubscriptions() {
-    if (isAdmin) {
-        onSnapshot(doc(db, 'announcements', 'current'), snapshot => {
-            currentAnnouncement = snapshot.exists() ? snapshot.data() : null;
-            renderAnnouncementForm();
-        }, error => setStatus('announcement-status', `Hinweis konnte nicht geladen werden: ${error.message}`, 'error'));
+function subscribeAdminSnapshot(key, reference, onNext, onError) {
+    if (adminSubscriptionKeys.has(key)) return;
+    adminSubscriptionKeys.add(key);
+    onSnapshot(reference, onNext, onError);
+}
 
-        onSnapshot(collection(db, 'users'), snapshot => {
-            users = snapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
-            users.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
-            renderUserChoices();
-            renderNewsletterAudience();
-            renderCashGuests();
-            renderTaskAssignees();
+function subscribeAdminUsers() {
+    subscribeAdminSnapshot('users', collection(db, 'users'), snapshot => {
+        users = snapshot.docs.map(userDoc => ({ id: userDoc.id, ...userDoc.data() }));
+        users.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
+        renderUserChoices();
+        renderNewsletterAudience();
+        renderCashGuests();
+        renderTaskAssignees();
+        renderTasks();
+    }, error => setStatus('tasks-status', `Nutzer konnten nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function subscribeAdminInvitations() {
+    subscribeAdminSnapshot('invitations', collection(db, 'invitations'), snapshot => {
+        invitations = snapshot.docs.map(invitationDoc => ({ id: invitationDoc.id, ...invitationDoc.data() }));
+        invitationsLoaded = true;
+        renderInvitationOptions();
+        renderFinanceEventOptions();
+        renderBookingViews();
+        subscribeCashLedgerEntries();
+        if (document.getElementById('admin-view-achievements')?.classList.contains('hidden') === false) {
+            loadAchievementAttendance();
+        }
+        if (ledgerEntriesComplete) renderFinancialOverview();
+    }, error => setStatus('cash-status', `Hüttenfeste konnten nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function subscribeAdminDrinks() {
+    subscribeAdminSnapshot('drinks', collection(db, 'drinks'), snapshot => {
+        drinks = snapshot.docs.map(drinkDoc => ({ id: drinkDoc.id, ...drinkDoc.data() }));
+        drinksLoaded = true;
+        renderBookingViews();
+        renderFlatRateDrinkOptions();
+        renderCatalogueManagement();
+        renderDrinkIngredientRecipe();
+        renderIngredientInventory();
+        renderInventoryManagement();
+        renderFinancialOverview();
+        renderAchievementDrinkOptions();
+        if (ledgerEntriesComplete) evaluateAchievementAwards();
+    }, error => {
+        const message = `Getränke konnten nicht geladen werden: ${error.message}`;
+        setStatus('cash-status', message, 'error');
+        setStatus('achievements-status', message, 'error');
+    });
+}
+
+function subscribeAdminIngredients() {
+    subscribeAdminSnapshot('drinkIngredients', collection(db, 'drinkIngredients'), snapshot => {
+        drinkIngredients = snapshot.docs.map(ingredientDoc => ({ id: ingredientDoc.id, ...ingredientDoc.data() }));
+        renderDrinkIngredientRecipe();
+        renderIngredientInventory();
+        renderCatalogueManagement();
+        renderFinancialOverview();
+    }, error => setStatus('ingredient-status', `Bestandteile konnten nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function subscribeAdminFlatRates() {
+    subscribeAdminSnapshot('flatRates', collection(db, 'flatRates'), snapshot => {
+        flatRates = snapshot.docs.map(rateDoc => ({ id: rateDoc.id, ...rateDoc.data() }));
+        renderBookingViews();
+        renderFlatRateDrinkOptions();
+        renderCatalogueManagement();
+    }, error => setStatus('cash-status', `Flatrates konnten nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function subscribeAdminShopping() {
+    subscribeAdminSnapshot('shoppingItems', collection(db, 'amazonShoppingItems'), snapshot => {
+        shoppingItems = snapshot.docs.map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() }));
+        renderShoppingItems();
+        renderFinancialOverview();
+    }, error => setStatus('shopping-status', `Einkaufsliste konnte nicht geladen werden: ${error.message}`, 'error'));
+    subscribeAdminSnapshot('shoppingBudget', doc(db, 'adminPanelConfig', 'shoppingBudget'), snapshot => {
+        shoppingBudgetCents = snapshot.exists() ? Number(snapshot.data().budgetCents) || 0 : 0;
+        byId('shopping-budget-input').value = (shoppingBudgetCents / 100).toFixed(2);
+        renderShoppingItems();
+    }, error => setStatus('shopping-status', `Budget konnte nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function subscribeAdminLedger(scope) {
+    if (ledgerEntriesScope === 'all' || (ledgerEntriesScope === scope && (scope || ledgerEntriesLoaded))) return;
+    ledgerEntriesUnsubscribe?.();
+    ledgerEntriesScope = scope;
+    ledgerEntriesComplete = false;
+    ledgerEntriesLoaded = false;
+    ledgerEntries = [];
+    renderBookingViews();
+    renderCashGuests();
+    if (!scope) {
+        ledgerEntriesLoaded = true;
+        return;
+    }
+    const entriesReference = scope === 'all'
+        ? collection(db, 'drinkEntries')
+        : query(collection(db, 'drinkEntries'), where('invitationId', '==', scope));
+    ledgerEntriesUnsubscribe = onSnapshot(entriesReference, snapshot => {
+        ledgerEntries = snapshot.docs.map(entryDoc => ({ id: entryDoc.id, ...entryDoc.data() }));
+        ledgerEntriesLoaded = true;
+        ledgerEntriesComplete = scope === 'all';
+        renderBookingViews();
+        renderCashGuests();
+        renderIngredientInventory();
+        renderInventoryManagement();
+        renderFinancialOverview();
+        if (ledgerEntriesComplete) evaluateAchievementAwards();
+    }, error => setStatus('cash-status', `Buchungen konnten nicht geladen werden: ${error.message}`, 'error'));
+}
+
+function subscribeCashLedgerEntries() {
+    if (ledgerEntriesScope === 'all') return;
+    subscribeAdminLedger(selectedEventId);
+}
+
+function setupSubscriptions(panelName) {
+    if (panelName === 'tasks') {
+        if (isAdmin) subscribeAdminUsers();
+        subscribeAdminSnapshot('tasks', isAdmin
+            ? collection(db, 'hutTasks')
+            : query(collection(db, 'hutTasks'), where('assignedUserIds', 'array-contains', currentUser.uid)), snapshot => {
+            tasks = snapshot.docs.map(taskDoc => ({ id: taskDoc.id, ...taskDoc.data() }));
+            tasks.sort((first, second) => {
+                const firstDate = first.dueDate || '9999-12-31';
+                const secondDate = second.dueDate || '9999-12-31';
+                return firstDate.localeCompare(secondDate) || (first.title || '').localeCompare(second.title || '', 'de');
+            });
+            syncTaskCompletionSubscriptions();
             renderTasks();
-        }, error => setStatus('tasks-status', `Nutzer konnten nicht geladen werden: ${error.message}`, 'error'));
+        }, error => setStatus('tasks-status', `Aufgaben konnten nicht geladen werden: ${error.message}`, 'error'));
+        return;
+    }
+    if (!isAdmin) return;
 
-        onSnapshot(collection(db, 'achievements'), snapshot => {
-            achievements = snapshot.docs.map(achievementDoc => ({ id: achievementDoc.id, ...achievementDoc.data() }));
-            renderAchievementDrinkOptions();
-            renderAchievementsManagement();
-            evaluateAchievementAwards();
-        }, error => setStatus('achievements-status', `Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'userAchievements'), snapshot => {
-            userAchievements = snapshot.docs.map(awardDoc => ({ id: awardDoc.id, ...awardDoc.data() }));
-            renderAchievementsManagement();
-            evaluateAchievementAwards();
-        }, error => setStatus('achievements-status', `Erreichte Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'cashGuests'), snapshot => {
+    if (panelName === 'cash') {
+        subscribeAdminUsers();
+        subscribeAdminSnapshot('cashGuests', collection(db, 'cashGuests'), snapshot => {
             guestAccounts = snapshot.docs.map(guestDoc => ({ id: guestDoc.id, isCashGuest: true, ...guestDoc.data() }));
             guestAccounts.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
             if (selectedUserId && !getBookingUser(selectedUserId)) {
@@ -547,86 +664,71 @@ function setupSubscriptions() {
             renderUserChoices();
             renderBookingViews();
         }, error => setStatus('cash-status', `Gastkonten konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'invitations'), snapshot => {
-            invitations = snapshot.docs.map(invitationDoc => ({ id: invitationDoc.id, ...invitationDoc.data() }));
-            renderInvitationOptions();
-            renderFinanceEventOptions();
-            renderBookingViews();
-            renderFinancialOverview();
-            loadAchievementAttendance();
-        }, error => setStatus('cash-status', `Hüttenfeste konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'drinks'), snapshot => {
-            drinks = snapshot.docs.map(drinkDoc => ({ id: drinkDoc.id, ...drinkDoc.data() }));
-            drinksLoaded = true;
-            renderBookingViews();
-            renderFlatRateDrinkOptions();
-            renderCatalogueManagement();
-            renderDrinkIngredientRecipe();
-            renderIngredientInventory();
-            renderInventoryManagement();
-            renderFinancialOverview();
-            renderAchievementDrinkOptions();
-            evaluateAchievementAwards();
-        }, error => {
-            const message = `Getränke konnten nicht geladen werden: ${error.message}`;
-            setStatus('cash-status', message, 'error');
-            setStatus('achievements-status', message, 'error');
-        });
-
-        onSnapshot(collection(db, 'drinkIngredients'), snapshot => {
-            drinkIngredients = snapshot.docs.map(ingredientDoc => ({ id: ingredientDoc.id, ...ingredientDoc.data() }));
-            renderDrinkIngredientRecipe();
-            renderIngredientInventory();
-            renderCatalogueManagement();
-            renderFinancialOverview();
-        }, error => setStatus('ingredient-status', `Bestandteile konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'flatRates'), snapshot => {
-            flatRates = snapshot.docs.map(rateDoc => ({ id: rateDoc.id, ...rateDoc.data() }));
-            renderBookingViews();
-            renderFlatRateDrinkOptions();
-            renderCatalogueManagement();
-        }, error => setStatus('cash-status', `Flatrates konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'drinkEntries'), snapshot => {
-            ledgerEntries = snapshot.docs.map(entryDoc => ({ id: entryDoc.id, ...entryDoc.data() }));
-            ledgerEntriesLoaded = true;
-            renderBookingViews();
-            renderCashGuests();
-            renderIngredientInventory();
-            renderInventoryManagement();
-            renderFinancialOverview();
-            evaluateAchievementAwards();
-        }, error => setStatus('cash-status', `Buchungen konnten nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(collection(db, 'amazonShoppingItems'), snapshot => {
-            shoppingItems = snapshot.docs.map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() }));
-            renderShoppingItems();
-            renderFinancialOverview();
-        }, error => setStatus('shopping-status', `Einkaufsliste konnte nicht geladen werden: ${error.message}`, 'error'));
-
-        onSnapshot(doc(db, 'adminPanelConfig', 'shoppingBudget'), snapshot => {
-            shoppingBudgetCents = snapshot.exists() ? Number(snapshot.data().budgetCents) || 0 : 0;
-            byId('shopping-budget-input').value = (shoppingBudgetCents / 100).toFixed(2);
-            renderShoppingItems();
-        }, error => setStatus('shopping-status', `Budget konnte nicht geladen werden: ${error.message}`, 'error'));
+        subscribeAdminInvitations();
+        subscribeAdminDrinks();
+        subscribeAdminIngredients();
+        subscribeAdminFlatRates();
+        subscribeCashLedgerEntries();
+        return;
     }
 
-    const taskQuery = isAdmin
-        ? collection(db, 'hutTasks')
-        : query(collection(db, 'hutTasks'), where('assignedUserIds', 'array-contains', currentUser.uid));
-    onSnapshot(taskQuery, snapshot => {
-        tasks = snapshot.docs.map(taskDoc => ({ id: taskDoc.id, ...taskDoc.data() }));
-        tasks.sort((first, second) => {
-            const firstDate = first.dueDate || '9999-12-31';
-            const secondDate = second.dueDate || '9999-12-31';
-            return firstDate.localeCompare(secondDate) || (first.title || '').localeCompare(second.title || '', 'de');
-        });
-        syncTaskCompletionSubscriptions();
-        renderTasks();
-    }, error => setStatus('tasks-status', `Aufgaben konnten nicht geladen werden: ${error.message}`, 'error'));
+    if (panelName === 'catalogue') {
+        subscribeAdminDrinks();
+        subscribeAdminIngredients();
+        subscribeAdminFlatRates();
+        return;
+    }
+
+    if (panelName === 'achievements') {
+        subscribeAdminUsers();
+        subscribeAdminDrinks();
+        subscribeAdminInvitations();
+        subscribeAdminLedger('all');
+        subscribeAdminSnapshot('achievements', collection(db, 'achievements'), snapshot => {
+            achievements = snapshot.docs.map(achievementDoc => ({ id: achievementDoc.id, ...achievementDoc.data() }));
+            renderAchievementDrinkOptions();
+            renderAchievementsManagement();
+            if (ledgerEntriesComplete) evaluateAchievementAwards();
+        }, error => setStatus('achievements-status', `Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error'));
+        subscribeAdminSnapshot('userAchievements', collection(db, 'userAchievements'), snapshot => {
+            userAchievements = snapshot.docs.map(awardDoc => ({ id: awardDoc.id, ...awardDoc.data() }));
+            renderAchievementsManagement();
+            if (ledgerEntriesComplete) evaluateAchievementAwards();
+        }, error => setStatus('achievements-status', `Erreichte Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error'));
+        if (invitationsLoaded) loadAchievementAttendance();
+        return;
+    }
+
+    if (panelName === 'inventory') {
+        subscribeAdminDrinks();
+        subscribeAdminIngredients();
+        subscribeAdminLedger('all');
+        return;
+    }
+
+    if (panelName === 'finance') {
+        subscribeAdminInvitations();
+        subscribeAdminDrinks();
+        subscribeAdminIngredients();
+        subscribeAdminLedger('all');
+        subscribeAdminShopping();
+        return;
+    }
+
+    if (panelName === 'announcements') {
+        subscribeAdminSnapshot('announcement', doc(db, 'announcements', 'current'), snapshot => {
+            currentAnnouncement = snapshot.exists() ? snapshot.data() : null;
+            renderAnnouncementForm();
+        }, error => setStatus('announcement-status', `Hinweis konnte nicht geladen werden: ${error.message}`, 'error'));
+        return;
+    }
+
+    if (panelName === 'newsletter') {
+        subscribeAdminUsers();
+        return;
+    }
+
+    if (panelName === 'shopping') subscribeAdminShopping();
 }
 
 function renderAnnouncementForm() {
@@ -805,6 +907,7 @@ function setupEventHandlers() {
         selectedEventId = event.target.value;
         bookingCart.clear();
         resetCheckoutOptions();
+        subscribeCashLedgerEntries();
         updateEventEndButton();
         renderBookingViews();
     });
@@ -1002,7 +1105,7 @@ function renderCashGuests() {
     if (!list) return;
     list.innerHTML = guestAccounts.length
         ? guestAccounts.map(guest => {
-            const purchaseCount = ledgerEntries.filter(entry => entry.userId === guest.id).length;
+            const purchaseCount = ledgerEntries.filter(entry => entry.userId === guest.id && entry.invitationId === selectedEventId).length;
             const linkedUser = users.find(user => user.id === guest.linkingTo);
             const targetOptions = users.map(user => `
                 <option value="${escapeHtml(user.id)}" ${guest.linkingTo === user.id ? 'selected' : ''}>
@@ -1016,7 +1119,7 @@ function renderCashGuests() {
                 <article class="cash-guest-row" data-guest-row="${escapeHtml(guest.id)}">
                     <div class="cash-guest-summary">
                         <strong>${escapeHtml(userDisplayName(guest))}</strong>
-                        <small>${purchaseCount} ${purchaseCount === 1 ? 'Buchung' : 'Buchungen'}${guest.linkingTo ? ' · Übertragung begonnen' : ' · ohne Portal-Konto'}</small>
+                        <small>${purchaseCount} ${purchaseCount === 1 ? 'Buchung' : 'Buchungen'} im ausgewählten Fest${guest.linkingTo ? ' · Übertragung begonnen' : ' · ohne Portal-Konto'}</small>
                     </div>
                     <div class="cash-guest-link-controls">
                         <label class="admin-field">
@@ -3220,6 +3323,8 @@ function getAchievementDrinkCount(userId, achievement) {
 }
 
 function loadAchievementAttendance() {
+    if (!invitationsLoaded || achievementAttendanceRequested) return;
+    achievementAttendanceRequested = true;
     const requestId = ++achievementAttendanceRequestId;
     const now = Date.now();
     const completedInvitations = invitations.filter(invitation => {
@@ -3245,6 +3350,7 @@ function loadAchievementAttendance() {
         evaluateAchievementAwards();
     }).catch(error => {
         if (requestId !== achievementAttendanceRequestId) return;
+        achievementAttendanceRequested = false;
         achievementAttendanceReady = false;
         console.error('Hüttenfest-Zusagen konnten nicht geladen werden:', error);
         setStatus('achievements-status', `Hüttenfest-Zusagen für Auszeichnungen konnten nicht geladen werden: ${error.message}`, 'error');
@@ -3428,7 +3534,7 @@ async function handleAchievementAction(event) {
 }
 
 async function evaluateAchievementAwards() {
-    if (!isAdmin || !users.length || !achievements.length) return;
+    if (!isAdmin || !ledgerEntriesComplete || !users.length || !achievements.length) return;
     if (!achievementAttendanceReady && achievements.some(item =>
         item.active !== false && item.goalType === 'festivalAttendance')) return;
     if (achievementEvaluationRunning) {
@@ -4027,7 +4133,6 @@ function initializePage() {
     byId('task-admin-tools').classList.toggle('hidden', !isAdmin);
     configurePanels();
     setupEventHandlers();
-    setupSubscriptions();
     renderCart();
     renderTasks();
     renderShoppingItems();

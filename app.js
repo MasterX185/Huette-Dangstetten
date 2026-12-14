@@ -11,7 +11,7 @@ import {
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
-    query, orderBy, where, limit, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
+    query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
     runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import {
@@ -132,6 +132,15 @@ let currentUserData = null;
 let usersList = [];
 let tagsList = [];
 let templatesList = [];
+let usersListenerStarted = false;
+let tagsListenerStarted = false;
+let templatesListenerStarted = false;
+let locationsListenerStarted = false;
+let blogsListenerStarted = false;
+let galleryListenerStarted = false;
+let leaderboardListenersStarted = false;
+let usersDataLoaded = false;
+let tagsDataLoaded = false;
 let leaderboardEventsList = [];
 let drinkCatalog = [];
 let flatRatesList = [];
@@ -192,9 +201,17 @@ let portalTourIndex = 0;
 let portalTourRenderSequence = 0;
 let portalTourHighlightedElement = null;
 let galleryPhotos = [];
+let galleryOlderPhotos = [];
+let galleryPageCursor = null;
+let hasMoreGalleryPhotos = false;
+let isLoadingOlderGalleryPhotos = false;
+let galleryHasLoadedOlderPages = false;
 let activeChatMessages = [];
 let activeChatPolls = [];
 let replyingToChatMessage = null;
+let activeChatOldestCursor = null;
+let hasOlderChatMessages = false;
+let isLoadingOlderChatMessages = false;
 let roomReadReceiptsByUid = new Map();
 let messageReadByReaders = new Map();
 let activeMessageReadByUnsubscribes = new Map();
@@ -223,12 +240,18 @@ let hasLoadedActiveChatMessages = false;
 
 const PRESENCE_HEARTBEAT_MS = 30000;
 const PRESENCE_STALE_MS = 90000;
+const HOME_UNREAD_REFRESH_INTERVAL_MS = 60000;
+const HOME_UNREAD_READ_AT_CACHE_MS = 300000;
+const HOME_INVITATION_RESPONSE_CACHE_MS = 60000;
 const homeUnreadCounts = new Map();
 const homeUnreadErrors = new Map();
-const homeUnreadUnsubscribes = new Map();
-const homeReadStateUnsubscribes = new Map();
 const homeUnreadReadAt = new Map();
+const homeUnreadReadAtFetchedAt = new Map();
+const homeUnreadRefreshAt = new Map();
 const homeUnreadLoading = new Set();
+let homeUnreadHasLoaded = false;
+const homeInvitationResponsesCache = new Map();
+const homeInvitationResponseRequests = new Map();
 
 const DEFAULT_NOTIFICATION_PREFERENCES = {
     emailEnabled: true,
@@ -506,15 +529,22 @@ async function saveRSVPResponse(invId, rawStatus) {
     }
 
     try {
-        const responseRef = doc(db, `invitations/${invId}/responses`, auth.currentUser.uid);
-        await setDoc(responseRef, {
+        const responseCacheKey = `${auth.currentUser.uid}:${invId}`;
+        const responseData = {
             userId: auth.currentUser.uid,
             userEmail: auth.currentUser.email || '',
             userName: String(currentUserData?.name || auth.currentUser.email || 'Nutzer').slice(0, 120),
             status,
             respondedAt: serverTimestamp(),
             updatedAt: serverTimestamp()
-        }, { merge: true });
+        };
+        const responseRef = doc(db, `invitations/${invId}/responses`, auth.currentUser.uid);
+        await setDoc(responseRef, responseData, { merge: true });
+        homeInvitationResponseRequests.delete(responseCacheKey);
+        homeInvitationResponsesCache.set(responseCacheKey, {
+            response: responseData,
+            expiresAt: Date.now() + HOME_INVITATION_RESPONSE_CACHE_MS
+        });
 
         await refreshHomeInvitationOverview();
         showRsvpToast(
@@ -742,6 +772,17 @@ function stopAllListeners() {
         if (typeof unsub === 'function') unsub();
     });
     activeUnsubscribes = [];
+    usersListenerStarted = false;
+    tagsListenerStarted = false;
+    templatesListenerStarted = false;
+    locationsListenerStarted = false;
+    blogsListenerStarted = false;
+    galleryListenerStarted = false;
+    leaderboardListenersStarted = false;
+    usersDataLoaded = false;
+    tagsDataLoaded = false;
+    homeInvitationResponsesCache.clear();
+    homeInvitationResponseRequests.clear();
     blogInteractionUnsubscribes.forEach(unsubscribes => unsubscribes.forEach(unsubscribe => unsubscribe()));
     blogInteractionUnsubscribes.clear();
     blogReactionStates.clear();
@@ -778,6 +819,9 @@ function stopAllListeners() {
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
     activeChatPolls = [];
+    activeChatOldestCursor = null;
+    hasOlderChatMessages = false;
+    isLoadingOlderChatMessages = false;
     replyingToChatMessage = null;
     renderChatReplyPreview();
     roomReadReceiptsByUid.clear();
@@ -790,14 +834,13 @@ function stopAllListeners() {
     pendingLegacyReadByKeys.clear();
     typingUserIds.clear();
     hasLoadedActiveChatMessages = false;
-    homeUnreadUnsubscribes.forEach(unsubscribe => unsubscribe());
-    homeUnreadUnsubscribes.clear();
-    homeReadStateUnsubscribes.forEach(unsubscribe => unsubscribe());
-    homeReadStateUnsubscribes.clear();
     homeUnreadCounts.clear();
     homeUnreadErrors.clear();
     homeUnreadReadAt.clear();
+    homeUnreadReadAtFetchedAt.clear();
+    homeUnreadRefreshAt.clear();
     homeUnreadLoading.clear();
+    homeUnreadHasLoaded = false;
 }
 
 function toRealtimeKey(value) {
@@ -2987,11 +3030,29 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
     currentAppTab = tabName;
     switchTab(target[0], target[1]);
     if (tabName === 'home') renderHomeOverview();
+    if (['invite', 'chat', 'members', 'leaderboard'].includes(tabName)) {
+        loadUsers();
+    }
+    if (['invite', 'chat', 'members', 'profile'].includes(tabName)) {
+        loadTags();
+    }
+    if (tabName === 'invite') {
+        if (currentUserData?.role === 'admin') {
+            loadTemplates();
+            loadLocations();
+        }
+    }
+    if (tabName === 'blog') loadBlogs();
+    if (tabName === 'gallery') loadGalleryPhotos();
     if (tabName === 'profile') renderProfileTags();
-    if (tabName === 'leaderboard') renderDrinkLeaderboard();
+    if (tabName === 'leaderboard' || tabName === 'members') {
+        loadDrinkLeaderboardData();
+        renderDrinkLeaderboard();
+    }
     if (tabName === 'members') renderUserDirectory();
     if (tabName === 'event-requests') loadAdminEventRequests();
     if (tabName === 'chat') {
+        if (usersDataLoaded && tagsDataLoaded) refreshHomeChatSubscriptions();
         if (window.innerWidth < 768 && markCurrentChatAsRead) {
             setMobileChatOpen(false);
         }
@@ -4815,16 +4876,9 @@ function initApp() {
         initMap();
         initFlatpickr();
     }
-    loadUsers();
-    loadTags();
-    loadTemplates();
-    loadLocations();
     loadInvitations();
     loadCalendarEvents();
     loadHomeAnnouncement();
-    loadBlogs();
-    loadGalleryPhotos();
-    loadDrinkLeaderboardData();
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
@@ -4886,6 +4940,8 @@ setTimeout(() => {
 }, 8000);
 
 function loadUsers() {
+    if (usersListenerStarted) return;
+    usersListenerStarted = true;
     const unsub = onSnapshot(collection(db, "users"), (snapshot) => {
         usersList = [];
         snapshot.forEach(docSnap => {
@@ -4898,6 +4954,7 @@ function loadUsers() {
             }
             usersList.push({ id: docSnap.id, ...data });
         });
+        usersDataLoaded = true;
         renderDrinkLeaderboard();
         renderUserDirectory();
         if (currentUserData && currentUserData.role === 'admin') {
@@ -4908,22 +4965,26 @@ function loadUsers() {
         renderProfileTags();
         updateChatRoomsList();
         renderChatPresence();
-        refreshHomeChatSubscriptions();
+        if (currentAppTab === 'chat' && tagsDataLoaded) refreshHomeChatSubscriptions();
         renderHomeOverview();
     });
     activeUnsubscribes.push(unsub);
 }
 
 function loadTags() {
+    if (tagsListenerStarted) return;
+    tagsListenerStarted = true;
     const unsub = onSnapshot(collection(db, "tags"), (snapshot) => {
         tagsList = [];
         snapshot.forEach(docSnap => tagsList.push({ id: docSnap.id, ...docSnap.data() }));
+        tagsDataLoaded = true;
         if (currentUserData && currentUserData.role === 'admin') {
             renderAdminTags();
             renderAdminUsers();
         }
+        if (currentAppTab === 'profile') renderProfileTags();
         updateChatRoomsList();
-        refreshHomeChatSubscriptions();
+        if (currentAppTab === 'chat' && usersDataLoaded) refreshHomeChatSubscriptions();
     });
     activeUnsubscribes.push(unsub);
 }
@@ -4966,6 +5027,8 @@ function renderAdminTemplates() {
 }
 
 function loadTemplates() {
+    if (templatesListenerStarted) return;
+    templatesListenerStarted = true;
     const unsub = onSnapshot(collection(db, "templates"), (snapshot) => {
         templatesList = [];
         snapshot.forEach(docSnap => templatesList.push({ id: docSnap.id, ...docSnap.data() }));
@@ -5362,6 +5425,8 @@ async function refreshSavedBlogList() {
 }
 
 function loadBlogs() {
+    if (blogsListenerStarted) return;
+    blogsListenerStarted = true;
     const blogQuery = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
     const unsub = onSnapshot(blogQuery, renderBlogList, error => {
         const status = document.getElementById('blog-list-status');
@@ -5382,12 +5447,16 @@ function renderGalleryPhotos() {
     const container = document.getElementById('gallery-photo-list');
     if (!container) return;
     const visiblePhotos = galleryPhotos.filter(photo => photo.uploadStatus === 'ready');
+    const loadMoreButton = hasMoreGalleryPhotos || isLoadingOlderGalleryPhotos
+        ? `<button type="button" class="btn-secondary gallery-load-more-button" data-gallery-load-more ${isLoadingOlderGalleryPhotos ? 'disabled' : ''}>${isLoadingOlderGalleryPhotos ? 'Ältere Medien werden geladen …' : 'Ältere Medien laden'}</button>`
+        : '';
     if (!visiblePhotos.length) {
-        container.innerHTML = '<p class="gallery-empty-state">Noch keine Medien. Teile das erste Fest-Highlight!</p>';
+        container.innerHTML = `<p class="gallery-empty-state">Noch keine Medien. Teile das erste Fest-Highlight!</p>${loadMoreButton}`;
+        container.querySelector('[data-gallery-load-more]')?.addEventListener('click', loadOlderGalleryPhotos);
         return;
     }
 
-    container.innerHTML = visiblePhotos.map(photo => {
+    container.innerHTML = `${visiblePhotos.map(photo => {
         const uploadedAt = photo.createdAt?.toDate?.();
         const canDelete = currentUserData?.role === 'admin' || photo.uploadedBy === auth.currentUser?.uid;
         const imageMarkup = isPrivateImageUrl(photo.imageUrl)
@@ -5410,27 +5479,76 @@ function renderGalleryPhotos() {
                 </div>
             </article>
         `;
-    }).join('');
+    }).join('')}${loadMoreButton}`;
+    container.querySelector('[data-gallery-load-more]')?.addEventListener('click', loadOlderGalleryPhotos);
 }
 
 function loadGalleryPhotos() {
+    if (galleryListenerStarted) return;
+    galleryListenerStarted = true;
+    galleryPhotos = [];
+    galleryOlderPhotos = [];
+    galleryPageCursor = null;
+    hasMoreGalleryPhotos = false;
+    galleryHasLoadedOlderPages = false;
     const photosQuery = query(
         collection(db, 'galleryPhotos'),
-        where('uploadStatus', '==', 'ready')
+        orderBy('createdAt', 'desc'),
+        limit(30)
     );
     const unsubscribe = onSnapshot(photosQuery, snapshot => {
-        galleryPhotos = snapshot.docs
+        const latestPhotos = snapshot.docs
             .map(photoDoc => ({ id: photoDoc.id, ...photoDoc.data() }))
+            .filter(photo => photo.uploadStatus === 'ready');
+        const uniquePhotos = new Map([...galleryOlderPhotos, ...latestPhotos].map(photo => [photo.id, photo]));
+        galleryPhotos = [...uniquePhotos.values()]
             .sort((first, second) =>
                 (second.createdAt?.toDate?.().getTime() || 0) - (first.createdAt?.toDate?.().getTime() || 0)
-            )
-            .slice(0, 100);
+            );
+        if (!galleryHasLoadedOlderPages) {
+            galleryPageCursor = snapshot.docs.at(-1) || null;
+            hasMoreGalleryPhotos = snapshot.size === 30;
+        }
         renderGalleryPhotos();
     }, error => {
         setGalleryStatus(`Fotoalbum konnte nicht geladen werden: ${error.message}`, 'error');
         console.error('Fotoalbum konnte nicht geladen werden:', error);
     });
     activeUnsubscribes.push(unsubscribe);
+}
+
+async function loadOlderGalleryPhotos() {
+    if (!galleryPageCursor || !hasMoreGalleryPhotos || isLoadingOlderGalleryPhotos) return;
+    isLoadingOlderGalleryPhotos = true;
+    renderGalleryPhotos();
+    try {
+        const olderPhotosQuery = query(
+            collection(db, 'galleryPhotos'),
+            orderBy('createdAt', 'desc'),
+            startAfter(galleryPageCursor),
+            limit(30)
+        );
+        const snapshot = await getDocs(olderPhotosQuery);
+        const existingIds = new Set(galleryOlderPhotos.map(photo => photo.id));
+        const loadedPhotos = snapshot.docs
+            .map(photoDoc => ({ id: photoDoc.id, ...photoDoc.data() }))
+            .filter(photo => photo.uploadStatus === 'ready' && !existingIds.has(photo.id));
+        galleryOlderPhotos = [...galleryOlderPhotos, ...loadedPhotos];
+        galleryPageCursor = snapshot.docs.at(-1) || galleryPageCursor;
+        hasMoreGalleryPhotos = snapshot.size === 30;
+        galleryHasLoadedOlderPages = true;
+    } catch (error) {
+        setGalleryStatus(`Ältere Medien konnten nicht geladen werden: ${error.message}`, 'error');
+        console.error('Ältere Medien konnten nicht geladen werden:', error);
+    } finally {
+        isLoadingOlderGalleryPhotos = false;
+        const uniquePhotos = new Map([...galleryOlderPhotos, ...galleryPhotos].map(photo => [photo.id, photo]));
+        galleryPhotos = [...uniquePhotos.values()]
+            .sort((first, second) =>
+                (second.createdAt?.toDate?.().getTime() || 0) - (first.createdAt?.toDate?.().getTime() || 0)
+            );
+        renderGalleryPhotos();
+    }
 }
 
 async function uploadGalleryPhoto(event) {
@@ -5530,6 +5648,9 @@ async function deleteGalleryPhoto(photoId) {
     try {
         await deletePrivateMediaAsset(photo.imageUrl || photo.mediaUrl);
         await deleteDoc(doc(db, 'galleryPhotos', photo.id));
+        galleryPhotos = galleryPhotos.filter(item => item.id !== photo.id);
+        galleryOlderPhotos = galleryOlderPhotos.filter(item => item.id !== photo.id);
+        renderGalleryPhotos();
     } catch (error) {
         setGalleryStatus(`Medium konnte nicht gelöscht werden: ${error.message}`, 'error');
         console.error('Albummedien konnten nicht gelöscht werden:', error);
@@ -7252,8 +7373,10 @@ function renderLeaderboardError(error) {
 }
 
 function loadDrinkLeaderboardData() {
+    if (leaderboardListenersStarted) return;
+    leaderboardListenersStarted = true;
+    leaderboardEventsList = Object.entries(invitationsCache).map(([id, invitation]) => ({ id, ...invitation }));
     const sources = [
-        ['invitations', data => { leaderboardEventsList = data; }],
         ['drinks', data => { drinkCatalog = data; }],
         ['flatRates', data => { flatRatesList = data; }],
         ['drinkEntries', data => { drinkEntriesList = data; }],
@@ -7298,7 +7421,11 @@ function loadDrinkLeaderboardData() {
     );
     activeUnsubscribes.push(registrationVoucherUnsubscribe);
     if (currentUserData?.role === 'admin') {
-        const unsubscribe = onSnapshot(collection(db, 'beverageAuditLogs'), snapshot => {
+        const unsubscribe = onSnapshot(query(
+            collection(db, 'beverageAuditLogs'),
+            orderBy('createdAt', 'desc'),
+            limit(100)
+        ), snapshot => {
             beverageAuditLogs = snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() }));
             renderBeverageAuditLogs();
         }, renderLeaderboardError);
@@ -7528,6 +7655,8 @@ const deselectAllBtn = document.getElementById('deselect-all-btn');
 if (deselectAllBtn) deselectAllBtn.onclick = () => { selectedUserEmails.clear(); renderUserChips(); };
 
 function loadLocations() {
+    if (locationsListenerStarted) return;
+    locationsListenerStarted = true;
     const unsub = onSnapshot(collection(db, "locations"), (snapshot) => {
         savedLocations = [];
         snapshot.forEach(docSnap => savedLocations.push({ id: docSnap.id, ...docSnap.data() }));
@@ -8191,6 +8320,34 @@ document.getElementById('home-calendar-create-event')?.addEventListener('click',
     }, 250);
 });
 
+function loadHomeInvitationResponse(invitationId, uid) {
+    const cacheKey = `${uid}:${invitationId}`;
+    const cachedResponse = homeInvitationResponsesCache.get(cacheKey);
+    if (cachedResponse?.expiresAt > Date.now()) return Promise.resolve(cachedResponse.response);
+
+    const pendingRequest = homeInvitationResponseRequests.get(cacheKey);
+    if (pendingRequest) return pendingRequest;
+
+    const request = getDoc(doc(db, `invitations/${invitationId}/responses`, uid))
+        .then(responseSnapshot => {
+            const response = responseSnapshot.exists() ? responseSnapshot.data() : null;
+            if (homeInvitationResponseRequests.get(cacheKey) === request) {
+                homeInvitationResponsesCache.set(cacheKey, {
+                    response,
+                    expiresAt: Date.now() + HOME_INVITATION_RESPONSE_CACHE_MS
+                });
+            }
+            return response;
+        })
+        .finally(() => {
+            if (homeInvitationResponseRequests.get(cacheKey) === request) {
+                homeInvitationResponseRequests.delete(cacheKey);
+            }
+        });
+    homeInvitationResponseRequests.set(cacheKey, request);
+    return request;
+}
+
 async function refreshHomeInvitationOverview() {
     const requestId = ++homeInvitationRequestId;
     const uid = auth.currentUser?.uid;
@@ -8202,8 +8359,7 @@ async function refreshHomeInvitationOverview() {
     homeInvitationError = '';
     try {
         const responses = await Promise.all(invitations.map(async ([invitationId, invitation]) => {
-            const responseSnapshot = await getDoc(doc(db, `invitations/${invitationId}/responses`, uid));
-            const response = responseSnapshot.exists() ? responseSnapshot.data() : null;
+            const response = await loadHomeInvitationResponse(invitationId, uid);
             return { invitationId, invitation, response, date: parseInvitationDate(invitation.datetime) };
         }));
         if (requestId !== homeInvitationRequestId) return;
@@ -8267,6 +8423,10 @@ function renderInvitationList() {
 
 function rebuildInvitationsCache() {
     invitationsCache = Object.assign({}, ...invitationSnapshotSources.values());
+    if (leaderboardListenersStarted) {
+        leaderboardEventsList = Object.entries(invitationsCache).map(([id, invitation]) => ({ id, ...invitation }));
+        renderDrinkLeaderboard();
+    }
     renderInvitationList();
     renderHomeCalendar();
     refreshHomeInvitationOverview();
@@ -8390,117 +8550,84 @@ function isTimestampAfter(value, reference) {
 }
 
 function subscribeHomeUnreadRoom(room) {
-    if (homeUnreadUnsubscribes.has(room.id) || homeUnreadLoading.has(room.id) || !auth.currentUser || !currentUserData) return;
+    const lastRefreshAt = homeUnreadRefreshAt.get(room.id) || 0;
+    if (homeUnreadLoading.has(room.id) || !auth.currentUser || !currentUserData ||
+        Date.now() - lastRefreshAt < HOME_UNREAD_REFRESH_INTERVAL_MS) return;
     const uid = auth.currentUser.uid;
+    homeUnreadRefreshAt.set(room.id, Date.now());
     homeUnreadLoading.add(room.id);
-
-    const loadRoomReadState = async () => {
+    const readUnreadCount = async () => {
         try {
             const readRef = doc(db, `users/${uid}/chatReads/${room.id}`);
-            const readSnapshot = await getDoc(readRef);
+            const hasCachedReadAt = homeUnreadReadAt.has(room.id) &&
+                Date.now() - (homeUnreadReadAtFetchedAt.get(room.id) || 0) < HOME_UNREAD_READ_AT_CACHE_MS;
+            const readSnapshot = hasCachedReadAt ? null : await getDoc(readRef);
             if (auth.currentUser?.uid !== uid) return;
 
-            const savedReadAt = readSnapshot.exists() ? readSnapshot.data().readAt : null;
+            const savedReadAt = hasCachedReadAt
+                ? homeUnreadReadAt.get(room.id)
+                : readSnapshot.exists() ? readSnapshot.data().readAt : null;
             const pendingReadAt = homeUnreadReadAt.get(room.id);
             let readAt = savedReadAt || pendingReadAt || new Date();
             if (pendingReadAt && isTimestampAfter(pendingReadAt, readAt)) readAt = pendingReadAt;
-            const shouldSaveReadAt = !savedReadAt || (pendingReadAt && isTimestampAfter(pendingReadAt, savedReadAt));
-
             if (!getAccessibleChatRooms().some(item => item.id === room.id)) return;
-            if (shouldSaveReadAt && !pendingReadAt) await setDoc(readRef, { readAt });
-            if (auth.currentUser?.uid !== uid
-                || homeUnreadUnsubscribes.has(room.id)
-                || !getAccessibleChatRooms().some(item => item.id === room.id)) return;
+            if (!savedReadAt || (pendingReadAt && isTimestampAfter(pendingReadAt, savedReadAt))) {
+                await setDoc(readRef, { readAt });
+            }
+            if (auth.currentUser?.uid !== uid) return;
 
             homeUnreadReadAt.set(room.id, readAt);
-            if (!homeReadStateUnsubscribes.has(room.id)) {
-                const unsubscribeReadState = onSnapshot(readRef, snapshot => {
-                    if (auth.currentUser?.uid !== uid) return;
-                    if (!snapshot.exists()) return;
-                    const latestReadAt = snapshot.data().readAt;
-                    const currentReadAt = homeUnreadReadAt.get(room.id);
-                    if (!latestReadAt || !currentReadAt || !isTimestampAfter(latestReadAt, currentReadAt)) return;
-                    homeUnreadReadAt.set(room.id, latestReadAt);
-                    homeUnreadCounts.set(room.id, 0);
-                    homeUnreadUnsubscribes.get(room.id)?.();
-                    homeUnreadUnsubscribes.delete(room.id);
-                    subscribeHomeUnreadRoom(room);
-                    renderHomeOverview();
-                }, error => {
-                    if (auth.currentUser?.uid !== uid) return;
-                    console.error(`Chat-Lesestatus für ${room.id} konnte nicht synchronisiert werden:`, error);
-                    homeUnreadErrors.set(room.id, 'Der Lesestatus konnte nicht synchronisiert werden.');
-                    renderHomeOverview();
-                });
-                homeReadStateUnsubscribes.set(room.id, unsubscribeReadState);
-            }
+            homeUnreadReadAtFetchedAt.set(room.id, Date.now());
             const messagesQuery = query(
                 collection(db, `chats/${room.id}/messages`),
                 where('createdAt', '>', readAt)
             );
-            let isInitialUnreadSnapshot = true;
-            const unsubscribe = onSnapshot(messagesQuery, snapshot => {
-                if (auth.currentUser?.uid !== uid) return;
-                const latestReadAt = homeUnreadReadAt.get(room.id) || readAt;
-                const unreadCount = snapshot.docs.filter(message => {
-                    const data = message.data();
-                    return data.senderEmail !== auth.currentUser?.email
-                        && data.createdAt
-                        && isTimestampAfter(data.createdAt, latestReadAt);
-                }).length;
-                if (!isInitialUnreadSnapshot
-                    && currentUserData?.pushPreferences?.pushEnabled
-                    && currentUserData?.pushPreferences?.chat !== false
-                    && (document.visibilityState !== 'visible' || !document.hasFocus() || currentChatRoom !== room.id || tabChatContent?.classList.contains('hidden'))) {
-                    snapshot.docChanges().forEach(change => {
-                        if (change.type !== 'added') return;
-                        const data = change.doc.data();
-                        if (data?.senderUid === uid || data?.senderEmail === auth.currentUser?.email) return;
-                        const senderName = data?.senderName || data?.senderEmail || 'Neue Nachricht';
-                        const preview = data?.text || (data?.mediaName
-                            ? `${String(data.mediaType || '').startsWith('video/') ? 'Video' : 'Datei'}: ${data.mediaName}`
-                            : 'hat ein Bild geteilt.');
-                        showLocalWebNotification(room.title || 'Neue Chatnachricht', `${senderName}: ${preview}`, { tag: `chat-${room.id}` });
-                    });
-                }
-                isInitialUnreadSnapshot = false;
-                homeUnreadErrors.delete(room.id);
-                homeUnreadCounts.set(room.id, unreadCount);
-                renderHomeOverview();
-            }, error => {
-                if (auth.currentUser?.uid !== uid) return;
-                console.error(`Ungelesene Nachrichten in ${room.id} konnten nicht geladen werden:`, error);
-                homeUnreadErrors.set(room.id, 'Nachrichten konnten nicht vollständig geladen werden.');
-                renderHomeOverview();
-            });
-            homeUnreadUnsubscribes.set(room.id, unsubscribe);
+            const countSnapshot = await getCountFromServer(messagesQuery);
+            if (auth.currentUser?.uid !== uid) return;
+            homeUnreadErrors.delete(room.id);
+            homeUnreadCounts.set(room.id, countSnapshot.data().count);
+            renderHomeOverview();
         } catch (error) {
-            console.error(`Chat-Lesestatus für ${room.id} konnte nicht geladen werden:`, error);
-            homeUnreadErrors.set(room.id, 'Der Nachrichtenstatus konnte nicht geladen werden.');
+            if (auth.currentUser?.uid !== uid) return;
+            console.error(`Ungelesene Nachrichten in ${room.id} konnten nicht gezählt werden:`, error);
+            homeUnreadErrors.set(room.id, 'Nachrichten konnten nicht gezählt werden.');
             renderHomeOverview();
         } finally {
             homeUnreadLoading.delete(room.id);
+            if (auth.currentUser?.uid === uid && !homeUnreadLoading.size) {
+                homeUnreadHasLoaded = true;
+                renderHomeOverview();
+            }
         }
     };
-    loadRoomReadState();
+    readUnreadCount();
 }
 
 function refreshHomeChatSubscriptions() {
     if (!auth.currentUser || !currentUserData) return;
     const rooms = getAccessibleChatRooms();
     const roomIds = new Set(rooms.map(room => room.id));
-    homeUnreadUnsubscribes.forEach((unsubscribe, roomId) => {
+    homeUnreadCounts.forEach((_, roomId) => {
         if (!roomIds.has(roomId)) {
-            unsubscribe();
-            homeUnreadUnsubscribes.delete(roomId);
             homeUnreadCounts.delete(roomId);
             homeUnreadReadAt.delete(roomId);
+            homeUnreadReadAtFetchedAt.delete(roomId);
+            homeUnreadRefreshAt.delete(roomId);
             homeUnreadErrors.delete(roomId);
-            homeReadStateUnsubscribes.get(roomId)?.();
-            homeReadStateUnsubscribes.delete(roomId);
         }
     });
-    rooms.forEach(subscribeHomeUnreadRoom);
+    if (!rooms.length) {
+        homeUnreadHasLoaded = true;
+        renderHomeOverview();
+        return;
+    }
+    const roomsToRefresh = rooms.filter(room =>
+        !homeUnreadLoading.has(room.id) &&
+        Date.now() - (homeUnreadRefreshAt.get(room.id) || 0) >= HOME_UNREAD_REFRESH_INTERVAL_MS
+    );
+    if (!roomsToRefresh.length) return;
+    homeUnreadHasLoaded = false;
+    roomsToRefresh.forEach(subscribeHomeUnreadRoom);
     renderHomeOverview();
 }
 
@@ -8514,16 +8641,10 @@ function markChatRoomRead(roomId, readAt) {
     const storedReadAt = readAt?.toDate ? readAt : timestamp;
     homeUnreadReadAt.set(roomId, storedReadAt);
     homeUnreadCounts.set(roomId, 0);
-    const unsubscribe = homeUnreadUnsubscribes.get(roomId);
-    if (unsubscribe) {
-        unsubscribe();
-        homeUnreadUnsubscribes.delete(roomId);
-    }
-    const room = getAccessibleChatRooms().find(item => item.id === roomId);
-    if (room) subscribeHomeUnreadRoom(room);
     renderHomeOverview();
 
     setDoc(doc(db, `users/${auth.currentUser.uid}/chatReads/${roomId}`), { readAt: storedReadAt })
+        .then(() => homeUnreadReadAtFetchedAt.set(roomId, Date.now()))
         .catch(error => {
             console.error('Chat-Lesezeit konnte nicht gespeichert werden:', error);
             homeUnreadErrors.set(roomId, 'Der Lesestatus konnte nicht synchronisiert werden.');
@@ -8578,7 +8699,7 @@ function renderHomeOverview() {
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');
     const upcomingCount = document.getElementById('home-upcoming-count');
-    if (unreadCount) unreadCount.textContent = String(unreadTotal);
+    if (unreadCount) unreadCount.textContent = homeUnreadHasLoaded ? String(unreadTotal) : '–';
     if (pendingCount) pendingCount.textContent = String(homePendingInvitations.length);
     if (upcomingCount) upcomingCount.textContent = String(homeUpcomingEvents.length);
     const unreadStatus = document.getElementById('home-unread-status');
@@ -8595,7 +8716,9 @@ function renderHomeOverview() {
         const unreadRooms = Array.from(homeUnreadCounts.entries())
             .filter(([, count]) => count > 0)
             .sort((a, b) => b[1] - a[1]);
-        unreadList.innerHTML = unreadRooms.length
+        unreadList.innerHTML = !homeUnreadHasLoaded
+            ? '<span class="home-overview-empty">Öffne den Chat, um ungelesene Nachrichten zu aktualisieren.</span>'
+            : unreadRooms.length
             ? unreadRooms.slice(0, 5).map(([roomId, count]) => {
                 const room = roomsById.get(roomId);
                 if (!room) return '';
@@ -9142,7 +9265,7 @@ function syncMessageReactionsListeners(roomId) {
     if (currentChatRoom !== roomId || !auth.currentUser) return;
     const watchedMessages = activeChatMessages
         .filter(message => !message.hasPendingWrites)
-        .slice(-50);
+        .slice(-20);
     const targetIds = new Set(watchedMessages.map(message => message.id));
 
     activeMessageReactionsUnsubscribes.forEach((unsubscribe, messageId) => {
@@ -9442,8 +9565,56 @@ function renderActiveChatTimeline() {
         markVisibleChatRoomRead();
     }
     markActiveMessagesAsRead(currentChatRoom);
+    if (hasOlderChatMessages || isLoadingOlderChatMessages) {
+        const olderButton = document.createElement('button');
+        olderButton.type = 'button';
+        olderButton.className = 'btn-secondary chat-load-older-button';
+        olderButton.textContent = isLoadingOlderChatMessages ? 'Ältere Nachrichten werden geladen …' : 'Ältere Nachrichten laden';
+        olderButton.disabled = isLoadingOlderChatMessages;
+        olderButton.addEventListener('click', loadOlderChatMessages);
+        container.prepend(olderButton);
+    }
     if (wasNearBottom || timeline.length <= 20) {
         container.scrollTop = container.scrollHeight;
+    }
+}
+
+async function loadOlderChatMessages() {
+    if (!auth.currentUser || !hasOlderChatMessages || !activeChatOldestCursor || isLoadingOlderChatMessages) return;
+    const roomId = currentChatRoom;
+    isLoadingOlderChatMessages = true;
+    renderActiveChatTimeline();
+    try {
+        const olderMessagesQuery = query(
+            collection(db, `chats/${roomId}/messages`),
+            orderBy('createdAt', 'desc'),
+            startAfter(activeChatOldestCursor),
+            limit(50)
+        );
+        const snapshot = await getDocs(olderMessagesQuery);
+        if (currentChatRoom !== roomId) return;
+        const existingIds = new Set(activeChatMessages.map(message => message.id));
+        const olderMessages = snapshot.docs
+            .map(docSnap => ({
+                id: docSnap.id,
+                data: docSnap.data(),
+                hasPendingWrites: docSnap.metadata.hasPendingWrites
+            }))
+            .filter(message => !existingIds.has(message.id));
+        activeChatMessages = [...activeChatMessages, ...olderMessages]
+            .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
+        activeChatOldestCursor = snapshot.docs.at(-1) || activeChatOldestCursor;
+        hasOlderChatMessages = snapshot.size === 50;
+        if (readReceiptsPermissionDenied) syncPerMessageReadByListeners(roomId);
+        syncMessageReactionsListeners(roomId);
+    } catch (error) {
+        console.error(`Ältere Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
+        setChatInputStatus(`Ältere Nachrichten konnten nicht geladen werden: ${error.message}`);
+    } finally {
+        if (currentChatRoom === roomId) {
+            isLoadingOlderChatMessages = false;
+            renderActiveChatTimeline();
+        }
     }
 }
 
@@ -9464,7 +9635,11 @@ function subscribeToChatPolls(roomId) {
     activeChatPolls = [];
     try {
         activeChatPollUnsubscribe = onSnapshot(
-            collection(db, `chats/${roomId}/polls`),
+            query(
+                collection(db, `chats/${roomId}/polls`),
+                orderBy('createdAt', 'desc'),
+                limit(20)
+            ),
             snapshot => {
                 if (currentChatRoom !== roomId) return;
                 activeChatPolls = snapshot.docs.map(docSnap => ({
@@ -9576,6 +9751,9 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
     activeChatPolls = [];
+    activeChatOldestCursor = null;
+    hasOlderChatMessages = false;
+    isLoadingOlderChatMessages = false;
     replyingToChatMessage = null;
     renderChatReplyPreview();
     roomReadReceiptsByUid = new Map();
@@ -9622,17 +9800,27 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     renderChatPresence();
 
     activeChatUnsubscribe = onSnapshot(
-        collection(db, `chats/${roomId}/messages`),
+        query(
+            collection(db, `chats/${roomId}/messages`),
+            orderBy('createdAt', 'desc'),
+            limit(50)
+        ),
         snapshot => {
             if (currentChatRoom !== roomId) return;
             hasLoadedActiveChatMessages = true;
-            activeChatMessages = snapshot.docs
+            const latestMessages = snapshot.docs
                 .map(docSnap => ({
                     id: docSnap.id,
                     data: docSnap.data(),
                     hasPendingWrites: docSnap.metadata.hasPendingWrites
                 }))
                 .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
+            const activeMessagesById = new Map(activeChatMessages.map(message => [message.id, message]));
+            latestMessages.forEach(message => activeMessagesById.set(message.id, message));
+            activeChatMessages = [...activeMessagesById.values()]
+                .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
+            if (!activeChatOldestCursor) activeChatOldestCursor = snapshot.docs.at(-1) || null;
+            hasOlderChatMessages = hasOlderChatMessages || snapshot.size === 50;
             setChatInputStatus('');
             if (readReceiptsPermissionDenied) {
                 syncPerMessageReadByListeners(roomId);
