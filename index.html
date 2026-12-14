@@ -462,7 +462,7 @@
                 <div class="home-calendar-heading">
                     <div>
                         <h3 id="home-calendar-title">Kalender &amp; Termine</h3>
-                        <p>Admins sehen alle Termine. Mitglieder sehen nur Termine, für die sie als Empfänger ausgewählt wurden.</p>
+                        <p>Allgemeine Termine sehen alle Mitglieder. Einladungen sehen nur Admins und ausgewählte Empfänger.</p>
                     </div>
                     <div class="home-calendar-actions">
                         <button type="button" class="small-btn btn-secondary" id="home-calendar-subscribe" aria-controls="calendar-feed-modal">Kalender abonnieren</button>
@@ -477,6 +477,53 @@
                 <div id="home-calendar-grid" class="home-calendar-grid" role="grid" aria-label="Termine im ausgewählten Monat"></div>
             </section>
         </div>
+
+        <section id="calendar-event-form-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="calendar-event-form-title">
+            <form id="calendar-event-form" class="modal-box calendar-event-dialog">
+                <header class="calendar-feed-dialog-heading">
+                    <h2 id="calendar-event-form-title">Allgemeinen Termin erstellen</h2>
+                    <button id="calendar-event-form-close" class="small-btn btn-secondary" type="button" aria-label="Dialog schließen">×</button>
+                </header>
+                <p>Der Termin erscheint für alle Mitglieder im Portal und im gemeinsamen Google Kalender. Es werden keine Einladungen oder Benachrichtigungen verschickt.</p>
+                <label class="form-group">
+                    <span>Titel</span>
+                    <input id="calendar-event-subject" type="text" maxlength="200" required placeholder="z. B. Helfertreffen">
+                </label>
+                <label class="form-group">
+                    <span>Datum</span>
+                    <input id="calendar-event-date" type="date" required>
+                </label>
+                <label class="form-group">
+                    <span>Uhrzeit (optional – leer lassen für ganztägig)</span>
+                    <input id="calendar-event-time" type="time">
+                </label>
+                <label class="form-group">
+                    <span>Details (optional)</span>
+                    <textarea id="calendar-event-details" maxlength="2000" rows="4" placeholder="Weitere Informationen"></textarea>
+                </label>
+                <p id="calendar-event-form-status" role="status" aria-live="polite"></p>
+                <div class="calendar-feed-actions">
+                    <button class="btn-primary" type="submit">Termin speichern</button>
+                    <button id="calendar-event-form-cancel" class="small-btn btn-secondary" type="button">Abbrechen</button>
+                </div>
+            </form>
+        </section>
+
+        <section id="calendar-event-details-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="calendar-event-details-title">
+            <div class="modal-box calendar-event-dialog">
+                <header class="calendar-feed-dialog-heading">
+                    <h2 id="calendar-event-details-title"></h2>
+                    <button id="calendar-event-details-close" class="small-btn btn-secondary" type="button" aria-label="Dialog schließen">×</button>
+                </header>
+                <p id="calendar-event-details-datetime" class="calendar-event-datetime"></p>
+                <p id="calendar-event-details-description" class="calendar-event-description"></p>
+                <p id="calendar-event-details-status" role="status" aria-live="polite"></p>
+                <div class="calendar-feed-actions">
+                    <button id="calendar-event-delete" class="small-btn delete-btn hidden" type="button">Termin löschen</button>
+                    <button id="calendar-event-details-dismiss" class="small-btn btn-secondary" type="button">Schließen</button>
+                </div>
+            </div>
+        </section>
 
         <section id="calendar-feed-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="calendar-feed-title">
             <div class="modal-box calendar-feed-dialog">

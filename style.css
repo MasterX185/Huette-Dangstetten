@@ -3151,6 +3151,24 @@
         .calendar-feed-dialog {
             width: min(620px, calc(100vw - 28px));
         }
+        .calendar-event-dialog {
+            display: grid;
+            gap: 12px;
+            width: min(620px, calc(100vw - 28px));
+            max-height: min(88vh, 760px);
+            overflow-y: auto;
+        }
+        .calendar-event-dialog > p {
+            margin: 0;
+            color: var(--text-muted);
+            line-height: 1.55;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .calendar-event-dialog .form-group { margin: 0; }
+        .calendar-event-dialog .calendar-feed-actions { margin-top: 4px; }
+        .calendar-event-datetime { color: var(--primary-dark) !important; font-weight: 700; }
+        .calendar-event-description { color: var(--text) !important; }
         .calendar-feed-dialog-heading,
         .calendar-feed-actions {
             display: flex;
@@ -3266,6 +3284,10 @@
             color: var(--text-muted);
             font-size: .68rem;
             font-weight: 700;
+        }
+        .home-calendar-event.is-standalone {
+            background: color-mix(in srgb, var(--secondary) 20%, var(--surface));
+            color: var(--text);
         }
         .announcement-form {
             display: grid;

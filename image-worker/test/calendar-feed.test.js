@@ -59,6 +59,13 @@ test("member calendar feed link is private and includes only invitations visible
             details: "Privater Termin"
         })
     ];
+    const calendarEvents = [
+        document("projects/project/databases/(default)/documents/calendarEvents/shared-planning", {
+            datetime: "23.06.2027 19:00",
+            subject: "Planungstreffen",
+            details: "Offen für alle Mitglieder"
+        })
+    ];
     const storedFeedTokens = new Map();
     const userProfiles = new Map([
         [memberUid, { role: "user", email: "member@example.com" }],
@@ -118,6 +125,9 @@ test("member calendar feed link is private and includes only invitations visible
         if (firestoreUrl.pathname.endsWith("/documents/invitations") && options.method === "GET") {
             return new Response(JSON.stringify({ documents: invitations }), { status: 200 });
         }
+        if (firestoreUrl.pathname.endsWith("/documents/calendarEvents") && options.method === "GET") {
+            return new Response(JSON.stringify({ documents: calendarEvents }), { status: 200 });
+        }
         if (requestUrl.endsWith("/documents:runQuery")) {
             const body = JSON.parse(options.body);
             const filter = body.structuredQuery.where.fieldFilter;
@@ -152,6 +162,8 @@ test("member calendar feed link is private and includes only invitations visible
         assert.match(feedResponse.headers.get("content-type"), /text\/calendar/);
         const calendar = await feedResponse.text();
         assert.match(calendar, /SUMMARY:Arbeitseinsatz/);
+        assert.match(calendar, /SUMMARY:Planungstreffen/);
+        assert.match(calendar, /DTSTART:20270623T170000Z/);
         assert.match(calendar, /DTSTART:20270621T163000Z/);
         assert.ok(calendar.includes('DESCRIPTION:Gemeinsame Vorbereitung\\n\\nKartenlink:'));
         assert.match(calendar, /SUMMARY:Ganztägiger Termin/);

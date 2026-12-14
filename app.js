@@ -84,6 +84,44 @@ async function deleteInvitationFromGoogleCalendar(invitationId) {
     }
 }
 
+async function syncCalendarEventWithGoogleCalendar(event) {
+    if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
+    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            eventType: 'calendarEvent',
+            eventId: event.id,
+            datetime: event.datetime,
+            subject: event.subject,
+            details: event.details
+        })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result?.synced !== true) {
+        throw new Error(result?.error || `Google Kalender konnte nicht synchronisiert werden (HTTP ${response.status}).`);
+    }
+}
+
+async function deleteCalendarEventFromGoogleCalendar(eventId) {
+    if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
+    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'delete', eventType: 'calendarEvent', eventId })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result?.deleted !== true) {
+        throw new Error(result?.error || `Google Kalendertermin konnte nicht gelöscht werden (HTTP ${response.status}).`);
+    }
+}
+
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
@@ -118,6 +156,7 @@ let activeChatPollUnsubscribe = null;
 let activeTypingUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
+let calendarEventsCache = {};
 let invitationSnapshotSources = new Map();
 const blogReactionOptions = [
     { id: 'like', label: 'Gefällt mir', emoji: '👍' },
@@ -4187,7 +4226,10 @@ onAuthStateChanged(auth, async (user) => {
             calendarFeedOpenLink?.removeAttribute('href');
             calendarFeedModal?.classList.add('hidden');
             invitationsCache = {};
+            calendarEventsCache = {};
             invitationSnapshotSources = new Map();
+            closeCalendarEventForm();
+            closeCalendarEventDetails();
             renderHomeCalendar();
             assistantActiveRequestController?.abort('user-logout');
             assistantActiveRequestController = null;
@@ -4764,6 +4806,7 @@ function initApp() {
     loadTemplates();
     loadLocations();
     loadInvitations();
+    loadCalendarEvents();
     loadHomeAnnouncement();
     loadBlogs();
     loadGalleryPhotos();
@@ -7733,7 +7776,15 @@ function renderHomeCalendar() {
         if (!date || date.getFullYear() !== year || date.getMonth() !== month) return;
         const day = date.getDate();
         const events = eventsByDay.get(day) || [];
-        events.push({ invitationId, invitation, date });
+        events.push({ invitationId, invitation, date, isCalendarEvent: false });
+        eventsByDay.set(day, events);
+    });
+    Object.entries(calendarEventsCache).forEach(([calendarEventId, calendarEvent]) => {
+        const date = parseInvitationDate(calendarEvent.datetime);
+        if (!date || date.getFullYear() !== year || date.getMonth() !== month) return;
+        const day = date.getDate();
+        const events = eventsByDay.get(day) || [];
+        events.push({ calendarEventId, invitation: calendarEvent, date, isCalendarEvent: true });
         eventsByDay.set(day, events);
     });
 
@@ -7746,13 +7797,16 @@ function renderHomeCalendar() {
         const day = index - firstWeekday + 1;
         if (day < 1 || day > daysInMonth) return '<div class="home-calendar-day is-empty" role="gridcell" aria-hidden="true"></div>';
         const events = (eventsByDay.get(day) || []).sort((first, second) => first.date - second.date);
-        const eventMarkup = events.slice(0, 3).map(({ invitationId, invitation, date }) => {
+        const eventMarkup = events.slice(0, 3).map(({ invitationId, calendarEventId, invitation, date, isCalendarEvent }) => {
             const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
             const time = hasTime
                 ? date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
                 : 'Ganztägig';
             const title = `${invitation.subject || 'Termin'} · ${time}`;
-            return `<button type="button" class="home-calendar-event" data-home-invitation="${escapeHtml(invitationId)}" title="${escapeHtml(title)}">${escapeHtml(title)}</button>`;
+            const eventAttribute = isCalendarEvent
+                ? `data-home-calendar-event="${escapeHtml(calendarEventId)}"`
+                : `data-home-invitation="${escapeHtml(invitationId)}"`;
+            return `<button type="button" class="home-calendar-event${isCalendarEvent ? ' is-standalone' : ''}" ${eventAttribute} title="${escapeHtml(title)}">${escapeHtml(title)}</button>`;
         }).join('');
         const moreMarkup = events.length > 3
             ? `<span class="home-calendar-more">+${events.length - 3} weitere</span>`
@@ -7776,6 +7830,120 @@ document.getElementById('home-calendar-grid')?.addEventListener('click', event =
     if (!(event.target instanceof Element)) return;
     const invitationButton = event.target.closest('[data-home-invitation]');
     if (invitationButton) window.openInvitationModal(invitationButton.dataset.homeInvitation);
+    const calendarEventButton = event.target.closest('[data-home-calendar-event]');
+    if (calendarEventButton) openCalendarEventDetails(calendarEventButton.dataset.homeCalendarEvent);
+});
+
+const calendarEventFormModal = document.getElementById('calendar-event-form-modal');
+const calendarEventForm = document.getElementById('calendar-event-form');
+const calendarEventFormStatus = document.getElementById('calendar-event-form-status');
+const calendarEventDetailsModal = document.getElementById('calendar-event-details-modal');
+let activeCalendarEventDetailsId = '';
+
+function closeCalendarEventForm() {
+    calendarEventFormModal?.classList.add('hidden');
+}
+
+function openCalendarEventForm() {
+    if (currentUserData?.role !== 'admin' || !calendarEventFormModal) return;
+    calendarEventForm?.reset();
+    calendarEventFormStatus.textContent = '';
+    calendarEventFormModal.classList.remove('hidden');
+    document.getElementById('calendar-event-subject')?.focus();
+}
+
+function closeCalendarEventDetails() {
+    calendarEventDetailsModal?.classList.add('hidden');
+    activeCalendarEventDetailsId = '';
+}
+
+function openCalendarEventDetails(eventId) {
+    const calendarEvent = calendarEventsCache[eventId];
+    if (!calendarEvent || !calendarEventDetailsModal) return;
+    activeCalendarEventDetailsId = eventId;
+    const date = parseInvitationDate(calendarEvent.datetime);
+    const hasTime = /\d{1,2}:\d{2}/.test(String(calendarEvent.datetime || ''));
+    document.getElementById('calendar-event-details-title').textContent = calendarEvent.subject || 'Termin';
+    document.getElementById('calendar-event-details-datetime').textContent = date
+        ? `${date.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${hasTime ? ` · ${date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ' · Ganztägig'}`
+        : calendarEvent.datetime || '';
+    document.getElementById('calendar-event-details-description').textContent = calendarEvent.details || 'Keine weiteren Details.';
+    document.getElementById('calendar-event-details-status').textContent = '';
+    document.getElementById('calendar-event-delete')?.classList.toggle('hidden', currentUserData?.role !== 'admin');
+    calendarEventDetailsModal.classList.remove('hidden');
+}
+
+document.getElementById('home-calendar-create-event')?.addEventListener('click', openCalendarEventForm);
+document.getElementById('calendar-event-form-close')?.addEventListener('click', closeCalendarEventForm);
+document.getElementById('calendar-event-form-cancel')?.addEventListener('click', closeCalendarEventForm);
+calendarEventFormModal?.addEventListener('click', event => {
+    if (event.target === calendarEventFormModal) closeCalendarEventForm();
+});
+document.getElementById('calendar-event-details-close')?.addEventListener('click', closeCalendarEventDetails);
+document.getElementById('calendar-event-details-dismiss')?.addEventListener('click', closeCalendarEventDetails);
+calendarEventDetailsModal?.addEventListener('click', event => {
+    if (event.target === calendarEventDetailsModal) closeCalendarEventDetails();
+});
+
+calendarEventForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (currentUserData?.role !== 'admin' || !auth.currentUser) {
+        calendarEventFormStatus.textContent = 'Nur Admins dürfen allgemeine Termine erstellen.';
+        return;
+    }
+    const subject = document.getElementById('calendar-event-subject').value.trim();
+    const date = document.getElementById('calendar-event-date').value;
+    const time = document.getElementById('calendar-event-time').value;
+    const details = document.getElementById('calendar-event-details').value.trim();
+    if (!subject || !date) return;
+    const [year, month, day] = date.split('-');
+    const datetime = `${day}.${month}.${year}${time ? ` ${time}` : ''}`;
+    const submitButton = calendarEventForm.querySelector('button[type="submit"]');
+    submitButton.disabled = true;
+    calendarEventFormStatus.textContent = 'Termin wird gespeichert …';
+
+    try {
+        const eventRef = await addDoc(collection(db, 'calendarEvents'), {
+            subject,
+            datetime,
+            details,
+            createdByUid: auth.currentUser.uid,
+            createdAt: serverTimestamp()
+        });
+        try {
+            await syncCalendarEventWithGoogleCalendar({ id: eventRef.id, subject, datetime, details });
+            calendarEventFormStatus.textContent = 'Termin wurde im Portal und im gemeinsamen Google Kalender gespeichert.';
+        } catch (error) {
+            console.error('Allgemeiner Termin konnte nicht nach Google Kalender synchronisiert werden:', error);
+            calendarEventFormStatus.textContent = `Im Portal gespeichert, aber Google Kalender konnte nicht synchronisiert werden: ${error.message}`;
+        }
+        calendarEventForm.reset();
+    } catch (error) {
+        console.error('Allgemeiner Termin konnte nicht gespeichert werden:', error);
+        calendarEventFormStatus.textContent = error.message || 'Der Termin konnte nicht gespeichert werden.';
+    } finally {
+        submitButton.disabled = false;
+    }
+});
+
+document.getElementById('calendar-event-delete')?.addEventListener('click', async event => {
+    const eventId = activeCalendarEventDetailsId;
+    if (currentUserData?.role !== 'admin' || !eventId || !calendarEventsCache[eventId]) return;
+    if (!confirm('Diesen allgemeinen Termin wirklich löschen?')) return;
+    const button = event.currentTarget;
+    const status = document.getElementById('calendar-event-details-status');
+    button.disabled = true;
+    status.textContent = 'Termin wird gelöscht …';
+    try {
+        await deleteCalendarEventFromGoogleCalendar(eventId);
+        await deleteDoc(doc(db, 'calendarEvents', eventId));
+        closeCalendarEventDetails();
+    } catch (error) {
+        console.error('Allgemeiner Termin konnte nicht gelöscht werden:', error);
+        status.textContent = error.message || 'Der Termin konnte nicht gelöscht werden.';
+    } finally {
+        button.disabled = false;
+    }
 });
 
 let calendarFeedUrl = '';
@@ -7995,6 +8163,17 @@ function loadInvitations() {
     if (auth.currentUser.email) {
         subscribe('legacy-recipient-email', query(invitations, where('recipients', 'array-contains', auth.currentUser.email)));
     }
+}
+
+function loadCalendarEvents() {
+    calendarEventsCache = {};
+    const unsubscribe = onSnapshot(collection(db, 'calendarEvents'), snapshot => {
+        calendarEventsCache = Object.fromEntries(snapshot.docs.map(docSnap => [docSnap.id, docSnap.data()]));
+        renderHomeCalendar();
+    }, error => {
+        console.error('Allgemeine Kalendertermine konnten nicht geladen werden:', error);
+    });
+    activeUnsubscribes.push(unsubscribe);
 }
 
 function getAccessibleChatRooms() {

@@ -641,16 +641,18 @@ function invalidCalendarRequest(message) {
 }
 
 function buildGoogleCalendarEvent(payload) {
-    if (!payload || typeof payload.invitationId !== "string" ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(payload.invitationId) ||
+    const itemType = payload?.eventType === undefined ? "invitation" : payload.eventType;
+    const itemId = itemType === "calendarEvent" ? payload?.eventId : payload?.invitationId;
+    if (!payload || !["invitation", "calendarEvent"].includes(itemType) ||
+        typeof itemId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(itemId) ||
         typeof payload.subject !== "string" || !payload.subject.trim() || payload.subject.length > 200 ||
         (payload.details !== undefined && (typeof payload.details !== "string" || payload.details.length > 2000)) ||
         (payload.mapsUrl !== undefined && (typeof payload.mapsUrl !== "string" || payload.mapsUrl.length > 2048))) {
-        throw invalidCalendarRequest("Die Einladungsdaten sind unvollständig oder ungültig.");
+        throw invalidCalendarRequest("Die Termindaten sind unvollständig oder ungültig.");
     }
 
     const dateTime = parseCalendarInvitationDateTime(payload.datetime);
-    if (!dateTime) throw invalidCalendarRequest("Datum und Uhrzeit der Einladung sind ungültig.");
+    if (!dateTime) throw invalidCalendarRequest("Datum und Uhrzeit des Termins sind ungültig.");
 
     let mapsUrl = "";
     if (payload.mapsUrl) {
@@ -661,7 +663,7 @@ function buildGoogleCalendarEvent(payload) {
             }
             mapsUrl = url.toString();
         } catch {
-            throw invalidCalendarRequest("Der Kartenlink der Einladung ist ungültig.");
+            throw invalidCalendarRequest("Der Kartenlink des Termins ist ungültig.");
         }
     }
 
@@ -672,7 +674,11 @@ function buildGoogleCalendarEvent(payload) {
         summary: payload.subject.trim(),
         description,
         visibility: "private",
-        extendedProperties: { private: { invitationId: payload.invitationId } }
+        extendedProperties: {
+            private: itemType === "calendarEvent"
+                ? { calendarEventId: itemId }
+                : { invitationId: itemId }
+        }
     };
     if (mapsUrl) event.location = mapsUrl;
 
@@ -791,6 +797,25 @@ async function listAllInvitations(accessToken, env) {
     return documents;
 }
 
+async function listAllCalendarEvents(accessToken, env) {
+    const documents = [];
+    let pageToken = "";
+    do {
+        const query = new URLSearchParams({ pageSize: "1000" });
+        if (pageToken) query.set("pageToken", pageToken);
+        const result = await firestoreApi(`/calendarEvents?${query}`, { method: "GET" }, accessToken, env);
+        documents.push(...(result.documents || []));
+        pageToken = result.nextPageToken || "";
+        if (documents.length >= 10000 && pageToken) {
+            throw Object.assign(new Error("Der Kalender enthält zu viele Termine für einen Abo-Feed."), { statusCode: 503 });
+        }
+    } while (pageToken);
+    return documents.map(document => ({
+        id: document.name?.split("/").pop() || "",
+        ...firestoreDocument(document)
+    })).filter(event => event.id);
+}
+
 function isCalendarFeedInvitationVisible(invitation, uid, email, isAdmin) {
     if (isAdmin) return true;
     const recipientIds = Array.isArray(invitation.recipientIds) ? invitation.recipientIds : [];
@@ -855,16 +880,17 @@ function nextCalendarFeedDate(date) {
     return `${String(next.getUTCFullYear()).padStart(4, "0")}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
 }
 
-async function calendarFeedEvent(invitation) {
-    const dateTime = parseCalendarInvitationDateTime(invitation.datetime);
-    if (!dateTime || typeof invitation.subject !== "string" || !invitation.subject.trim()) return null;
+async function calendarFeedEvent(item) {
+    const dateTime = parseCalendarInvitationDateTime(item.datetime);
+    if (!dateTime || typeof item.subject !== "string" || !item.subject.trim()) return null;
 
-    const idHash = await hashCalendarFeedToken(`huettenportal-invitation:${invitation.id}`);
+    const itemType = item.calendarEvent === true ? "calendar-event" : "invitation";
+    const idHash = await hashCalendarFeedToken(`huettenportal-${itemType}:${item.id}`);
     const lines = [
         "BEGIN:VEVENT",
         `UID:${idHash}@huettenportal`,
         `DTSTAMP:${formatIcsUtcDate(new Date())}`,
-        `SUMMARY:${escapeCalendarText(invitation.subject.trim().slice(0, 200))}`
+        `SUMMARY:${escapeCalendarText(item.subject.trim().slice(0, 200))}`
     ];
     if (dateTime.hour === null) {
         lines.push(`DTSTART;VALUE=DATE:${dateTime.date.replace(/-/g, "")}`);
@@ -881,15 +907,15 @@ async function calendarFeedEvent(invitation) {
     }
 
     let mapsUrl = "";
-    if (typeof invitation.mapsUrl === "string" && invitation.mapsUrl.length <= 2048) {
+    if (typeof item.mapsUrl === "string" && item.mapsUrl.length <= 2048) {
         try {
-            const url = new URL(invitation.mapsUrl);
+            const url = new URL(item.mapsUrl);
             if (url.protocol === "https:" && url.hostname === "www.google.com" && url.pathname === "/maps") {
                 mapsUrl = url.toString();
             }
         } catch {}
     }
-    const details = typeof invitation.details === "string" ? invitation.details.slice(0, 2000) : "";
+    const details = typeof item.details === "string" ? item.details.slice(0, 2000) : "";
     const description = [details, mapsUrl ? `Kartenlink: ${mapsUrl}` : ""].filter(Boolean).join("\n\n");
     if (description) lines.push(`DESCRIPTION:${escapeCalendarText(description)}`);
     if (mapsUrl) lines.push(`URL:${mapsUrl}`);
@@ -897,7 +923,7 @@ async function calendarFeedEvent(invitation) {
     return lines;
 }
 
-async function buildCalendarFeed(invitations) {
+async function buildCalendarFeed(items) {
     const lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -907,8 +933,8 @@ async function buildCalendarFeed(invitations) {
         "X-WR-CALNAME:Hüttenportal",
         "X-WR-TIMEZONE:Europe/Zurich"
     ];
-    for (const invitation of invitations.slice(0, 10000)) {
-        const eventLines = await calendarFeedEvent(invitation);
+    for (const item of items.slice(0, 10000)) {
+        const eventLines = await calendarFeedEvent(item);
         if (eventLines) lines.push(...eventLines);
     }
     lines.push("END:VCALENDAR");
@@ -935,8 +961,14 @@ async function serveCalendarFeed(url, env) {
 
         const profile = firestoreDocument(userDocument);
         const isAdmin = profile.role === "admin";
-        const invitations = await getCalendarFeedInvitations(uid, profile.email, isAdmin, accessToken, env);
-        const calendar = await buildCalendarFeed(invitations);
+        const [invitations, calendarEvents] = await Promise.all([
+            getCalendarFeedInvitations(uid, profile.email, isAdmin, accessToken, env),
+            listAllCalendarEvents(accessToken, env)
+        ]);
+        const calendar = await buildCalendarFeed([
+            ...invitations,
+            ...calendarEvents.map(event => ({ ...event, calendarEvent: true }))
+        ]);
         return new Response(calendar, {
             status: 200,
             headers: {
@@ -956,8 +988,9 @@ async function serveCalendarFeed(url, env) {
     }
 }
 
-async function calendarEventId(invitationId) {
-    const bytes = new TextEncoder().encode(`huettenportal-invitation:${invitationId}`);
+async function calendarEventId(itemId, itemType = "invitation") {
+    const prefix = itemType === "calendarEvent" ? "huettenportal-calendar-event" : "huettenportal-invitation";
+    const bytes = new TextEncoder().encode(`${prefix}:${itemId}`);
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -999,11 +1032,14 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
     } catch {
         throw Object.assign(new Error("Ungültige Kalenderdaten."), { statusCode: 400 });
     }
+    const itemType = payload?.eventType === undefined ? "invitation" : payload.eventType;
+    const itemId = itemType === "calendarEvent" ? payload?.eventId : payload?.invitationId;
+    if (!["invitation", "calendarEvent"].includes(itemType) ||
+        typeof itemId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(itemId)) {
+        throw Object.assign(new Error("Die Termin-ID ist ungültig."), { statusCode: 400 });
+    }
     if (payload?.action === "delete") {
-        if (typeof payload.invitationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(payload.invitationId)) {
-            throw Object.assign(new Error("Die Einladungs-ID ist ungültig."), { statusCode: 400 });
-        }
-        const eventId = await calendarEventId(payload.invitationId);
+        const eventId = await calendarEventId(itemId, itemType);
         const encodedCalendarId = encodeURIComponent(env.GOOGLE_CALENDAR_ID.trim());
         const eventUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events/${eventId}`;
         const { token } = await getGoogleAccessToken(env, ["https://www.googleapis.com/auth/calendar.events"]);
@@ -1016,7 +1052,7 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
     }
 
     const event = buildGoogleCalendarEvent(payload);
-    const eventId = await calendarEventId(payload.invitationId);
+    const eventId = await calendarEventId(itemId, itemType);
     const encodedCalendarId = encodeURIComponent(env.GOOGLE_CALENDAR_ID.trim());
     const collectionUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events`;
     const eventUrl = `${collectionUrl}/${eventId}`;
