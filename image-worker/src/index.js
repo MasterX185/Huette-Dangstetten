@@ -11,6 +11,17 @@ import { selectNewsletterRecipients, validateNewsletterPayload } from "./newslet
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 const DEFAULT_WORKER_BASE_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev";
+const GOOGLE_CALENDAR_TIME_ZONE = "Europe/Zurich";
+const GOOGLE_CALENDAR_EVENT_DURATION_MS = 4 * 60 * 60 * 1000;
+const googleCalendarDateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone: GOOGLE_CALENDAR_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+});
 const PRIVATE_MEDIA_RELEASE_TAG = "huettenportal-private-media";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PRIVATE_VIDEO_TYPES = new Map([
@@ -526,12 +537,16 @@ async function deletePrivatePhoto(request, env, user, imagePath) {
     return json({ deleted: true }, 200, request, env);
 }
 
-async function getGoogleAccessToken(env) {
+async function getGoogleAccessToken(env, additionalScopes = []) {
     if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON fehlt");
     const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
     const privateKey = await importPKCS8(serviceAccount.private_key, "RS256");
     const assertion = await new SignJWT({
-        scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging"
+        scope: [
+            "https://www.googleapis.com/auth/datastore",
+            "https://www.googleapis.com/auth/firebase.messaging",
+            ...additionalScopes
+        ].join(" ")
     })
         .setProtectedHeader({ alg: "RS256", typ: "JWT" })
         .setIssuer(serviceAccount.client_email)
@@ -547,6 +562,185 @@ async function getGoogleAccessToken(env) {
     const result = await response.json();
     if (!response.ok || !result.access_token) throw new Error("Google-Zugriffstoken konnte nicht erstellt werden");
     return { token: result.access_token, serviceAccount };
+}
+
+function parseCalendarInvitationDateTime(value) {
+    const text = typeof value === "string" ? value.trim() : "";
+    const match = text.match(/^(?:(\d{1,2})\.(\d{1,2})\.(\d{4})|(\d{4})-(\d{2})-(\d{2}))(?:[ T]+(\d{1,2}):(\d{2}))?$/);
+    if (!match) return null;
+
+    const year = Number(match[3] || match[4]);
+    const month = Number(match[2] || match[5]);
+    const day = Number(match[1] || match[6]);
+    const hour = match[7] === undefined ? null : Number(match[7]);
+    const minute = match[8] === undefined ? null : Number(match[8]);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (year < 1000 || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 ||
+        date.getUTCDate() !== day || (hour !== null && (hour > 23 || minute > 59))) {
+        return null;
+    }
+
+    return {
+        date: `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+        year,
+        month,
+        day,
+        hour,
+        minute
+    };
+}
+
+function calendarDateTimeParts(date) {
+    const values = Object.fromEntries(googleCalendarDateTimeFormatter.formatToParts(date)
+        .map(({ type, value }) => [type, Number(value)]));
+    return {
+        year: values.year,
+        month: values.month,
+        day: values.day,
+        hour: values.hour,
+        minute: values.minute
+    };
+}
+
+function localCalendarDateTimeToUtc(parts) {
+    const targetTime = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+    let timestamp = targetTime;
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const zoned = calendarDateTimeParts(new Date(timestamp));
+        const representedTime = Date.UTC(zoned.year, zoned.month - 1, zoned.day, zoned.hour, zoned.minute);
+        const adjustedTimestamp = targetTime - (representedTime - timestamp);
+        if (adjustedTimestamp === timestamp) break;
+        timestamp = adjustedTimestamp;
+    }
+
+    const resolved = calendarDateTimeParts(new Date(timestamp));
+    if (resolved.year !== parts.year || resolved.month !== parts.month || resolved.day !== parts.day ||
+        resolved.hour !== parts.hour || resolved.minute !== parts.minute) {
+        throw new Error("Die angegebene Uhrzeit existiert in der Zeitzone Europe/Zurich nicht.");
+    }
+    return new Date(timestamp);
+}
+
+function nextCalendarDate(date) {
+    const [year, month, day] = date.split("-").map(Number);
+    const next = new Date(Date.UTC(year, month - 1, day + 1));
+    return `${String(next.getUTCFullYear()).padStart(4, "0")}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
+}
+
+function invalidCalendarRequest(message) {
+    return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+function buildGoogleCalendarEvent(payload) {
+    if (!payload || typeof payload.invitationId !== "string" ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(payload.invitationId) ||
+        typeof payload.subject !== "string" || !payload.subject.trim() || payload.subject.length > 200 ||
+        (payload.details !== undefined && (typeof payload.details !== "string" || payload.details.length > 2000)) ||
+        (payload.mapsUrl !== undefined && (typeof payload.mapsUrl !== "string" || payload.mapsUrl.length > 2048))) {
+        throw invalidCalendarRequest("Die Einladungsdaten sind unvollständig oder ungültig.");
+    }
+
+    const dateTime = parseCalendarInvitationDateTime(payload.datetime);
+    if (!dateTime) throw invalidCalendarRequest("Datum und Uhrzeit der Einladung sind ungültig.");
+
+    let mapsUrl = "";
+    if (payload.mapsUrl) {
+        try {
+            const url = new URL(payload.mapsUrl);
+            if (url.protocol !== "https:" || url.hostname !== "www.google.com" || url.pathname !== "/maps") {
+                throw new Error();
+            }
+            mapsUrl = url.toString();
+        } catch {
+            throw invalidCalendarRequest("Der Kartenlink der Einladung ist ungültig.");
+        }
+    }
+
+    const description = [payload.details?.trim(), mapsUrl ? `Kartenlink: ${mapsUrl}` : ""]
+        .filter(Boolean)
+        .join("\n\n");
+    const event = {
+        summary: payload.subject.trim(),
+        description,
+        extendedProperties: { private: { invitationId: payload.invitationId } }
+    };
+    if (mapsUrl) event.location = mapsUrl;
+
+    if (dateTime.hour === null) {
+        event.start = { date: dateTime.date };
+        event.end = { date: nextCalendarDate(dateTime.date) };
+    } else {
+        let start;
+        try {
+            start = localCalendarDateTimeToUtc(dateTime);
+        } catch (error) {
+            throw invalidCalendarRequest(error.message);
+        }
+        event.start = { dateTime: start.toISOString(), timeZone: GOOGLE_CALENDAR_TIME_ZONE };
+        event.end = {
+            dateTime: new Date(start.getTime() + GOOGLE_CALENDAR_EVENT_DURATION_MS).toISOString(),
+            timeZone: GOOGLE_CALENDAR_TIME_ZONE
+        };
+    }
+    return event;
+}
+
+async function calendarEventId(invitationId) {
+    const bytes = new TextEncoder().encode(`huettenportal-invitation:${invitationId}`);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function calendarApiRequest(url, method, body, accessToken) {
+    const response = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {})
+    });
+    if (!response.ok) {
+        const error = new Error("Google Kalender konnte nicht aktualisiert werden.");
+        error.googleStatus = response.status;
+        error.statusCode = 502;
+        throw error;
+    }
+    return response;
+}
+
+async function syncInvitationToGoogleCalendar(request, env, user) {
+    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        throw Object.assign(new Error("Nur Admins dürfen Termine im Google Kalender anlegen."), { statusCode: 403 });
+    }
+    if (!env.GOOGLE_CALENDAR_ID?.trim()) {
+        throw Object.assign(new Error("GOOGLE_CALENDAR_ID ist im Worker nicht konfiguriert."), { statusCode: 503 });
+    }
+
+    let payload;
+    try {
+        payload = await request.json();
+    } catch {
+        throw Object.assign(new Error("Ungültige Kalenderdaten."), { statusCode: 400 });
+    }
+    const event = buildGoogleCalendarEvent(payload);
+    const eventId = await calendarEventId(payload.invitationId);
+    const encodedCalendarId = encodeURIComponent(env.GOOGLE_CALENDAR_ID.trim());
+    const collectionUrl = `https://www.googleapis.com/calendar/v3/calendars/${encodedCalendarId}/events`;
+    const eventUrl = `${collectionUrl}/${eventId}`;
+    const { token } = await getGoogleAccessToken(env, ["https://www.googleapis.com/auth/calendar.events"]);
+    const existing = await fetch(eventUrl, { method: "GET", headers: { Authorization: `Bearer ${token}` } });
+
+    if (existing.ok) {
+        await calendarApiRequest(`${eventUrl}?sendUpdates=none`, "PATCH", event, token);
+    } else if (existing.status === 404) {
+        try {
+            await calendarApiRequest(`${collectionUrl}?sendUpdates=none`, "POST", { id: eventId, ...event }, token);
+        } catch (error) {
+            if (error.googleStatus !== 409) throw error;
+            await calendarApiRequest(`${eventUrl}?sendUpdates=none`, "PATCH", event, token);
+        }
+    } else {
+        throw Object.assign(new Error("Der vorhandene Google-Kalendertermin konnte nicht geprüft werden."), { statusCode: 502 });
+    }
+    return { synced: true };
 }
 
 async function getUserDocument(uid, accessToken, env) {
@@ -1625,7 +1819,7 @@ export default {
 
         const url = new URL(request.url);
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", aiAssistant: "/ai/chat" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", calendarEvents: "/calendar-events", aiAssistant: "/ai/chat" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
@@ -1633,7 +1827,7 @@ export default {
             ? !["GET", "DELETE"].includes(request.method)
             : mediaRoute
                 ? !["GET", "DELETE"].includes(request.method)
-                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
+                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -1733,6 +1927,15 @@ export default {
                 return await uploadPrivateMedia(request, env, user, url);
             } catch (error) {
                 return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
+            }
+        }
+
+        if (url.pathname === "/calendar-events") {
+            try {
+                return json(await syncInvitationToGoogleCalendar(request, env, user), 200, request, env);
+            } catch (error) {
+                console.error("Google-Kalendertermin konnte nicht synchronisiert werden:", error.message);
+                return json({ error: error.message || "Google-Kalendertermin konnte nicht synchronisiert werden" }, error.statusCode || 502, request, env);
             }
         }
 

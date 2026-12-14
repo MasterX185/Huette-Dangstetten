@@ -38,9 +38,32 @@ const firebaseConfig = {
 
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
+const GOOGLE_CALENDAR_EVENTS_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-events`;
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
 const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
 const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
+
+async function syncInvitationWithGoogleCalendar(invitation) {
+    if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
+    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            invitationId: invitation.id,
+            datetime: invitation.datetime,
+            subject: invitation.subject,
+            details: invitation.details,
+            mapsUrl: invitation.mapsUrl
+        })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result?.synced !== true) {
+        throw new Error(result?.error || `Google Kalender konnte nicht synchronisiert werden (HTTP ${response.status}).`);
+    }
+}
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -2339,6 +2362,20 @@ async function executeAssistantInvitation(action) {
             createdAt: serverTimestamp()
         });
 
+        let calendarSyncError = '';
+        try {
+            await syncInvitationWithGoogleCalendar({
+                id: invitationRef.id,
+                datetime,
+                subject,
+                details,
+                mapsUrl
+            });
+        } catch (error) {
+            console.error('Einladung wurde gespeichert, Google Kalender konnte aber nicht synchronisiert werden:', error);
+            calendarSyncError = error.message || 'Unbekannter Fehler';
+        }
+
         const portalUrl = 'https://huette-dangstetten.vercel.app/';
         const result = await dispatchNotifications(
             auth.currentUser,
@@ -2355,13 +2392,16 @@ async function executeAssistantInvitation(action) {
                 rsvp_no_url: `${portalUrl}?rsvp_inv=${invitationRef.id}&rsvp_status=no`
             }
         );
+        const calendarStatus = calendarSyncError
+            ? ` Der Termin konnte nicht in den Google Kalender eingetragen werden: ${calendarSyncError}`
+            : ' Der Termin wurde in den gemeinsamen Google Kalender eingetragen.';
         if (result?.emailEnabled === false) {
-            return `Einladung „${subject}“ gespeichert. Der E-Mail-Versand ist pausiert; sie ist für ${recipients.length} ausgewählte Personen im Portal verfügbar.`;
+            return `Einladung „${subject}“ gespeichert. Der E-Mail-Versand ist pausiert; sie ist für ${recipients.length} ausgewählte Personen im Portal verfügbar.${calendarStatus}`;
         }
         if (result?.emailErrors?.length || result?.pushErrors?.length) {
-            return `Einladung „${subject}“ gespeichert, aber eine Benachrichtigung konnte nicht versendet werden.`;
+            return `Einladung „${subject}“ gespeichert, aber eine Benachrichtigung konnte nicht versendet werden.${calendarStatus}`;
         }
-        return `Einladung „${subject}“ gespeichert und für ${recipients.length} ausgewählte Personen zum Versand vorgemerkt.`;
+        return `Einladung „${subject}“ gespeichert und für ${recipients.length} ausgewählte Personen zum Versand vorgemerkt.${calendarStatus}`;
     } catch (error) {
         if (invitationRef) {
             console.error('Einladung wurde gespeichert, Benachrichtigung konnte aber nicht versendet werden:', error);
@@ -7017,6 +7057,20 @@ async function createNewInvitation() {
         });
         invitationSaved = true;
 
+        let calendarSyncError = '';
+        try {
+            await syncInvitationWithGoogleCalendar({
+                id: invitationRef.id,
+                datetime,
+                subject: subjectTemplate,
+                details: messageTemplate,
+                mapsUrl
+            });
+        } catch (error) {
+            console.error('Einladung wurde gespeichert, Google Kalender konnte aber nicht synchronisiert werden:', error);
+            calendarSyncError = error.message || 'Unbekannter Fehler';
+        }
+
         const portalUrl = "https://huette-dangstetten.vercel.app/"; // Deine Domain
 
 const result = await dispatchNotifications(
@@ -7035,11 +7089,14 @@ const result = await dispatchNotifications(
     }
 );
 
+        const calendarStatus = calendarSyncError
+            ? `Google Kalender konnte nicht synchronisiert werden: ${calendarSyncError}`
+            : 'Termin wurde im gemeinsamen Google Kalender eingetragen.';
         alert(result?.emailEnabled === false
-            ? 'Einladung im Portal gespeichert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen.'
+            ? `Einladung im Portal gespeichert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen. ${calendarStatus}`
             : result?.email
-                ? `Einladung gespeichert und für ${result.email} ausgewählte Personen zum E-Mail-Versand vorgemerkt.`
-                : 'Einladung gespeichert, aber es wurden keine gültigen E-Mail-Adressen gefunden. Die Portal-Zugriffsrechte bleiben bestehen.');
+                ? `Einladung gespeichert und für ${result.email} ausgewählte Personen zum E-Mail-Versand vorgemerkt. ${calendarStatus}`
+                : `Einladung gespeichert, aber es wurden keine gültigen E-Mail-Adressen gefunden. Die Portal-Zugriffsrechte bleiben bestehen. ${calendarStatus}`);
     } catch (err) {
         alert(invitationSaved
             ? 'Einladung im Portal gespeichert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + (err.message || JSON.stringify(err))
@@ -7075,6 +7132,20 @@ window.updateAndResendInvitation = async (invId) => {
         });
         invitationSaved = true;
 
+        let calendarSyncError = '';
+        try {
+            await syncInvitationWithGoogleCalendar({
+                id: invId,
+                datetime,
+                subject: subjectTemplate,
+                details: messageTemplate,
+                mapsUrl
+            });
+        } catch (error) {
+            console.error('Einladung wurde aktualisiert, Google Kalender konnte aber nicht synchronisiert werden:', error);
+            calendarSyncError = error.message || 'Unbekannter Fehler';
+        }
+
         const portalUrl = "https://huette-dangstetten.vercel.app/";
         const result = await dispatchNotifications(
             auth.currentUser,
@@ -7093,11 +7164,14 @@ window.updateAndResendInvitation = async (invId) => {
         );
 
         resetSendButtonToCreate();
+        const calendarStatus = calendarSyncError
+            ? `Google Kalender konnte nicht synchronisiert werden: ${calendarSyncError}`
+            : 'Termin wurde im gemeinsamen Google Kalender aktualisiert.';
         alert(result?.emailEnabled === false
-            ? 'Einladung im Portal aktualisiert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen.'
+            ? `Einladung im Portal aktualisiert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen. ${calendarStatus}`
             : result?.email
-                ? `Einladung aktualisiert und für ${result.email} ausgewählte Personen zum E-Mail-Versand vorgemerkt.`
-                : 'Einladung aktualisiert, aber es wurden keine gültigen E-Mail-Adressen gefunden. Die Portal-Zugriffsrechte bleiben bestehen.');
+                ? `Einladung aktualisiert und für ${result.email} ausgewählte Personen zum E-Mail-Versand vorgemerkt. ${calendarStatus}`
+                : `Einladung aktualisiert, aber es wurden keine gültigen E-Mail-Adressen gefunden. Die Portal-Zugriffsrechte bleiben bestehen. ${calendarStatus}`);
     } catch (err) {
         alert(invitationSaved
             ? 'Einladung im Portal aktualisiert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + (err.message || JSON.stringify(err))

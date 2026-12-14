@@ -29,7 +29,7 @@ Das Standarddesign ist **Wald & Hütte**. Weitere persönliche Designs sowie ein
 ### Startseite, Einladungen und Event-Anfragen
 
 - Die Startseite fasst ungelesene Chats, offene Einladungen und kommende Termine zusammen.
-- Der öffentliche Hüttenfest-Google-Kalender wird live eingebettet und kann per ICS-Link in einer Kalender-App abonniert werden; aktive Admin-Hinweise erscheinen ebenfalls auf der Startseite.
+- Der öffentliche Hüttenfest-Google-Kalender wird live eingebettet und kann per ICS-Link in einer Kalender-App abonniert werden. Admin-Einladungen werden automatisch als Termine eingetragen; aktive Admin-Hinweise erscheinen ebenfalls auf der Startseite.
 - Bei einer Einladung kannst du zu- oder absagen und die Teilnehmerübersicht ansehen.
 - Gäste können ohne Konto eine Event-Anfrage stellen. Mit ihrem Anfrage-Schlüssel können sie den Status und den Nachrichtenverlauf öffnen.
 
@@ -80,7 +80,7 @@ Gastkonten sind reine Kassenprofile ohne Login. Sobald die Person ein echtes Por
 
 ### Einladungen, Blog und Event-Anfragen
 
-Administratoren können Einladungen erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Admin-Funktionen und Firestore-Regeln prüfen die Berechtigung unabhängig voneinander.
+Administratoren können Einladungen erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Neue Einladungen werden automatisch im gemeinsamen Google-Kalender eingetragen; beim Aktualisieren wird derselbe Kalendereintrag geändert. Admin-Funktionen und Firestore-Regeln prüfen die Berechtigung unabhängig voneinander.
 
 ## Hilfe und Support
 
@@ -94,6 +94,7 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 - **Anmeldung und Daten:** Firebase Authentication, Cloud Firestore und Realtime Database
 - **Push-Mitteilungen:** Firebase Cloud Messaging und `firebase-messaging-sw.js`
 - **Datei-Uploads und E-Mail-Aufträge:** Cloudflare Worker
+- **Kalendertermine:** Google Calendar API über den authentifizierten Cloudflare Worker
 - **E-Mail-Versand:** Privates Repository `MasterX185/huette-dangstetten-email`, GitHub Actions und SMTP
 - **Karten:** Leaflet und OpenStreetMap
 
