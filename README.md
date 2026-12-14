@@ -25,7 +25,7 @@ Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen
 
 Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
 
-Das Standarddesign ist **Wald & Hütte**. Die Auswahl umfasst 29 fest gestaltete und 200 zusätzliche Designs; 100 davon haben eigene, responsive Layoutprofile. Die Designauswahl wird mit deinem Konto gespeichert. Den hellen oder dunklen Modus kannst du unabhängig davon wechseln; diese Auswahl wird im jeweiligen Browser gespeichert.
+Das Standarddesign ist **Wald & Hütte**. Es gibt **229 auswählbare Designs**: 29 fest gestaltete Designs plus 200 zusätzliche Presets. Von den zusätzlichen Presets sind 100 Farb- und Formvarianten und 100 Layoutdesigns aus zehn Layoutfamilien. Hell und Dunkel sind Darstellungsmodi, keine zusätzlichen Designs. Die Layoutprofile verändern unter anderem Inhaltsbreite, Abstände, Karten und Raster und passen sich kleineren Bildschirmen an. Die Designauswahl wird mit deinem Konto gespeichert; den hellen oder dunklen Modus kannst du unabhängig davon wechseln, diese Auswahl wird im jeweiligen Browser gespeichert.
 
 ## Darstellung, Designs und Layouts
 
@@ -36,7 +36,9 @@ Die [ausführliche Design- und Layoutdokumentation](DOCUMENTATION/WIKI/Designs-u
 ### Startseite, Einladungen und Event-Anfragen
 
 - Die Startseite fasst ungelesene Chats, offene Einladungen und kommende Termine zusammen.
-- Die Portal-Kalenderansicht zeigt Admins alle Termine und Mitgliedern nur ihre Einladungen. Über **Kalender abonnieren** erstellt jedes Mitglied einen persönlichen ICS-Link; Admin-Einladungen werden automatisch mit Google Kalender synchronisiert.
+- Die Portal-Kalenderansicht zeigt Admins alle Termine und Mitgliedern nur Termine, die für sie bestimmt sind. Über **Kalender abonnieren** erstellt jedes Mitglied einen persönlichen, schreibgeschützten ICS-Link; dieser enthält nur freigegebene Termine und kann durch Erneuern widerrufen werden.
+- Admins können neben Einladungen unabhängige Kalendertermine ohne RSVP erstellen und sie für alle oder ausgewählte Mitglieder sichtbar machen. Termine für alle werden mit dem gemeinsamen Google Kalender synchronisiert; gezielte Termine bleiben im Portal und den berechtigten persönlichen Kalender-Abos.
+- Die jeweilige Termin-Zielgruppe kann E-Mail- und/oder Push-Mitteilungen erhalten, abhängig von den persönlichen Kategorieeinstellungen. E-Mail setzt außerdem den globalen E-Mail-Versand voraus; dieser Schalter beeinflusst Push nicht.
 - Bei einer Einladung kannst du zu- oder absagen und die Teilnehmerübersicht ansehen.
 - Gäste können ohne Konto eine Event-Anfrage stellen. Mit ihrem Anfrage-Schlüssel können sie den Status und den Nachrichtenverlauf öffnen.
 
@@ -44,7 +46,7 @@ Die [ausführliche Design- und Layoutdokumentation](DOCUMENTATION/WIKI/Designs-u
 
 Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Auf einzelne Nachrichten kann mit einem Antwort-Zitat geantwortet werden; ein Klick auf das Zitat springt zur ursprünglichen Nachricht. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
 
-Im Blog veröffentlicht das Team Neuigkeiten. Mitglieder können Beiträge mit Reaktionen versehen und kommentieren; eigene Kommentare lassen sich löschen. E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen. Den separat versendeten Newsletter des Hütten-Teams kannst du dort ausdrücklich abonnieren oder abbestellen.
+Im Blog veröffentlicht das Team Neuigkeiten. Mitglieder können Beiträge mit Reaktionen versehen und kommentieren; eigene Kommentare lassen sich löschen. E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen. Den separat versendeten Newsletter des Hütten-Teams musst du dort freiwillig abonnieren; dafür müssen E-Mail-Mitteilungen und der Newsletter-Schalter eingeschaltet sein. Im Admin-Panel können Admins eine Nachricht verfassen und einzelne aktive Abonnenten auswählen. Vor der Übergabe an den Versand werden Opt-in und E-Mail-Einstellung erneut geprüft.
 
 Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Neue Profil-, Chat-, Blog- und Albumfotos liegen im privaten GitHub-Repository und werden über den authentifizierten Cloudflare Worker geladen. Nur angemeldete Mitglieder sehen diese Bilder; die hochladende Person und Admins können Albumfotos löschen. Bereits vorhandene ImgBB-Bilder werden nicht automatisch migriert und bleiben bis zum erneuten Hochladen beim bisherigen Anbieter.
 
@@ -87,7 +89,9 @@ Gastkonten sind reine Kassenprofile ohne Login. Sobald die Person ein echtes Por
 
 ### Einladungen, Blog und Event-Anfragen
 
-Administratoren können Einladungen erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Neue Einladungen werden automatisch im gemeinsamen Google-Kalender eingetragen; beim Aktualisieren wird derselbe Kalendereintrag geändert. Admin-Funktionen und Firestore-Regeln prüfen die Berechtigung unabhängig voneinander.
+Administratoren können Einladungen und unabhängige Kalendertermine erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Neue Einladungen werden automatisch im gemeinsamen Google-Kalender eingetragen; beim Aktualisieren wird derselbe Kalendereintrag geändert. Allgemeine Kalendertermine können für alle oder nur ausgewählte Mitglieder gespeichert werden; nur Termine für alle werden in den gemeinsamen Google Kalender übertragen. Admin-Funktionen und Firestore-Regeln prüfen die Berechtigung unabhängig voneinander.
+
+Im Admin-Tab **Newsletter** werden nur Mitglieder mit aktivem Opt-in, eingeschalteten E-Mail-Mitteilungen und einer formal gültigen E-Mail-Adresse angeboten. Die Empfängerauswahl kann angepasst werden; der Versandauftrag wird nach Bestätigung im privaten E-Mail-Repository gespeichert und von GitHub Actions verarbeitet. Die Anzeige „übergeben“ bestätigt die Annahme des Auftrags, nicht die Zustellung im Postfach. Der globale E-Mail-Versand muss eingeschaltet sein.
 
 ## Hilfe und Support
 

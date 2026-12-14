@@ -9,13 +9,13 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 ### Hinzugefügt
 
 - Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
-- 100 zusätzliche Layoutdesigns mit individuellen Abständen, Kartenmaßen und zehn responsiven Layoutfamilien; ausführliche Designübersicht in der Wiki-Dokumentation.
-- Live-Einbettung des öffentlichen Hüttenfest-Google-Kalenders mit abonnierbarem ICS-Feed sowie Admin-Hinweisen auf der Mitglieder-Startseite.
-- Admin-Newsletter unabhängig von Blogbeiträgen, mit Mitglieder-Opt-in und Versand über das private E-Mail-Repository; Registrierung durch serverseitig geprüfte Google-reCAPTCHA-v3-Tokens geschützt.
-- Neue allgemeine Kalendertermine benachrichtigen die jeweilige Zielgruppe per E-Mail und optional Push; persönliche Einstellungen sowie der globale E-Mail-Schalter werden berücksichtigt.
-- Newsletter-Anmeldung im Profil erklärt: E-Mail-Hauptschalter und freiwilligen Newsletter-Schalter einschalten; nicht abonnierte oder nicht erreichbare Konten werden nicht als aktive Empfänger gezählt.
+- 100 zusätzliche Layoutdesigns mit individuellen Inhalts- und Kartenmaßen sowie zehn responsiven Layoutfamilien; zusammen mit 29 festen und 100 weiteren Preset-Designs umfasst die Auswahl 229 Designs. Hell- und Dunkelmodus sind keine zusätzlichen Designs; eine vollständige Designübersicht steht im Wiki.
+- Datenschutzbeschränkte Portal-Kalenderansicht mit persönlichen, schreibgeschützten ICS-Abos; Sichtbarkeit richtet sich nach Rolle und Termin-Zielgruppe. Admins können unabhängige Termine für alle oder ausgewählte Mitglieder erstellen; nur Termine für alle werden mit dem gemeinsamen Google Kalender synchronisiert.
+- Allgemeine Kalendertermine erzeugen keine Einladung oder RSVP-Abfrage. Die jeweils berechtigte Zielgruppe erhält Benachrichtigungsaufträge; E-Mail und Push folgen den persönlichen Einstellungen, reguläre E-Mails außerdem dem globalen E-Mail-Schalter.
+- Admin-Newsletter unabhängig von Blogbeiträgen: Admins wählen Empfänger aus, der Worker prüft Newsletter-Opt-in und E-Mail-Einstellung erneut und archiviert den Auftrag im privaten E-Mail-Repository. Das Profil erklärt, wie Mitglieder den Newsletter freiwillig abonnieren; auswählbar sind abonnierte Konten mit gültiger E-Mail-Adresse.
+- Registrierung durch serverseitig geprüfte Google-reCAPTCHA-v3-Tokens geschützt.
 - Umschaltbare kompakte Bottom-Navigation; die Einstellung wird pro Nutzer in Firestore gespeichert.
-- 229 wählbare Designs mit Hell- und Dunkelmodus; „Wald & Hütte“ bleibt das Standarddesign.
+- „Wald & Hütte“ bleibt das Standarddesign; alle Designs unterstützen helle und dunkle Darstellung.
 - Ausnahmeliste für den E-Mail-Versand: ausdrücklich konfigurierte Empfänger können auch bei global pausiertem Versand E-Mails erhalten.
 - Kennzahlenauswahl und Balken-, Säulen- oder Kuchendiagramm für persönliche Statistiken je Hüttenfest.
 - Lagerverwaltung mit manueller Inventur, automatischem Abzug nicht stornierter Getränkeausgaben und 90-Tage-Verbrauchsprognose.

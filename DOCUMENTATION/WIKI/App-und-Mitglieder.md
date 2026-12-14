@@ -16,7 +16,7 @@ Bei den 100 neuen Layoutdesigns ändern sich neben Farben auch Inhaltsbreite, Ab
 
 Unter **Einladungen** findest du Termine, zu denen dein Konto eingeladen wurde. Öffne eine Einladung, lies Details und Standort und wähle **Ich komme** oder **Ich kann nicht**. Die Teilnehmerübersicht zeigt die gespeicherten Zu- und Absagen. Ein RSVP-Link aus einer E-Mail kann die Rückmeldung direkt im Portal öffnen.
 
-Admins können Einladungen an ausgewählte Mitglieder oder an alle erstellen. Daneben können sie unabhängige Kalendertermine anlegen, ohne RSVP-Abfrage oder Einladung. Ein allgemeiner Termin ist für alle sichtbar und wird mit dem gemeinsamen Google Kalender synchronisiert; ein gezielter Termin wird nur Admins und den ausgewählten Mitgliedern angezeigt und bleibt aus dem gemeinsamen Kalender ausgeschlossen.
+Admins können Einladungen an ausgewählte Mitglieder oder an alle erstellen. Daneben können sie unabhängige Kalendertermine anlegen, ohne RSVP-Abfrage oder Einladung. Ein allgemeiner Termin ist für alle sichtbar und wird mit dem gemeinsamen Google Kalender synchronisiert; ein gezielter Termin wird nur Admins und den ausgewählten Mitgliedern angezeigt und bleibt aus dem gemeinsamen Kalender ausgeschlossen. Die jeweilige Zielgruppe erhält E-Mail- oder Push-Benachrichtigungen gemäß ihren Einstellungen; für E-Mail muss zusätzlich der globale Versand aktiv sein.
 
 Im Kalenderbereich können Mitglieder außerdem einen persönlichen, schreibgeschützten iCalendar-Link erzeugen. Er enthält allgemeine Termine und Termine, zu denen das jeweilige Konto eingeladen oder gezielt ausgewählt ist. Admins sehen alle Termine. Erneutes Erstellen des Abolinks widerruft den vorherigen; behandle den Link daher wie ein vertrauliches Zugangsmittel.
 
