@@ -85,10 +85,10 @@ Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
 ### Kalender abonnieren
-Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Das Linkfeld ist schreibgeschützt; tippe auf **Link kopieren**, statt den Link dort einzugeben. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.
+Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Tippe auf **Abo-Link erstellen / erneuern**; danach wird die URL im Feld **Persönlicher Kalender-Link** angezeigt. Das Feld ist auf Mobilgeräten antippbar und kann zum Markieren oder Kopieren verwendet werden; alternativ tippe auf **Link kopieren**. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.
 Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender. Allgemeine Termine, die Admins erstellen, sind für alle Mitglieder sichtbar und ebenfalls im Abo enthalten.
 
-* **Google Kalender:** Das URL-Abo muss auf `calendar.google.com` in einem Browser am Computer über **Weitere Kalender → + → Per URL** hinzugefügt werden. Die Google-Kalender-App kann ein Abo nicht selbst einrichten; nach dem Hinzufügen erscheint es bei aktiviertem Sync im selben Google-Konto auch in der App.
+* **Google Kalender:** Erstelle und kopiere zuerst den Link im Portal. Öffne dann `calendar.google.com` in einem Browser am Computer und wähle **Weitere Kalender → + → Per URL**. Das Feld **URL des Kalenders** auf der Google-Seite ist zunächst leer: Füge dort den zuvor kopierten Portal-Link ein und bestätige mit **Kalender hinzufügen**. Google übernimmt den Link nicht automatisch aus dem Portal. Die Google-Kalender-App kann ein Abo nicht selbst einrichten; nach dem Hinzufügen erscheint es bei aktiviertem Sync im selben Google-Konto auch in der App.
 * **iPhone oder iPad:** In der Kalender-App **Kalender → Hinzufügen → Kalenderabonnement hinzufügen** wählen und den kopierten Link einfügen. Alternativ im Portal **In Kalender-App öffnen** verwenden.
 * **Mac:** In Kalender **Ablage → Neues Kalenderabonnement** auswählen, den Link einfügen und abonnieren.
 

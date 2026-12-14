@@ -7968,7 +7968,33 @@ function renderCalendarFeedLink() {
     }
 }
 
+function updateCalendarFeedLinkFromInput() {
+    if (!calendarFeedUrlInput) return;
+    const value = calendarFeedUrlInput.value.trim();
+    try {
+        const url = new URL(value);
+        const workerOrigin = new URL(IMAGE_WORKER_BASE_URL).origin;
+        if (url.origin !== workerOrigin || url.pathname !== '/calendar-feed' ||
+            !url.searchParams.get('uid') || !/^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('token') || '')) {
+            throw new Error('Ungültiger Kalender-Link.');
+        }
+        calendarFeedUrl = url.toString();
+    } catch {
+        calendarFeedUrl = '';
+    }
+    calendarFeedCopyButton?.classList.toggle('hidden', !calendarFeedUrl);
+    calendarFeedOpenLink?.classList.toggle('hidden', !calendarFeedUrl);
+    if (calendarFeedUrl && calendarFeedOpenLink) {
+        const webcalUrl = new URL(calendarFeedUrl);
+        webcalUrl.protocol = 'webcal:';
+        calendarFeedOpenLink.href = webcalUrl.toString();
+    } else {
+        calendarFeedOpenLink?.removeAttribute('href');
+    }
+}
+
 calendarFeedUrlInput?.addEventListener('focus', () => calendarFeedUrlInput.select());
+calendarFeedUrlInput?.addEventListener('input', updateCalendarFeedLinkFromInput);
 
 function openCalendarFeedModal() {
     if (!calendarFeedModal) return;
