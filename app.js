@@ -1497,9 +1497,38 @@ async function saveBottomNavigationItems() {
     }
 }
 
+function updateHomeCalendarEmbed() {
+    const iframe = document.getElementById('home-calendar-embed');
+    if (!iframe) return;
+
+    const styles = getComputedStyle(document.documentElement);
+    const colorHex = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value.slice(1).toUpperCase() : fallback;
+    const backgroundColor = colorHex(styles.getPropertyValue('--surface').trim(), 'FFFFFF');
+    const eventColor = colorHex(styles.getPropertyValue('--primary').trim(), '315B45');
+    const baseUrl = iframe.dataset.baseUrl || iframe.getAttribute('src');
+    if (!baseUrl) return;
+
+    iframe.dataset.baseUrl = baseUrl;
+    const calendarUrl = new URL(baseUrl, window.location.href);
+    calendarUrl.searchParams.set('bgcolor', `#${backgroundColor}`);
+    calendarUrl.searchParams.set('color', `#${eventColor}`);
+    calendarUrl.searchParams.set('hl', 'de');
+    calendarUrl.searchParams.set('mode', 'MONTH');
+    calendarUrl.searchParams.set('wkst', '2');
+    calendarUrl.searchParams.set('showTitle', '0');
+    calendarUrl.searchParams.set('showDate', '1');
+    calendarUrl.searchParams.set('showNav', '1');
+    calendarUrl.searchParams.set('showPrint', '0');
+    calendarUrl.searchParams.set('showTabs', '0');
+    calendarUrl.searchParams.set('showCalendars', '0');
+    calendarUrl.searchParams.set('showTz', '0');
+    iframe.src = calendarUrl.toString();
+}
+
 function applyTheme(theme) {
     const isDark = theme === 'dark';
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    updateHomeCalendarEmbed();
     localStorage.setItem('huettenportal-theme', isDark ? 'dark' : 'light');
     themeToggleBtn?.setAttribute('aria-pressed', String(isDark));
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
@@ -1508,6 +1537,7 @@ function applyTheme(theme) {
 function applyDesign(design) {
     const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
     document.documentElement.dataset.design = selectedDesign;
+    updateHomeCalendarEmbed();
     if (designSelect) designSelect.value = selectedDesign;
     return selectedDesign;
 }

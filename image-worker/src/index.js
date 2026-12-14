@@ -559,8 +559,15 @@ async function getGoogleAccessToken(env, additionalScopes = []) {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion })
     });
-    const result = await response.json();
-    if (!response.ok || !result.access_token) throw new Error("Google-Zugriffstoken konnte nicht erstellt werden");
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.access_token) {
+        const detail = typeof result.error_description === "string"
+            ? result.error_description
+            : typeof result.error === "string" ? result.error : "";
+        throw new Error(detail
+            ? `Google-Zugriffstoken konnte nicht erstellt werden (HTTP ${response.status}): ${detail.slice(0, 300)}`
+            : `Google-Zugriffstoken konnte nicht erstellt werden (HTTP ${response.status}).`);
+    }
     return { token: result.access_token, serviceAccount };
 }
 
@@ -698,12 +705,20 @@ async function calendarApiRequest(url, method, body, accessToken) {
         ...(body ? { body: JSON.stringify(body) } : {})
     });
     if (!response.ok) {
-        const error = new Error("Google Kalender konnte nicht aktualisiert werden.");
+        const error = await googleCalendarApiError(response, "Google Calendar API-Anfrage fehlgeschlagen");
         error.googleStatus = response.status;
         error.statusCode = 502;
         throw error;
     }
     return response;
+}
+
+async function googleCalendarApiError(response, message) {
+    const result = await response.json().catch(() => ({}));
+    const detail = typeof result?.error?.message === "string" ? result.error.message.slice(0, 300) : "";
+    return new Error(detail
+        ? `${message} (HTTP ${response.status}): ${detail}`
+        : `${message} (HTTP ${response.status}).`);
 }
 
 async function syncInvitationToGoogleCalendar(request, env, user) {
@@ -738,7 +753,8 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
             await calendarApiRequest(`${eventUrl}?sendUpdates=none`, "PATCH", event, token);
         }
     } else {
-        throw Object.assign(new Error("Der vorhandene Google-Kalendertermin konnte nicht geprüft werden."), { statusCode: 502 });
+        const error = await googleCalendarApiError(existing, "Der vorhandene Google-Kalendertermin konnte nicht geprüft werden");
+        throw Object.assign(error, { statusCode: 502 });
     }
     return { synced: true };
 }
