@@ -8,6 +8,7 @@ import {
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
@@ -3430,6 +3431,7 @@ let pendingGithubCredential = null;
 let pendingTotpSecret = null;
 let pendingMfaResolver = null;
 let pendingMfaHints = [];
+let pendingMfaActionCompletion = null;
 
 function setAuthStatusText(message, isSuccess = false) {
     if (authMessage) {
@@ -3448,27 +3450,44 @@ function setMfaStatus(message, isSuccess = false) {
     status.style.color = isSuccess ? 'var(--success)' : 'var(--text-muted)';
 }
 
+function showMfaChallenge(resolver, reauthentication = false) {
+    pendingMfaResolver = resolver;
+    pendingMfaHints = resolver.hints.filter(hint =>
+        hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+    if (!pendingMfaHints.length) {
+        pendingMfaResolver = null;
+        pendingMfaHints = [];
+        return false;
+    }
+
+    const factorSelect = document.getElementById('mfa-signin-factor');
+    const factorField = document.getElementById('mfa-signin-factor-field');
+    const modal = document.getElementById('mfa-signin-modal');
+    const submitButton = document.querySelector('#mfa-signin-form button[type="submit"]');
+    document.getElementById('mfa-signin-title').textContent = reauthentication
+        ? 'Erneute Anmeldung bestätigen'
+        : 'Zwei-Faktor-Code eingeben';
+    submitButton.textContent = reauthentication ? 'Bestätigen und fortfahren' : 'Anmeldung bestätigen';
+    factorSelect.innerHTML = pendingMfaHints.map((hint, index) =>
+        `<option value="${index}">${escapeHtml(hint.displayName || `Authenticator ${index + 1}`)}</option>`
+    ).join('');
+    factorField.classList.toggle('hidden', pendingMfaHints.length < 2);
+    document.getElementById('mfa-signin-status').textContent = reauthentication
+        ? 'Gib den aktuellen Code ein, um die Kontoänderung zu bestätigen.'
+        : '';
+    document.getElementById('mfa-signin-code').value = '';
+    modal.classList.remove('hidden');
+    document.getElementById('mfa-signin-code').focus();
+    return true;
+}
+
 function handleMfaSignInRequired(error) {
     if (error.code !== 'auth/multi-factor-auth-required') return false;
     try {
-        pendingMfaResolver = getMultiFactorResolver(auth, error);
-        pendingMfaHints = pendingMfaResolver.hints.filter(hint =>
-            hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
-        if (!pendingMfaHints.length) {
+        const resolver = getMultiFactorResolver(auth, error);
+        if (!showMfaChallenge(resolver)) {
             setAuthStatusText('Für dieses Konto ist ein nicht unterstützter zweiter Faktor eingerichtet. Bitte wende dich an den Support.');
-            return true;
         }
-
-        const factorSelect = document.getElementById('mfa-signin-factor');
-        const factorField = document.getElementById('mfa-signin-factor-field');
-        factorSelect.innerHTML = pendingMfaHints.map((hint, index) =>
-            `<option value="${index}">${escapeHtml(hint.displayName || `Authenticator ${index + 1}`)}</option>`
-        ).join('');
-        factorField.classList.toggle('hidden', pendingMfaHints.length < 2);
-        document.getElementById('mfa-signin-status').textContent = '';
-        document.getElementById('mfa-signin-code').value = '';
-        document.getElementById('mfa-signin-modal').classList.remove('hidden');
-        document.getElementById('mfa-signin-code').focus();
         return true;
     } catch (resolverError) {
         console.error('Zwei-Faktor-Anmeldung konnte nicht gestartet werden:', resolverError);
@@ -3524,34 +3543,53 @@ function renderMfaSettings(user = auth.currentUser) {
 }
 
 async function reauthenticateForMfa(user) {
-    const providerId = document.getElementById('mfa-reauth-provider').value;
-    if (providerId === 'password') {
-        const password = document.getElementById('mfa-reauth-password').value;
-        if (!password) throw new Error('Gib dein aktuelles Passwort ein.');
-        await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
-    } else if (providerId === 'google.com') {
-        const provider = new GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
-        await reauthenticateWithPopup(user, provider);
-    } else if (providerId === 'github.com') {
-        const provider = new GithubAuthProvider();
-        provider.addScope('user:email');
-        await reauthenticateWithPopup(user, provider);
-    } else {
-        throw new Error('Die gewählte Anmeldeart wird für die Bestätigung nicht unterstützt.');
-    }
+    const reauthenticate = async () => {
+        const providerId = document.getElementById('mfa-reauth-provider').value;
+        let credential;
+        if (providerId === 'password') {
+            const password = document.getElementById('mfa-reauth-password').value;
+            if (!password) throw new Error('Gib dein aktuelles Passwort ein.');
+            credential = await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+        } else if (providerId === 'google.com') {
+            const provider = new GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            credential = await reauthenticateWithPopup(user, provider);
+        } else if (providerId === 'github.com') {
+            const provider = new GithubAuthProvider();
+            provider.addScope('user:email');
+            credential = await reauthenticateWithPopup(user, provider);
+        } else {
+            throw new Error('Die gewählte Anmeldeart wird für die Bestätigung nicht unterstützt.');
+        }
+        return credential.user;
+    };
+
+    return reauthenticateWithMfaChallenge(reauthenticate, error => new Promise((resolve, reject) => {
+        let resolver;
+        try {
+            resolver = getMultiFactorResolver(auth, error);
+        } catch (resolverError) {
+            reject(resolverError);
+            return;
+        }
+        pendingMfaActionCompletion = { resolve, reject };
+        if (!showMfaChallenge(resolver, true)) {
+            pendingMfaActionCompletion = null;
+            reject(new Error('Für dieses Konto ist kein unterstützter Authenticator als zweiter Faktor eingerichtet.'));
+        }
+    }));
 }
 
 async function beginMfaEnrollment() {
     const user = auth.currentUser;
     if (!user) throw new Error('Melde dich zuerst an.');
     if (!user.emailVerified) throw new Error('Bestätige zuerst deine E-Mail-Adresse.');
-    await reauthenticateForMfa(user);
-    const session = await multiFactor(user).getSession();
+    const reauthenticatedUser = await reauthenticateForMfa(user);
+    const session = await multiFactor(reauthenticatedUser).getSession();
     pendingTotpSecret = await TotpMultiFactorGenerator.generateSecret(session);
     document.getElementById('mfa-secret-key').textContent = pendingTotpSecret.secretKey;
     document.getElementById('mfa-otpauth-uri').value =
-        pendingTotpSecret.generateQrCodeUrl(user.email || 'Nutzer', 'HüttenPortal Dangstetten');
+        pendingTotpSecret.generateQrCodeUrl(reauthenticatedUser.email || 'Nutzer', 'HüttenPortal Dangstetten');
     document.getElementById('mfa-enrollment-code').value = '';
     document.getElementById('mfa-enrollment-panel').classList.remove('hidden');
     document.getElementById('mfa-enrollment-code').focus();
@@ -3578,8 +3616,10 @@ async function removeMfaFactor(factorUid) {
     const factor = user && multiFactor(user).enrolledFactors.find(item => item.uid === factorUid);
     if (!factor) return;
     if (!window.confirm(`Den zweiten Faktor „${factor.displayName || 'Authenticator-App'}“ wirklich entfernen?`)) return;
-    await reauthenticateForMfa(user);
-    await multiFactor(user).unenroll(factor);
+    const reauthenticatedUser = await reauthenticateForMfa(user);
+    const currentFactor = multiFactor(reauthenticatedUser).enrolledFactors.find(item => item.uid === factorUid);
+    if (!currentFactor) throw new Error('Der zweite Faktor wurde nicht mehr gefunden. Lade die Kontoeinstellungen neu.');
+    await multiFactor(reauthenticatedUser).unenroll(currentFactor);
     document.getElementById('mfa-reauth-password').value = '';
     renderMfaSettings();
     setMfaStatus('Zweiter Faktor wurde entfernt.', true);
@@ -3633,10 +3673,15 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
     }
     try {
         const assertion = TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code);
-        await pendingMfaResolver.resolveSignIn(assertion);
+        const userCredential = await pendingMfaResolver.resolveSignIn(assertion);
+        const completion = pendingMfaActionCompletion;
+        pendingMfaActionCompletion = null;
         pendingMfaResolver = null;
         pendingMfaHints = [];
         document.getElementById('mfa-signin-modal').classList.add('hidden');
+        document.getElementById('mfa-signin-title').textContent = 'Zwei-Faktor-Code eingeben';
+        document.querySelector('#mfa-signin-form button[type="submit"]').textContent = 'Anmeldung bestätigen';
+        completion?.resolve(userCredential.user);
     } catch (error) {
         console.error('Zwei-Faktor-Anmeldung fehlgeschlagen:', error);
         document.getElementById('mfa-signin-status').textContent =
@@ -3647,9 +3692,14 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
 });
 
 document.getElementById('mfa-signin-cancel')?.addEventListener('click', () => {
+    const completion = pendingMfaActionCompletion;
+    pendingMfaActionCompletion = null;
     pendingMfaResolver = null;
     pendingMfaHints = [];
     document.getElementById('mfa-signin-modal').classList.add('hidden');
+    document.getElementById('mfa-signin-title').textContent = 'Zwei-Faktor-Code eingeben';
+    document.querySelector('#mfa-signin-form button[type="submit"]').textContent = 'Anmeldung bestätigen';
+    completion?.reject(new Error('Erneute Anmeldung wurde abgebrochen.'));
 });
 
 async function consumePendingGithubCredential(user = auth.currentUser) {
