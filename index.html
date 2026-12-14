@@ -458,18 +458,44 @@
             <section class="card home-calendar-card" aria-labelledby="home-calendar-title">
                 <div class="home-calendar-heading">
                     <div>
-                        <h3 id="home-calendar-title">Hüttenfest-Kalender</h3>
-                        <p>Admins sehen alle Termine. Mitglieder sehen nur Einladungen, für die sie als Empfänger ausgewählt wurden.</p>
+                        <h3 id="home-calendar-title">Kalender &amp; Termine</h3>
+                        <p>Admins sehen alle Termine. Mitglieder sehen nur Termine, für die sie als Empfänger ausgewählt wurden.</p>
                     </div>
-                    <div class="home-calendar-controls" aria-label="Kalendermonat auswählen">
-                        <button type="button" class="small-btn btn-secondary" id="home-calendar-prev" aria-label="Vorheriger Monat">‹</button>
-                        <strong id="home-calendar-month" aria-live="polite"></strong>
-                        <button type="button" class="small-btn btn-secondary" id="home-calendar-next" aria-label="Nächster Monat">›</button>
+                    <div class="home-calendar-actions">
+                        <button type="button" class="small-btn btn-secondary" id="home-calendar-subscribe" aria-controls="calendar-feed-modal">Kalender abonnieren</button>
+                        <button type="button" class="btn-primary hidden" id="home-calendar-create-event">Termin erstellen</button>
+                        <div class="home-calendar-controls" aria-label="Kalendermonat auswählen">
+                            <button type="button" class="small-btn btn-secondary" id="home-calendar-prev" aria-label="Vorheriger Monat">‹</button>
+                            <strong id="home-calendar-month" aria-live="polite"></strong>
+                            <button type="button" class="small-btn btn-secondary" id="home-calendar-next" aria-label="Nächster Monat">›</button>
+                        </div>
                     </div>
                 </div>
                 <div id="home-calendar-grid" class="home-calendar-grid" role="grid" aria-label="Termine im ausgewählten Monat"></div>
             </section>
         </div>
+
+        <section id="calendar-feed-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="calendar-feed-title">
+            <div class="modal-box calendar-feed-dialog">
+                <header class="calendar-feed-dialog-heading">
+                    <h2 id="calendar-feed-title">Kalender abonnieren</h2>
+                    <button id="calendar-feed-close" class="small-btn btn-secondary" type="button" aria-label="Dialog schließen">×</button>
+                </header>
+                <p>Der persönliche Abo-Link enthält nur Termine, die du im Portal sehen darfst. Behandle ihn wie ein Passwort und teile ihn nicht weiter.</p>
+                <p>In Google Kalender: <strong>Einstellungen → Kalender hinzufügen → Per URL</strong>, dann den HTTPS-Link einfügen. Änderungen werden vom Kalenderdienst regelmäßig übernommen.</p>
+                <label class="form-group calendar-feed-link-field">
+                    <span>Persönlicher Kalender-Link</span>
+                    <input id="calendar-feed-url" type="url" readonly autocomplete="off" placeholder="Erstelle zuerst deinen persönlichen Link">
+                </label>
+                <p id="calendar-feed-status" role="status" aria-live="polite"></p>
+                <div class="calendar-feed-actions">
+                    <button id="calendar-feed-generate" class="btn-primary" type="button">Abo-Link erstellen / erneuern</button>
+                    <button id="calendar-feed-copy" class="small-btn btn-secondary hidden" type="button">Link kopieren</button>
+                    <a id="calendar-feed-open" class="small-btn btn-secondary hidden" rel="noopener">In Kalender-App öffnen</a>
+                </div>
+                <p class="calendar-feed-warning">Beim Erneuern wird der vorherige Link sofort ungültig. Wer einen alten Link kennt, verliert dadurch den Zugriff.</p>
+            </div>
+        </section>
 
         <!-- Tab 1: Einladungen -->
         <div id="tab-invite-content" class="container hidden">
@@ -485,8 +511,9 @@
             <div id="admin-invite-creator-card" class="card hidden">
                 <h3 style="margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                    Neue Einladung erstellen
+                    Neue Einladung oder Termin erstellen
                 </h3>
+                <p class="settings-hint">Du kannst hier auch unabhängige Termine wie Arbeitseinsätze anlegen. Nur ausgewählte Personen erhalten Zugriff und eine Benachrichtigung.</p>
 
                 <div class="form-group">
                     <label>Empfänger auswählen (erhalten die E-Mail und Portal-Zugriff)</label>
@@ -513,12 +540,12 @@
 
                 <div class="form-group">
                     <label>Betreff</label>
-                    <input type="text" id="email-subject-input" placeholder="Betreff der Einladung">
+                    <input type="text" id="email-subject-input" placeholder="z. B. Arbeitseinsatz oder Hüttenfest">
                 </div>
 
                 <div class="form-group">
                     <label>Nachricht / Details</label>
-                    <textarea id="email-message-input" rows="3" placeholder="Hallo {{name}}, du bist eingeladen..."></textarea>
+                    <textarea id="email-message-input" rows="3" placeholder="Beschreibung des Termins und weitere Hinweise"></textarea>
                 </div>
 
                 <div class="form-group">
@@ -540,7 +567,7 @@
                     </div>
                 </div>
 
-                <button id="send-invite-btn" class="btn-primary" style="margin-top: 8px;">Einladung senden</button>
+                <button id="send-invite-btn" class="btn-primary" style="margin-top: 8px;">Einladung / Termin senden</button>
             </div>
 
             <!-- Einladungsliste -->
