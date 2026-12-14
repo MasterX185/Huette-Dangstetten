@@ -84,6 +84,14 @@ Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien 
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
 
+### Kalender abonnieren
+Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Das Linkfeld ist schreibgeschützt; tippe auf **Link kopieren**, statt den Link dort einzugeben. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.
+Das persönliche Abo dient nur zum Anzeigen und ersetzt nicht die bisherige Synchronisierung von Einladungen in den gemeinsamen Google Kalender.
+
+* **Google Kalender:** Das URL-Abo muss auf `calendar.google.com` in einem Browser am Computer über **Weitere Kalender → + → Per URL** hinzugefügt werden. Die Google-Kalender-App kann ein Abo nicht selbst einrichten; nach dem Hinzufügen erscheint es bei aktiviertem Sync im selben Google-Konto auch in der App.
+* **iPhone oder iPad:** In der Kalender-App **Kalender → Hinzufügen → Kalenderabonnement hinzufügen** wählen und den kopierten Link einfügen. Alternativ im Portal **In Kalender-App öffnen** verwenden.
+* **Mac:** In Kalender **Ablage → Neues Kalenderabonnement** auswählen, den Link einfügen und abonnieren.
+
 * **Chat-Kontext für den KI-Assistenten:** Optional und standardmäßig deaktiviert. Wenn du zustimmst, kann Gemini die letzten Textnachrichten des aktuell geöffneten Chatraums und deine zugänglichen Einladungen für eine Antwort erhalten. Medien und andere Chatrooms werden nicht einbezogen. Dokumentationsauszüge und angefragte Statistiken sind davon getrennt; Profil-E-Mail-Adressen werden nicht als Statistikfelder übermittelt, aber Textnachrichten können selbst eingegebene Angaben enthalten. Du kannst die Zustimmung jederzeit wieder ausschalten.
 * **Navigation:** Aktiviere **Untere Navigationsleiste verwenden**, um die Hauptnavigation kompakt am unteren Bildschirmrand anzuzeigen. Wähle darunter aus, welche Bereiche dort erscheinen sollen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Deine Auswahl wird für dein Konto gespeichert.
 * **Zurück navigieren:** Der Zurück-Pfeil im Browser oder die Zurück-Taste auf Android führt durch zuvor geöffnete Bereiche. Im Chat führt Zurück zuerst von einem geöffneten Chatraum zur Chatliste; ein geöffnetes Seitenmenü wird zuerst geschlossen. Am Anfang des Verlaufs greift die normale Browsernavigation.

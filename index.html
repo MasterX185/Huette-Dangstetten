@@ -485,10 +485,12 @@
                     <button id="calendar-feed-close" class="small-btn btn-secondary" type="button" aria-label="Dialog schließen">×</button>
                 </header>
                 <p>Der persönliche Abo-Link enthält nur Termine, die du im Portal sehen darfst. Behandle ihn wie ein Passwort und teile ihn nicht weiter.</p>
-                <p>In Google Kalender: <strong>Einstellungen → Kalender hinzufügen → Per URL</strong>, dann den HTTPS-Link einfügen. Änderungen werden vom Kalenderdienst regelmäßig übernommen.</p>
+                <p>Das persönliche Abo ist nur zum Anzeigen. Beim Erstellen oder Aktualisieren versucht das Portal weiterhin, Einladungen wie bisher in den gemeinsamen Google Kalender einzutragen.</p>
+                <p>Google Kalender: Öffne <strong>calendar.google.com in einem Browser am Computer</strong> und wähle neben „Weitere Kalender“ <strong>+ → Per URL</strong>. Die Google-Kalender-App kann ein URL-Abo nicht selbst einrichten; nach dem Hinzufügen auf der Website erscheint der Kalender bei aktiviertem Kontosync auch in der App.</p>
                 <label class="form-group calendar-feed-link-field">
                     <span>Persönlicher Kalender-Link</span>
-                    <input id="calendar-feed-url" type="url" readonly autocomplete="off" placeholder="Erstelle zuerst deinen persönlichen Link">
+                    <input id="calendar-feed-url" type="url" readonly inputmode="none" autocomplete="off" aria-describedby="calendar-feed-link-help" placeholder="Erstelle zuerst deinen persönlichen Link">
+                    <small id="calendar-feed-link-help">Das Feld ist schreibgeschützt – deshalb erscheint beim Antippen keine Tastatur. Erstelle den Link und tippe dann auf „Link kopieren“.</small>
                 </label>
                 <p id="calendar-feed-status" role="status" aria-live="polite"></p>
                 <div class="calendar-feed-actions">
@@ -496,6 +498,14 @@
                     <button id="calendar-feed-copy" class="small-btn btn-secondary hidden" type="button">Link kopieren</button>
                     <a id="calendar-feed-open" class="small-btn btn-secondary hidden" rel="noopener">In Kalender-App öffnen</a>
                 </div>
+                <details class="calendar-feed-instructions">
+                    <summary>Apple Kalender einrichten</summary>
+                    <ol>
+                        <li><strong>iPhone oder iPad:</strong> Öffne die Kalender-App → „Kalender“ → „Hinzufügen“ → „Kalenderabonnement hinzufügen“. Füge den kopierten Link ein und bestätige das Abo. Alternativ kannst du nach dem Erstellen auf „In Kalender-App öffnen“ tippen.</li>
+                        <li><strong>Mac:</strong> Öffne Kalender → „Ablage“ → „Neues Kalenderabonnement“, füge den Link ein und wähle „Abonnieren“.</li>
+                    </ol>
+                </details>
+                <p class="calendar-feed-instructions-note">Kalenderdienste aktualisieren abonnierte Termine regelmäßig, nicht zwingend sofort. Der persönliche Link ist vertraulich und gewährt Zugriff auf die für dich sichtbaren Termine.</p>
                 <p class="calendar-feed-warning">Beim Erneuern wird der vorherige Link sofort ungültig. Wer einen alten Link kennt, verliert dadurch den Zugriff.</p>
             </div>
         </section>

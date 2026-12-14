@@ -7800,6 +7800,8 @@ function renderCalendarFeedLink() {
     }
 }
 
+calendarFeedUrlInput?.addEventListener('focus', () => calendarFeedUrlInput.select());
+
 function openCalendarFeedModal() {
     if (!calendarFeedModal) return;
     calendarFeedStatus.textContent = '';
@@ -7845,7 +7847,7 @@ calendarFeedGenerateButton?.addEventListener('click', async () => {
         }
         calendarFeedUrl = feedUrl.toString();
         renderCalendarFeedLink();
-        calendarFeedStatus.textContent = 'Link erstellt. Füge ihn in deinem Kalenderdienst über „Per URL“ hinzu.';
+        calendarFeedStatus.textContent = 'Link erstellt. Tippe auf „Link kopieren“ und füge ihn in deinem Kalenderdienst ein.';
     } catch (error) {
         console.error('Persönlicher Kalender-Link konnte nicht erstellt werden:', error);
         calendarFeedStatus.textContent = error.message || 'Der Abo-Link konnte nicht erstellt werden.';
