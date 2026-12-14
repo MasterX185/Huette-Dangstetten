@@ -533,11 +533,17 @@
                 </header>
                 <p>Der persönliche Abo-Link enthält nur Termine, die du im Portal sehen darfst. Behandle ihn wie ein Passwort und teile ihn nicht weiter.</p>
                 <p>Das persönliche Abo ist nur zum Anzeigen. Beim Erstellen oder Aktualisieren versucht das Portal weiterhin, Einladungen wie bisher in den gemeinsamen Google Kalender einzutragen.</p>
-                <p>Google Kalender: Öffne <strong>calendar.google.com in einem Browser am Computer</strong> und wähle neben „Weitere Kalender“ <strong>+ → Per URL</strong>. Die Google-Kalender-App kann ein URL-Abo nicht selbst einrichten; nach dem Hinzufügen auf der Website erscheint der Kalender bei aktiviertem Kontosync auch in der App.</p>
+                <p><strong>Google Kalender:</strong> Erstelle zuerst unten deinen persönlichen Abo-Link und kopiere ihn. Öffne anschließend <strong>calendar.google.com in einem Browser am Computer</strong> und wähle neben „Weitere Kalender“ <strong>+ → Per URL</strong>.</p>
+                <ol class="calendar-feed-google-steps">
+                    <li>Tippe hier auf <strong>„Abo-Link erstellen / erneuern“</strong>. Der Link erscheint danach im Feld „Persönlicher Kalender-Link“.</li>
+                    <li>Tippe auf <strong>„Link kopieren“</strong> (oder markiere und kopiere den Link aus dem Feld).</li>
+                    <li>Das Google-Feld „URL des Kalenders“ ist zunächst leer. Füge dort den kopierten Link ein und bestätige mit <strong>„Kalender hinzufügen“</strong>. Google zeigt den Link dort nicht automatisch an.</li>
+                </ol>
+                <p>Die Google-Kalender-App kann ein URL-Abo nicht selbst einrichten. Nach dem Hinzufügen auf der Website erscheint der Kalender bei aktiviertem Kontosync im selben Google-Konto auch in der App.</p>
                 <label class="form-group calendar-feed-link-field">
                     <span>Persönlicher Kalender-Link</span>
-                    <input id="calendar-feed-url" type="url" readonly inputmode="none" autocomplete="off" aria-describedby="calendar-feed-link-help" placeholder="Erstelle zuerst deinen persönlichen Link">
-                    <small id="calendar-feed-link-help">Das Feld ist schreibgeschützt – deshalb erscheint beim Antippen keine Tastatur. Erstelle den Link und tippe dann auf „Link kopieren“.</small>
+                    <input id="calendar-feed-url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="calendar-feed-link-help" placeholder="Erstelle zuerst deinen persönlichen Link">
+                    <small id="calendar-feed-link-help">Nach dem Erstellen wird der Link hier angezeigt. Du kannst ihn antippen, markieren und kopieren oder „Link kopieren“ verwenden.</small>
                 </label>
                 <p id="calendar-feed-status" role="status" aria-live="polite"></p>
                 <div class="calendar-feed-actions">
