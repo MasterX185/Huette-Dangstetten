@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
-    query, orderBy, where, limit, serverTimestamp, deleteDoc, updateDoc, getDocs, writeBatch,
+    query, orderBy, where, limit, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
     runTransaction
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 import {
@@ -115,6 +115,8 @@ let activeChatPollUnsubscribe = null;
 let activeTypingUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
+let invitationSnapshotSources = new Map();
+let homeCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let appInitialized = false;
 let appBackNavigationInitialized = false;
 let currentAppTab = 'home';
@@ -390,12 +392,23 @@ capturePendingRSVPFromURL();
 function canUserRespondToInvitation(inv, user = auth.currentUser) {
     if (!inv || !user) return false;
     if (currentUserData?.role === 'admin') return true;
+    if (Array.isArray(inv.recipientIds) && inv.recipientIds.includes(user.uid)) return true;
     const recipients = Array.isArray(inv.recipients) ? inv.recipients : [];
     const userEmail = (user.email || '').toLowerCase();
     return recipients.some(rec => {
         const normalized = String(rec || '').trim().toLowerCase();
-        return normalized === 'all' || (userEmail && normalized === userEmail) || rec === user.uid;
+        return normalized === 'all' || (userEmail && normalized === userEmail) || normalized === user.uid.toLowerCase();
     });
+}
+
+function getInvitationRecipientLabels(inv) {
+    if (Array.isArray(inv?.recipientIds)) {
+        return inv.recipientIds.map(uid => {
+            const user = usersList.find(item => item.id === uid);
+            return user?.name || user?.email || uid;
+        });
+    }
+    return Array.isArray(inv?.recipients) ? inv.recipients : [];
 }
 
 async function saveRSVPResponse(invId, rawStatus) {
@@ -442,7 +455,7 @@ async function saveRSVPResponse(invId, rawStatus) {
         await setDoc(responseRef, {
             userId: auth.currentUser.uid,
             userEmail: auth.currentUser.email || '',
-            userName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
+            userName: String(currentUserData?.name || auth.currentUser.email || 'Nutzer').slice(0, 120),
             status,
             respondedAt: serverTimestamp(),
             updatedAt: serverTimestamp()
@@ -1193,7 +1206,7 @@ window.openInvitationModal = async (invId) => {
     <div class="inv-modal-header">
         <div>
             <div class="inv-modal-title">Einladung</div>
-            <div class="inv-modal-subtitle">Erstellt von ${escapeHtml(inv.createdBy || 'Unbekannt')}</div>
+            <div class="inv-modal-subtitle">${isAdmin ? `Erstellt von ${escapeHtml(inv.createdBy || 'Unbekannt')}` : 'HüttenPortal-Einladung'}</div>
         </div>
         <button class="inv-close-btn" onclick="window.closeModal()" aria-label="Schließen">&#x2715;</button>
     </div>
@@ -1220,15 +1233,15 @@ window.openInvitationModal = async (invId) => {
                 <div class="inv-info-value">${escapeHtml(inv.details)}</div>
             </div>
         </div>` : ''}
-        <div class="inv-info-row">
+        ${isAdmin ? `<div class="inv-info-row">
             <div class="inv-info-icon">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             </div>
             <div>
                 <div class="inv-info-label">Empfänger</div>
-                <div class="inv-info-value">${inv.recipients ? escapeHtml(inv.recipients.join(', ')) : 'Keine'}</div>
+                <div class="inv-info-value">${escapeHtml(getInvitationRecipientLabels(inv).join(', ') || 'Keine')}</div>
             </div>
-        </div>
+        </div>` : ''}
     </div>
 
     ${inv.mapsUrl ? `
@@ -1308,6 +1321,7 @@ window.closeModal = () => {
 };
 
 window.startEditingInvitation = (invId) => {
+    if (currentUserData?.role !== 'admin') return;
     const inv = invitationsCache[invId];
     if (!inv) return;
     window.closeModal();
@@ -1323,9 +1337,15 @@ window.startEditingInvitation = (invId) => {
     document.getElementById('email-message-input').value = inv.details || '';
 
     selectedUserEmails.clear();
-    if (inv.recipients) {
-        inv.recipients.forEach(email => selectedUserEmails.add(email));
-    }
+    const recipientIds = Array.isArray(inv.recipientIds) ? inv.recipientIds : [];
+    const legacyRecipients = Array.isArray(inv.recipients) ? inv.recipients : [];
+    usersList.forEach(user => {
+        if (recipientIds.includes(user.id) || legacyRecipients.some(recipient =>
+            String(recipient).trim().toLowerCase() === String(user.email || '').trim().toLowerCase()
+        )) {
+            if (user.email) selectedUserEmails.add(user.email);
+        }
+    });
     renderUserChips();
 
     const sendBtn = document.getElementById('send-invite-btn');
@@ -1514,38 +1534,9 @@ async function saveBottomNavigationItems() {
     }
 }
 
-function updateHomeCalendarEmbed() {
-    const iframe = document.getElementById('home-calendar-embed');
-    if (!iframe) return;
-
-    const styles = getComputedStyle(document.documentElement);
-    const colorHex = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value.slice(1).toUpperCase() : fallback;
-    const backgroundColor = colorHex(styles.getPropertyValue('--surface').trim(), 'FFFFFF');
-    const eventColor = colorHex(styles.getPropertyValue('--primary').trim(), '315B45');
-    const baseUrl = iframe.dataset.baseUrl || iframe.getAttribute('src');
-    if (!baseUrl) return;
-
-    iframe.dataset.baseUrl = baseUrl;
-    const calendarUrl = new URL(baseUrl, window.location.href);
-    calendarUrl.searchParams.set('bgcolor', `#${backgroundColor}`);
-    calendarUrl.searchParams.set('color', `#${eventColor}`);
-    calendarUrl.searchParams.set('hl', 'de');
-    calendarUrl.searchParams.set('mode', 'MONTH');
-    calendarUrl.searchParams.set('wkst', '2');
-    calendarUrl.searchParams.set('showTitle', '0');
-    calendarUrl.searchParams.set('showDate', '1');
-    calendarUrl.searchParams.set('showNav', '1');
-    calendarUrl.searchParams.set('showPrint', '0');
-    calendarUrl.searchParams.set('showTabs', '0');
-    calendarUrl.searchParams.set('showCalendars', '0');
-    calendarUrl.searchParams.set('showTz', '0');
-    iframe.src = calendarUrl.toString();
-}
-
 function applyTheme(theme) {
     const isDark = theme === 'dark';
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
-    updateHomeCalendarEmbed();
     localStorage.setItem('huettenportal-theme', isDark ? 'dark' : 'light');
     themeToggleBtn?.setAttribute('aria-pressed', String(isDark));
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
@@ -1554,7 +1545,6 @@ function applyTheme(theme) {
 function applyDesign(design) {
     const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
     document.documentElement.dataset.design = selectedDesign;
-    updateHomeCalendarEmbed();
     if (designSelect) designSelect.value = selectedDesign;
     return selectedDesign;
 }
@@ -1943,12 +1933,22 @@ async function getAssistantInventoryContext() {
 }
 
 async function getAssistantInvitationContext() {
-    if (currentUserData?.assistantChatContextEnabled !== true || !auth.currentUser?.email) return [];
-    const invitationsQuery = currentUserData.role === 'admin'
-        ? query(collection(db, 'invitations'), orderBy('createdAt', 'desc'), limit(8))
-        : query(collection(db, 'invitations'), where('recipients', 'array-contains', auth.currentUser.email));
-    const snapshot = await getDocs(invitationsQuery);
-    return snapshot.docs.map(invitationDoc => {
+    if (currentUserData?.assistantChatContextEnabled !== true || !auth.currentUser) return [];
+    const invitationQueries = currentUserData.role === 'admin'
+        ? [query(collection(db, 'invitations'), orderBy('createdAt', 'desc'), limit(8))]
+        : [
+            query(collection(db, 'invitations'), where('recipientIds', 'array-contains', auth.currentUser.uid)),
+            query(collection(db, 'invitations'), where('recipients', 'array-contains', auth.currentUser.uid)),
+            ...(auth.currentUser.email
+                ? [query(collection(db, 'invitations'), where('recipients', 'array-contains', auth.currentUser.email))]
+                : []),
+            query(collection(db, 'invitations'), where('recipients', 'array-contains', 'all'))
+        ];
+    const snapshots = await Promise.all(invitationQueries.map(getDocs));
+    const invitationDocs = new Map(snapshots.flatMap(snapshot =>
+        snapshot.docs.map(invitationDoc => [invitationDoc.id, invitationDoc])
+    ));
+    return Array.from(invitationDocs.values()).map(invitationDoc => {
         const invitation = invitationDoc.data();
         return {
             subject: String(invitation.subject || '').slice(0, 200),
@@ -2401,7 +2401,7 @@ async function executeAssistantInvitation(action) {
     try {
         invitationRef = await addDoc(collection(db, 'invitations'), {
             createdBy: auth.currentUser.email,
-            recipients: recipients.map(user => user.email),
+            recipientIds,
             datetime,
             subject,
             details,
@@ -4027,6 +4027,9 @@ onAuthStateChanged(auth, async (user) => {
     } else {
         if (guestRequestSession) return;
         currentUserData = null;
+        invitationsCache = {};
+        invitationSnapshotSources = new Map();
+        renderHomeCalendar();
         assistantActiveRequestController?.abort('user-logout');
         assistantActiveRequestController = null;
         assistantThreads = [];
@@ -7089,13 +7092,13 @@ async function createNewInvitation() {
     const center = map ? map.getCenter() : { lat: 47.5750, lng: 8.2860 };
     const mapsUrl = `https://www.google.com/maps?q=${center.lat},${center.lng}`;
 
-    const recipientEmails = selectedUsers.map(u => u.email);
+    const recipientIds = selectedUsers.map(user => user.id);
 
     let invitationSaved = false;
     try {
         const invitationRef = await addDoc(collection(db, "invitations"), {
             createdBy: auth.currentUser.email,
-            recipients: recipientEmails,
+            recipientIds,
             datetime,
             subject: subjectTemplate,
             details: messageTemplate,
@@ -7165,12 +7168,13 @@ window.updateAndResendInvitation = async (invId) => {
     const messageTemplate = document.getElementById('email-message-input').value;
     const center = map ? map.getCenter() : { lat: 47.5750, lng: 8.2860 };
     const mapsUrl = `https://www.google.com/maps?q=${center.lat},${center.lng}`;
-    const recipientEmails = selectedUsers.map(u => u.email);
+    const recipientIds = selectedUsers.map(user => user.id);
 
     let invitationSaved = false;
     try {
         await updateDoc(doc(db, "invitations", invId), {
-            recipients: recipientEmails,
+            recipientIds,
+            recipients: deleteField(),
             datetime,
             subject: subjectTemplate,
             details: messageTemplate,
@@ -7260,6 +7264,66 @@ function formatOverviewDate(date) {
     });
 }
 
+function renderHomeCalendar() {
+    const grid = document.getElementById('home-calendar-grid');
+    const monthLabel = document.getElementById('home-calendar-month');
+    if (!grid || !monthLabel) return;
+
+    const year = homeCalendarMonth.getFullYear();
+    const month = homeCalendarMonth.getMonth();
+    monthLabel.textContent = homeCalendarMonth.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+    const eventsByDay = new Map();
+    Object.entries(invitationsCache).forEach(([invitationId, invitation]) => {
+        if (!canUserRespondToInvitation(invitation)) return;
+        const date = parseInvitationDate(invitation.datetime);
+        if (!date || date.getFullYear() !== year || date.getMonth() !== month) return;
+        const day = date.getDate();
+        const events = eventsByDay.get(day) || [];
+        events.push({ invitationId, invitation, date });
+        eventsByDay.set(day, events);
+    });
+
+    const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+    const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cellCount = Math.ceil((firstWeekday + daysInMonth) / 7) * 7;
+    const weekdayMarkup = weekdays.map(day => `<div class="home-calendar-weekday" role="columnheader">${day}</div>`).join('');
+    const dayMarkup = Array.from({ length: cellCount }, (_, index) => {
+        const day = index - firstWeekday + 1;
+        if (day < 1 || day > daysInMonth) return '<div class="home-calendar-day is-empty" role="gridcell" aria-hidden="true"></div>';
+        const events = (eventsByDay.get(day) || []).sort((first, second) => first.date - second.date);
+        const eventMarkup = events.slice(0, 3).map(({ invitationId, invitation, date }) => {
+            const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
+            const time = hasTime
+                ? date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+                : 'Ganztägig';
+            const title = `${invitation.subject || 'Hüttenfest'} · ${time}`;
+            return `<button type="button" class="home-calendar-event" data-home-invitation="${escapeHtml(invitationId)}" title="${escapeHtml(title)}">${escapeHtml(title)}</button>`;
+        }).join('');
+        const moreMarkup = events.length > 3
+            ? `<span class="home-calendar-more">+${events.length - 3} weitere</span>`
+            : '';
+        return `<div class="home-calendar-day${events.length ? ' has-events' : ''}" role="gridcell" aria-label="${day}. ${monthLabel.textContent}">
+            <span class="home-calendar-day-number">${day}</span>${eventMarkup}${moreMarkup}
+        </div>`;
+    }).join('');
+    grid.innerHTML = `${weekdayMarkup}${dayMarkup}`;
+}
+
+document.getElementById('home-calendar-prev')?.addEventListener('click', () => {
+    homeCalendarMonth = new Date(homeCalendarMonth.getFullYear(), homeCalendarMonth.getMonth() - 1, 1);
+    renderHomeCalendar();
+});
+document.getElementById('home-calendar-next')?.addEventListener('click', () => {
+    homeCalendarMonth = new Date(homeCalendarMonth.getFullYear(), homeCalendarMonth.getMonth() + 1, 1);
+    renderHomeCalendar();
+});
+document.getElementById('home-calendar-grid')?.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return;
+    const invitationButton = event.target.closest('[data-home-invitation]');
+    if (invitationButton) window.openInvitationModal(invitationButton.dataset.homeInvitation);
+});
+
 async function refreshHomeInvitationOverview() {
     const requestId = ++homeInvitationRequestId;
     const uid = auth.currentUser?.uid;
@@ -7267,7 +7331,7 @@ async function refreshHomeInvitationOverview() {
     if (!uid || !email) return;
 
     const invitations = Object.entries(invitationsCache)
-        .filter(([, invitation]) => invitation.recipients?.includes(email));
+        .filter(([, invitation]) => canUserRespondToInvitation(invitation));
     homeInvitationError = '';
     try {
         const responses = await Promise.all(invitations.map(async ([invitationId, invitation]) => {
@@ -7301,58 +7365,79 @@ async function refreshHomeInvitationOverview() {
     }
 }
 
-function loadInvitations() {
-    const invitationsQuery = currentUserData?.role === 'admin'
-        ? query(collection(db, "invitations"), orderBy("createdAt", "desc"))
-        : query(collection(db, "invitations"), where("recipients", "array-contains", auth.currentUser.email));
-    const unsub = onSnapshot(invitationsQuery, (snapshot) => {
-        const container = document.getElementById('invitations-list');
-        if (!container) return;
-        container.innerHTML = '';
-        invitationsCache = {};
+function renderInvitationList() {
+    const container = document.getElementById('invitations-list');
+    if (!container) return;
+    container.replaceChildren();
 
-        let count = 0;
-        const invitationDocs = snapshot.docs.slice().sort((first, second) => {
-            const firstCreated = first.data().createdAt?.toMillis?.() || 0;
-            const secondCreated = second.data().createdAt?.toMillis?.() || 0;
-            return secondCreated - firstCreated;
-        });
-        invitationDocs.forEach(docSnap => {
-            const inv = docSnap.data();
-            const invId = docSnap.id;
-            invitationsCache[invId] = inv;
-
-            const isAdmin = currentUserData && currentUserData.role === 'admin';
-            const isRecipient = auth.currentUser && inv.recipients && inv.recipients.includes(auth.currentUser.email);
-
-            if (isAdmin || isRecipient) {
-                count++;
-                const card = document.createElement('div');
-                card.className = 'card invitation-card';
-                card.style.cursor = 'pointer';
-                card.onclick = () => window.openInvitationModal(invId);
-                card.innerHTML = `
-                <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+    const invitationEntries = Object.entries(invitationsCache)
+        .filter(([, invitation]) => canUserRespondToInvitation(invitation))
+        .sort(([, first], [, second]) => (second.createdAt?.toMillis?.() || 0) - (first.createdAt?.toMillis?.() || 0));
+    invitationEntries.forEach(([invitationId, invitation]) => {
+        const card = document.createElement('div');
+        card.className = 'card invitation-card';
+        card.style.cursor = 'pointer';
+        card.onclick = () => window.openInvitationModal(invitationId);
+        card.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:flex-start;">
                 <div style="display:flex; flex-direction:column; gap:4px;">
-                <div style="font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                <strong>Datum: ${escapeHtml(inv.datetime || 'Kein Datum')}</strong>
-                ${inv.updatedAt ? '<span class="badge-user" style="font-size:0.65rem; padding:1px 4px;">Aktualisiert</span>' : ''}
+                    <div style="font-size:0.9rem; display:flex; align-items:center; gap:6px;">
+                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                        <strong>Datum: ${escapeHtml(invitation.datetime || 'Kein Datum')}</strong>
+                        ${invitation.updatedAt ? '<span class="badge-user" style="font-size:0.65rem; padding:1px 4px;">Aktualisiert</span>' : ''}
+                    </div>
+                    <div style="font-size:0.85rem; color:var(--text-muted);">${currentUserData?.role === 'admin' ? `Erstellt von: ${escapeHtml(invitation.createdBy || 'Unbekannt')}` : 'Klick für Details'}</div>
                 </div>
-                <div style="font-size:0.85rem; color:var(--text-muted);">Erstellt von: ${escapeHtml(inv.createdBy)} | Klick für Details</div>
-                </div>
-                </div>
-                `;
-                container.appendChild(card);
+            </div>
+        `;
+        container.appendChild(card);
+    });
+
+    if (!invitationEntries.length) {
+        container.innerHTML = '<em>Keine Einladungen vorhanden, in denen du eingetragen bist.</em>';
+    }
+}
+
+function rebuildInvitationsCache() {
+    invitationsCache = Object.assign({}, ...invitationSnapshotSources.values());
+    renderInvitationList();
+    renderHomeCalendar();
+    refreshHomeInvitationOverview();
+}
+
+function loadInvitations() {
+    invitationSnapshotSources = new Map();
+    invitationsCache = {};
+    const invitations = collection(db, 'invitations');
+    const subscribe = (source, invitationsQuery) => {
+        const unsubscribe = onSnapshot(invitationsQuery, snapshot => {
+            const sourceData = {};
+            snapshot.forEach(docSnap => {
+                sourceData[docSnap.id] = docSnap.data();
+            });
+            invitationSnapshotSources.set(source, sourceData);
+            rebuildInvitationsCache();
+        }, error => {
+            console.error('Einladungen konnten nicht geladen werden:', error);
+            const container = document.getElementById('invitations-list');
+            if (container && !Object.keys(invitationsCache).length) {
+                container.innerHTML = '<em>Einladungen konnten nicht geladen werden. Bitte später erneut versuchen.</em>';
             }
         });
+        activeUnsubscribes.push(unsubscribe);
+    };
 
-        if (count === 0) {
-            container.innerHTML = '<em>Keine Einladungen vorhanden, in denen du eingetragen bist.</em>';
-        }
-        refreshHomeInvitationOverview();
-    });
-    activeUnsubscribes.push(unsub);
+    if (currentUserData?.role === 'admin') {
+        subscribe('admin-all', query(invitations, orderBy('createdAt', 'desc')));
+        return;
+    }
+
+    subscribe('recipient-uid', query(invitations, where('recipientIds', 'array-contains', auth.currentUser.uid)));
+    subscribe('legacy-recipient-uid', query(invitations, where('recipients', 'array-contains', auth.currentUser.uid)));
+    subscribe('legacy-all', query(invitations, where('recipients', 'array-contains', 'all')));
+    if (auth.currentUser.email) {
+        subscribe('legacy-recipient-email', query(invitations, where('recipients', 'array-contains', auth.currentUser.email)));
+    }
 }
 
 function getAccessibleChatRooms() {
@@ -7582,6 +7667,7 @@ function loadHomeAnnouncement() {
 
 function renderHomeOverview() {
     renderHomeAnnouncement();
+    renderHomeCalendar();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');

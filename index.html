@@ -445,22 +445,15 @@
                 <div class="home-calendar-heading">
                     <div>
                         <h3 id="home-calendar-title">Hüttenfest-Kalender</h3>
-                        <p>Termine werden direkt aus dem gemeinsamen Google-Kalender angezeigt. Neue Einladungen aus dem Portal werden automatisch eingetragen.</p>
+                        <p>Admins sehen alle Termine. Mitglieder sehen nur Einladungen, für die sie als Empfänger ausgewählt wurden.</p>
                     </div>
-                    <div class="home-calendar-links">
-                        <a href="https://calendar.google.com/calendar/u/0/r?cid=7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com" target="_blank" rel="noopener noreferrer">Bei Google Kalender abonnieren</a>
-                        <a href="webcal://calendar.google.com/calendar/ical/7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com/public/basic.ics">Mit Apple Kalender abonnieren</a>
-                        <a href="https://calendar.google.com/calendar/ical/7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com/public/basic.ics" target="_blank" rel="noopener noreferrer">ICS-Feed für andere Apps</a>
+                    <div class="home-calendar-controls" aria-label="Kalendermonat auswählen">
+                        <button type="button" class="small-btn btn-secondary" id="home-calendar-prev" aria-label="Vorheriger Monat">‹</button>
+                        <strong id="home-calendar-month" aria-live="polite"></strong>
+                        <button type="button" class="small-btn btn-secondary" id="home-calendar-next" aria-label="Nächster Monat">›</button>
                     </div>
                 </div>
-                <iframe
-                    id="home-calendar-embed"
-                    class="home-calendar-embed"
-                    title="Öffentlicher Hüttenfest-Kalender"
-                    src="https://calendar.google.com/calendar/embed?src=7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d%40group.calendar.google.com&amp;ctz=Europe%2FZurich"
-                    loading="lazy"
-                    referrerpolicy="strict-origin-when-cross-origin">
-                </iframe>
+                <div id="home-calendar-grid" class="home-calendar-grid" role="grid" aria-label="Termine im ausgewählten Monat"></div>
             </section>
         </div>
 
