@@ -43,6 +43,8 @@ test("maps Firestore-style queries and decodes timestamp fields", async () => {
         const db = makeFirestore();
         const snapshot = await getDocs(query(collection(db, "users"), where("role", "==", "user")));
         assert.equal(snapshot.size, 1);
+        assert.equal(snapshot.docs[0].metadata.hasPendingWrites, false);
+        assert.equal(snapshot.metadata.fromCache, false);
         assert.equal(snapshot.docs[0].data().createdAt.toDate().toISOString(), "2026-01-01T00:00:00.000Z");
         assert.equal(snapshot.collectionRevision, 7);
         assert.equal(requests[0].url, endpoint);

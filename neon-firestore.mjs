@@ -148,6 +148,7 @@ export class DocumentSnapshot {
         this.id = document?.id || path.split("/").at(-1);
         this.revision = document?.revision ?? null;
         this._data = document ? deserializeValue(document.data) : undefined;
+        this.metadata = { hasPendingWrites: false, fromCache: false };
     }
 
     exists() { return this._data !== undefined; }
@@ -161,6 +162,7 @@ export class QuerySnapshot {
         this.size = this.docs.length;
         this.empty = this.size === 0;
         this.collectionRevision = result.collectionRevision;
+        this.metadata = { hasPendingWrites: false, fromCache: false };
     }
 
     forEach(callback) { this.docs.forEach(callback); }
