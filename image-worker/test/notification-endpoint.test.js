@@ -32,7 +32,24 @@ test("calendar event notifications are admin-only and archive mail only for opte
             client_email: "calendar-writer@example.iam.gserviceaccount.com",
             private_key: servicePrivateKeyPem
         }),
-        GITHUB_TOKEN: "test-github-token"
+        GITHUB_TOKEN: "test-github-token",
+        __PORTAL_STORE: {
+            async get(path) {
+                if (!path.startsWith("users/")) return null;
+                const uid = path.split("/").at(-1);
+                const optedIn = uid === "calendar-subscriber";
+                return {
+                    path,
+                    data: {
+                        name: uid,
+                        email: optedIn ? "member@example.com" : `${uid}@example.com`,
+                        role: uid === "calendar-admin" ? "admin" : "member",
+                        notificationPreferences: { emailEnabled: true, calendarEvents: optedIn }
+                    },
+                    revision: 1
+                };
+            }
+        }
     };
     const originalFetch = globalThis.fetch;
     const originalHttpsGet = https.get;
@@ -51,19 +68,6 @@ test("calendar event notifications are admin-only and archive mail only for opte
     syncBuiltinESMExports();
     globalThis.fetch = async (url, options = {}) => {
         const requestUrl = String(url);
-        if (requestUrl.includes("firestore.googleapis.com") && requestUrl.includes("/documents/users/")) {
-            const uid = decodeURIComponent(new URL(requestUrl).pathname.split("/").at(-1));
-            const optedIn = uid === "calendar-subscriber";
-            return new Response(JSON.stringify({ fields: {
-                name: { stringValue: uid },
-                email: { stringValue: optedIn ? "member@example.com" : `${uid}@example.com` },
-                role: { stringValue: uid === "calendar-admin" ? "admin" : "member" },
-                notificationPreferences: { mapValue: { fields: {
-                    emailEnabled: { booleanValue: true },
-                    calendarEvents: { booleanValue: optedIn }
-                } } }
-            } }), { status: 200 });
-        }
         if (requestUrl === "https://oauth2.googleapis.com/token") {
             return new Response(JSON.stringify({ access_token: "google-access-token" }), { status: 200 });
         }

@@ -22,7 +22,7 @@ import {
     updateDoc,
     where,
     writeBatch
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+} from "./neon-firestore.mjs";
 import { dispatchNotifications } from "./notifications.js";
 import {
     IMAGE_UPLOAD_WORKER_URL,
@@ -41,7 +41,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+const db = getFirestore(app, auth);
 const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
 const availableDesigns = [
     'forest', 'slate', 'terracotta', 'dashboard', 'pixel', 'nordic',
