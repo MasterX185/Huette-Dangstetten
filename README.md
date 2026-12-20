@@ -132,7 +132,9 @@ Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database
 
 ### Neon-Datenbank
 
-Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. `image-worker/migrations/0001_portal_documents.sql`, `0002_import_firestore_raw.sql` und `0003_portal_document_transactions.sql` müssen in dieser Reihenfolge angewendet werden. `0002` kopiert alle Dokumente aus vorhandenen `raw_*`-Importtabellen in `portal_documents`; verifiziere die Dokumentanzahl vor dem Cutover und lösche weder diese Rohdaten noch den bisherigen Firestore-Bestand.
+Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. Die Migrationen `0001_portal_documents.sql` bis `0003_portal_document_transactions.sql` richten die aktive `portal_documents`-Ablage ein; `0002` kopiert Dokumente aus `raw_*`-Importtabellen. Der Worker verwendet ausschließlich `portal_documents` und `portal_collection_versions`, nicht die zusätzlich erzeugten normalisierten Tabellen wie `public.users` oder `public.messages`.
+
+`0004_remove_unused_relational_import.sql` entfernt diese ungenutzten normalisierten Importziele. Die `raw_*`-Tabellen bleiben als unveränderte Importkopie erhalten, bis Abweichungen zwischen Export und Live-Daten abgeglichen und eine weitere Sicherung erstellt wurden. `neon_auth`-Tabellen werden nicht verändert. Vor jeder Bereinigung zuerst die Migration auf einem Schema-Branch prüfen; den aktiven Firestore-Bestand nicht löschen.
 
 Der Worker benötigt die **gepoolte** Neon-Verbindung als Cloudflare-Secret `DATABASE_URL`. Verwende für Schema-Migrationen dagegen eine direkte, ungepoolte Verbindung. Die Verbindungszeichenfolge darf weder in die Web-App, `wrangler.toml`, `.git` noch in Logs gelangen.
 

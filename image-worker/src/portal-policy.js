@@ -430,15 +430,17 @@ async function invitationReader(store, invitationId, user, admins) {
 }
 
 async function canAccessChatRoom(store, roomId, user, admins) {
-    if (roomId === "global" || roomId.includes(user.uid)) return true;
-    const email = String(user.payload?.email || "").toLowerCase();
-    if (email && roomId.toLowerCase().includes(email)) return true;
+    if (roomId === "global") return true;
     if (roomId.startsWith("tag_")) {
         if (await adminStatus(store, user, admins)) return true;
         const profile = await store.get(`users/${user.uid}`);
         return Array.isArray(profile?.data?.tags) && profile.data.tags.includes(roomId.slice(4));
     }
-    return false;
+    if (!roomId.startsWith("dm_")) return false;
+    if (roomId.startsWith(`dm_${user.uid}_`) || roomId.endsWith(`_${user.uid}`)) return true;
+    const email = String(user.payload?.email || "").toLowerCase();
+    const normalizedRoomId = roomId.toLowerCase();
+    return Boolean(email && (normalizedRoomId.startsWith(`dm_${email}_`) || normalizedRoomId.endsWith(`_${email}`)));
 }
 
 export async function canReadPortalDocument(store, path, document, user, admins = new Map()) {
@@ -503,14 +505,14 @@ export async function canReadPortalDocument(store, path, document, user, admins 
         return Array.isArray(task?.data?.assignedUserIds) && task.data.assignedUserIds.includes(user.uid);
     }
     if (root === "chats" && parts.length >= 4) {
+        if (!await canAccessChatRoom(store, parts[1], user, admins)) return false;
         const subcollection = parts[2];
         if (subcollection === "messages" && parts.length === 4) return true;
         if (subcollection === "messages" && parts.length === 6 && ["readBy", "reactions"].includes(parts[4])) return true;
         if (subcollection === "readReceipts" && parts.length === 4) return true;
-        if (subcollection === "polls" && parts.length === 4) return canAccessChatRoom(store, parts[1], user, admins);
-        if (subcollection === "polls" && parts.length === 6 && parts[4] === "pollVotes") return canAccessChatRoom(store, parts[1], user, admins);
+        if (subcollection === "polls" && parts.length === 4) return true;
+        if (subcollection === "polls" && parts.length === 6 && parts[4] === "pollVotes") return true;
     }
-    if (parts.length >= 4 && parts.at(-2) === "readBy") return true;
     return false;
 }
 

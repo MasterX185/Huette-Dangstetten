@@ -2089,6 +2089,15 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     }
     const adminCache = new Map();
     const policyReadVersions = new Map();
+    const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "tags"]);
+    const visibleDocument = document => {
+        if (!document || !document.path.startsWith("users/") || document.path.split("/").length !== 2 ||
+            document.path.slice("users/".length) === uid || adminCache.get(uid)?.isAdmin) return document;
+        return {
+            ...document,
+            data: Object.fromEntries(Object.entries(document.data || {}).filter(([key]) => publicUserProfileFields.has(key)))
+        };
+    };
     const policyStore = new Proxy(store, {
         get(target, property) {
             if (property === "get") {
@@ -2110,13 +2119,24 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
             if (!(await canReadPortalDocument(policyStore, body.path, document, user, adminCache))) {
                 return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
             }
-            return json({ document }, 200, request, env);
+            return json({ document: visibleDocument(document) }, 200, request, env);
         }
 
         if (body?.action === "query") {
+            const filters = body.filters || [];
+            const orderBy = body.orderBy || [];
+            if (body.collectionPath === "users") {
+                const profile = await policyStore.get(`users/${uid}`);
+                const isAdmin = profile?.data?.role === "admin";
+                const hasPrivateFieldQuery = !Array.isArray(filters) || filters.some(filter => !publicUserProfileFields.has(filter?.field)) ||
+                    !Array.isArray(orderBy) || orderBy.some(order => !publicUserProfileFields.has(order?.field));
+                if (!isAdmin && hasPrivateFieldQuery) {
+                    return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
+                }
+            }
             const result = await store.query(body.collectionPath, {
-                filters: body.filters || [],
-                orderBy: body.orderBy || [],
+                filters,
+                orderBy,
                 limit: body.limit,
                 cursor: body.cursor || null
             });
@@ -2125,7 +2145,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
                 if (!(await canReadPortalDocument(policyStore, document.path, document, user, adminCache))) {
                     return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
                 }
-                documents.push(document);
+                documents.push(visibleDocument(document));
             }
             return json({ documents, collectionRevision: result.collectionRevision }, 200, request, env);
         }

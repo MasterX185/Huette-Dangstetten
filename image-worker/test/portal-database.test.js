@@ -68,6 +68,99 @@ test("database endpoint denies private reads and returns allowed documents", asy
     assert.equal(missingPrivate.status, 403);
 });
 
+test("database endpoint hides private fields on other users' profiles", async () => {
+    const otherProfile = {
+        path: "users/another-member",
+        collectionPath: "users",
+        id: "another-member",
+        data: {
+            name: "Another Member",
+            email: "member@example.com",
+            role: "user",
+            tags: ["volunteers"],
+            photoURL: "https://example.com/avatar.png",
+            pushTokens: ["private-token"],
+            fcmTokens: ["private-fcm-token"],
+            notificationPreferences: { newsletter: true },
+            pushPreferences: { pushEnabled: true },
+            assistantChatContextEnabled: true
+        },
+        revision: 1
+    };
+    const store = createStore({
+        "users/member-1": { path: "users/member-1", collectionPath: "users", id: "member-1", data: { role: "user", pushTokens: ["own-token"] }, revision: 1 },
+        [otherProfile.path]: otherProfile
+    });
+
+    const response = await handlePortalDatabase(request({ action: "get", path: otherProfile.path }), {}, member, () => store);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).document.data, {
+        name: "Another Member",
+        email: "member@example.com",
+        role: "user",
+        tags: ["volunteers"],
+        photoURL: "https://example.com/avatar.png"
+    });
+
+    const ownProfile = await handlePortalDatabase(request({ action: "get", path: "users/member-1" }), {}, member, () => store);
+    assert.deepEqual((await ownProfile.json()).document.data, { role: "user", pushTokens: ["own-token"] });
+});
+
+test("database endpoint preserves full profile reads for admins", async () => {
+    const privateProfile = {
+        path: "users/another-member",
+        collectionPath: "users",
+        id: "another-member",
+        data: { role: "user", pushTokens: ["private-token"], notificationPreferences: { newsletter: true } },
+        revision: 1
+    };
+    const store = createStore({
+        "users/admin-1": { path: "users/admin-1", collectionPath: "users", id: "admin-1", data: { role: "admin" }, revision: 1 },
+        [privateProfile.path]: privateProfile
+    });
+    const response = await handlePortalDatabase(request({ action: "get", path: privateProfile.path }), {}, {
+        payload: { sub: "admin-1", email: "admin@example.com" }
+    }, () => store);
+
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).document.data, privateProfile.data);
+});
+
+test("database endpoint rejects user queries against private profile fields", async () => {
+    const store = createStore({
+        "users/member-1": { path: "users/member-1", collectionPath: "users", id: "member-1", data: { role: "user" }, revision: 1 },
+        "users/another-member": {
+            path: "users/another-member",
+            collectionPath: "users",
+            id: "another-member",
+            data: { role: "user", name: "Another Member", pushPreferences: { pushEnabled: true } },
+            revision: 1
+        }
+    });
+
+    const privateFilter = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "users",
+        filters: [{ field: "pushPreferences.pushEnabled", op: "==", value: true }]
+    }), {}, member, () => store);
+    assert.equal(privateFilter.status, 403);
+
+    const privateOrder = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "users",
+        orderBy: [{ field: "pushTokens", direction: "asc" }]
+    }), {}, member, () => store);
+    assert.equal(privateOrder.status, 403);
+
+    const publicQuery = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "users",
+        filters: [{ field: "role", op: "==", value: "user" }]
+    }), {}, member, () => store);
+    assert.equal(publicQuery.status, 200);
+    assert.deepEqual((await publicQuery.json()).documents[1].data, { role: "user", name: "Another Member" });
+});
+
 test("database endpoint rejects profile role escalation and commits safe updates", async () => {
     const store = createStore({
         "users/member-1": { path: "users/member-1", collectionPath: "users", id: "member-1", data: { role: "user", notificationPreferences: {} }, revision: 1 }
