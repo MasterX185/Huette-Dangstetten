@@ -277,11 +277,11 @@ async function getAfter(store, path, writes) {
     return store.get(path);
 }
 
-async function validLedgerCommon(store, data, user, writes) {
+async function validLedgerCommon(store, data, user) {
     if (!validString(data.invitationId, 1, 150) || !validString(data.eventName) || !validString(data.userId, 1, 150) ||
         typeof data.userName !== "string" || !Number.isInteger(data.chargedCents) || data.chargedCents < 0 || !isTimestamp(data.createdAt) ||
         data.recordedBy !== user.uid || typeof data.recordedByName !== "string") return false;
-    const invitation = await getAfter(store, `invitations/${data.invitationId}`, writes);
+    const invitation = await store.get(`invitations/${data.invitationId}`);
     if (!invitation || Object.hasOwn(invitation.data, "endedAt")) return false;
     const profile = await store.get(`users/${data.userId}`);
     if (profile) return true;
@@ -292,7 +292,7 @@ async function validLedgerCommon(store, data, user, writes) {
 
 async function validFlatRatePurchase(store, data, user, writes) {
     const allowed = new Set(["recordType", "invitationId", "eventName", "userId", "userName", "flatRateId", "flatRateName", "flatRatePriceCents", "coveredDrinkIds", "chargedCents", "checkoutDiscountCents", "createdAt", "recordedBy", "recordedByName"]);
-    if (!hasOnlyKeys(data, allowed) || !await validLedgerCommon(store, data, user, writes) || data.recordType !== "flatRatePurchase" || !validString(data.flatRateId)) return false;
+    if (!hasOnlyKeys(data, allowed) || !await validLedgerCommon(store, data, user) || data.recordType !== "flatRatePurchase" || !validString(data.flatRateId)) return false;
     const flatRate = await store.get(`flatRates/${data.flatRateId}`);
     return Boolean(flatRate && flatRate.data.active === true && flatRate.data.name === data.flatRateName &&
         flatRate.data.priceCents === data.flatRatePriceCents && JSON.stringify(flatRate.data.drinkIds) === JSON.stringify(data.coveredDrinkIds) &&
@@ -303,7 +303,7 @@ async function validFlatRatePurchase(store, data, user, writes) {
 
 async function validDrinkIssue(store, data, entryId, user, writes) {
     const allowed = new Set(["recordType", "invitationId", "eventName", "userId", "userName", "drinkId", "drinkName", "drinkPriceCents", "issueType", "drinkCostCents", "drinkCostMilliEuros", "drinkAlcoholFree", "flatRatePurchaseId", "chargedCents", "checkoutDiscountCents", "rewardVoucherId", "registrationVoucherId", "ingredientConsumption", "createdAt", "recordedBy", "recordedByName"]);
-    if (!hasOnlyKeys(data, allowed) || !await validLedgerCommon(store, data, user, writes) || data.recordType !== "drinkIssue" || !validString(data.drinkId)) return false;
+    if (!hasOnlyKeys(data, allowed) || !await validLedgerCommon(store, data, user) || data.recordType !== "drinkIssue" || !validString(data.drinkId)) return false;
     const drinkDocument = await store.get(`drinks/${data.drinkId}`);
     if (!drinkDocument) return false;
     const drink = drinkDocument.data;
