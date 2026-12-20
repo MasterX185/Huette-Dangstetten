@@ -89,7 +89,7 @@ Gastkonten sind reine Kassenprofile ohne Login. Sobald die Person ein echtes Por
 
 ### Einladungen, Blog und Event-Anfragen
 
-Administratoren können Einladungen und unabhängige Kalendertermine erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Neue Einladungen werden automatisch im gemeinsamen Google-Kalender eingetragen; beim Aktualisieren wird derselbe Kalendereintrag geändert. Allgemeine Kalendertermine können für alle oder nur ausgewählte Mitglieder gespeichert werden; nur Termine für alle werden in den gemeinsamen Google Kalender übertragen. Admin-Funktionen und Firestore-Regeln prüfen die Berechtigung unabhängig voneinander.
+Administratoren können Einladungen und unabhängige Kalendertermine erstellen, Empfänger auswählen, Kartenstandorte speichern, Blogbeiträge veröffentlichen und Event-Anfragen beantworten. Neue Einladungen werden automatisch im gemeinsamen Google-Kalender eingetragen; beim Aktualisieren wird derselbe Kalendereintrag geändert. Allgemeine Kalendertermine können für alle oder nur ausgewählte Mitglieder gespeichert werden; nur Termine für alle werden in den gemeinsamen Google Kalender übertragen. Admin-Funktionen prüfen Berechtigungen zusätzlich serverseitig in der Neon-API.
 
 Im Admin-Tab **Newsletter** werden nur Mitglieder mit aktivem Opt-in, eingeschalteten E-Mail-Mitteilungen und einer formal gültigen E-Mail-Adresse angeboten. Die Empfängerauswahl kann angepasst werden; der Versandauftrag wird nach Bestätigung im privaten E-Mail-Repository gespeichert und von GitHub Actions verarbeitet. Die Anzeige „übergeben“ bestätigt die Annahme des Auftrags, nicht die Zustellung im Postfach. Der globale E-Mail-Versand muss eingeschaltet sein.
 
@@ -102,36 +102,41 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 ## Technischer Überblick
 
 - **Web-App:** HTML, CSS und JavaScript-Module
-- **Anmeldung und Daten:** Firebase Authentication, Cloud Firestore und Realtime Database
+- **Anmeldung:** Firebase Authentication
+- **App-Daten:** Neon Postgres über die authentifizierte API im Cloudflare Worker
+- **Präsenz und bestehende Echtzeitdaten:** Firebase Realtime Database
 - **Push-Mitteilungen:** Firebase Cloud Messaging und `firebase-messaging-sw.js`
 - **Datei-Uploads und E-Mail-Aufträge:** Cloudflare Worker
 - **Kalendertermine:** Google Calendar API über den authentifizierten Cloudflare Worker
 - **E-Mail-Versand:** Privates Repository `MasterX185/huette-dangstetten-email`, GitHub Actions und SMTP
 - **Karten:** Leaflet und OpenStreetMap
 
-Die Web-App wird statisch gehostet. Der Cloudflare Worker verarbeitet authentifizierte Serveranfragen; Firebase-Zugangsdaten, SMTP-Passwörter und API-Secrets gehören nicht in die Web-App.
+Die Web-App wird statisch über GitHub Pages gehostet. Der Browser greift nie direkt auf Neon zu: Der Cloudflare Worker prüft Firebase-ID-Tokens und setzt Datenbankberechtigungen serverseitig durch. Firestore wird nicht mehr als App-Datenbank verwendet; Authentifizierung, Realtime Database und FCM bleiben bei Firebase. Die Snapshot-Kompatibilität für bisherige Firestore-Listener nutzt derzeit Abfragen im Fünf-Sekunden-Intervall.
 
-Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden. Änderungen an `firestore.rules` benötigen ein separates Firebase-Regeldeployment.
+Änderungen an Datenbankberechtigungen müssen in `image-worker/src/portal-policy.js` erfolgen; Firestore-Sicherheitsregeln schützen Neon nicht. Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden. `firestore.rules` bleibt für den alten Firestore-Bestand verfügbar, während `database.rules.json` weiterhin die Firebase Realtime Database schützt.
 
 ## Einrichtung und Deployment
 
 ### Voraussetzungen
 
-- Firebase-Projekt mit Authentication und Firestore;
+- Firebase-Projekt mit Authentication, Realtime Database und Cloud Messaging;
+- Neon-Projekt mit den Schema-Migrationen aus `image-worker/migrations/`;
 - Cloudflare-Konto und Wrangler für den Worker;
 - privates E-Mail-Repository mit konfigurierten GitHub-Actions-Secrets;
 
 ### Firebase
 
-Die Web-Konfiguration befindet sich in `app.js`. Verwende dort die Konfiguration des eigenen Firebase-Projekts. Der `firebase.json`-Eintrag verweist auf `firestore.rules`.
+Die Web-Konfiguration befindet sich in `app.js`. Verwende dort die Konfiguration des eigenen Firebase-Projekts. Authentication, Realtime Database und FCM bleiben aktiv; Neon-Appdaten werden nicht über Firebase-Zugangsdaten gelesen oder geschrieben.
 
-Nach Änderungen an Firestore-Regeln:
+Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database` veröffentlicht, falls sie geändert wurden. Änderungen an `firestore.rules` beeinflussen den Neon-Datenzugriff nicht.
 
-```sh
-firebase deploy --only firestore:rules --project <firebase-project-id>
-```
+### Neon-Datenbank
 
-Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database` veröffentlicht, falls sie geändert wurden.
+Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. `image-worker/migrations/0001_portal_documents.sql`, `0002_import_firestore_raw.sql` und `0003_portal_document_transactions.sql` müssen in dieser Reihenfolge angewendet werden. `0002` kopiert alle Dokumente aus vorhandenen `raw_*`-Importtabellen in `portal_documents`; verifiziere die Dokumentanzahl vor dem Cutover und lösche weder diese Rohdaten noch den bisherigen Firestore-Bestand.
+
+Der Worker benötigt die **gepoolte** Neon-Verbindung als Cloudflare-Secret `DATABASE_URL`. Verwende für Schema-Migrationen dagegen eine direkte, ungepoolte Verbindung. Die Verbindungszeichenfolge darf weder in die Web-App, `wrangler.toml`, `.git` noch in Logs gelangen.
+
+Vor dem endgültigen Wechsel muss der Firestore-Export vollständig und aktuell sein. Pausiere während eines abschließenden Exports die Schreibzugriffe; erst nach dem Import- und Anzahl-Abgleich werden Worker und Frontend veröffentlicht. Firebase Authentication, Realtime Database und FCM werden dabei nicht migriert.
 
 ### Cloudflare Worker
 
@@ -141,6 +146,7 @@ Im Ordner `image-worker/` Abhängigkeiten installieren, bei Cloudflare anmelden 
 cd image-worker
 npm install
 npx wrangler login
+npx wrangler secret put DATABASE_URL
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GITHUB_TOKEN
 npx wrangler secret put GITHUB_PHOTOS_TOKEN
@@ -149,15 +155,17 @@ npx wrangler secret put RECAPTCHA_SECRET_KEY
 npx wrangler deploy
 ```
 
+Die statische Web-App wird über den GitHub-Pages-Branch `main` veröffentlicht. Prüfe vor dem Push, dass die Neon-API im Worker bereitsteht und `DATABASE_URL` auf die Produktionsbranch zeigt.
+
 Erstelle zuvor das private Repository `MasterX185/huette-dangstetten-fotos`. `GITHUB_PHOTOS_TOKEN` muss ein Fine-grained Personal Access Token mit `Contents: Read and write` sein, das ausschließlich dieses Foto-Repository erreicht. Das bestehende `GITHUB_TOKEN` bleibt separat für das private E-Mail-Repository. Der Worker verwendet außerdem die in `image-worker/wrangler.toml` hinterlegte Repository- und Firebase-Projekt-Konfiguration. Secrets werden bei Wrangler interaktiv eingegeben und niemals in die TOML-Datei oder den Quellcode geschrieben. Alte Bilder bei ImgBB werden nicht automatisch migriert.
 
-Der KI-Assistent nutzt `GEMINI_API_KEY` ausschließlich als Cloudflare-Worker-Secret. Ohne dieses Secret liefert der Worker für KI-Anfragen einen klaren Konfigurationsfehler. Der Worker prüft Firebase-Anmeldung und Adminrolle; er schlägt nur erlaubte Aktionen vor. Einstellungen, Aufgaben, Buchungen und Inventuränderungen werden erst nach ausdrücklicher Bestätigung in einem eigenen Bestätigungsfenster über Firestore ausgeführt. Passende Hilfe- und Wiki-Auszüge stehen für Dokumentationsfragen bereit; bei Statistikfragen werden die eigenen Kennzahlen und anonyme Portal-Gesamtsummen übermittelt, während die Mitglieder-Topliste Admins vorbehalten bleibt. Admins können außerdem den aktuellen Getränkekatalog und die erfassten Getränke- und Zutatenbestände abfragen. Chat-Kontext ist standardmäßig deaktiviert. Bei Zustimmung werden nur der Textverlauf des aktuell geöffneten Chatraums und zugängliche Einladungen an Gemini übermittelt; Medien und andere Räume werden nicht einbezogen.
+Der KI-Assistent nutzt `GEMINI_API_KEY` ausschließlich als Cloudflare-Worker-Secret. Ohne dieses Secret liefert der Worker für KI-Anfragen einen klaren Konfigurationsfehler. Der Worker prüft Firebase-Anmeldung und Adminrolle; er schlägt nur erlaubte Aktionen vor. Einstellungen, Aufgaben, Buchungen und Inventuränderungen werden erst nach ausdrücklicher Bestätigung in einem eigenen Bestätigungsfenster über die Neon-API geschrieben; `image-worker/src/portal-policy.js` setzt die Berechtigungen serverseitig durch. Passende Hilfe- und Wiki-Auszüge stehen für Dokumentationsfragen bereit; bei Statistikfragen werden die eigenen Kennzahlen und anonyme Portal-Gesamtsummen übermittelt, während die Mitglieder-Topliste Admins vorbehalten bleibt. Admins können außerdem den aktuellen Getränkekatalog und die erfassten Getränke- und Zutatenbestände abfragen. Chat-Kontext ist standardmäßig deaktiviert. Bei Zustimmung werden nur der Textverlauf des aktuell geöffneten Chatraums und zugängliche Einladungen an Gemini übermittelt; Medien und andere Räume werden nicht einbezogen.
 
 Für die Registrierung wird reCAPTCHA v3 mit dem öffentlichen Website-Schlüssel in `index.html` geladen. Hinterlege den dazugehörigen geheimen Schlüssel ausschließlich als Cloudflare-Worker-Secret `RECAPTCHA_SECRET_KEY` (im Ordner `image-worker/` mit `npx wrangler secret put RECAPTCHA_SECRET_KEY` oder im Cloudflare-Dashboard unter Worker → Settings → Variables and Secrets). Trage ihn weder in `wrangler.toml` noch in die Website ein. In der reCAPTCHA-Konsole müssen die tatsächlich verwendeten Website-Domains für diesen Website-Schlüssel freigegeben sein.
 
 ### Push-Mitteilungen
 
-Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlicht werden. Der Client registriert sie relativ zur App-Adresse, damit auch GitHub-Pages-Projektpfade wie `/huette-dangstetten/` unterstützt werden. Ein Admin hinterlegt den öffentlichen VAPID-Schlüssel in der App-Konfiguration. Jeder Nutzer muss Push im Browser erlauben und in seinem Profil aktivieren.
+Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlicht werden. Der Client registriert sie relativ zur App-Adresse, damit auch GitHub-Pages-Projektpfade wie `/Huette-Dangstetten/` unterstützt werden. Ein Admin hinterlegt den öffentlichen VAPID-Schlüssel in der App-Konfiguration. Jeder Nutzer muss Push im Browser erlauben und in seinem Profil aktivieren.
 
 ## Benachrichtigungen und E-Mail-Versand
 
@@ -176,7 +184,7 @@ Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eing
 ## Sicherheit und Datenschutz
 
 - Keine privaten Schlüssel, Passwörter oder Service-Account-Dateien committen.
-- Firestore-Regeln und Worker-Adminprüfungen sind Teil der Zugriffskontrolle; UI-Ausblendungen allein schützen keine Daten.
+- `portal-policy.js` und Worker-Adminprüfungen sind Teil der Neon-Zugriffskontrolle; UI-Ausblendungen allein schützen keine Daten.
 - Das E-Mail-Archiv enthält personenbezogene Empfängerinformationen und bleibt privat.
 - Beim Veröffentlichen von Änderungen immer das richtige Firebase-Projekt und den richtigen Cloudflare-Worker prüfen.
 
@@ -187,7 +195,8 @@ Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eing
 - `style.css` – Layouts, Designs und Dark Mode
 - `firebase-messaging-sw.js` – Hintergrundbehandlung von Web-Push
 - `admin.html`, `admin.js` – Admin-Panel und Buchungssystem
-- `firestore.rules` – Firestore-Zugriffsregeln
+- `firestore.rules` – Regeln für den bisherigen Firestore-Bestand
+- `image-worker/src/portal-policy.js` – Neon-Datenbankberechtigungen
 - `image-worker/src/index.js` – Cloudflare Worker
 - `DOCUMENTATION/HELP.md` – ausführliche Benutzerhilfe
 - `DOCUMENTATION/CHANGELOG.md` – Änderungsverlauf
