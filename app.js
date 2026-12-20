@@ -13,7 +13,7 @@ import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
     runTransaction
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+} from "./neon-firestore.mjs";
 import {
     getDatabase, ref, set, remove, onDisconnect, onValue, push,
     serverTimestamp as realtimeServerTimestamp
@@ -124,7 +124,7 @@ async function deleteCalendarEventFromGoogleCalendar(eventId) {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app);
+const db = getFirestore(app, auth);
 const realtimeDb = getDatabase(app);
 
 let isRegistering = false;

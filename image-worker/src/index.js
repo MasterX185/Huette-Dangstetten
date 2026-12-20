@@ -19,6 +19,9 @@ import {
     shouldSendEmailNotification
 } from "./notification-policy.js";
 import { searchPortalDocumentation } from "./portal-documentation.js";
+import { applyPortalWrite } from "./portal-document-ops.js";
+import { authorizePortalWrite, canReadPortalDocument } from "./portal-policy.js";
+import { createPortalStore, documentPathParts } from "./portal-store.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -101,30 +104,17 @@ async function authenticate(request, env) {
     return { payload, token };
 }
 
-async function isAdminFromFirestore(uid, token, env) {
-    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(uid)}`;
-    const response = await fetch(documentUrl, {
-        headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!response.ok) return false;
-
-    const document = await response.json();
-    return document?.fields?.role?.stringValue === "admin";
+function getPortalStore(env) {
+    return env.__PORTAL_STORE || createPortalStore(env);
 }
 
-function firestoreValue(value) {
-    if (!value) return null;
-    if (value.stringValue !== undefined) return value.stringValue;
-    if (value.booleanValue !== undefined) return value.booleanValue;
-    if (value.integerValue !== undefined) return Number(value.integerValue);
-    if (value.doubleValue !== undefined) return value.doubleValue;
-    if (value.arrayValue) return (value.arrayValue.values || []).map(firestoreValue);
-    if (value.mapValue) return Object.fromEntries(Object.entries(value.mapValue.fields || {}).map(([key, field]) => [key, firestoreValue(field)]));
-    return null;
-}
-
-function firestoreDocument(document) {
-    return Object.fromEntries(Object.entries(document?.fields || {}).map(([key, value]) => [key, firestoreValue(value)]));
+async function isAdminFromPortal(uid, env) {
+    try {
+        const document = await getPortalStore(env).get(`users/${uid}`);
+        return document?.data?.role === "admin";
+    } catch {
+        return false;
+    }
 }
 
 const PRIVATE_IMAGE_TYPES = new Map([
@@ -297,13 +287,9 @@ async function isValidMediaSignature(path, expires, signature, env) {
 async function verifyAlbumMediaAccess(imagePath, user, env) {
     if (!imagePath.startsWith("album/")) return true;
     const mediaId = imagePath.split("/")[1];
-    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${mediaId}`;
-    const response = await fetch(documentUrl, {
-        headers: { Authorization: `Bearer ${user.token}` }
-    });
-    if (response.status === 404) return false;
-    if (!response.ok) throw new Error("Albumfreigabe konnte nicht geprüft werden");
-    const media = firestoreDocument(await response.json());
+    const document = await getPortalStore(env).get(`galleryPhotos/${mediaId}`);
+    if (!document) return false;
+    const media = document.data;
     return media.uploadStatus === "ready" &&
         media.mediaUrl === `${env.WORKER_BASE_URL || DEFAULT_WORKER_BASE_URL}/media/${imagePath}`;
 }
@@ -314,7 +300,7 @@ async function uploadPrivateMedia(request, env, user, url) {
         return json({ error: "Ungültiger Medienzweck" }, 400, request, env);
     }
     if (["blog"].includes(purpose) &&
-        !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        !(await isAdminFromPortal(user.payload.sub, env))) {
         return json({ error: "Nur Admins dürfen Blogmedien hochladen" }, 403, request, env);
     }
 
@@ -441,17 +427,15 @@ async function deletePrivateMedia(request, env, user, path, url) {
         return json({ error: "Nur Albumdateien können hier gelöscht werden" }, 400, request, env);
     }
     const mediaId = path.split("/")[1];
-    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${mediaId}`;
-    const response = await fetch(documentUrl, { headers: { Authorization: `Bearer ${user.token}` } });
-    if (response.status === 404) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
-    if (!response.ok) return json({ error: "Dateiberechtigung konnte nicht geprüft werden" }, 502, request, env);
-    const media = firestoreDocument(await response.json());
+    const document = await getPortalStore(env).get(`galleryPhotos/${mediaId}`);
+    if (!document) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
+    const media = document.data;
     const expectedUrl = `${url.origin}/media/${path}`;
     if ((media.mediaUrl && media.mediaUrl !== expectedUrl) ||
         (!media.mediaUrl && media.uploadStatus !== "pending")) {
         return json({ error: "Datei und Albumeintrag stimmen nicht überein" }, 409, request, env);
     }
-    if (media.uploadedBy !== user.payload.sub && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+    if (media.uploadedBy !== user.payload.sub && !(await isAdminFromPortal(user.payload.sub, env))) {
         return json({ error: "Nur die hochladende Person oder ein Admin darf diese Datei löschen" }, 403, request, env);
     }
     const asset = await getPrivateMediaAsset(path, env);
@@ -468,17 +452,11 @@ async function deletePrivateMedia(request, env, user, path, url) {
 async function servePrivatePhoto(request, env, user, imagePath) {
     if (imagePath.startsWith("album/")) {
         const photoId = imagePath.split("/")[1].split(".")[0];
-        const photoDocumentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${photoId}`;
-        const photoDocumentResponse = await fetch(photoDocumentUrl, {
-            headers: { Authorization: `Bearer ${user.token}` }
-        });
-        if (photoDocumentResponse.status === 404) {
+        const photoDocument = await getPortalStore(env).get(`galleryPhotos/${photoId}`);
+        if (!photoDocument) {
             return json({ error: "Foto nicht gefunden" }, 404, request, env);
         }
-        if (!photoDocumentResponse.ok) {
-            return json({ error: "Foto-Freigabe konnte nicht geprüft werden" }, 502, request, env);
-        }
-        const photo = firestoreDocument(await photoDocumentResponse.json());
+        const photo = photoDocument.data;
         const expectedUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
         if (photo.uploadStatus !== "ready" || photo.imageUrl !== expectedUrl) {
             return json({ error: "Foto ist nicht freigegeben" }, 404, request, env);
@@ -514,18 +492,14 @@ async function deletePrivatePhoto(request, env, user, imagePath) {
     if (!match) return json({ error: "Nur Albumfotos können hier gelöscht werden" }, 400, request, env);
     const photoId = match[1];
     const photoUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
-    const documentUrl = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/galleryPhotos/${photoId}`;
-    const documentResponse = await fetch(documentUrl, {
-        headers: { Authorization: `Bearer ${user.token}` }
-    });
-    if (documentResponse.status === 404) return json({ error: "Foto nicht gefunden" }, 404, request, env);
-    if (!documentResponse.ok) return json({ error: "Foto-Berechtigung konnte nicht geprüft werden" }, 502, request, env);
-    const photo = firestoreDocument(await documentResponse.json());
+    const photoDocument = await getPortalStore(env).get(`galleryPhotos/${photoId}`);
+    if (!photoDocument) return json({ error: "Foto nicht gefunden" }, 404, request, env);
+    const photo = photoDocument.data;
     const isPendingUpload = photo.uploadStatus === "pending" && !photo.imageUrl;
     if (photo.imageUrl !== photoUrl && !isPendingUpload) {
         return json({ error: "Bild und Albumeintrag stimmen nicht überein" }, 409, request, env);
     }
-    if (photo.uploadedBy !== user.payload.sub && !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+    if (photo.uploadedBy !== user.payload.sub && !(await isAdminFromPortal(user.payload.sub, env))) {
         return json({ error: "Nur die hochladende Person oder ein Admin darf dieses Foto löschen" }, 403, request, env);
     }
 
@@ -555,7 +529,6 @@ async function getGoogleAccessToken(env, additionalScopes = []) {
     const privateKey = await importPKCS8(serviceAccount.private_key, "RS256");
     const assertion = await new SignJWT({
         scope: [
-            "https://www.googleapis.com/auth/datastore",
             "https://www.googleapis.com/auth/firebase.messaging",
             ...additionalScopes
         ].join(" ")
@@ -735,19 +708,8 @@ function constantTimeStringEqual(first, second) {
     return difference === 0;
 }
 
-async function storeCalendarFeedToken(uid, token, accessToken, env) {
-    const path = `/calendarFeedTokens/${encodeURIComponent(uid)}`;
-    const body = JSON.stringify({ fields: firestoreFields({ tokenHash: await hashCalendarFeedToken(token) }) });
-    try {
-        await firestoreApi(path, { method: "GET" }, accessToken, env);
-        await firestoreApi(`${path}?updateMask.fieldPaths=tokenHash`, { method: "PATCH", body }, accessToken, env);
-    } catch (error) {
-        if (error.statusCode !== 404) throw error;
-        await firestoreApi(`/calendarFeedTokens?documentId=${encodeURIComponent(uid)}`, {
-            method: "POST",
-            body
-        }, accessToken, env);
-    }
+async function storeCalendarFeedToken(uid, token, env) {
+    await getPortalStore(env).put(`calendarFeedTokens/${uid}`, { tokenHash: await hashCalendarFeedToken(token) });
 }
 
 async function createCalendarFeedLink(request, env, user) {
@@ -756,92 +718,56 @@ async function createCalendarFeedLink(request, env, user) {
         throw Object.assign(new Error("Nutzerkonto ist ungültig."), { statusCode: 403 });
     }
 
-    const { token: accessToken } = await getGoogleAccessToken(env);
-    try {
-        await firestoreApi(`/users/${encodeURIComponent(uid)}`, { method: "GET" }, accessToken, env);
-    } catch (error) {
-        if (error.statusCode !== 404) throw error;
+    const store = getPortalStore(env);
+    if (!(await store.get(`users/${uid}`))) {
         throw Object.assign(new Error("Für dieses Konto ist kein Portalprofil vorhanden."), { statusCode: 403 });
     }
 
     const token = calendarFeedToken();
-    await storeCalendarFeedToken(uid, token, accessToken, env);
+    await storeCalendarFeedToken(uid, token, env);
     const feedUrl = new URL("/calendar-feed", new URL(request.url).origin);
     feedUrl.searchParams.set("uid", uid);
     feedUrl.searchParams.set("token", token);
     return { url: feedUrl.toString() };
 }
 
-function invitationIdFromDocument(document) {
-    return document?.name?.split("/").pop() || "";
-}
-
-async function queryInvitations(field, value, accessToken, env) {
-    const result = await firestoreApi(":runQuery", {
-        method: "POST",
-        body: JSON.stringify({ structuredQuery: {
-            from: [{ collectionId: "invitations" }],
-            where: { fieldFilter: {
-                field: { fieldPath: field },
-                op: "ARRAY_CONTAINS",
-                value: { stringValue: value }
-            } }
-        } })
-    }, accessToken, env);
-    return result.filter(item => item.document).map(item => item.document);
-}
-
-async function queryTargetedCalendarEvents(uid, accessToken, env) {
-    const result = await firestoreApi(":runQuery", {
-        method: "POST",
-        body: JSON.stringify({ structuredQuery: {
-            from: [{ collectionId: "targetedCalendarEvents" }],
-            where: { fieldFilter: {
-                field: { fieldPath: "audienceUserIds" },
-                op: "ARRAY_CONTAINS",
-                value: { stringValue: uid }
-            } }
-        } })
-    }, accessToken, env);
-    return result.filter(item => item.document).map(item => ({
-        id: item.document.name?.split("/").pop() || "",
-        ...firestoreDocument(item.document)
-    })).filter(event => event.id);
-}
-
-async function listAllInvitations(accessToken, env) {
+async function listAllPortalDocuments(store, collectionPath, errorMessage) {
     const documents = [];
-    let pageToken = "";
+    let cursor = null;
     do {
-        const query = new URLSearchParams({ pageSize: "1000" });
-        if (pageToken) query.set("pageToken", pageToken);
-        const result = await firestoreApi(`/invitations?${query}`, { method: "GET" }, accessToken, env);
-        documents.push(...(result.documents || []));
-        pageToken = result.nextPageToken || "";
-        if (documents.length >= 10000 && pageToken) {
-            throw Object.assign(new Error("Der Kalender enthält zu viele Termine für einen Abo-Feed."), { statusCode: 503 });
+        const page = await store.query(collectionPath, { limit: 1000, cursor });
+        documents.push(...page.documents);
+        if (documents.length > 10000) {
+            throw Object.assign(new Error(errorMessage), { statusCode: 503 });
         }
-    } while (pageToken);
+        if (page.documents.length < 1000) break;
+        const last = page.documents.at(-1);
+        cursor = { path: last.path, id: last.id, data: last.data };
+    } while (cursor);
     return documents;
 }
 
-async function listAllCalendarEvents(accessToken, env, collectionName = "calendarEvents") {
-    const documents = [];
-    let pageToken = "";
-    do {
-        const query = new URLSearchParams({ pageSize: "1000" });
-        if (pageToken) query.set("pageToken", pageToken);
-        const result = await firestoreApi(`/${collectionName}?${query}`, { method: "GET" }, accessToken, env);
-        documents.push(...(result.documents || []));
-        pageToken = result.nextPageToken || "";
-        if (documents.length >= 10000 && pageToken) {
-            throw Object.assign(new Error("Der Kalender enthält zu viele Termine für einen Abo-Feed."), { statusCode: 503 });
-        }
-    } while (pageToken);
-    return documents.map(document => ({
-        id: document.name?.split("/").pop() || "",
-        ...firestoreDocument(document)
-    })).filter(event => event.id);
+async function queryInvitations(field, value, store) {
+    return (await store.query("invitations", {
+        filters: [{ field, op: "array-contains", value }],
+        limit: 1000
+    })).documents;
+}
+
+async function queryTargetedCalendarEvents(uid, store) {
+    return (await store.query("targetedCalendarEvents", {
+        filters: [{ field: "audienceUserIds", op: "array-contains", value: uid }],
+        limit: 1000
+    })).documents.map(document => ({ id: document.id, ...document.data }));
+}
+
+async function listAllInvitations(store) {
+    return listAllPortalDocuments(store, "invitations", "Der Kalender enthält zu viele Termine für einen Abo-Feed.");
+}
+
+async function listAllCalendarEvents(store, collectionName = "calendarEvents") {
+    return (await listAllPortalDocuments(store, collectionName, "Der Kalender enthält zu viele Termine für einen Abo-Feed."))
+        .map(document => ({ id: document.id, ...document.data }));
 }
 
 function isCalendarFeedInvitationVisible(invitation, uid, email, isAdmin) {
@@ -852,21 +778,21 @@ function isCalendarFeedInvitationVisible(invitation, uid, email, isAdmin) {
         (typeof email === "string" && recipients.includes(email));
 }
 
-async function getCalendarFeedInvitations(uid, email, isAdmin, accessToken, env) {
+async function getCalendarFeedInvitations(uid, email, isAdmin, store) {
     let documents;
     if (isAdmin) {
-        documents = await listAllInvitations(accessToken, env);
+        documents = await listAllInvitations(store);
     } else {
-        const queries = [queryInvitations("recipientIds", uid, accessToken, env)];
+        const queries = [queryInvitations("recipientIds", uid, store)];
         for (const recipient of new Set([uid, email, "all"].filter(value => typeof value === "string" && value))) {
-            queries.push(queryInvitations("recipients", recipient, accessToken, env));
+            queries.push(queryInvitations("recipients", recipient, store));
         }
         documents = (await Promise.all(queries)).flat();
     }
 
-    const uniqueDocuments = new Map(documents.map(document => [invitationIdFromDocument(document), document]));
+    const uniqueDocuments = new Map(documents.map(document => [document.id, document]));
     return [...uniqueDocuments.entries()]
-        .map(([id, document]) => ({ id, ...firestoreDocument(document) }))
+        .map(([id, document]) => ({ id, ...document.data }))
         .filter(invitation => invitation.id && isCalendarFeedInvitationVisible(invitation, uid, email, isAdmin));
 }
 
@@ -979,22 +905,23 @@ async function serveCalendarFeed(url, env) {
     if (!isValidCalendarFeedUid(uid) || !/^[A-Za-z0-9_-]{43}$/.test(token)) return notFound();
 
     try {
-        const { token: accessToken } = await getGoogleAccessToken(env);
+        const store = getPortalStore(env);
         const [tokenDocument, userDocument] = await Promise.all([
-            firestoreApi(`/calendarFeedTokens/${encodeURIComponent(uid)}`, { method: "GET" }, accessToken, env),
-            firestoreApi(`/users/${encodeURIComponent(uid)}`, { method: "GET" }, accessToken, env)
+            store.get(`calendarFeedTokens/${uid}`),
+            store.get(`users/${uid}`)
         ]);
-        const storedHash = firestoreDocument(tokenDocument).tokenHash;
+        if (!tokenDocument || !userDocument) return notFound();
+        const storedHash = tokenDocument.data.tokenHash;
         if (!constantTimeStringEqual(storedHash, await hashCalendarFeedToken(token))) return notFound();
 
-        const profile = firestoreDocument(userDocument);
+        const profile = userDocument.data;
         const isAdmin = profile.role === "admin";
         const [invitations, calendarEvents, targetedCalendarEvents] = await Promise.all([
-            getCalendarFeedInvitations(uid, profile.email, isAdmin, accessToken, env),
-            listAllCalendarEvents(accessToken, env),
+            getCalendarFeedInvitations(uid, profile.email, isAdmin, store),
+            listAllCalendarEvents(store),
             isAdmin
-                ? listAllCalendarEvents(accessToken, env, "targetedCalendarEvents")
-                : queryTargetedCalendarEvents(uid, accessToken, env)
+                ? listAllCalendarEvents(store, "targetedCalendarEvents")
+                : queryTargetedCalendarEvents(uid, store)
         ]);
         const visibleTargetedEvents = targetedCalendarEvents.filter(event =>
             isAdmin || (Array.isArray(event.audienceUserIds) && event.audienceUserIds.includes(uid)));
@@ -1053,7 +980,7 @@ async function googleCalendarApiError(response, message) {
 }
 
 async function syncInvitationToGoogleCalendar(request, env, user) {
-    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+    if (!(await isAdminFromPortal(user.payload.sub, env))) {
         throw Object.assign(new Error("Nur Admins dürfen Termine im Google Kalender anlegen."), { statusCode: 403 });
     }
     if (!env.GOOGLE_CALENDAR_ID?.trim()) {
@@ -1109,12 +1036,9 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
     return { synced: true };
 }
 
-async function getUserDocument(uid, accessToken, env) {
-    const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents/users/${encodeURIComponent(uid)}`;
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error(`Firebase-Nutzerprofil konnte nicht geladen werden (HTTP ${response.status}).`);
-    return firestoreDocument(await response.json());
+async function getUserDocument(uid, _accessToken, env) {
+    const document = await getPortalStore(env).get(`users/${uid}`);
+    return document?.data || null;
 }
 
 async function githubApi(path, options, env) {
@@ -1218,26 +1142,12 @@ async function verifyRegistrationRecaptcha(request, env) {
 }
 
 async function getNewsletterUsers(accessToken, env) {
-    const users = [];
-    let pageToken = "";
-    do {
-        const query = new URLSearchParams({ pageSize: "1000" });
-        if (pageToken) query.set("pageToken", pageToken);
-        const result = await firestoreApi(`/users?${query.toString()}`, { method: "GET" }, accessToken, env);
-        users.push(...(result.documents || []).map(document => ({
-            ...firestoreDocument(document),
-            id: document.name?.split("/").at(-1) || ""
-        })));
-        if (users.length > 5000) {
-            throw Object.assign(new Error("Der Newsletter-Empfängerkreis überschreitet die Grenze von 5000 Personen."), { statusCode: 413 });
-        }
-        pageToken = result.nextPageToken || "";
-    } while (pageToken);
-    return users;
+    const users = await getPortalStore(env).list("users", 5000);
+    return users.map(document => ({ id: document.id, ...document.data }));
 }
 
 async function sendNewsletter(request, env, user) {
-    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+    if (!(await isAdminFromPortal(user.payload.sub, env))) {
         throw Object.assign(new Error("Nur Admins dürfen Newsletter versenden."), { statusCode: 403 });
     }
     let payload;
@@ -1430,7 +1340,7 @@ async function sendNotifications(request, env, user) {
         throw new Error("Ungültige Benachrichtigungsdaten");
     }
     if (ADMIN_NOTIFICATION_TYPES.includes(payload.type) &&
-        !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+        !(await isAdminFromPortal(user.payload.sub, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
     let emailEnabled = false;
@@ -1496,10 +1406,18 @@ async function sendNotifications(request, env, user) {
         pushErrors = pushErrors.concat(pushResult.errors);
         if (pushResult.invalidTokens.length) {
             const remainingTokens = target.tokens.filter(t => !pushResult.invalidTokens.includes(t));
-            await firestoreApi(`/users/${encodeURIComponent(target.uid)}?updateMask.fieldPaths=pushTokens`, {
-                method: "PATCH",
-                body: JSON.stringify({ fields: firestoreFields({ pushTokens: remainingTokens }) })
-            }, accessToken, env).catch(() => {});
+            try {
+                const store = getPortalStore(env);
+                const document = await store.get(`users/${target.uid}`);
+                if (document) {
+                    const collectionRevision = await store.getCollectionRevision("users");
+                    await store.applyWrites(
+                        [{ path: document.path, revision: document.revision }],
+                        [{ path: "users", revision: collectionRevision }],
+                        [{ type: "update", path: document.path, data: { ...document.data, pushTokens: remainingTokens } }]
+                    );
+                }
+            } catch {}
         }
     }
 
@@ -1537,7 +1455,7 @@ async function sendNotifications(request, env, user) {
 }
 
 async function handleEmailSettings(request, env, user) {
-    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+    if (!(await isAdminFromPortal(user.payload.sub, env))) {
         throw new Error("Nur Admins dürfen den E-Mail-Versand steuern");
     }
     let payload;
@@ -1966,19 +1884,6 @@ async function handleAiAssistant(request, env, user) {
     };
 }
 
-function firestoreField(value) {
-    if (typeof value === "string") return { stringValue: value };
-    if (typeof value === "boolean") return { booleanValue: value };
-    if (typeof value === "number") return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
-    if (Array.isArray(value)) return { arrayValue: { values: value.map(firestoreField) } };
-    if (value && typeof value === "object") return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, firestoreField(item)])) } };
-    return { nullValue: null };
-}
-
-function firestoreFields(data) {
-    return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, firestoreField(value)]));
-}
-
 function eventValue(value, maxLength = 1000) {
     return String(value || "").trim().slice(0, maxLength);
 }
@@ -1995,49 +1900,29 @@ function createAccessKey() {
 }
 
 function eventRequestId(document) {
-    return document?.name?.split("/").pop() || "";
+    return document?.id || document?.path?.split("/").pop() || "";
 }
 
-async function firestoreApi(path, options, accessToken, env) {
-    const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents${path}`;
-    const response = await fetch(url, {
-        ...options,
-        headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", ...(options.headers || {}) }
-    });
-    const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data?.error?.message || "Firestore-Anfrage fehlgeschlagen"), { statusCode: response.status });
-    return data;
-}
-
-async function findEventRequest(accessKey, accessToken, env) {
+async function findEventRequest(accessKey, env) {
     const keyHash = await hashAccessKey(eventValue(accessKey, 100));
-    const result = await firestoreApi(":runQuery", {
-        method: "POST",
-        body: JSON.stringify({ structuredQuery: {
-            from: [{ collectionId: "eventRequests" }],
-            where: { fieldFilter: { field: { fieldPath: "accessKeyHash" }, op: "EQUAL", value: { stringValue: keyHash } } },
-            limit: 1
-        } })
-    }, accessToken, env);
-    const document = result.find(item => item.document)?.document;
-    return document || null;
+    const result = await getPortalStore(env).query("eventRequests", {
+        filters: [{ field: "accessKeyHash", op: "==", value: keyHash }],
+        limit: 1
+    });
+    return result.documents[0] || null;
 }
 
-async function getAdminUsers(accessToken, env) {
-    const result = await firestoreApi(":runQuery", {
-        method: "POST",
-        body: JSON.stringify({ structuredQuery: {
-            from: [{ collectionId: "users" }],
-            where: { fieldFilter: { field: { fieldPath: "role" }, op: "EQUAL", value: { stringValue: "admin" } } },
-            limit: 100
-        } })
-    }, accessToken, env);
-    return result.filter(item => item.document).map(item => firestoreDocument(item.document));
+async function getAdminUsers(env) {
+    const result = await getPortalStore(env).query("users", {
+        filters: [{ field: "role", op: "==", value: "admin" }],
+        limit: 100
+    });
+    return result.documents.map(document => ({ id: document.id, ...document.data }));
 }
 
 async function notifyEventAdmins(eventRequest, accessToken, env) {
     try {
-        const admins = await getAdminUsers(accessToken, env);
+        const admins = await getAdminUsers(env);
         const subject = "Neue Event-Anfrage von {{sender}}";
         const body = "Hallo {{name}},\n\nes gibt eine neue Event-Anfrage von {{sender}} für den {{datetime}}:\n\n" + (eventRequest.details || "");
         const extraParams = {
@@ -2074,13 +1959,16 @@ async function notifyEventRequester(eventRequest, subject, body, env) {
     }
 }
 
-async function getEventMessages(requestId, accessToken, env) {
-    const result = await firestoreApi(`/eventRequests/${encodeURIComponent(requestId)}/messages?orderBy=createdAt&pageSize=100`, { method: "GET" }, accessToken, env);
-    return (result.documents || []).map(document => ({ id: eventRequestId(document), ...firestoreDocument(document) }));
+async function getEventMessages(requestId, env) {
+    const result = await getPortalStore(env).query(`eventRequests/${requestId}/messages`, {
+        orderBy: [{ field: "createdAt", direction: "asc" }],
+        limit: 100
+    });
+    return result.documents.map(document => ({ id: document.id, ...document.data }));
 }
 
-async function eventRequestResponse(document, accessToken, env) {
-    const request = firestoreDocument(document);
+async function eventRequestResponse(document, env) {
+    const request = document.data;
     return {
         request: {
             id: eventRequestId(document),
@@ -2092,7 +1980,7 @@ async function eventRequestResponse(document, accessToken, env) {
             adminNote: request.adminNote || "",
             createdAt: request.createdAt
         },
-        messages: await getEventMessages(eventRequestId(document), accessToken, env)
+        messages: await getEventMessages(eventRequestId(document), env)
     };
 }
 
@@ -2105,22 +1993,21 @@ async function createEventRequest(payload, env) {
     const accessKey = createAccessKey();
     const id = crypto.randomUUID();
     const { token } = await getGoogleAccessToken(env);
-    const document = await firestoreApi(`/eventRequests?documentId=${encodeURIComponent(id)}`, {
-        method: "POST",
-        body: JSON.stringify({ fields: firestoreFields({ name, email, eventDate, details, status: "neu", adminNote: "", accessKeyHash: await hashAccessKey(accessKey), createdAt: new Date().toISOString() }) })
-    }, token, env);
-    const response = await eventRequestResponse(document, token, env);
+    const document = await getPortalStore(env).put(`eventRequests/${id}`, {
+        name, email, eventDate, details, status: "neu", adminNote: "",
+        accessKeyHash: await hashAccessKey(accessKey), createdAt: new Date().toISOString()
+    });
+    const response = await eventRequestResponse(document, env);
     await notifyEventAdmins(response.request, token, env);
     return { accessKey, ...response };
 }
 
-async function addEventMessage(requestId, sender, text, accessToken, env) {
+async function addEventMessage(requestId, sender, text, env) {
     const cleanText = eventValue(text, 2000);
     if (!cleanText) throw new Error("Die Nachricht darf nicht leer sein.");
-    await firestoreApi(`/eventRequests/${encodeURIComponent(requestId)}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ fields: firestoreFields({ sender, text: cleanText, createdAt: new Date().toISOString() }) })
-    }, accessToken, env);
+    await getPortalStore(env).put(`eventRequests/${requestId}/messages/${crypto.randomUUID()}`, {
+        sender, text: cleanText, createdAt: new Date().toISOString()
+    });
 }
 
 async function handleEventRequest(request, env) {
@@ -2128,47 +2015,197 @@ async function handleEventRequest(request, env) {
     if (payload.action === "create") return createEventRequest(payload, env);
 
     if (payload.action === "guest-status" || payload.action === "guest-message") {
-        const { token } = await getGoogleAccessToken(env);
-        const document = await findEventRequest(payload.accessKey, token, env);
+        const document = await findEventRequest(payload.accessKey, env);
         if (!document) throw new Error("Anfrage-Schlüssel nicht gefunden.");
-        if (payload.action === "guest-message") await addEventMessage(eventRequestId(document), "guest", payload.text, token, env);
-        return eventRequestResponse(document, token, env);
+        if (payload.action === "guest-message") await addEventMessage(eventRequestId(document), "guest", payload.text, env);
+        return eventRequestResponse(document, env);
     }
 
     const user = await authenticate(request, env);
-    if (!(await isAdminFromFirestore(user.payload.sub, user.token, env))) throw new Error("Nur Admins haben Zugriff auf Anfragen.");
-    const { token } = await getGoogleAccessToken(env);
+    if (!(await isAdminFromPortal(user.payload.sub, env))) throw new Error("Nur Admins haben Zugriff auf Anfragen.");
+    const store = getPortalStore(env);
     if (payload.action === "admin-list") {
-        const result = await firestoreApi("/eventRequests?orderBy=createdAt%20desc&pageSize=100", { method: "GET" }, token, env);
-        return { requests: (result.documents || []).map(document => ({ id: eventRequestId(document), ...firestoreDocument(document) })) };
+        const result = await store.query("eventRequests", {
+            orderBy: [{ field: "createdAt", direction: "desc" }],
+            limit: 100
+        });
+        return { requests: result.documents.map(document => ({ id: eventRequestId(document), ...document.data })) };
     }
     const requestId = eventValue(payload.requestId, 100);
     if (!requestId) throw new Error("Anfrage fehlt.");
-    const document = await firestoreApi(`/eventRequests/${encodeURIComponent(requestId)}`, { method: "GET" }, token, env);
-    if (payload.action === "admin-detail") return eventRequestResponse(document, token, env);
+    const document = await store.get(`eventRequests/${requestId}`);
+    if (!document) throw Object.assign(new Error("Anfrage wurde nicht gefunden."), { statusCode: 404 });
+    if (payload.action === "admin-detail") return eventRequestResponse(document, env);
     if (payload.action === "admin-message") {
-        await addEventMessage(requestId, "admin", payload.text, token, env);
-        const eventRequest = firestoreDocument(document);
+        await addEventMessage(requestId, "admin", payload.text, env);
+        const eventRequest = document.data;
         await notifyEventRequester(eventRequest, "Neue Nachricht zu deiner Event-Anfrage", `Das HüttenPortal-Team schreibt:\n\n${eventValue(payload.text, 2000)}`, env);
-        return eventRequestResponse(document, token, env);
+        return eventRequestResponse(document, env);
     }
     if (payload.action === "admin-delete") {
-        await firestoreApi(`/eventRequests/${encodeURIComponent(requestId)}`, { method: "DELETE" }, token, env);
+        await store.delete(document.path);
         return { success: true };
     }
     if (payload.action === "admin-update") {
         const status = eventValue(payload.status, 40);
         if (!new Set(["neu", "in_pruefung", "angenommen", "abgelehnt"]).has(status)) throw new Error("Ungültiger Status.");
-        await firestoreApi(`/eventRequests/${encodeURIComponent(requestId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=adminNote`, {
-            method: "PATCH",
-            body: JSON.stringify({ fields: firestoreFields({ status, adminNote: eventValue(payload.adminNote, 2000) }) })
-        }, token, env);
-        const updatedDocument = await firestoreApi(`/eventRequests/${encodeURIComponent(requestId)}`, { method: "GET" }, token, env);
-        const response = await eventRequestResponse(updatedDocument, token, env);
+        const updatedData = { ...document.data, status, adminNote: eventValue(payload.adminNote, 2000) };
+        const collectionRevision = await store.getCollectionRevision("eventRequests");
+        const committed = await store.applyWrites(
+            [{ path: document.path, revision: document.revision }],
+            [{ path: "eventRequests", revision: collectionRevision }],
+            [{ type: "update", path: document.path, data: updatedData }]
+        );
+        if (!committed) throw Object.assign(new Error("Anfrage wurde parallel geändert. Bitte erneut versuchen."), { statusCode: 409 });
+        const updatedDocument = await store.get(document.path);
+        const response = await eventRequestResponse(updatedDocument, env);
         await notifyEventRequester(response.request, "Status deiner Event-Anfrage wurde aktualisiert", `Neuer Status: ${response.request.status}${response.request.adminNote ? `\n\nNachricht vom Team:\n${response.request.adminNote}` : ""}`, env);
         return response;
     }
     throw new Error("Unbekannte Anfrage.");
+}
+
+export async function handlePortalDatabase(request, env, authenticatedUser, createStore = getPortalStore) {
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > 1_500_000) {
+        return json({ error: "Datenbankanfrage ist zu groß" }, 413, request, env);
+    }
+
+    let body;
+    try {
+        body = JSON.parse(rawBody);
+    } catch {
+        return json({ error: "Ungültige JSON-Anfrage" }, 400, request, env);
+    }
+
+    const uid = authenticatedUser.payload?.sub;
+    if (!uid) return json({ error: "Authentifizierung fehlgeschlagen" }, 401, request, env);
+    const user = { uid, payload: authenticatedUser.payload };
+    let store;
+    try {
+        store = createStore(env);
+    } catch (error) {
+        return json({ error: error.message }, 503, request, env);
+    }
+    const adminCache = new Map();
+    const policyReadVersions = new Map();
+    const policyStore = new Proxy(store, {
+        get(target, property) {
+            if (property === "get") {
+                return async path => {
+                    const document = await target.get(path);
+                    policyReadVersions.set(path, document?.revision ?? null);
+                    return document;
+                };
+            }
+            const value = Reflect.get(target, property, target);
+            return typeof value === "function" ? value.bind(target) : value;
+        }
+    });
+
+    try {
+        if (body?.action === "get") {
+            documentPathParts(body.path);
+            const document = await policyStore.get(body.path);
+            if (!(await canReadPortalDocument(policyStore, body.path, document, user, adminCache))) {
+                return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
+            }
+            return json({ document }, 200, request, env);
+        }
+
+        if (body?.action === "query") {
+            const result = await store.query(body.collectionPath, {
+                filters: body.filters || [],
+                orderBy: body.orderBy || [],
+                limit: body.limit,
+                cursor: body.cursor || null
+            });
+            const documents = [];
+            for (const document of result.documents) {
+                if (!(await canReadPortalDocument(policyStore, document.path, document, user, adminCache))) {
+                    return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
+                }
+                documents.push(document);
+            }
+            return json({ documents, collectionRevision: result.collectionRevision }, 200, request, env);
+        }
+
+        const isTransaction = body?.action === "transaction";
+        const isBatch = body?.action === "batch";
+        const isWrite = body?.action === "write";
+        if (!isTransaction && !isBatch && !isWrite) {
+            return json({ error: "Unbekannte Datenbankaktion" }, 400, request, env);
+        }
+
+        const writes = isWrite ? [body.write] : body.writes;
+        if (!Array.isArray(writes) || writes.length > 500 || (isWrite && writes.length !== 1)) {
+            return json({ error: "Ungültige Anzahl an Schreibvorgängen" }, 400, request, env);
+        }
+        const seenPaths = new Set();
+        const commitTime = new Date().toISOString();
+        const preparedWrites = [];
+        const expectedDocuments = new Map();
+        const expectedCollections = new Map();
+
+        if (isTransaction) {
+            if (!Array.isArray(body.readVersions) || !Array.isArray(body.collectionVersions)) {
+                return json({ error: "Ungültige Transaktionsversionen" }, 400, request, env);
+            }
+            for (const expected of body.readVersions) {
+                documentPathParts(expected?.path);
+                if (expected.revision !== null && (!Number.isInteger(expected.revision) || expected.revision < 1)) {
+                    return json({ error: "Ungültige Dokumentrevision" }, 400, request, env);
+                }
+                expectedDocuments.set(expected.path, expected.revision);
+            }
+            for (const expected of body.collectionVersions) {
+                const path = expected?.path;
+                if (typeof path !== "string" || !Number.isInteger(expected.revision) || expected.revision < 0) {
+                    return json({ error: "Ungültige Collection-Revision" }, 400, request, env);
+                }
+                expectedCollections.set(path, expected.revision);
+            }
+        }
+
+        for (const write of writes) {
+            documentPathParts(write?.path);
+            if (seenPaths.has(write.path)) return json({ error: "Ein Dokument darf pro Batch nur einmal geändert werden" }, 400, request, env);
+            seenPaths.add(write.path);
+            if (!["set", "update", "delete"].includes(write.type)) return json({ error: "Ungültiger Schreibtyp" }, 400, request, env);
+            if (write.type !== "delete" && (typeof write.merge !== "undefined" && typeof write.merge !== "boolean")) {
+                return json({ error: "Ungültige Schreiboptionen" }, 400, request, env);
+            }
+            const before = await policyStore.get(write.path);
+            const data = applyPortalWrite(write, before?.data || null, commitTime);
+            const normalized = { type: write.type, path: write.path, data, merge: write.merge === true, commitTime };
+            preparedWrites.push({ normalized, before });
+            const parts = documentPathParts(write.path);
+            if (!expectedDocuments.has(write.path)) expectedDocuments.set(write.path, before?.revision ?? null);
+            if (!expectedCollections.has(parts.collectionPath)) {
+                expectedCollections.set(parts.collectionPath, await store.getCollectionRevision(parts.collectionPath));
+            }
+        }
+
+        const policyWrites = preparedWrites.map(({ normalized }) => normalized);
+        for (const { normalized, before } of preparedWrites) {
+            await authorizePortalWrite(policyStore, user, normalized, before, policyWrites, adminCache);
+        }
+
+        if (!writes.length) return json({ committed: true }, 200, request, env);
+        for (const [path, revision] of policyReadVersions) {
+            if (!expectedDocuments.has(path)) expectedDocuments.set(path, revision);
+        }
+        const committed = await store.applyWrites(
+            [...expectedDocuments].map(([path, revision]) => ({ path, revision })),
+            [...expectedCollections].map(([path, revision]) => ({ path, revision })),
+            policyWrites.map(({ type, path, data }) => ({ type, path, data }))
+        );
+        if (!committed) return json({ error: "Daten wurden parallel geändert; bitte erneut versuchen", conflict: true }, 409, request, env);
+        return json({ committed: true }, 200, request, env);
+    } catch (error) {
+        const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);
+        return json({ error: status >= 500 ? "Datenbankanfrage fehlgeschlagen" : error.message }, status, request, env);
+    }
 }
 
 export default {
@@ -2187,7 +2224,7 @@ export default {
         }
 
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", aiAssistant: "/ai/chat" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
@@ -2195,7 +2232,7 @@ export default {
             ? !["GET", "DELETE"].includes(request.method)
             : mediaRoute
                 ? !["GET", "DELETE"].includes(request.method)
-                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
+                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -2234,6 +2271,10 @@ export default {
             user = await authenticate(request, env);
         } catch {
             return json({ error: "Authentifizierung fehlgeschlagen" }, 401, request, env);
+        }
+
+        if (url.pathname === "/database") {
+            return await handlePortalDatabase(request, env, user);
         }
 
         if (url.pathname === "/calendar-feed-link") {
@@ -2365,7 +2406,7 @@ export default {
                 return json({ error: "Das Bild darf höchstens 10 MB groß sein" }, 413, request, env);
             }
             if (["blog", "achievement"].includes(purpose) &&
-                !(await isAdminFromFirestore(user.payload.sub, user.token, env))) {
+                !(await isAdminFromPortal(user.payload.sub, env))) {
                 return json({ error: "Nur Admins dürfen Blog- und Auszeichnungsbilder hochladen" }, 403, request, env);
             }
             const suppliedId = formData.get("assetId");

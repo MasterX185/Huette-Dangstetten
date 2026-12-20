@@ -4,7 +4,7 @@ import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { Readable } from "node:stream";
-import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 const endpoint = "https://worker.example";
 const origin = "https://portal.example.com";
@@ -22,11 +22,27 @@ function document(name, fields) {
     return { name, fields: encodeFields(fields) };
 }
 
+function decodeField(value) {
+    if (value.stringValue !== undefined) return value.stringValue;
+    if (value.booleanValue !== undefined) return value.booleanValue;
+    if (value.arrayValue) return (value.arrayValue.values || []).map(decodeField);
+    return null;
+}
+
+function portalDocument(document) {
+    const path = document.name.split("/documents/").at(-1);
+    return {
+        path,
+        collectionPath: path.split("/").slice(0, -1).join("/"),
+        id: path.split("/").at(-1),
+        data: Object.fromEntries(Object.entries(document.fields).map(([key, value]) => [key, decodeField(value)])),
+        revision: 1
+    };
+}
+
 test("member calendar feed link is private and includes only invitations visible to that member", async () => {
     const { privateKey: firebasePrivateKey, publicKey: firebasePublicKey } = await generateKeyPair("RS256");
     const firebaseJwk = { ...(await exportJWK(firebasePublicKey)), kid: "calendar-feed-test-key", use: "sig", alg: "RS256" };
-    const { privateKey: servicePrivateKey } = await generateKeyPair("RS256");
-    const servicePrivateKeyPem = await exportPKCS8(servicePrivateKey);
     const memberUid = "calendar-member:2026";
     const adminUid = "calendar-admin";
     const makeFirebaseToken = uid => new SignJWT({})
@@ -83,13 +99,52 @@ test("member calendar feed link is private and includes only invitations visible
         [memberUid, { role: "user", email: "member@example.com" }],
         [adminUid, { role: "admin", email: "admin@example.com" }]
     ]);
+    const portalDocuments = new Map([
+        ...[...invitations, ...calendarEvents, ...targetedCalendarEvents].map(value => {
+            const parsed = portalDocument(value);
+            return [parsed.path, parsed];
+        }),
+        ...[...userProfiles].map(([uid, data]) => {
+            const path = `users/${uid}`;
+            return [path, { path, collectionPath: "users", id: uid, data, revision: 1 }];
+        })
+    ]);
+    const portalStore = {
+        async get(path) {
+            if (path.startsWith("calendarFeedTokens/")) return storedFeedTokens.get(path.split("/").at(-1)) || null;
+            return portalDocuments.get(path) || null;
+        },
+        async put(path, data) {
+            const document = { path, collectionPath: path.split("/").slice(0, -1).join("/"), id: path.split("/").at(-1), data, revision: 1 };
+            if (path.startsWith("calendarFeedTokens/")) storedFeedTokens.set(document.id, document);
+            else portalDocuments.set(path, document);
+            return document;
+        },
+        async getCollectionRevision() { return 1; },
+        async query(collectionPath, { filters = [], orderBy = [], limit = 1000, cursor = null } = {}) {
+            let documents = [...portalDocuments.values()].filter(document => document.collectionPath === collectionPath);
+            documents = documents.filter(document => filters.every(filter => {
+                const actual = document.data[filter.field];
+                if (filter.op === "array-contains") return Array.isArray(actual) && actual.includes(filter.value);
+                return actual === filter.value;
+            }));
+            if (orderBy.length) {
+                const { field, direction } = orderBy[0];
+                documents.sort((left, right) => (left.data[field] || "").localeCompare(right.data[field] || "") * (direction === "desc" ? -1 : 1));
+            } else {
+                documents.sort((left, right) => left.id.localeCompare(right.id));
+            }
+            if (cursor) {
+                const index = documents.findIndex(document => document.path === cursor.path);
+                if (index >= 0) documents = documents.slice(index + 1);
+            }
+            return { documents: documents.slice(0, limit), collectionRevision: 1 };
+        }
+    };
     const env = {
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
-        FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
-            client_email: "calendar-feed@example.iam.gserviceaccount.com",
-            private_key: servicePrivateKeyPem
-        })
+        __PORTAL_STORE: portalStore
     };
     const originalFetch = globalThis.fetch;
     const originalHttpsGet = https.get;
@@ -105,58 +160,7 @@ test("member calendar feed link is private and includes only invitations visible
         return request;
     };
     syncBuiltinESMExports();
-    globalThis.fetch = async (url, options = {}) => {
-        const requestUrl = String(url);
-        if (requestUrl === "https://oauth2.googleapis.com/token") {
-            return new Response(JSON.stringify({ access_token: "firestore-service-token" }), { status: 200 });
-        }
-        const firestoreUrl = new URL(requestUrl);
-        if (firestoreUrl.pathname.includes("/documents/users/")) {
-            const uid = decodeURIComponent(firestoreUrl.pathname.split("/").pop());
-            const profile = userProfiles.get(uid);
-            return profile
-                ? new Response(JSON.stringify(document(`users/${uid}`, profile)), { status: 200 })
-                : new Response(JSON.stringify({ error: { message: "Not found" } }), { status: 404 });
-        }
-        if (firestoreUrl.pathname.includes("/documents/calendarFeedTokens/") && options.method === "GET") {
-            const uid = decodeURIComponent(firestoreUrl.pathname.split("/").pop());
-            const tokenDocument = storedFeedTokens.get(uid);
-            return tokenDocument
-                ? new Response(JSON.stringify(tokenDocument), { status: 200 })
-                : new Response(JSON.stringify({ error: { message: "Not found" } }), { status: 404 });
-        }
-        if (requestUrl.includes("/documents/calendarFeedTokens?") && options.method === "POST") {
-            const tokenDocument = JSON.parse(options.body);
-            const uid = firestoreUrl.searchParams.get("documentId");
-            storedFeedTokens.set(uid, {
-                name: `projects/project/databases/(default)/documents/calendarFeedTokens/${uid}`,
-                fields: tokenDocument.fields
-            });
-            return new Response(JSON.stringify(storedFeedTokens.get(uid)), { status: 200 });
-        }
-        if (firestoreUrl.pathname.endsWith("/documents/invitations") && options.method === "GET") {
-            return new Response(JSON.stringify({ documents: invitations }), { status: 200 });
-        }
-        if (firestoreUrl.pathname.endsWith("/documents/calendarEvents") && options.method === "GET") {
-            return new Response(JSON.stringify({ documents: calendarEvents }), { status: 200 });
-        }
-        if (firestoreUrl.pathname.endsWith("/documents/targetedCalendarEvents") && options.method === "GET") {
-            return new Response(JSON.stringify({ documents: targetedCalendarEvents }), { status: 200 });
-        }
-        if (requestUrl.endsWith("/documents:runQuery")) {
-            const body = JSON.parse(options.body);
-            const collectionId = body.structuredQuery.from[0].collectionId;
-            const filter = body.structuredQuery.where.fieldFilter;
-            const expected = filter.value.stringValue;
-            const source = collectionId === "targetedCalendarEvents" ? targetedCalendarEvents : invitations;
-            const matches = source.filter(invitation => {
-                const values = invitation.fields[filter.field.fieldPath]?.arrayValue?.values || [];
-                return values.some(value => value.stringValue === expected);
-            });
-            return new Response(JSON.stringify(matches.map(invitation => ({ document: invitation }))), { status: 200 });
-        }
-        throw new Error(`Unexpected fetch: ${requestUrl}`);
-    };
+    globalThis.fetch = async url => { throw new Error(`Unexpected network fetch: ${url}`); };
 
     try {
         const { default: worker } = await import("../src/index.js");
@@ -171,7 +175,7 @@ test("member calendar feed link is private and includes only invitations visible
         const parsedFeedUrl = new URL(feedUrl);
         assert.equal(parsedFeedUrl.pathname, "/calendar-feed");
         assert.equal(parsedFeedUrl.searchParams.get("uid"), memberUid);
-        const storedHash = storedFeedTokens.get(memberUid).fields.tokenHash.stringValue;
+        const storedHash = storedFeedTokens.get(memberUid).data.tokenHash;
         assert.notEqual(storedHash, parsedFeedUrl.searchParams.get("token"));
 
         const feedResponse = await worker.fetch(new Request(feedUrl), env);

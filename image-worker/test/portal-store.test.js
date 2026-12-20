@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createPortalStore, documentPathParts, normalizeCollectionPath } from "../src/portal-store.js";
+
+test("parses root and nested Firestore document paths", () => {
+    assert.deepEqual(documentPathParts("users/user-1"), {
+        collectionPath: "users",
+        documentId: "user-1"
+    });
+    assert.deepEqual(documentPathParts("blogs/post-1/comments/comment-1"), {
+        collectionPath: "blogs/post-1/comments",
+        documentId: "comment-1"
+    });
+});
+
+test("rejects malformed document and collection paths", () => {
+    for (const path of ["", "/users/user-1", "users/", "users", "users//user-1", "users/../private"]) {
+        assert.throws(() => documentPathParts(path), TypeError);
+    }
+    for (const path of ["", "/users", "users/", "users/user-1/comments/user-2", "users//comments"]) {
+        assert.throws(() => normalizeCollectionPath(path), TypeError);
+    }
+});
+
+test("validates document data and collection limits before querying", async () => {
+    const calls = [];
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (...args) => {
+            calls.push(args);
+            return [];
+        }
+    }));
+
+    await assert.rejects(() => store.put("users/user-1", []), TypeError);
+    await assert.rejects(() => store.list("users", 0), RangeError);
+    await assert.rejects(() => store.list("users", 5001), RangeError);
+    assert.equal(calls.length, 0);
+});
+
+test("uses parameterized SQL for reads, writes, collection queries, and deletes", async () => {
+    const calls = [];
+    const inserted = {
+        document_path: "users/user-1",
+        collection_path: "users",
+        document_id: "user-1",
+        data: { name: "Member" },
+        revision: "1",
+        updated_at: "2026-01-01T00:00:00Z"
+    };
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            return statement.startsWith("INSERT") ? [inserted] : [];
+        }
+    }));
+
+    const saved = await store.put("users/user-1", { name: "Member" });
+    assert.deepEqual(saved, {
+        path: "users/user-1",
+        collectionPath: "users",
+        id: "user-1",
+        data: { name: "Member" },
+        revision: 1,
+        updatedAt: "2026-01-01T00:00:00Z"
+    });
+    await store.get("users/user-1");
+    await store.list("users", 25);
+    assert.equal(await store.delete("users/user-1"), false);
+
+    assert.equal(calls.length, 4);
+    assert.ok(calls.every(call => !call.statement.includes("user-1")));
+    assert.deepEqual(calls[0].parameters, ["users/user-1", "users", "user-1", JSON.stringify({ name: "Member" })]);
+    assert.deepEqual(calls[2].parameters, ["users", 25]);
+});
+
+test("requires a worker DATABASE_URL", () => {
+    assert.throws(() => createPortalStore({}), /DATABASE_URL/);
+});
+
+test("filters, orders, paginates, and returns a collection revision", async () => {
+    const calls = [];
+    const documents = [
+        { document_path: "messages/1", collection_path: "messages", document_id: "1", data: { createdAt: "2026-01-01T00:00:00.000Z", tags: ["chat"] }, revision: "1" },
+        { document_path: "messages/2", collection_path: "messages", document_id: "2", data: { createdAt: "2026-02-01T00:00:00.000Z", tags: ["chat", "important"] }, revision: "2" },
+        { document_path: "messages/3", collection_path: "messages", document_id: "3", data: { createdAt: "2026-03-01T00:00:00.000Z", tags: ["other"] }, revision: "3" }
+    ];
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            if (statement.includes("FROM portal_documents")) return documents;
+            return [{ revision: "7" }];
+        }
+    }));
+
+    const firstPage = await store.query("messages", {
+        filters: [{ field: "tags", op: "array-contains", value: "chat" }],
+        orderBy: [{ field: "createdAt", direction: "desc" }],
+        limit: 1
+    });
+    assert.deepEqual(firstPage.documents.map(document => document.id), ["2"]);
+    assert.equal(firstPage.collectionRevision, 7);
+
+    const secondPage = await store.query("messages", {
+        filters: [{ field: "tags", op: "array-contains", value: "chat" }],
+        orderBy: [{ field: "createdAt", direction: "desc" }],
+        limit: 1,
+        cursor: { path: "messages/2", id: "2", data: documents[1].data }
+    });
+    assert.deepEqual(secondPage.documents.map(document => document.id), ["1"]);
+    assert.equal(calls.length, 4);
+});
+
+test("applies optimistic writes atomically with JSON document data", async () => {
+    let call;
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            call = { statement, parameters };
+            return [{ committed: true }];
+        }
+    }));
+
+    assert.equal(await store.applyWrites(
+        [{ path: "users/user-1", revision: 3 }],
+        [{ path: "users", revision: 9 }],
+        [{ type: "update", path: "users/user-1", data: { role: "user" } }]
+    ), true);
+    assert.match(call.statement, /portal_apply_document_writes/);
+    assert.deepEqual(JSON.parse(call.parameters[0]), [{ path: "users/user-1", revision: 3 }]);
+    assert.deepEqual(JSON.parse(call.parameters[2]), [{ type: "update", path: "users/user-1", data: { role: "user" } }]);
+});
+
+test("compares exported and new timestamp offsets as the same instant", async () => {
+    const records = [
+        { document_path: "messages/old", collection_path: "messages", document_id: "old", data: { createdAt: "2026-01-01T00:00:00.000+00:00" }, revision: "1" },
+        { document_path: "messages/new", collection_path: "messages", document_id: "new", data: { createdAt: "2026-01-01T02:00:00.000+02:00" }, revision: "1" },
+        { document_path: "messages/future", collection_path: "messages", document_id: "future", data: { createdAt: "2026-01-01T01:00:00.000Z" }, revision: "1" }
+    ];
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async statement => statement.includes("FROM portal_documents") ? records : []
+    }));
+
+    const equalInstant = await store.query("messages", {
+        filters: [{ field: "createdAt", op: "==", value: "2026-01-01T00:00:00.000Z" }]
+    });
+    const newerThanInstant = await store.query("messages", {
+        filters: [{ field: "createdAt", op: ">", value: "2026-01-01T00:00:00.000Z" }]
+    });
+
+    assert.deepEqual(equalInstant.documents.map(document => document.id), ["new", "old"]);
+    assert.deepEqual(newerThanInstant.documents.map(document => document.id), ["future"]);
+});
+
+test("orders timestamp values with sub-millisecond precision", async () => {
+    const records = [
+        { document_path: "messages/first", collection_path: "messages", document_id: "first", data: { createdAt: "2026-01-01T00:00:00.123456Z" }, revision: "1" },
+        { document_path: "messages/second", collection_path: "messages", document_id: "second", data: { createdAt: "2026-01-01T00:00:00.123457Z" }, revision: "1" }
+    ];
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async statement => statement.includes("FROM portal_documents") ? records : []
+    }));
+
+    const result = await store.query("messages", {
+        filters: [{ field: "createdAt", op: ">", value: "2026-01-01T00:00:00.123456Z" }]
+    });
+    assert.deepEqual(result.documents.map(document => document.id), ["second"]);
+});

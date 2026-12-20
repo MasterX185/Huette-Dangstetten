@@ -32,7 +32,15 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             client_email: "calendar-writer@example.iam.gserviceaccount.com",
             private_key: servicePrivateKeyPem
         }),
-        GOOGLE_CALENDAR_ID: "huttenfest@example.group.calendar.google.com"
+        GOOGLE_CALENDAR_ID: "huttenfest@example.group.calendar.google.com",
+        __PORTAL_STORE: {
+            async get(path) {
+                const uid = path.split("/").at(-1);
+                return path.startsWith("users/")
+                    ? { path, data: { role: uid === "calendar-admin" ? "admin" : "user" }, revision: 1 }
+                    : null;
+            }
+        }
     };
     const originalFetch = globalThis.fetch;
     const originalHttpsGet = https.get;
@@ -54,10 +62,6 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
     syncBuiltinESMExports();
     globalThis.fetch = async (url, options = {}) => {
         const requestUrl = String(url);
-        if (requestUrl.includes(`/documents/users/`)) {
-            const uid = decodeURIComponent(requestUrl.split("/").at(-1));
-            return new Response(JSON.stringify({ fields: { role: { stringValue: uid === "calendar-admin" ? "admin" : "user" } } }), { status: 200 });
-        }
         if (requestUrl === "https://oauth2.googleapis.com/token") {
             tokenRequest = new URLSearchParams(options.body);
             return new Response(JSON.stringify({ access_token: "google-calendar-access-token" }), { status: 200 });
