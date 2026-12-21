@@ -5,9 +5,13 @@ import { handlePortalDatabase } from "../src/index.js";
 function createStore(initialDocuments = {}, { conflict = false } = {}) {
     const documents = new Map(Object.entries(initialDocuments));
     const writes = [];
+    const receipts = new Map();
     return {
         documents,
         writes,
+        async getMutationReceipt(ownerUid, requestId) {
+            return receipts.get(`${ownerUid}:${requestId}`) || null;
+        },
         async get(path) {
             return documents.get(path) || null;
         },
@@ -41,6 +45,15 @@ function createStore(initialDocuments = {}, { conflict = false } = {}) {
                 }
             }
             return true;
+        },
+        async applyIdempotentWrites(ownerUid, requestId, requestHash, expectedDocuments, expectedCollections, batch) {
+            const key = `${ownerUid}:${requestId}`;
+            const existingHash = receipts.get(key);
+            if (existingHash) return existingHash === requestHash ? "duplicate" : "conflict";
+            const committed = await this.applyWrites(expectedDocuments, expectedCollections, batch);
+            if (!committed) return "conflict";
+            receipts.set(key, requestHash);
+            return "committed";
         }
     };
 }
@@ -294,4 +307,35 @@ test("database endpoint includes the admin profile in the authorization compare-
 
     assert.equal(response.status, 200);
     assert.ok(store.writes[0].expectedDocuments.some(expected => expected.path === "users/admin-1" && expected.revision === 5));
+});
+
+test("database endpoint applies retried offline writes once and rejects reused request IDs", async () => {
+    const store = createStore({
+        "users/member-1": {
+            path: "users/member-1",
+            collectionPath: "users",
+            id: "member-1",
+            data: { role: "user", name: "Before" },
+            revision: 1
+        }
+    });
+    const mutation = {
+        action: "write",
+        requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        write: { type: "update", path: "users/member-1", data: { name: "After" } }
+    };
+
+    const first = await handlePortalDatabase(request(mutation), {}, member, () => store);
+    const retry = await handlePortalDatabase(request(mutation), {}, member, () => store);
+    const reusedId = await handlePortalDatabase(request({
+        ...mutation,
+        write: { type: "update", path: "users/member-1", data: { name: "Different" } }
+    }), {}, member, () => store);
+
+    assert.equal(first.status, 200);
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json()).duplicate, true);
+    assert.equal(reusedId.status, 409);
+    assert.equal(store.writes.length, 1);
+    assert.equal(store.documents.get("users/member-1").data.name, "After");
 });

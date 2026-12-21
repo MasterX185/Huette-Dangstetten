@@ -160,6 +160,34 @@ test("applies optimistic writes atomically with JSON document data", async () =>
     assert.deepEqual(JSON.parse(call.parameters[2]), [{ type: "update", path: "users/user-1", data: { role: "user" } }]);
 });
 
+test("stores idempotency receipts with the authenticated owner and write hash", async () => {
+    const calls = [];
+    const hash = "a".repeat(64);
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            if (statement.startsWith("SELECT request_hash")) return [{ request_hash: hash }];
+            return [{ result: "committed" }];
+        }
+    }));
+
+    assert.equal(await store.getMutationReceipt("member-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), hash);
+    assert.equal(await store.applyIdempotentWrites(
+        "member-1",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        hash,
+        [{ path: "users/member-1", revision: 1 }],
+        [],
+        [{ type: "update", path: "users/member-1", data: { name: "Offline" } }]
+    ), "committed");
+
+    assert.match(calls[0].statement, /portal_mutation_receipts/);
+    assert.deepEqual(calls[0].parameters, ["member-1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]);
+    assert.match(calls[1].statement, /portal_apply_idempotent_document_writes/);
+    assert.equal(calls[1].parameters[0], "member-1");
+    assert.equal(calls[1].parameters[2], hash);
+});
+
 test("compares exported and new timestamp offsets as the same instant", async () => {
     const records = [
         { document_path: "messages/old", collection_path: "messages", document_id: "old", data: { createdAt: "2026-01-01T00:00:00.000+00:00" }, revision: "1" },

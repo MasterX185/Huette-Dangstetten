@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    checkForNativeAppUpdate,
+    compareReleaseVersions,
+    getAvailableAppUpdate,
+    getLatestAndroidApk,
+    getReleaseApk,
+    parseReleaseVersion
+} from '../app-updates.mjs';
+
+const latestRelease = {
+    tag_name: 'v1.4.0',
+    html_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/tag/v1.4.0',
+    assets: [{
+        name: 'huettenportal.apk',
+        state: 'uploaded',
+        browser_download_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/download/v1.4.0/huettenportal.apk'
+    }]
+};
+
+test('parses and compares stable GitHub release versions', () => {
+    assert.deepEqual(parseReleaseVersion('v1.4.0'), [1, 4, 0]);
+    assert.equal(compareReleaseVersions('v1.4.0', '1.3.9'), 1);
+    assert.equal(compareReleaseVersions('1.4.0', 'v1.4.0'), 0);
+    assert.equal(compareReleaseVersions('latest', '1.4.0'), null);
+});
+
+test('accepts only a newer release with the expected APK from this repository', () => {
+    assert.equal(getAvailableAppUpdate(latestRelease, '1.3.9').version, 'v1.4.0');
+    assert.equal(getAvailableAppUpdate(latestRelease, '1.4.0'), null);
+    assert.equal(getAvailableAppUpdate({ ...latestRelease, assets: [{
+        ...latestRelease.assets[0],
+        browser_download_url: 'https://example.com/huettenportal.apk'
+    }] }, '1.3.9'), null);
+    assert.equal(getAvailableAppUpdate({ ...latestRelease, prerelease: true }, '1.3.9'), null);
+});
+
+test('finds the latest Android APK for browser downloads without requiring a newer installed version', async () => {
+    assert.equal(getReleaseApk(latestRelease).version, 'v1.4.0');
+    const apk = await getLatestAndroidApk({
+        fetchImpl: async () => ({ ok: true, json: async () => latestRelease })
+    });
+    assert.equal(apk.downloadUrl, latestRelease.assets[0].browser_download_url);
+    assert.equal(getReleaseApk({ ...latestRelease, assets: [{
+        ...latestRelease.assets[0],
+        browser_download_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/download/v1.4.0/other.apk'
+    }] }), null);
+});
+
+test('does not contact GitHub or prompt when running in a browser', async () => {
+    let fetched = false;
+    const result = await checkForNativeAppUpdate({
+        isNative: false,
+        fetchImpl: async () => { fetched = true; },
+        confirmUpdate: () => assert.fail('Browser must not show an update prompt')
+    });
+    assert.equal(result, null);
+    assert.equal(fetched, false);
+});
+
+test('prompts native installs and starts download only after user confirmation', async () => {
+    let requestedUrl = '';
+    let prompt = '';
+    const result = await checkForNativeAppUpdate({
+        installedVersion: '1.3.9',
+        isNative: true,
+        fetchImpl: async () => ({ ok: true, json: async () => latestRelease }),
+        confirmUpdate: message => { prompt = message; return true; },
+        installUpdate: async url => { requestedUrl = url; }
+    });
+    assert.equal(result.downloadStarted, true);
+    assert.match(prompt, /1\.4\.0/);
+    assert.equal(requestedUrl, latestRelease.assets[0].browser_download_url);
+});
+
+test('reports when the latest release has no APK or no newer version', async () => {
+    const reasons = [];
+    await checkForNativeAppUpdate({
+        installedVersion: '1.4.0',
+        isNative: true,
+        fetchImpl: async () => ({ ok: true, json: async () => latestRelease }),
+        onNoUpdate: result => reasons.push(result.reason)
+    });
+    await checkForNativeAppUpdate({
+        installedVersion: '1.3.9',
+        isNative: true,
+        fetchImpl: async () => ({ ok: true, json: async () => ({ ...latestRelease, assets: [] }) }),
+        onNoUpdate: result => reasons.push(result.reason)
+    });
+    assert.deepEqual(reasons, ['up-to-date', 'missing-apk']);
+});

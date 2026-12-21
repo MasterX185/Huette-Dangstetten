@@ -6,6 +6,10 @@ Die Startseite fasst ungelesene Chats, unbeantwortete Einladungen, kommende Term
 
 Bei der ersten Registrierung führt dich eine kurze, überspringbare Tour mit Hinweisen durch Startseite, Einladungen, Chat und Hilfe.
 
+## Android-App
+
+Unter **Einstellungen → Android-App** kannst du im Browser die aktuelle APK aus dem GitHub-Release herunterladen. In der installierten Android-App prüft dieselbe Schaltfläche, ob eine neuere Version verfügbar ist, und übergibt den Download nach deiner Zustimmung an den Android-Installer. Android verlangt gegebenenfalls, dass du Installationen aus dieser Quelle erlaubst, und fragt vor dem Installieren noch einmal nach. Der Browser zeigt keine Update-Popups; dort öffnet die Schaltfläche den APK-Download oder – solange das Release noch kein APK enthält – die Release-Seite.
+
 ## Design und Darstellung
 
 Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein persönliches Design. Insgesamt gibt es **229 Designs**: 29 fest gestaltete und 200 zusätzliche Designs. Die Designauswahl wird mit deinem Nutzerkonto gespeichert. Der helle oder dunkle Modus ist eine getrennte Darstellungseinstellung und wird im jeweiligen Browser gespeichert.
@@ -35,7 +39,7 @@ Im Blog veröffentlicht das Team Neuigkeiten. Neue Beiträge können entsprechen
 
 Mitglieder können einen Blogbeitrag mit einer der angebotenen Reaktionen versehen und Kommentare mit bis zu 1.000 Zeichen schreiben. Eigene Kommentare lassen sich löschen; Admins können Kommentare moderieren. Reaktionen und Kommentare werden am jeweiligen Beitrag gespeichert und sind für angemeldete Mitglieder sichtbar.
 
-Angemeldete Mitglieder können Fotos, Videos und Dateien zu Festen und Highlights hochladen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Die hochladende Person und Administratoren können ein Medium löschen. Bilder werden im privaten GitHub-Fotorepository gespeichert; Videos und Dateien liegen als private GitHub-Release-Assets vor und werden über den Worker ausgeliefert. Sie landen dadurch nicht in der Git-Dateihistorie. Dateien, die nicht als bekannte Videoformate abgespielt werden, werden als Download bereitgestellt. Ältere Bilder bei externen Anbietern werden nicht automatisch migriert.
+Angemeldete Mitglieder können Fotos, Videos und Dateien zu Festen und Highlights hochladen. Bilder sind bis 10 MB, Videos bis 50 MB und sonstige Dateien bis 25 MB erlaubt. Die hochladende Person und Administratoren können ein Medium löschen. Fotoalbum-Medien und Videos/Dateien werden privat in Backblaze B2 gespeichert und ausschließlich über den authentifizierten Worker ausgeliefert. Profilbilder und Bloggrafiken liegen in Neon Object Storage. Nicht migrierte Altdateien können vorübergehend noch über den GitHub-Fallback oder bestehende externe Referenzen geladen werden; ältere Dateien werden nicht automatisch migriert.
 
 Administratoren können im Blog neben Bildern auch Videos und Dateien hochladen. Videos und Dateien werden als Link in den Beitrag eingefügt und benötigen eine Anmeldung zum Abruf.
 

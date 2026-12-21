@@ -1,4 +1,5 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { initializeApp } from "firebase/app";
+import { Capacitor } from "@capacitor/core";
 import {
     getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
@@ -7,27 +8,69 @@ import {
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail,
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+} from "firebase/auth";
+import { getDatabase, ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
+import { getMessaging, getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
+import flatpickr from "flatpickr";
+import "flatpickr/dist/flatpickr.min.css";
+import { German as germanDateLocale } from "flatpickr/dist/l10n/de.js";
+import * as L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import { renderMarkdownBlocks } from './markdown.mjs';
+import { checkForNativeAppUpdate, getLatestAndroidApk, LATEST_RELEASE_PAGE } from './app-updates.mjs';
+import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
+import { initializeOfflineStatus } from './offline-status.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
-    runTransaction
+    runTransaction, syncPendingWrites, refreshCachedReads
 } from "./neon-firestore.mjs";
-import {
-    getDatabase, ref, set, remove, onDisconnect, onValue, push,
-    serverTimestamp as realtimeServerTimestamp
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
-import {
-    getMessaging, getToken, onMessage, isSupported as isMessagingSupported
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging.js";
 import { dispatchNotifications } from "./notifications.js";
+import { getNativeSpeechTranscript, getSafeNotificationUrl, mergePushToken, registerNativePushNotifications } from './native-app-features.mjs';
 import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignLayout, getDesignPalette } from './design-presets.mjs';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
     initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
 } from "./private-images.js";
+
+initializeOfflineStatus();
+void checkForNativeAppUpdate({ installedVersion: __HUETTENPORTAL_APP_VERSION__ });
+
+document.getElementById('download-app-update-btn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('app-update-status');
+    button.disabled = true;
+    if (status) status.textContent = 'Prüfe die veröffentlichte Android-Version …';
+    try {
+        if (Capacitor.isNativePlatform()) {
+            const update = await checkForNativeAppUpdate({
+                installedVersion: __HUETTENPORTAL_APP_VERSION__,
+                onNoUpdate: ({ reason, release, installedVersion }) => {
+                    if (!status) return;
+                    status.textContent = reason === 'missing-apk'
+                        ? `Im GitHub-Release ${release?.tag_name || ''} ist noch keine APK verfügbar.`
+                        : `Keine neuere APK verfügbar. Installierte Version: ${installedVersion}.`;
+                },
+                onError: error => {
+                    if (status) status.textContent = `Updateprüfung fehlgeschlagen: ${error.message}`;
+                }
+            });
+            if (update && !update.downloadStarted && status) {
+                status.textContent = `Version ${update.version} ist verfügbar. Bestätige den Android-Installationsdialog, um fortzufahren.`;
+            } else if (update?.downloadStarted && status) {
+                status.textContent = `HüttenPortal ${update.version} wurde an den Android-Installer übergeben.`;
+            }
+        } else {
+            const apk = await getLatestAndroidApk();
+            window.location.assign(apk?.downloadUrl || LATEST_RELEASE_PAGE);
+        }
+    } catch (error) {
+        if (status) status.textContent = `APK konnte nicht geöffnet werden: ${error.message}`;
+    } finally {
+        button.disabled = false;
+    }
+});
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -130,6 +173,7 @@ const realtimeDb = getDatabase(app);
 
 let isRegistering = false;
 let currentUserData = null;
+let observedAuthenticatedUid = null;
 let usersList = [];
 let tagsList = [];
 let templatesList = [];
@@ -211,6 +255,8 @@ let activeChatMessages = [];
 let activeChatPolls = [];
 let replyingToChatMessage = null;
 let activeChatOldestCursor = null;
+let activeChatLatestMessageIds = new Set();
+let activeChatSnapshotSequence = 0;
 let hasOlderChatMessages = false;
 let isLoadingOlderChatMessages = false;
 let roomReadReceiptsByUid = new Map();
@@ -281,6 +327,7 @@ const FCM_VAPID_KEY = window.FCM_VAPID_KEY || '';
 let loadedPushVapidKey = '';
 let pushServiceWorkerRegistration = null;
 let foregroundPushInitialized = false;
+let nativePushRegistrationPromise = null;
 
 function getEffectiveVapidKey() {
     return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
@@ -3028,6 +3075,28 @@ function initializeAppHistoryNavigation() {
             setAppMenuOpen(state.overlay === 'menu');
             setMobileChatOpen(tabName === 'chat' && state.overlay === 'chat-room');
         });
+        window.addEventListener('huettenportal:android-back', () => {
+            if (!appSection || appSection.classList.contains('hidden')) return;
+            const state = history.state;
+            if (state?.huettenPortal && state.overlay) {
+                history.back();
+                return;
+            }
+            if (appMenu?.classList.contains('open')) {
+                setAppMenuOpen(false);
+                return;
+            }
+            const openDialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+            if (openDialog) {
+                openDialog.close();
+                return;
+            }
+            if (currentAppTab !== 'home') {
+                selectAppMenuTab('home', false);
+                return;
+            }
+            setMobileChatOpen(false);
+        });
         appBackNavigationInitialized = true;
     }
     const savedState = history.state;
@@ -4318,18 +4387,27 @@ messages.scrollTop = messages.scrollHeight;
 onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
+            observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
             try {
                 currentUserData = await ensureUserDocument(user);
-                loadAssistantThreads(user.uid);
             } catch (error) {
                 console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
-                authMessage.style.color = 'var(--danger)';
-                authMessage.innerText = `Du bist angemeldet, aber dein Nutzerprofil konnte nicht eingerichtet werden: ${error.message}`;
-                authSection.classList.remove('hidden');
-                appSection.classList.add('hidden');
-                return;
+                try {
+                    const cachedProfile = await getDoc(doc(db, 'users', user.uid));
+                    if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
+                    currentUserData = cachedProfile.data();
+                } catch {
+                    authMessage.style.color = 'var(--danger)';
+                    authMessage.innerText = 'Du bist angemeldet, aber dein gespeichertes Portalprofil ist auf diesem Gerät nicht verfügbar. Öffne das Portal einmal mit Internetverbindung, damit der Offlinezugriff eingerichtet wird.';
+                    authSection.classList.remove('hidden');
+                    appSection.classList.add('hidden');
+                    return;
+                }
             }
+            void getPendingMutationCount(user.uid).then(count => {
+                window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
+            });
             await consumePendingGithubCredential(user);
             renderMfaSettings(user);
             startPresenceTracking(user);
@@ -4338,9 +4416,12 @@ onAuthStateChanged(auth, async (user) => {
             appSection.classList.remove('hidden');
             updateUIForCurrentUser();
             initApp();
+            void syncPendingWrites(db).then(() => refreshCachedReads(db));
             await handleRSVPFromURL();
             maybeStartPortalTour();
         } else {
+            if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
+            observedAuthenticatedUid = null;
             if (guestRequestSession) return;
             currentUserData = null;
             calendarFeedUrl = '';
@@ -4393,10 +4474,16 @@ onAuthStateChanged(auth, async (user) => {
         }
     } catch (error) {
         console.error('Portal konnte nicht vollständig geladen werden:', error);
-        authMessage.style.color = 'var(--danger)';
-        authMessage.innerText = `Portalstart fehlgeschlagen: ${error.message || 'Unbekannter Fehler'}. Bitte lade die Seite neu.`;
-        authSection.classList.remove('hidden');
-        appSection.classList.add('hidden');
+        if (user && currentUserData) {
+            authSection.classList.add('hidden');
+            appSection.classList.remove('hidden');
+            showRsvpToast(`Einige Inhalte konnten nicht geladen werden: ${error.message || 'Verbindung fehlt'}`, 'info');
+        } else {
+            authMessage.style.color = 'var(--danger)';
+            authMessage.innerText = `Portalstart fehlgeschlagen: ${error.message || 'Unbekannter Fehler'}. Bitte lade die Seite neu.`;
+            authSection.classList.remove('hidden');
+            appSection.classList.add('hidden');
+        }
     } finally {
         hideLoadingScreen();
     }
@@ -4608,6 +4695,7 @@ async function showLocalWebNotification(title, body, data = {}) {
 }
 
 async function initForegroundPushListener() {
+    if (Capacitor.isNativePlatform()) return;
     if (foregroundPushInitialized) return;
     try {
         if (!(await isMessagingSupported())) return;
@@ -4687,6 +4775,70 @@ async function enableWebPushNotifications() {
     }
 }
 
+async function saveNativePushToken(token) {
+    if (!token?.value || !auth.currentUser) return;
+    const uid = auth.currentUser.uid;
+    const nextTokens = mergePushToken(currentUserData?.pushTokens, token.value);
+    try {
+        await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
+        if (auth.currentUser?.uid === uid && currentUserData) currentUserData.pushTokens = nextTokens;
+        const status = document.getElementById('push-notification-status');
+        if (status) status.innerText = 'Native Push ist auf diesem Gerät registriert.';
+    } catch (error) {
+        console.error('Native Push-Token konnte nicht gespeichert werden:', error);
+        const status = document.getElementById('push-notification-status');
+        if (status) status.innerText = `Push-Token konnte nicht gespeichert werden: ${error.message}`;
+    }
+}
+
+async function enableNativePushNotifications({ requestPermission = true } = {}) {
+    const status = document.getElementById('push-notification-status');
+    if (!Capacitor.isNativePlatform()) return false;
+    try {
+        const { PushNotifications } = await import('@capacitor/push-notifications');
+        if (!nativePushRegistrationPromise) {
+            nativePushRegistrationPromise = registerNativePushNotifications(PushNotifications, {
+                registration: saveNativePushToken,
+                registrationError: error => {
+                    console.error('Native FCM-Registrierung fehlgeschlagen:', error);
+                    if (status) status.innerText = `Native Push-Registrierung fehlgeschlagen: ${error?.error || 'Unbekannter Fehler'}`;
+                },
+                pushNotificationReceived: notification => {
+                    const title = notification?.title || 'HüttenPortal';
+                    const body = notification?.body || 'Neue Benachrichtigung';
+                    showRsvpToast(`${title}: ${body}`, 'info');
+                },
+                pushNotificationActionPerformed: action => {
+                    const targetUrl = getSafeNotificationUrl(action?.notification?.data?.url, window.location.href);
+                    if (targetUrl) window.location.assign(targetUrl);
+                }
+            }, { requestPermission }).catch(error => {
+                nativePushRegistrationPromise = null;
+                throw error;
+            });
+        }
+        await nativePushRegistrationPromise;
+        if (requestPermission) {
+            const masterCheckbox = document.getElementById('notify-push-enabled');
+            if (masterCheckbox) masterCheckbox.checked = true;
+            setPushNotificationOptionsEnabled(true);
+            await savePushPreferences({ showSuccess: false });
+        }
+        if (status) status.innerText = 'Push aktiviert. Gerät wird bei Firebase registriert …';
+        return true;
+    } catch (error) {
+        console.error('Native Push-Aktivierung fehlgeschlagen:', error);
+        if (status) status.innerText = `Native Push-Aktivierung fehlgeschlagen: ${error.message}`;
+        return false;
+    }
+}
+
+async function enablePushNotifications() {
+    return Capacitor.isNativePlatform()
+        ? enableNativePushNotifications({ requestPermission: true })
+        : enableWebPushNotifications();
+}
+
 async function emailSettingsApi(action, enabled) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
     const token = await auth.currentUser.getIdToken();
@@ -4702,6 +4854,12 @@ async function emailSettingsApi(action, enabled) {
 
 async function loadPushConfig() {
     if (!auth.currentUser) return false;
+    if (Capacitor.isNativePlatform()) {
+        if (currentUserData?.pushPreferences?.pushEnabled) {
+            await enableNativePushNotifications({ requestPermission: false });
+        }
+        return true;
+    }
     try {
         const snap = await getDoc(doc(db, 'appConfig', 'push'));
         loadedPushVapidKey = snap.exists() ? (snap.data()?.vapidKey || '').trim() : '';
@@ -4780,7 +4938,7 @@ document.getElementById('notify-push-enabled')?.addEventListener('change', async
     const enabled = event.target.checked;
     setPushNotificationOptionsEnabled(enabled);
     if (enabled) {
-        const activated = await enableWebPushNotifications();
+        const activated = await enablePushNotifications();
         if (!activated) {
             event.target.checked = false;
             setPushNotificationOptionsEnabled(false);
@@ -4790,11 +4948,11 @@ document.getElementById('notify-push-enabled')?.addEventListener('change', async
     }
     await savePushPreferences();
 });
-document.getElementById('enable-push-btn')?.addEventListener('click', enableWebPushNotifications);
+document.getElementById('enable-push-btn')?.addEventListener('click', enablePushNotifications);
 document.getElementById('test-push-btn')?.addEventListener('click', async () => {
     const status = document.getElementById('push-notification-status');
     if (!auth.currentUser) return;
-    if (!(await enableWebPushNotifications())) return;
+    if (!(await enablePushNotifications())) return;
     if (status) status.innerText = 'FCM-Test wird gesendet …';
     try {
         const result = await dispatchNotifications(
@@ -4950,7 +5108,7 @@ function initFlatpickr() {
             enableTime: true,
             dateFormat: "d.m.Y H:i",
             time_24hr: true,
-            locale: "de",
+            locale: germanDateLocale,
             defaultDate: new Date()
         });
     }
@@ -9344,16 +9502,22 @@ async function deleteChatMessage(messageId) {
     if (!confirm('Möchtest du diese Nachricht wirklich löschen?')) return;
     const roomId = currentChatRoom;
     try {
-        await deleteDoc(doc(db, `chats/${roomId}/messages`, messageId));
+        const deletion = await deleteDoc(doc(db, `chats/${roomId}/messages`, messageId));
+        if (currentChatRoom === roomId) {
+            activeChatMessages = activeChatMessages.filter(message => message.id !== messageId);
+            activeChatLatestMessageIds.delete(messageId);
+            renderActiveChatTimeline();
+        }
         activeMessageReactionsUnsubscribes.get(messageId)?.();
         activeMessageReactionsUnsubscribes.delete(messageId);
         messageReactionsByMessageId.delete(messageId);
         activeMessageReadByUnsubscribes.get(messageId)?.();
         activeMessageReadByUnsubscribes.delete(messageId);
         messageReadByReaders.delete(messageId);
+        if (deletion?.queued) setChatInputStatus('Nachricht wurde lokal entfernt und wird bei der nächsten Verbindung synchronisiert.');
     } catch (error) {
-        if (error?.code === 'permission-denied') {
-            setChatInputStatus('Nachricht konnte nicht gelöscht werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
+        if (error?.code === 'firestore/permission-denied' || error?.status === 403) {
+            setChatInputStatus('Nachricht konnte nicht gelöscht werden: Deine Neon-Berechtigung erlaubt diese Aktion nicht.');
             return;
         }
         console.error('Nachricht konnte nicht gelöscht werden:', error);
@@ -9458,7 +9622,9 @@ function renderActiveChatTimeline() {
             ${mediaMarkup}
             <div class="msg-footer">
                 ${timeStr ? `<span class="msg-time">${timeStr}</span>` : ''}
-                ${readStateHtml}
+                ${message.hasPendingWrites
+                    ? '<span class="msg-pending-status" title="Wartet auf Synchronisierung" aria-label="Wartet auf Synchronisierung">◷</span>'
+                    : readStateHtml}
             </div>
         `;
         msgDiv.querySelector('.message-reply-quote')?.addEventListener('click', () => {
@@ -9762,6 +9928,48 @@ async function voteInChatPoll(poll, optionIndex) {
     }
 }
 
+async function applyChatMessageSnapshot(roomId, snapshot) {
+    if (currentChatRoom !== roomId) return;
+    const snapshotSequence = ++activeChatSnapshotSequence;
+    const latestMessages = snapshot.docs
+        .map(docSnap => ({
+            id: docSnap.id,
+            data: docSnap.data(),
+            hasPendingWrites: docSnap.metadata.hasPendingWrites
+        }))
+        .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
+    const nextLatestIds = new Set(latestMessages.map(message => message.id));
+    const missingIds = [...activeChatLatestMessageIds].filter(id => !nextLatestIds.has(id));
+    const confirmedDeletedIds = new Set();
+    if (missingIds.length) {
+        const checks = await Promise.all(missingIds.map(id =>
+            getDoc(doc(db, `chats/${roomId}/messages`, id)).catch(() => null)
+        ));
+        if (currentChatRoom !== roomId || snapshotSequence !== activeChatSnapshotSequence) return;
+        checks.forEach((check, index) => {
+            if (check && !check.exists()) confirmedDeletedIds.add(missingIds[index]);
+        });
+    }
+    if (currentChatRoom !== roomId || snapshotSequence !== activeChatSnapshotSequence) return;
+
+    hasLoadedActiveChatMessages = true;
+    const activeMessagesById = new Map(
+        activeChatMessages
+            .filter(message => !confirmedDeletedIds.has(message.id))
+            .map(message => [message.id, message])
+    );
+    latestMessages.forEach(message => activeMessagesById.set(message.id, message));
+    activeChatMessages = [...activeMessagesById.values()]
+        .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
+    activeChatLatestMessageIds = nextLatestIds;
+    if (!activeChatOldestCursor) activeChatOldestCursor = snapshot.docs.at(-1) || null;
+    hasOlderChatMessages = hasOlderChatMessages || snapshot.size === 50;
+    setChatInputStatus('');
+    if (readReceiptsPermissionDenied) syncPerMessageReadByListeners(roomId);
+    syncMessageReactionsListeners(roomId);
+    renderActiveChatTimeline();
+}
+
 window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     const chatContainer = document.getElementById('chat-container');
     if (window.innerWidth < 768 && currentAppTab === 'chat' && !chatContainer?.classList.contains('mobile-chat-open')) {
@@ -9773,6 +9981,8 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     currentChatRoom = roomId;
     latestChatMessageTimestamp = null;
     activeChatMessages = [];
+    activeChatLatestMessageIds = new Set();
+    activeChatSnapshotSequence += 1;
     activeChatPolls = [];
     activeChatOldestCursor = null;
     hasOlderChatMessages = false;
@@ -9832,35 +10042,14 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
             orderBy('createdAt', 'desc'),
             limit(50)
         ),
-        snapshot => {
-            if (currentChatRoom !== roomId) return;
-            hasLoadedActiveChatMessages = true;
-            const latestMessages = snapshot.docs
-                .map(docSnap => ({
-                    id: docSnap.id,
-                    data: docSnap.data(),
-                    hasPendingWrites: docSnap.metadata.hasPendingWrites
-                }))
-                .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
-            const activeMessagesById = new Map(activeChatMessages.map(message => [message.id, message]));
-            latestMessages.forEach(message => activeMessagesById.set(message.id, message));
-            activeChatMessages = [...activeMessagesById.values()]
-                .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
-            if (!activeChatOldestCursor) activeChatOldestCursor = snapshot.docs.at(-1) || null;
-            hasOlderChatMessages = hasOlderChatMessages || snapshot.size === 50;
-            setChatInputStatus('');
-            if (readReceiptsPermissionDenied) {
-                syncPerMessageReadByListeners(roomId);
-            }
-            syncMessageReactionsListeners(roomId);
-            renderActiveChatTimeline();
-        },
+        snapshot => { void applyChatMessageSnapshot(roomId, snapshot); },
         error => {
             if (currentChatRoom !== roomId) return;
             console.error(`Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
             hasLoadedActiveChatMessages = true;
-            activeChatMessages = [];
-            if (messagesContainer) messagesContainer.innerText = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+            if (!activeChatMessages.length && messagesContainer) {
+                messagesContainer.innerText = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+            }
             setChatInputStatus(`Nachrichten konnten nicht geladen werden: ${error.message}`);
         }
     );
@@ -9991,13 +10180,32 @@ document.getElementById('chat-image-file-input')?.addEventListener('change', asy
 });
 
 document.getElementById('chat-speech-btn')?.addEventListener('click', () => {
+    const button = document.getElementById('chat-speech-btn');
+    const input = document.getElementById('chat-input');
+    if (Capacitor.isNativePlatform()) {
+        button.classList.add('recording');
+        setChatInputStatus('Spracheingabe wird gestartet …');
+        import('@capgo/capacitor-speech-recognition').then(({ SpeechRecognition }) =>
+            getNativeSpeechTranscript(SpeechRecognition)
+        ).then(transcript => {
+            if (!transcript) {
+                setChatInputStatus('Es wurde kein Text erkannt.');
+                return;
+            }
+            input.value = transcript;
+            updateTypingState();
+            setChatInputStatus('Text übernommen – du kannst ihn vor dem Senden bearbeiten.');
+        }).catch(error => {
+            console.error('Native Spracheingabe fehlgeschlagen:', error);
+            setChatInputStatus(error.message || 'Spracheingabe fehlgeschlagen.');
+        }).finally(() => button.classList.remove('recording'));
+        return;
+    }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
         setChatInputStatus('Spracheingabe wird von diesem Browser nicht unterstützt.');
         return;
     }
-    const button = document.getElementById('chat-speech-btn');
-    const input = document.getElementById('chat-input');
     const recognition = new SpeechRecognition();
     recognition.lang = 'de-DE';
     recognition.interimResults = true;
@@ -10256,7 +10464,7 @@ async function sendChatMessage({ imageUrl = '', mediaUrl = '', mediaName = '', m
     const roomId = currentChatRoom;
     const reply = replyingToChatMessage;
     try {
-        await addDoc(collection(db, `chats/${roomId}/messages`), {
+        const messageRef = await addDoc(collection(db, `chats/${roomId}/messages`), {
             text,
             imageUrl,
             ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
@@ -10276,6 +10484,10 @@ async function sendChatMessage({ imageUrl = '', mediaUrl = '', mediaName = '', m
             renderChatReplyPreview();
         }
         updateTypingState();
+        if (messageRef.pendingOffline) {
+            setChatInputStatus('Nachricht lokal vorgemerkt. Sie wird bei der nächsten Verbindung synchronisiert; Push wird dabei nicht nachgesendet.');
+            return true;
+        }
     } catch (error) {
         console.error('Chatnachricht konnte nicht gespeichert werden:', error);
         setChatInputStatus(`Nachricht konnte nicht gespeichert werden: ${error.message}`);

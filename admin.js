@@ -1,8 +1,8 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { initializeApp } from "firebase/app";
 import {
     getAuth,
     onAuthStateChanged
-} from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
+} from "firebase/auth";
 import {
     getFirestore,
     arrayUnion,
@@ -23,14 +23,20 @@ import {
     startAfter,
     updateDoc,
     where,
-    writeBatch
+    writeBatch,
+    syncPendingWrites,
+    refreshCachedReads
 } from "./neon-firestore.mjs";
+import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
+import { initializeOfflineStatus } from './offline-status.mjs';
 import { dispatchNotifications } from "./notifications.js";
 import {
     IMAGE_UPLOAD_WORKER_URL,
     imageSourceAttribute,
     initializePrivateImageLoader
 } from "./private-images.js";
+
+initializeOfflineStatus();
 
 const firebaseConfig = {
     apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
@@ -55,6 +61,7 @@ const availableDesigns = [
 ];
 
 let currentUser;
+let observedAuthenticatedUid = null;
 let currentUserData;
 let isAdmin = false;
 let currentAnnouncement = null;
@@ -4230,9 +4237,11 @@ function initializePage() {
 
 onAuthStateChanged(auth, async user => {
     if (!user) {
+        if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
         window.location.replace('index.html');
         return;
     }
+    observedAuthenticatedUid = user.uid;
     currentUser = user;
     try {
         const userSnapshot = await getDoc(doc(db, 'users', user.uid));
@@ -4242,11 +4251,15 @@ onAuthStateChanged(auth, async user => {
             return;
         }
         currentUserData = userSnapshot.data();
+        void getPendingMutationCount(user.uid).then(count => {
+            window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
+        });
         isAdmin = currentUserData.role === 'admin';
         applyDesignAndTheme();
         document.documentElement.classList.remove('admin-checking');
         document.body.classList.add('admin-authorized');
         initializePage();
+        void syncPendingWrites(db).then(() => refreshCachedReads(db));
         hideLoadingScreen();
     } catch (error) {
         console.error('Verwaltung konnte nicht geladen werden:', error);

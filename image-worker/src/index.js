@@ -2603,6 +2603,24 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
             return json({ error: "Unbekannte Datenbankaktion" }, 400, request, env);
         }
 
+        const requestId = body.requestId || "";
+        let requestHash = "";
+        if (requestId) {
+            if (!UUID_PATTERN.test(requestId)) return json({ error: "Ungültige Request-ID" }, 400, request, env);
+            const intent = { action: body.action };
+            for (const key of ["write", "writes", "readVersions", "collectionVersions"]) {
+                if (Object.hasOwn(body, key)) intent[key] = body[key];
+            }
+            requestHash = await sha256(new TextEncoder().encode(JSON.stringify(intent)));
+            if (typeof store.getMutationReceipt === "function") {
+                const existingHash = await store.getMutationReceipt(uid, requestId);
+                if (existingHash) {
+                    if (existingHash !== requestHash) return json({ error: "Request-ID wurde bereits für eine andere Änderung verwendet." }, 409, request, env);
+                    return json({ committed: true, duplicate: true }, 200, request, env);
+                }
+            }
+        }
+
         const writes = isWrite ? [body.write] : body.writes;
         if (!Array.isArray(writes) || writes.length > 500 || (isWrite && writes.length !== 1)) {
             return json({ error: "Ungültige Anzahl an Schreibvorgängen" }, 400, request, env);
@@ -2664,12 +2682,18 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
         for (const [path, revision] of policyCollectionVersions) {
             if (!expectedCollections.has(path)) expectedCollections.set(path, revision);
         }
-        const committed = await store.applyWrites(
-            [...expectedDocuments].map(([path, revision]) => ({ path, revision })),
-            [...expectedCollections].map(([path, revision]) => ({ path, revision })),
-            policyWrites.map(({ type, path, data }) => ({ type, path, data }))
-        );
-        if (!committed) return json({ error: "Daten wurden parallel geändert; bitte erneut versuchen", conflict: true }, 409, request, env);
+        const expectedDocumentList = [...expectedDocuments].map(([path, revision]) => ({ path, revision }));
+        const expectedCollectionList = [...expectedCollections].map(([path, revision]) => ({ path, revision }));
+        const normalizedWrites = policyWrites.map(({ type, path, data }) => ({ type, path, data }));
+        const committed = requestId && typeof store.applyIdempotentWrites === "function"
+            ? await store.applyIdempotentWrites(uid, requestId, requestHash, expectedDocumentList, expectedCollectionList, normalizedWrites)
+            : await store.applyWrites(expectedDocumentList, expectedCollectionList, normalizedWrites);
+        if (committed === false || committed === "conflict") {
+            return json({ error: "Daten wurden parallel geändert; Änderung muss geprüft werden", conflict: true }, 409, request, env);
+        }
+        if (committed !== true && !["committed", "duplicate"].includes(committed)) {
+            throw new Error("Datenbank konnte den Schreibstatus nicht bestätigen.");
+        }
         return json({ committed: true }, 200, request, env);
     } catch (error) {
         const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);

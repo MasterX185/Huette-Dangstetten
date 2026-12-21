@@ -368,6 +368,7 @@
         @keyframes chatReplyHighlight { 0%, 45% { outline: 3px solid var(--primary); outline-offset: 2px; } 100% { outline: 3px solid transparent; outline-offset: 2px; } }
         .msg-footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
         .msg-time { font-size: 0.65rem; opacity: 0.75; }
+        .msg-pending-status { font-size: 0.8rem; line-height: 1; opacity: 0.75; }
         .msg-read-state { font-size: 0.65rem; opacity: 0.9; font-weight: 600; }
         .msg-read-state.read { opacity: 1; }
         #chat-presence-status, #chat-typing-status { font-size: .72rem; color: var(--text-muted); }
@@ -3515,6 +3516,30 @@
         }
 
         /* Ladebildschirm (Splash / Loading Screen) */
+#offline-status-banner {
+    position: fixed;
+    top: calc(4px + env(safe-area-inset-top, 0px));
+    left: 50%;
+    z-index: 1200;
+    width: max-content;
+    max-width: min(94vw, 560px);
+    transform: translateX(-50%);
+    padding: 6px 12px;
+    background: #9a3412;
+    color: #ffffff;
+    border-radius: 0 0 10px 10px;
+    font-size: .74rem;
+    font-weight: 700;
+    line-height: 1.3;
+    text-align: center;
+    box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
+    pointer-events: none;
+}
+
+#offline-status-banner[hidden] {
+    display: none;
+}
+
 #loading-screen {
     position: fixed;
     inset: 0;

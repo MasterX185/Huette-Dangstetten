@@ -10,4 +10,14 @@ huette-dangstetten-3a737-firebase-adminsdk-fbsvc-81ae365a5f.json
 .neon
 # JetBrains / DataGrip
 .idea/
+
+
 .env.local
+
+dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/google-services.json
+android/app/release-key.jks

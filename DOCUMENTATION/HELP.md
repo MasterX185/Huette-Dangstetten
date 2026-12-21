@@ -78,13 +78,17 @@ Im Bereich **Blog** veröffentlicht das Hütten-Team Ankündigungen, Berichte un
 
 ## Fotoalbum
 
-Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien zu einem Fest oder Highlight hochladen. Bilder dürfen bis 10 MB, Videos bis 50 MB und andere Dateien bis 25 MB groß sein. Neue Medien sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können den Eintrag löschen. Bilder werden im privaten GitHub-Fotorepository gespeichert; Videos und Dateien liegen als private GitHub-Release-Assets vor und werden über den Worker ausgeliefert. Dateien werden als Download angeboten; ältere ImgBB-Bilder werden nicht automatisch migriert.
+Im **Fotoalbum** können alle angemeldeten Mitglieder Fotos, Videos und Dateien zu einem Fest oder Highlight hochladen. Bilder dürfen bis 10 MB, Videos bis 50 MB und andere Dateien bis 25 MB groß sein. Neue Medien sind sofort für andere angemeldete Mitglieder sichtbar. Die hochladende Person und Admins können den Eintrag löschen. Fotoalbum-Medien und Videos/Dateien werden privat in Backblaze B2 gespeichert und ausschließlich über den authentifizierten Worker ausgeliefert. Profilbilder und Bloggrafiken liegen in Neon Object Storage. Nicht migrierte Altdateien können vorübergehend noch über GitHub oder vorhandene externe Referenzen geladen werden.
 
 ---
 
 ## 7. Einstellungen & Benachrichtigungen
 
 Unter **Einstellungen** kannst du dein Konto und die Navigation anpassen:
+
+### Android-App herunterladen und aktualisieren
+
+Unter **Android-App** kannst du im Browser die APK des neuesten GitHub-Releases herunterladen. In der installierten Android-App prüft **APK herunterladen / Updates prüfen**, ob eine neuere Version verfügbar ist. Wenn du das Update bestätigst, lädt Android es herunter und öffnet den System-Installer; gegebenenfalls musst du Installationen aus dieser Quelle erlauben und den Installationsdialog bestätigen. Ein Release kann erst heruntergeladen werden, wenn das GitHub-Release die Datei `huettenportal.apk` enthält.
 
 ### Kalender abonnieren
 Im Bereich **Kalender & Termine** kannst du einen persönlichen Kalender-Link erstellen. Tippe auf **Abo-Link erstellen / erneuern**; danach wird die URL im Feld **Persönlicher Kalender-Link** angezeigt. Das Feld ist auf Mobilgeräten antippbar und kann zum Markieren oder Kopieren verwendet werden; alternativ tippe auf **Link kopieren**. Behandle den Link vertraulich. Wenn du ihn erneuerst, wird der vorherige sofort ungültig.

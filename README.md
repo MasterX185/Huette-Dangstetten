@@ -1,4 +1,4 @@
-# HüttenPortal Dangstetten
+# HüttenPortal
 
 Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog-Reaktionen und Kommentaren, Fotoalbum, Benachrichtigungen, Getränkerangliste, Mitgliederstatistiken sowie Feedback- und Supportkontakt.
 
@@ -9,6 +9,7 @@ Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladu
 - [Für Administratoren](#für-administratoren)
 - [Hilfe und Support](#hilfe-und-support)
 - [Technischer Überblick](#technischer-überblick)
+- [Offline und Android](#offline-und-android)
 - [Einrichtung und Deployment](#einrichtung-und-deployment)
 - [Benachrichtigungen und E-Mail-Versand](#benachrichtigungen-und-e-mail-versand)
 - [Einkaufsliste](#einkaufsliste)
@@ -48,7 +49,7 @@ Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Di
 
 Im Blog veröffentlicht das Team Neuigkeiten. Mitglieder können Beiträge mit Reaktionen versehen und kommentieren; eigene Kommentare lassen sich löschen. E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen. Den separat versendeten Newsletter des Hütten-Teams musst du dort freiwillig abonnieren; dafür müssen E-Mail-Mitteilungen und der Newsletter-Schalter eingeschaltet sein. Im Admin-Panel können Admins eine Nachricht verfassen und einzelne aktive Abonnenten auswählen. Vor der Übergabe an den Versand werden Opt-in und E-Mail-Einstellung erneut geprüft.
 
-Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Neue Profil-, Chat-, Blog- und Albumfotos liegen im privaten GitHub-Repository und werden über den authentifizierten Cloudflare Worker geladen. Nur angemeldete Mitglieder sehen diese Bilder; die hochladende Person und Admins können Albumfotos löschen. Bereits vorhandene ImgBB-Bilder werden nicht automatisch migriert und bleiben bis zum erneuten Hochladen beim bisherigen Anbieter.
+Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Profil- und Blogbilder werden in Neon Object Storage abgelegt; Chat-, Album- und Event-Anhänge sowie Videos liegen in Backblaze B2. Der authentifizierte Cloudflare Worker kontrolliert Uploads und Abrufe. Nicht migrierte ältere Dateien können vorübergehend noch über den GitHub-Fallback oder bestehende externe Referenzen geladen werden.
 
 ### Rangliste und Aufgaben
 
@@ -102,10 +103,12 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 ## Technischer Überblick
 
 - **Web-App:** HTML, CSS und JavaScript-Module
+- **Android-App:** Capacitor verpackt denselben lokal gebündelten Web-Build
 - **Anmeldung:** Firebase Authentication
 - **App-Daten:** Neon Postgres über die authentifizierte API im Cloudflare Worker
+- **Offline-Lesen:** Konto-gebundener IndexedDB-Cache für zuvor abgefragte Neon-Daten
 - **Präsenz und bestehende Echtzeitdaten:** Firebase Realtime Database
-- **Push-Mitteilungen:** Firebase Cloud Messaging und `firebase-messaging-sw.js`
+- **Push-Mitteilungen:** Firebase Cloud Messaging; Web-Push über `firebase-messaging-sw.js`, Android-Push über Capacitor
 - **Datei-Uploads und E-Mail-Aufträge:** Cloudflare Worker
 - **Kalendertermine:** Google Calendar API über den authentifizierten Cloudflare Worker
 - **E-Mail-Versand:** Privates Repository `MasterX185/huette-dangstetten-email`, GitHub Actions und SMTP
@@ -114,6 +117,42 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 Die Web-App wird statisch über Vercel bereitgestellt und ist aktuell unter `https://huette-dangstetten.vercel.app` erreichbar. Der Browser greift nie direkt auf Neon zu: Der Cloudflare Worker prüft Firebase-ID-Tokens und setzt Datenbankberechtigungen serverseitig durch. Firebase Authentication, Realtime Database und FCM bleiben aktiv; die frühere Firestore-Datenbank wird von der App nicht mehr abgefragt und bleibt bis zur bestätigten Datenparität nur als Backup bestehen. Die Snapshot-Kompatibilität für bisherige Firestore-Listener nutzt derzeit Neon-Abfragen im Fünf-Sekunden-Intervall.
 
 Änderungen an Portal-Datenberechtigungen müssen in `image-worker/src/portal-policy.js` erfolgen; Firebase-Regeln schützen Neon nicht. `database.rules.json` gilt weiterhin ausschließlich für die Firebase Realtime Database. Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden.
+
+### Offline und Android
+
+Die Android-App wird mit Capacitor als native Android-Hülle gebaut; die App-Oberfläche und benötigte Bibliotheken sind im APK enthalten. Für Entwickler werden Node.js/npm, JDK 21 und ein installiertes Android SDK benötigt. Lege die Firebase-Konfiguration der Android-App mit der Paket-ID `de.huette.dangstetten.portal` als `android/app/google-services.json` ab; diese lokale Datei ist gitignored und darf nicht eingecheckt werden. Der Build übernimmt die App-Version aus `package.json` (`6.2.0` im aktuellen Quellstand). Erzeuge ein lokal installierbares Debug-APK mit:
+
+```sh
+npm ci
+npm run android:debug
+```
+
+`npm run android:debug` führt `npm run build`, `npx cap sync android` und Gradle `assembleDebug` aus. Die Datei liegt danach unter `android/app/build/outputs/apk/debug/app-debug.apk`. Das ist ein Debug-Build, keine für den Play Store signierte Release-Version; eine bereits installierte Release-App kann wegen des anderen Signaturschlüssels nicht damit aktualisiert werden. Für eine erneute native Synchronisierung ohne APK-Build kannst du `npm run android:sync` ausführen und danach `npx cap open android` verwenden. Vercel baut die Web-Version mit `npm run build` in `dist/`.
+
+### Android-Releases und Updates
+
+Android-Releases werden durch versionierte Git-Tags erstellt. Der Tag `vMAJOR.MINOR.PATCH` ist die App-Version (`versionName`); GitHub Actions baut daraus ein signiertes APK und veröffentlicht es als `huettenportal.apk` im GitHub Release. Eine installierte Capacitor-App fragt beim Start den neuesten öffentlichen GitHub-Release ab und zeigt nur dann ein Update an, wenn dessen Version neuer ist. Unter **Einstellungen → Android-App** kann die native App die Prüfung manuell wiederholen; im Browser führt dieselbe Schaltfläche zum APK-Download beziehungsweise zur GitHub-Release-Seite, falls noch kein APK angehängt ist. Nach Zustimmung lädt Android das APK herunter und öffnet den System-Installer; Android verlangt weiterhin die Erlaubnis zum Installieren aus dieser Quelle und eine ausdrückliche Bestätigung. Updates können nicht unbemerkt installiert werden.
+
+Vor dem ersten Release muss einmalig ein Android-Signaturschlüssel erstellt und sicher aufbewahrt werden. Erstelle ihn außerhalb des Repositorys und hinterlege die folgenden Werte unter **GitHub → Settings → Secrets and variables → Actions**:
+
+- `ANDROID_KEYSTORE_BASE64`: Ausgabe von `base64 -w 0 huettenportal-release.jks`;
+- `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` und `ANDROID_KEY_PASSWORD`: die Werte des Schlüssels.
+
+Die Keystore-Datei lässt sich zum Beispiel mit `keytool -genkeypair -v -keystore huettenportal-release.jks -alias huettenportal -keyalg RSA -keysize 2048 -validity 10000` erzeugen. Bewahre die Datei und Passwörter dauerhaft an einem sicheren Ort auf: Jede weitere APK-Version muss mit demselben Schlüssel signiert sein, sonst verweigert Android das Update. Das Release-Workflow schlägt fehl, solange die vier Actions-Secrets fehlen. Er baut Releases nur bei gültigen Tags und vergibt für Android eine mit jedem Workflow-Lauf steigende `versionCode`.
+
+Der zuletzt vorhandene GitHub-Release war `6.1.0` und enthielt noch kein APK. Der nächste geplante Release ist `v6.2.0`: Nach dem Einrichten der vier Signatur-Secrets kannst du ihn mit `git tag v6.2.0` und `git push origin v6.2.0` auslösen. Nach dem erfolgreichen GitHub-Actions-Lauf muss das Release die Datei `huettenportal.apk` enthalten; erst dann können die App-Schaltfläche und der native Update-Checker diese APK anbieten. Ein bisher lokal installiertes Debug-APK hat normalerweise einen anderen Signaturschlüssel als ein Release-APK; für den erstmaligen Wechsel muss die alte App deinstalliert werden, sofern nicht derselbe Schlüssel verwendet wird. Durch eine Deinstallation wird auch der lokale Offline-Cache und die Warteschlange auf diesem Gerät gelöscht.
+
+Offline stehen Daten zur Verfügung, die der angemeldete Nutzer zuvor online in der App abgefragt hat. Diese Neon-Leseergebnisse werden getrennt nach Firebase-UID in IndexedDB gespeichert; pro Nutzer sind maximal 500 Einträge und 32 MB Cache vorgesehen. Beim App-Start werden aktive Ansichten erneut geladen und zuvor gespeicherte, gerade nicht aktive Abfragen im Hintergrund aktualisiert, sofern Internet verfügbar ist. Das APK lädt dabei nicht die gesamte Neon-Datenbank herunter; völlig neue oder nie zuvor geöffnete Bereiche sind offline nicht verfügbar. Das gilt auch für das Admin-Panel. Eine erstmalige Anmeldung oder ein erstmaliger Profil-/Datenabruf braucht Internet.
+
+Schreibvorgänge über die Neon-Datenbank-API werden bei fehlender Verbindung dauerhaft in einer IndexedDB-Warteschlange dieses Geräts vorgemerkt und nach Wiederherstellung der Verbindung automatisch erneut gesendet. Die App darf währenddessen geschlossen werden; die Warteschlange bleibt lokal erhalten und wird synchronisiert, sobald die App wieder geöffnet ist und eine Verbindung besteht. Das ist kein Android-Hintergrunddienst: Während die App beendet ist, läuft keine Synchronisierung. Jeder Auftrag wird beim Worker erneut authentifiziert und autorisiert; abgelehnte oder mit zwischenzeitlichen Serveränderungen kollidierende Aufträge werden nicht blind angewendet und müssen geprüft werden. Nutzerbezogene Aufträge bleiben beim Abmelden im lokalen Speicher, bis sie abgearbeitet sind; sie werden nicht mit einer anderen UID synchronisiert.
+
+Änderungen an bereits geladenen Neon-Datensätzen werden lokal sofort in den aktiven Listen und Detailansichten dargestellt. Offline versendete Chat-Textnachrichten stehen direkt im Chat und tragen bis zur Bestätigung durch den Server eine kleine Uhr statt eines Zustellstatus. Offline gelöschte Nachrichten und Gastkonten verschwinden ebenfalls sofort aus der aktuellen Ansicht. Bei erfolgreicher Verbindung werden die Änderungen synchronisiert; abgelehnte oder kollidierende Änderungen können zurückgesetzt und müssen geprüft werden. Bilder, Videos und andere Anhänge benötigen beim Senden eine Internetverbindung. Push-Mitteilungen werden beim späteren Synchronisieren nicht nachträglich versendet.
+
+Die lokale Vorschau gilt für Schreibvorgänge über den Neon-Adapter und bereits geladene Abfragen; sie ist keine vollständige Kopie der Datenbank. Das Offline-Banner zeigt die Zahl der vorgemerkten Aufträge. Snapshot-Listener bleiben bei vorübergehenden Verbindungsfehlern aktiv und laden nach Wiederverbindung erneut.
+
+Die Warteschlange betrifft ausschließlich Datenbank-Schreibvorgänge, die über den Neon-Adapter laufen. Datei-Uploads, Chat-Anhänge, Push/FCM, Kalender, Presence und weitere direkte Netzwerkaktionen benötigen weiterhin Internet; eine später synchronisierte Chatnachricht löst insbesondere keinen garantierten nachträglichen Push aus. Der IndexedDB-Cache und die Warteschlange sind nicht separat verschlüsselt; nutze auf gemeinsam verwendeten Geräten eine Bildschirmsperre und melde dich nach Abschluss der Synchronisierung ab. Der Offline-Status erscheint als schmale Leiste, die Menübedienung nicht blockiert.
+
+In der Android-App verwendet die Spracheingabe den nativen Android-Spracherkennungsdienst; die Berechtigung wird beim ersten Start der Spracheingabe abgefragt. Verfügbarkeit und Offline-Erkennung hängen vom installierten Android-Sprachdienst und dessen Sprachpaketen ab. Im Browser bleibt die vorhandene Web-Spracheingabe verfügbar, wenn der Browser sie unterstützt.
 
 ### Medien-Uploads
 
@@ -144,7 +183,13 @@ Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database
 
 ### Neon-Datenbank
 
-Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. Die Migrationen `0001_portal_documents.sql` bis `0003_portal_document_transactions.sql` richten die aktive `portal_documents`-Ablage ein; `0002` kopiert Dokumente aus `raw_*`-Importtabellen. Der Worker verwendet ausschließlich `portal_documents` und `portal_collection_versions`, nicht die zusätzlich erzeugten normalisierten Tabellen wie `public.users` oder `public.messages`.
+Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. Die Migrationen `0001_portal_documents.sql` bis `0003_portal_document_transactions.sql` richten die aktive `portal_documents`-Ablage ein; `0002` kopiert Dokumente aus `raw_*`-Importtabellen. `0007_offline_mutation_receipts.sql` ergänzt dauerhafte Request-Belege, damit ein nach einem Verbindungsabbruch erneut gesendeter Offline-Schreibvorgang nicht doppelt ausgeführt wird. Sichere die Datenbank und bestätige vor dem Ausführen, dass `DATABASE_URL` auf den gewünschten Neon-Produktionsbranch zeigt; verwende eine direkte, ungepoolte Migrationsverbindung:
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0007_offline_mutation_receipts.sql
+```
+
+Die Migration muss vor dem Worker-Deployment angewendet werden. Danach `cd image-worker && npx wrangler deploy`; Frontend-Änderungen werden separat über Vercel veröffentlicht. Der Worker verwendet ausschließlich `portal_documents` und `portal_collection_versions`, nicht die zusätzlich erzeugten normalisierten Tabellen wie `public.users` oder `public.messages`.
 
 `0004_remove_unused_relational_import.sql` entfernt diese ungenutzten normalisierten Importziele. Die `raw_*`-Tabellen sind Importkopien, nicht der aktive App-Speicher; sie bleiben erhalten, bis Abweichungen zwischen Export und Live-Daten abgeglichen und eine weitere Sicherung erstellt wurden. Beim letzten dokumentierten Abgleich wichen sechs importierte Dokumente vom Firestore-Live-Stand ab und zwei Live-Dokumente fehlten im Import. `neon_auth`-Tabellen werden nicht verändert. Den alten Firestore-Bestand nicht löschen, bevor die Abweichungen geklärt und die Sicherungen geprüft wurden.
 
@@ -181,7 +226,17 @@ Für die Registrierung wird reCAPTCHA v3 mit dem öffentlichen Website-Schlüsse
 
 ### Push-Mitteilungen
 
-Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlicht werden. Der Client registriert sie relativ zur App-Adresse, damit auch GitHub-Pages-Projektpfade wie `/Huette-Dangstetten/` unterstützt werden. Ein Admin hinterlegt den öffentlichen VAPID-Schlüssel in der App-Konfiguration. Jeder Nutzer muss Push im Browser erlauben und in seinem Profil aktivieren.
+Die Datei `firebase-messaging-sw.js` muss zusammen mit der Web-App veröffentlicht werden. Der Client registriert sie relativ zur App-Adresse, damit auch GitHub-Pages-Projektpfade wie `/Huette-Dangstetten/` unterstützt werden. Im Browser hinterlegt ein Admin den öffentlichen VAPID-Schlüssel in der App-Konfiguration; jeder Nutzer muss Push im Browser erlauben und im Profil aktivieren.
+
+Für natives Android-FCM:
+
+1. Öffne in der [Firebase Console](https://console.firebase.google.com/) das bestehende Projekt `huette-dangstetten-3a737` und gehe zu **Projekteinstellungen → Allgemein → Deine Apps → App hinzufügen → Android**.
+2. Trage als Android-Paketnamen exakt `de.huette.dangstetten.portal` ein. Der App-Spitzname ist optional; ein SHA-1-Zertifikat ist für die FCM-Registrierung selbst nicht erforderlich (für Google-Anmeldung oder bestimmte weitere Firebase-Dienste kann es separat nötig sein).
+3. Registriere die App, lade `google-services.json` herunter und speichere sie unter `android/app/google-services.json`. Nicht umbenennen und nicht in Git einchecken; die Datei wird lokal ignoriert.
+4. Baue eine neue APK mit `npm run android:debug` und installiere sie. Öffne das Portal, melde dich an, aktiviere Push im Profil und erlaube Android-Benachrichtigungen beim Systemdialog.
+5. Prüfe im Profil den Registrierungsstatus und sende eine Testbenachrichtigung. Der native FCM-Token wird wie ein Web-Token im Benutzerprofil gespeichert; der bestehende Worker sendet über FCM HTTP v1. Falls die Registrierung klappt, aber keine Push-Nachricht ankommt, prüfe zusätzlich das Worker-Secret `FIREBASE_SERVICE_ACCOUNT_JSON`, dessen Zugriff auf Firebase Cloud Messaging und `FIREBASE_PROJECT_ID` in `image-worker/wrangler.toml`.
+
+Die `google-services.json` aktiviert die Android-Firebase-Konfiguration im bereits vorhandenen Gradle-Build; ein Firebase-Regel-Deployment ist dafür nicht nötig. Ohne diese Datei kann Gradle zwar ein APK erzeugen, die native FCM-Registrierung funktioniert aber nicht.
 
 ## Benachrichtigungen und E-Mail-Versand
 
