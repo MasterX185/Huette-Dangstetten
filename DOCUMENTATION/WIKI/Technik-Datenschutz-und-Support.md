@@ -9,6 +9,21 @@
 - Der Cloudflare Worker prüft Datenbankberechtigungen und verarbeitet private Medien sowie E-Mail-Aufträge.
 - Das Projekt wird als statische Website ausgeliefert.
 
+## Android-App für Entwickler bauen
+
+Voraussetzungen sind Node.js/npm, JDK 21 und ein eingerichtetes Android SDK. Die Firebase Android-App muss im Firebase-Projekt mit der Paket-ID `de.huette.dangstetten.portal` registriert sein; lade deren `google-services.json` nach `android/app/google-services.json`. Diese Datei ist lokal und wird von Git ignoriert. Prüfe, dass sie die richtige Firebase-App enthält, bevor du Push testen möchtest.
+
+Im Repository-Hauptverzeichnis kannst du die Abhängigkeiten installieren und das Debug-APK bauen:
+
+```sh
+npm ci
+npm run android:debug
+```
+
+Der Befehl baut die Web-Oberfläche, synchronisiert Capacitor und führt Gradle `assembleDebug` aus. Das APK liegt unter `android/app/build/outputs/apk/debug/app-debug.apk`; seine `versionName` kommt aus `package.json` (aktuell `6.2.0`). `npm run android:sync` baut/synchronisiert die Web-Dateien ohne APK; anschließend öffnet `npx cap open android` das Projekt in Android Studio.
+
+Für einen veröffentlichten Release wird nicht das lokale Debug-APK verwendet: Der GitHub-Actions-Workflow baut bei einem Tag wie `v6.2.0` ein signiertes APK. Vor dem ersten Release müssen die vier Signaturwerte `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` und `ANDROID_KEY_PASSWORD` als GitHub-Actions-Secrets eingerichtet sein. Die Release-Build-Schritte und Installationshinweise stehen in der [README](../../README.md#android-releases-und-updates).
+
 Der Bild-Worker speichert auch Auszeichnungs-Thumbnails privat. Uploads für diesen Bildzweck sind auf Admins beschränkt; angemeldete Mitglieder laden die Thumbnails über den authentifizierten Bildabruf.
 
 ## Berechtigungen und Änderungen

@@ -259,6 +259,29 @@ export function createPortalStore(env, createSql = neon) {
             return rows[0]?.committed === true;
         },
 
+        async getMutationReceipt(ownerUid, requestId) {
+            if (typeof ownerUid !== "string" || !ownerUid || typeof requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(requestId)) {
+                throw new TypeError("Ungültiger Offline-Schreibbeleg");
+            }
+            const rows = await sql.query(
+                "SELECT request_hash FROM portal_mutation_receipts WHERE owner_uid = $1 AND request_id = $2::uuid",
+                [ownerUid, requestId]
+            );
+            return rows[0]?.request_hash || null;
+        },
+
+        async applyIdempotentWrites(ownerUid, requestId, requestHash, expectedDocuments = [], expectedCollections = [], writes = []) {
+            if (typeof ownerUid !== "string" || !ownerUid || typeof requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(requestId) ||
+                typeof requestHash !== "string" || !/^[0-9a-f]{64}$/.test(requestHash)) {
+                throw new TypeError("Ungültiger Offline-Schreibbeleg");
+            }
+            const rows = await sql.query(
+                "SELECT portal_apply_idempotent_document_writes($1, $2::uuid, $3, $4::jsonb, $5::jsonb, $6::jsonb) AS result",
+                [ownerUid, requestId, requestHash, JSON.stringify(expectedDocuments), JSON.stringify(expectedCollections), JSON.stringify(writes)]
+            );
+            return rows[0]?.result || "conflict";
+        },
+
         async put(path, data) {
             const { collectionPath, documentId } = documentPathParts(path);
             const serialized = serializeDocumentData(data);

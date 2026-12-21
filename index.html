@@ -26,10 +26,6 @@
         }, 12000);
     </script>
 
-    <!-- CSS Dependencies -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-
     <!-- Favicons (Relative Pfade für korrekte Auflösung) -->
     <link rel="apple-touch-icon" sizes="180x180" href="favicon_io/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="32x32" href="favicon_io/favicon-32x32.png">
@@ -39,15 +35,11 @@
 
     <link rel="manifest" href="manifest.json">
 
-    <!-- JS Dependencies -->
-    <script defer src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-    <script defer src="https://npmcdn.com/flatpickr/dist/l10n/de.js"></script>
-    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
     <link rel="stylesheet" href="style.css">
     <script src="https://www.google.com/recaptcha/api.js?render=6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r" async defer></script>
 </head>
 <body>
+    <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
 
     <!-- Ladebildschirm -->
     <div id="loading-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
@@ -1101,6 +1093,12 @@
                     </div>
                     <div id="mfa-factor-list" class="mfa-factor-list"></div>
                     <span id="mfa-settings-status" role="status" aria-live="polite" style="display:block; margin-top:10px; font-size:0.8rem; color:var(--text-muted);"></span>
+                </div>
+                <div class="settings-section">
+                    <h4 class="settings-title">Android-App</h4>
+                    <p class="settings-hint">Lade im Browser die aktuelle APK herunter. In der installierten Android-App kannst du hier nach einem Update suchen und es installieren.</p>
+                    <button id="download-app-update-btn" class="small-btn" type="button">APK herunterladen / Updates prüfen</button>
+                    <span id="app-update-status" role="status" aria-live="polite" style="display:block; margin-top:8px; font-size:0.8rem; color:var(--text-muted);"></span>
                 </div>
                 <div class="settings-section">
                     <h4 class="settings-title">Credits</h4>

@@ -1,24 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import "fake-indexeddb/auto";
+import { clearOfflineUserCache, getPendingMutationCount, getPendingMutations } from "../../offline-data-cache.mjs";
 import {
     collection,
+    deleteDoc,
     doc,
     getDoc,
     getDocs,
     getFirestore,
     increment,
+    orderBy,
     query,
+    refreshCachedReads,
     runTransaction,
     serverTimestamp,
     setDoc,
+    syncPendingWrites,
+    addDoc,
+    onSnapshot,
+    updateDoc,
     where,
     writeBatch
 } from "../../neon-firestore.mjs";
 
 const endpoint = "https://worker.example/database";
 
-function makeFirestore() {
-    return getFirestore({}, { currentUser: { getIdToken: async () => "firebase-id-token" } }, endpoint);
+function makeFirestore(uid = "test-user") {
+    return getFirestore({}, { currentUser: { uid, getIdToken: async () => "firebase-id-token" } }, endpoint);
 }
 
 function replaceFetch(replacement) {
@@ -156,6 +165,365 @@ test("write batches use the configured endpoint and send all writes atomically",
         assert.equal(requestBody.action, "batch");
         assert.deepEqual(requestBody.writes, [{ type: "set", path: "users/member-1", data: { name: "Updated" }, merge: false }]);
     } finally {
+        restoreFetch();
+    }
+});
+
+test("falls back to the signed-in user's cached query when the network is unavailable", async () => {
+    let networkUnavailable = false;
+    const restoreFetch = replaceFetch(async () => {
+        if (networkUnavailable) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ documents: [{
+            path: "announcements/current",
+            id: "current",
+            revision: 3,
+            data: { message: "Cached notice" }
+        }], collectionRevision: 7 }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("offline-user-a");
+        const queryRef = query(collection(db, "announcements"));
+        const onlineSnapshot = await getDocs(queryRef);
+        assert.equal(onlineSnapshot.metadata.fromCache, false);
+
+        networkUnavailable = true;
+        const cachedSnapshot = await getDocs(queryRef);
+        assert.equal(cachedSnapshot.metadata.fromCache, true);
+        assert.equal(cachedSnapshot.docs[0].metadata.fromCache, true);
+        assert.equal(cachedSnapshot.docs[0].data().message, "Cached notice");
+
+        const otherUserQuery = query(collection(makeFirestore("offline-user-b"), "announcements"));
+        await assert.rejects(() => getDocs(otherUserQuery), TypeError);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("does not use cached data to bypass a server permission denial", async () => {
+    let denyRead = false;
+    const restoreFetch = replaceFetch(async () => {
+        if (denyRead) return new Response(JSON.stringify({ error: "Not allowed" }), { status: 403 });
+        return new Response(JSON.stringify({ document: {
+            path: "users/private-user",
+            id: "private-user",
+            revision: 1,
+            data: { name: "Private" }
+        } }), { status: 200 });
+    });
+
+    try {
+        const user = makeFirestore("offline-user-permission");
+        const userRef = doc(user, "users", "private-user");
+        assert.equal((await getDoc(userRef)).data().name, "Private");
+
+        denyRead = true;
+        await assert.rejects(() => getDoc(userRef), error => error.code === "firestore/permission-denied");
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("invalidates matching cached reads after a successful write", async () => {
+    let networkUnavailable = false;
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        if (networkUnavailable) throw new TypeError("Failed to fetch");
+        const request = JSON.parse(options.body);
+        if (request.action === "query") {
+            return new Response(JSON.stringify({ documents: [{
+                path: "announcements/current",
+                id: "current",
+                revision: 1,
+                data: { message: "Old notice" }
+            }], collectionRevision: 1 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ written: true }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("offline-user-write");
+        const queryRef = query(collection(db, "announcements"));
+        await getDocs(queryRef);
+        await setDoc(doc(db, "announcements", "current"), { message: "New notice" });
+
+        networkUnavailable = true;
+        await assert.rejects(() => getDocs(queryRef), TypeError);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("clears cached reads when a user signs out", async () => {
+    let networkUnavailable = false;
+    const restoreFetch = replaceFetch(async () => {
+        if (networkUnavailable) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ document: {
+            path: "users/offline-user-signout",
+            id: "offline-user-signout",
+            revision: 1,
+            data: { name: "Cached profile" }
+        } }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("offline-user-signout");
+        const profile = doc(db, "users", "offline-user-signout");
+        await getDoc(profile);
+        await clearOfflineUserCache("offline-user-signout");
+
+        networkUnavailable = true;
+        await assert.rejects(() => getDoc(profile), TypeError);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("persists offline writes and replays them with the same idempotency key", async () => {
+    let offline = true;
+    let replayedRequest;
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        replayedRequest = JSON.parse(options.body);
+        if (offline) throw new TypeError("Failed to fetch");
+        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+    });
+
+    try {
+        const uid = "offline-write-sync-user";
+        const db = makeFirestore(uid);
+        await setDoc(doc(db, "users", uid), { name: "Offline edit" });
+        const queued = await getPendingMutations(uid);
+        assert.equal(queued.length, 1);
+        assert.equal(queued[0].status, "pending");
+        assert.equal(await getPendingMutationCount(uid), 1);
+
+        offline = false;
+        assert.equal(await syncPendingWrites(db), 1);
+        assert.equal(replayedRequest.requestId, queued[0].requestId);
+        assert.equal((await getPendingMutations(uid)).length, 0);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("shows offline chat messages in cached queries with a pending-write indicator", async () => {
+    let online = true;
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        if (!online) throw new TypeError("Network unavailable");
+        return new Response(JSON.stringify({ documents: [{
+            path: "chats/global/messages/old-message",
+            id: "old-message",
+            revision: 1,
+            data: { text: "Vorhandene Nachricht", createdAt: "2026-01-01T10:00:00.000Z" }
+        }], collectionRevision: 1 }), { status: 200 });
+    });
+
+    try {
+        const uid = "offline-chat-optimistic-user";
+        const db = makeFirestore(uid);
+        const messages = query(collection(db, "chats/global/messages"), orderBy("createdAt", "desc"));
+        await getDocs(messages);
+        online = false;
+        const messageRef = await addDoc(collection(db, "chats/global/messages"), {
+            text: "Offline-Nachricht",
+            senderUid: uid,
+            createdAt: serverTimestamp()
+        });
+
+        const snapshot = await getDocs(messages);
+        const pending = snapshot.docs.find(item => item.id === messageRef.path.split("/").at(-1));
+        assert.ok(pending, "die neue Nachricht wird lokal in den Chat-Snapshot aufgenommen");
+        assert.equal(pending.data().text, "Offline-Nachricht");
+        assert.equal(pending.metadata.hasPendingWrites, true);
+        assert.equal(snapshot.metadata.hasPendingWrites, true);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("removes offline-deleted documents from cached collection snapshots immediately", async () => {
+    let online = true;
+    const restoreFetch = replaceFetch(async () => {
+        if (!online) throw new TypeError("Network unavailable");
+        return new Response(JSON.stringify({ documents: [{
+            path: "cashGuests/guest-to-delete",
+            id: "guest-to-delete",
+            revision: 1,
+            data: { name: "Offline-Gast" }
+        }], collectionRevision: 1 }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("offline-guest-delete-user");
+        const guests = collection(db, "cashGuests");
+        await getDocs(guests);
+        online = false;
+        await deleteDoc(doc(db, "cashGuests", "guest-to-delete"));
+
+        const snapshot = await getDocs(guests);
+        assert.equal(snapshot.docs.some(item => item.id === "guest-to-delete"), false);
+        assert.equal(snapshot.metadata.hasPendingWrites, true);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("applies offline updates to matching cached documents", async () => {
+    let online = true;
+    const restoreFetch = replaceFetch(async () => {
+        if (!online) throw new TypeError("Network unavailable");
+        return new Response(JSON.stringify({ documents: [{
+            path: "cashGuests/guest-to-edit",
+            id: "guest-to-edit",
+            revision: 1,
+            data: { name: "Alter Name", accountType: "guest" }
+        }], collectionRevision: 1 }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("offline-guest-edit-user");
+        const guests = query(collection(db, "cashGuests"), where("accountType", "==", "guest"));
+        await getDocs(guests);
+        online = false;
+        await updateDoc(doc(db, "cashGuests", "guest-to-edit"), { name: "Neuer Name" });
+
+        const snapshot = await getDocs(guests);
+        assert.equal(snapshot.docs[0].data().name, "Neuer Name");
+        assert.equal(snapshot.docs[0].metadata.hasPendingWrites, true);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("refreshes previously cached reads when requested at app startup", async () => {
+    let requests = 0;
+    const restoreFetch = replaceFetch(async () => {
+        requests += 1;
+        return new Response(JSON.stringify({ documents: [{
+            path: "announcements/welcome",
+            id: "welcome",
+            revision: requests,
+            data: { message: `Stand ${requests}` }
+        }], collectionRevision: requests }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("cached-read-refresh-user");
+        await getDocs(collection(db, "announcements"));
+        assert.equal(await refreshCachedReads(db), 1);
+        assert.equal(requests, 2);
+        const snapshot = await getDocs(collection(db, "announcements"));
+        assert.equal(snapshot.docs[0].data().message, "Stand 3");
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("refreshes active snapshot listeners as soon as an offline delete is queued", async () => {
+    let online = true;
+    let deleted = false;
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        if (!online) throw new TypeError("Network unavailable");
+        const request = JSON.parse(options.body);
+        if (request.action === "query") {
+            return new Response(JSON.stringify({ documents: deleted ? [] : [{
+                path: "cashGuests/live-delete",
+                id: "live-delete",
+                revision: 1,
+                data: { name: "Wird lokal entfernt" }
+            }], collectionRevision: deleted ? 2 : 1 }), { status: 200 });
+        }
+        if (request.action === "write" && request.write.type === "delete") deleted = true;
+        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+    });
+    let unsubscribe = () => {};
+
+    try {
+        const db = makeFirestore("live-offline-delete-user");
+        const guests = collection(db, "cashGuests");
+        let callbackCount = 0;
+        let resolveInitial;
+        let resolveDeleted;
+        let resolveConfirmed;
+        const initialSnapshot = new Promise(resolve => { resolveInitial = resolve; });
+        const deletedSnapshot = new Promise(resolve => { resolveDeleted = resolve; });
+        const confirmedSnapshot = new Promise(resolve => { resolveConfirmed = resolve; });
+        unsubscribe = onSnapshot(guests, snapshot => {
+            callbackCount += 1;
+            if (callbackCount === 1) resolveInitial(snapshot);
+            if (!snapshot.docs.some(item => item.id === "live-delete")) resolveDeleted(snapshot);
+            if (!snapshot.metadata.hasPendingWrites && !snapshot.docs.some(item => item.id === "live-delete")) resolveConfirmed(snapshot);
+        });
+        await initialSnapshot;
+        online = false;
+        await deleteDoc(doc(db, "cashGuests", "live-delete"));
+        const snapshot = await Promise.race([
+            deletedSnapshot,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Listener wurde nicht sofort aktualisiert")), 1000))
+        ]);
+        assert.equal(snapshot.metadata.hasPendingWrites, true);
+        online = true;
+        assert.equal(await syncPendingWrites(db), 1);
+        const confirmed = await Promise.race([
+            confirmedSnapshot,
+            new Promise((_, reject) => setTimeout(() => reject(new Error("Bestätigter Löschstatus wurde nicht angezeigt")), 1000))
+        ]);
+        assert.equal(confirmed.empty, true);
+        assert.equal(confirmed.metadata.hasPendingWrites, false);
+    } finally {
+        unsubscribe();
+        restoreFetch();
+    }
+});
+
+test("keeps snapshot listeners alive across temporary network errors", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const scheduledReads = [];
+    const originalNavigator = globalThis.navigator;
+    let online = false;
+    let errors = 0;
+    let unsubscribe = () => {};
+    const restoreFetch = replaceFetch(async () => {
+        if (!online) throw new TypeError("Network unavailable");
+        return new Response(JSON.stringify({ documents: [{
+            path: "announcements/current",
+            id: "current",
+            revision: 1,
+            data: { message: "Nach Wiederverbindung geladen" }
+        }], collectionRevision: 1 }), { status: 200 });
+    });
+
+    globalThis.setTimeout = (callback, delay, ...args) => {
+        if (delay === 5000) {
+            scheduledReads.push(() => callback(...args));
+            return 1;
+        }
+        return originalSetTimeout(callback, delay, ...args);
+    };
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: false } });
+
+    try {
+        const db = makeFirestore("snapshot-retry-user");
+        const snapshotPromise = new Promise(resolve => {
+            unsubscribe = onSnapshot(collection(db, "announcements"), resolve, () => { errors += 1; });
+        });
+        for (let attempt = 0; attempt < 20 && !errors; attempt += 1) {
+            await new Promise(resolve => originalSetTimeout(resolve, 0));
+        }
+        assert.equal(errors, 1);
+        assert.equal(scheduledReads.length, 1, "ein temporärer Fehler plant einen erneuten Versuch");
+
+        online = true;
+        Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+        scheduledReads.shift()();
+        const snapshot = await Promise.race([
+            snapshotPromise,
+            new Promise((_, reject) => originalSetTimeout(() => reject(new Error("Listener hat nicht erneut geladen")), 1000))
+        ]);
+        assert.equal(snapshot.docs[0].data().message, "Nach Wiederverbindung geladen");
+    } finally {
+        unsubscribe();
+        globalThis.setTimeout = originalSetTimeout;
+        Object.defineProperty(globalThis, "navigator", { configurable: true, value: originalNavigator });
         restoreFetch();
     }
 });

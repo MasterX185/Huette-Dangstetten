@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HüttenPortal</string>
+    <string name="title_activity_main">HüttenPortal</string>
+    <string name="package_name">de.huette.dangstetten.portal</string>
+    <string name="custom_url_scheme">de.huette.dangstetten.portal</string>
+</resources>

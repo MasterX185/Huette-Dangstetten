@@ -8,6 +8,8 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ### Hinzugefügt
 
+- Offline vorgemerkte Datenbankänderungen erscheinen sofort in Chat- und Listenansichten; Chatnachrichten zeigen bis zur Synchronisierung eine Uhr. Cache-Abfragen werden beim App-Start aktualisiert, und Listener bleiben bei kurzfristigen Netzwerkfehlern aktiv.
+- Android-APK-Download und manuelle Updateprüfung unter den Profileinstellungen ergänzt; lokale Entwickler-Builds und der geplante Release `v6.2.0` dokumentiert.
 - Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
 - 100 zusätzliche Layoutdesigns mit individuellen Inhalts- und Kartenmaßen sowie zehn responsiven Layoutfamilien; zusammen mit 29 festen und 100 weiteren Preset-Designs umfasst die Auswahl 229 Designs. Hell- und Dunkelmodus sind keine zusätzlichen Designs; eine vollständige Designübersicht steht im Wiki.
 - Datenschutzbeschränkte Portal-Kalenderansicht mit persönlichen, schreibgeschützten ICS-Abos; Sichtbarkeit richtet sich nach Rolle und Termin-Zielgruppe. Admins können unabhängige Termine für alle oder ausgewählte Mitglieder erstellen; nur Termine für alle werden mit dem gemeinsamen Google Kalender synchronisiert.

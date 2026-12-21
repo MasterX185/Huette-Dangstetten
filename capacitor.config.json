@@ -1,0 +1,6 @@
+{
+  "appId": "de.huette.dangstetten.portal",
+  "appName": "HüttenPortal",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}

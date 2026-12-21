@@ -1,0 +1,92 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+const RELEASE_ENDPOINT = "https://api.github.com/repos/MasterX185/huette-dangstetten/releases/latest";
+export const LATEST_RELEASE_PAGE = "https://github.com/MasterX185/huette-dangstetten/releases/latest";
+const APP_UPDATE_PLUGIN = registerPlugin("AppUpdater");
+
+export function parseReleaseVersion(value) {
+    if (typeof value !== "string") return null;
+    const match = value.trim().match(/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+    return match ? match.slice(1).map(Number) : null;
+}
+
+export function compareReleaseVersions(left, right) {
+    const leftParts = parseReleaseVersion(left);
+    const rightParts = parseReleaseVersion(right);
+    if (!leftParts || !rightParts) return null;
+    for (let index = 0; index < leftParts.length; index += 1) {
+        if (leftParts[index] !== rightParts[index]) return leftParts[index] > rightParts[index] ? 1 : -1;
+    }
+    return 0;
+}
+
+export function getReleaseApk(release) {
+    if (release?.draft || release?.prerelease) return null;
+    const asset = Array.isArray(release?.assets)
+        ? release.assets.find(item => item?.name === "huettenportal.apk" && item?.state === "uploaded")
+        : null;
+    if (!asset?.browser_download_url) return null;
+
+    try {
+        const downloadUrl = new URL(asset.browser_download_url);
+        if (downloadUrl.protocol !== "https:" || downloadUrl.hostname !== "github.com" ||
+            !downloadUrl.pathname.toLowerCase().startsWith("/masterx185/huette-dangstetten/releases/download/") ||
+            !downloadUrl.pathname.toLowerCase().endsWith("/huettenportal.apk") || downloadUrl.search || downloadUrl.hash ||
+            downloadUrl.username || downloadUrl.password) return null;
+        return { version: release.tag_name, downloadUrl: downloadUrl.href, releaseUrl: LATEST_RELEASE_PAGE };
+    } catch {
+        return null;
+    }
+}
+
+export function getAvailableAppUpdate(release, installedVersion) {
+    if (compareReleaseVersions(release?.tag_name, installedVersion) !== 1) return null;
+    return getReleaseApk(release);
+}
+
+async function fetchLatestRelease(fetchImpl) {
+    const response = await fetchImpl(RELEASE_ENDPOINT, {
+        headers: { Accept: "application/vnd.github+json" },
+        cache: "no-store"
+    });
+    if (!response.ok) throw new Error(`GitHub antwortete mit HTTP ${response.status}.`);
+    return response.json();
+}
+
+export async function getLatestAndroidApk({ fetchImpl = globalThis.fetch } = {}) {
+    if (typeof fetchImpl !== "function") throw new Error("Der Android-Release kann ohne Netzwerk nicht geprüft werden.");
+    return getReleaseApk(await fetchLatestRelease(fetchImpl));
+}
+
+export async function checkForNativeAppUpdate({
+    installedVersion = typeof __HUETTENPORTAL_APP_VERSION__ === "string" ? __HUETTENPORTAL_APP_VERSION__ : "1.0.0",
+    isNative = Capacitor.isNativePlatform(),
+    fetchImpl = globalThis.fetch,
+    confirmUpdate = message => globalThis.window?.confirm?.(message) === true,
+    installUpdate = url => APP_UPDATE_PLUGIN.downloadAndInstall({ url }),
+    onNoUpdate = () => {},
+    onError = error => console.warn("HüttenPortal-Updateprüfung fehlgeschlagen:", error)
+} = {}) {
+    if (!isNative || typeof fetchImpl !== "function") return null;
+    try {
+        const release = await fetchLatestRelease(fetchImpl);
+        const update = getAvailableAppUpdate(release, installedVersion);
+        if (!update) {
+            const comparison = compareReleaseVersions(release?.tag_name, installedVersion);
+            onNoUpdate({
+                reason: comparison === 1 && !getReleaseApk(release) ? "missing-apk" : "up-to-date",
+                release,
+                installedVersion
+            });
+            return null;
+        }
+        if (!confirmUpdate(`HüttenPortal ${update.version} ist verfügbar. Jetzt herunterladen und installieren? Android fragt vor der Installation noch einmal nach.`)) {
+            return update;
+        }
+        await installUpdate(update.downloadUrl);
+        return { ...update, downloadStarted: true };
+    } catch (error) {
+        onError(error);
+        return null;
+    }
+}

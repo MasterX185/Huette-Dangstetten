@@ -1,5 +1,21 @@
+import {
+    enqueuePendingMutation,
+    getCachedRead,
+    getCachedReads,
+    getPendingMutationCount,
+    getPendingMutations,
+    invalidateCachedReads,
+    removePendingMutation,
+    setCachedRead,
+    updatePendingMutation
+} from "./offline-data-cache.mjs";
+
 const DEFAULT_DATABASE_ENDPOINT = "https://huettenportal-image-worker.j-s-schulze.workers.dev/database";
 const POLL_INTERVAL_MS = 5000;
+const pendingSyncUids = new Set();
+const knownFirestoreByUid = new Map();
+const activeSnapshotCacheKeys = new Map();
+const portalWriteEvents = new EventTarget();
 
 class NeonTimestamp {
     constructor(value) {
@@ -119,36 +135,380 @@ function deserializeValue(value, fieldName = "") {
     return value;
 }
 
-async function databaseRequest(firestore, payload) {
+function isMutationPayload(payload) {
+    if (payload.action === "write") return Boolean(payload.write);
+    return ["batch", "transaction"].includes(payload.action) && Array.isArray(payload.writes) && payload.writes.length > 0;
+}
+
+function mutationWrites(payload) {
+    if (payload?.action === "write") return payload.write ? [payload.write] : [];
+    return ["batch", "transaction"].includes(payload?.action) && Array.isArray(payload.writes) ? payload.writes : [];
+}
+
+function mutationPaths(payload) {
+    return mutationWrites(payload).map(write => write?.path).filter(path => typeof path === "string" && path);
+}
+
+function dispatchPortalEvent(eventName, detail = {}) {
+    if (typeof globalThis.Event === "function") {
+        const internalEvent = new Event(eventName);
+        internalEvent.detail = detail;
+        portalWriteEvents.dispatchEvent(internalEvent);
+        if (typeof globalThis.dispatchEvent === "function") {
+            const externalEvent = new Event(eventName);
+            externalEvent.detail = detail;
+            globalThis.dispatchEvent(externalEvent);
+        }
+    }
+}
+
+function isRetryableMutationFailure(error) {
+    return globalThis.navigator?.onLine === false || error instanceof TypeError ||
+        error?.code === "auth/network-request-failed" || error?.code === "firestore/unavailable" ||
+        error?.status === 408 || error?.status === 429 || error?.status >= 500;
+}
+
+async function queueMutation(uid, payload, error) {
+    await enqueuePendingMutation(uid, payload);
+    const count = await getPendingMutationCount(uid);
+    const paths = mutationPaths(payload);
+    dispatchPortalEvent("portal:pending-write-count", { uid, count, requestId: payload.requestId });
+    dispatchPortalEvent("portal:write-queued", { uid, requestId: payload.requestId, paths, error: error?.message || "" });
+    return { queued: true, requestId: payload.requestId };
+}
+
+async function databaseRequest(firestore, payload, { allowQueue = true } = {}) {
     const currentUser = firestore.auth?.currentUser;
     if (!currentUser || typeof currentUser.getIdToken !== "function") {
         throw Object.assign(new Error("Du musst angemeldet sein."), { code: "firestore/unauthenticated" });
     }
-    const token = await currentUser.getIdToken();
-    const response = await fetch(firestore.endpoint, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-    });
+    const requestPayload = isMutationPayload(payload)
+        ? { ...payload, requestId: payload.requestId || globalThis.crypto.randomUUID() }
+        : payload;
+    const uid = currentUser.uid;
+    if (uid) knownFirestoreByUid.set(uid, firestore);
+    let response;
+    try {
+        const token = await currentUser.getIdToken();
+        response = await fetch(firestore.endpoint, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+            body: JSON.stringify(requestPayload)
+        });
+    } catch (error) {
+        if (allowQueue && uid && isMutationPayload(requestPayload) && isRetryableMutationFailure(error)) {
+            return queueMutation(uid, requestPayload, error);
+        }
+        if (canUseCachedRead(error)) dispatchReadStatus("portal:server-unavailable");
+        throw error;
+    }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
         const error = new Error(result.error || `Datenbankanfrage fehlgeschlagen (HTTP ${response.status})`);
+        error.status = response.status;
         error.code = response.status === 401 ? "firestore/unauthenticated" :
             response.status === 403 ? "firestore/permission-denied" :
-                response.status === 409 ? "firestore/aborted" : "firestore/unavailable";
+                response.status === 409 ? "firestore/aborted" :
+                    response.status === 408 || response.status === 429 || response.status >= 500 ? "firestore/unavailable" : "firestore/failed-precondition";
         error.conflict = response.status === 409 && result.conflict === true;
+        if (allowQueue && uid && isMutationPayload(requestPayload) && isRetryableMutationFailure(error)) {
+            return queueMutation(uid, requestPayload, error);
+        }
+        if (canUseCachedRead(error)) dispatchReadStatus("portal:server-unavailable");
         throw error;
+    }
+
+    if (["write", "batch", "transaction"].includes(requestPayload.action)) {
+        const paths = mutationPaths(requestPayload);
+        await invalidateCachedReads(currentUser.uid, paths);
+        dispatchPortalEvent("portal:write-committed", { uid, requestId: requestPayload.requestId, paths });
+    }
+    dispatchReadStatus("portal:server-data");
+    return result;
+}
+
+export async function syncPendingWrites(firestore) {
+    const config = databaseConfig(firestore);
+    const currentUser = config?.auth?.currentUser;
+    const uid = currentUser?.uid;
+    if (!uid || globalThis.navigator?.onLine === false || pendingSyncUids.has(uid)) return 0;
+    pendingSyncUids.add(uid);
+    knownFirestoreByUid.set(uid, config);
+    let synced = 0;
+    try {
+        const pending = await getPendingMutations(uid);
+        for (const mutation of pending) {
+            if (!["pending", "sending"].includes(mutation.status)) continue;
+            await updatePendingMutation(uid, mutation.requestId, {
+                status: "sending",
+                attempts: (mutation.attempts || 0) + 1,
+                lastError: ""
+            });
+            try {
+                await databaseRequest(config, mutation.payload, { allowQueue: false });
+                await removePendingMutation(uid, mutation.requestId);
+                synced += 1;
+                dispatchPortalEvent("portal:write-synced", {
+                    uid,
+                    requestId: mutation.requestId,
+                    paths: mutationPaths(mutation.payload)
+                });
+            } catch (error) {
+                const blocked = error?.status >= 400 && ![408, 429].includes(error.status);
+                await updatePendingMutation(uid, mutation.requestId, {
+                    status: blocked ? "blocked" : "pending",
+                    lastError: error.message || "Synchronisierung fehlgeschlagen"
+                });
+                if (blocked) dispatchPortalEvent("portal:write-blocked", { uid, requestId: mutation.requestId, error: error.message });
+                break;
+            }
+        }
+    } finally {
+        pendingSyncUids.delete(uid);
+        dispatchPortalEvent("portal:pending-write-count", {
+            uid,
+            count: await getPendingMutationCount(uid)
+        });
+    }
+    if (synced) dispatchReadStatus("portal:server-data");
+    return synced;
+}
+
+if (typeof globalThis.addEventListener === "function") {
+    globalThis.addEventListener("online", () => {
+        for (const firestore of knownFirestoreByUid.values()) void syncPendingWrites(firestore);
+    });
+}
+
+function dispatchReadStatus(eventName) {
+    if (typeof globalThis.dispatchEvent !== "function" || typeof globalThis.Event !== "function") return;
+    globalThis.dispatchEvent(new Event(eventName));
+}
+
+function canUseCachedRead(error) {
+    if (error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) return false;
+    return error instanceof TypeError || error?.code === "auth/network-request-failed" ||
+        error?.code === "firestore/unavailable" || globalThis.navigator?.onLine === false;
+}
+
+const LOCAL_DELETED = Symbol("local-deleted");
+
+function isLocalTransform(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value) &&
+        typeof value.__neonFieldTransform === "string";
+}
+
+function localClone(value) {
+    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function resolveLocalValue(value, previous, commitTime) {
+    if (isLocalTransform(value)) {
+        switch (value.__neonFieldTransform) {
+            case "serverTimestamp": return commitTime;
+            case "deleteField": return LOCAL_DELETED;
+            case "increment": return (typeof previous === "number" ? previous : 0) + value.amount;
+            case "arrayUnion": {
+                const result = Array.isArray(previous) ? localClone(previous) : [];
+                for (const item of value.values || []) {
+                    if (!result.some(existing => JSON.stringify(existing) === JSON.stringify(item))) result.push(localClone(item));
+                }
+                return result;
+            }
+            case "arrayRemove":
+                return (Array.isArray(previous) ? previous : []).filter(existing =>
+                    !(value.values || []).some(item => JSON.stringify(existing) === JSON.stringify(item)));
+            default: return value;
+        }
+    }
+    if (Array.isArray(value)) return value.map(item => resolveLocalValue(item, undefined, commitTime));
+    if (value && typeof value === "object") {
+        const result = {};
+        for (const [key, child] of Object.entries(value)) {
+            const resolved = resolveLocalValue(child, previous?.[key], commitTime);
+            if (resolved !== LOCAL_DELETED) result[key] = resolved;
+        }
+        return result;
+    }
+    return value;
+}
+
+function mergeLocalObjects(previous, patch, commitTime) {
+    const result = previous && typeof previous === "object" && !Array.isArray(previous) ? localClone(previous) : {};
+    for (const [key, value] of Object.entries(patch || {})) {
+        if (value && typeof value === "object" && !Array.isArray(value) && !isLocalTransform(value) &&
+            result[key] && typeof result[key] === "object" && !Array.isArray(result[key])) {
+            result[key] = mergeLocalObjects(result[key], value, commitTime);
+            continue;
+        }
+        const resolved = resolveLocalValue(value, result[key], commitTime);
+        if (resolved === LOCAL_DELETED) delete result[key];
+        else result[key] = resolved;
     }
     return result;
 }
 
+function applyLocalWrite(write, existingDocument, commitTime) {
+    if (write.type === "delete") return null;
+    if (write.type === "set") {
+        return {
+            ...(existingDocument || {}),
+            data: write.merge
+                ? mergeLocalObjects(existingDocument?.data, write.data, commitTime)
+                : resolveLocalValue(write.data, undefined, commitTime)
+        };
+    }
+    if (write.type === "update" && existingDocument?.data) {
+        const data = localClone(existingDocument.data);
+        for (const [fieldPath, value] of Object.entries(write.data || {})) {
+            const segments = fieldPath.split(".");
+            let target = data;
+            for (const segment of segments.slice(0, -1)) {
+                if (!target[segment] || typeof target[segment] !== "object" || Array.isArray(target[segment])) target[segment] = {};
+                target = target[segment];
+            }
+            const key = segments.at(-1);
+            const resolved = resolveLocalValue(value, target[key], commitTime);
+            if (resolved === LOCAL_DELETED) delete target[key];
+            else target[key] = resolved;
+        }
+        return { ...existingDocument, data };
+    }
+    return existingDocument;
+}
+
+function localFieldValue(document, field) {
+    if (field === "__name__") return document.id;
+    return field.split(".").reduce((value, key) => value?.[key], document.data);
+}
+
+function compareLocalValues(left, right) {
+    if (left === right) return 0;
+    if (left === undefined || left === null) return -1;
+    if (right === undefined || right === null) return 1;
+    if (typeof left === "number" && typeof right === "number") return left - right;
+    if (typeof left === "boolean" && typeof right === "boolean") return Number(left) - Number(right);
+    return String(left) < String(right) ? -1 : String(left) > String(right) ? 1 : 0;
+}
+
+function matchesLocalFilter(document, filter) {
+    const actual = localFieldValue(document, filter.field);
+    const expected = filter.value;
+    switch (filter.op) {
+        case "==": return JSON.stringify(actual) === JSON.stringify(expected);
+        case "!=": return actual !== undefined && JSON.stringify(actual) !== JSON.stringify(expected);
+        case "<": return actual !== undefined && compareLocalValues(actual, expected) < 0;
+        case "<=": return actual !== undefined && compareLocalValues(actual, expected) <= 0;
+        case ">": return actual !== undefined && compareLocalValues(actual, expected) > 0;
+        case ">=": return actual !== undefined && compareLocalValues(actual, expected) >= 0;
+        case "array-contains": return Array.isArray(actual) && actual.some(value => JSON.stringify(value) === JSON.stringify(expected));
+        case "array-contains-any": return Array.isArray(actual) && Array.isArray(expected) &&
+            actual.some(value => expected.some(candidate => JSON.stringify(value) === JSON.stringify(candidate)));
+        case "in": return Array.isArray(expected) && expected.some(candidate => JSON.stringify(actual) === JSON.stringify(candidate));
+        case "not-in": return actual !== undefined && Array.isArray(expected) &&
+            expected.every(candidate => JSON.stringify(actual) !== JSON.stringify(candidate));
+        default: return true;
+    }
+}
+
+function compareLocalDocuments(left, right, orderBy) {
+    for (const order of orderBy || []) {
+        const comparison = compareLocalValues(localFieldValue(left, order.field), localFieldValue(right, order.field));
+        if (comparison) return order.direction === "desc" ? -comparison : comparison;
+    }
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+}
+
+function applyPendingWrites(value, details, mutations) {
+    const writes = mutations.flatMap(mutation => mutationWrites(mutation.payload)
+        .map(write => ({ write, commitTime: new Date(mutation.createdAt || Date.now()).toISOString() })));
+    if (details.kind === "document") {
+        let document = value.document;
+        let hasPendingWrites = false;
+        for (const item of writes) {
+            if (item.write.path !== details.path) continue;
+            hasPendingWrites = true;
+            document = applyLocalWrite(item.write, document, item.commitTime);
+            if (document) {
+                document = {
+                    ...document,
+                    path: details.path,
+                    id: details.path.split("/").at(-1),
+                    revision: document.revision ?? null,
+                    hasPendingWrites: true
+                };
+            }
+        }
+        return { value: { ...value, document }, hasPendingWrites };
+    }
+
+    const documents = new Map((value.documents || []).map(document => [document.path, document]));
+    const changedPaths = new Set();
+    let hasPendingWrites = false;
+    for (const item of writes) {
+        const collectionPath = item.write.path.split("/").slice(0, -1).join("/");
+        if (collectionPath !== details.collectionPath) continue;
+        hasPendingWrites = true;
+        changedPaths.add(item.write.path);
+        const existingDocument = documents.get(item.write.path);
+        const updatedDocument = applyLocalWrite(item.write, existingDocument, item.commitTime);
+        if (!updatedDocument) {
+            documents.delete(item.write.path);
+            continue;
+        }
+        documents.set(item.write.path, {
+            ...updatedDocument,
+            path: item.write.path,
+            id: item.write.path.split("/").at(-1),
+            revision: updatedDocument.revision ?? null,
+            hasPendingWrites: true
+        });
+    }
+
+    let resultDocuments = [...documents.values()]
+        .filter(document => !changedPaths.has(document.path) || (details.filters || []).every(filter => matchesLocalFilter(document, filter)))
+        .filter(document => (details.orderBy || []).every(order => localFieldValue(document, order.field) !== undefined));
+    resultDocuments.sort((left, right) => compareLocalDocuments(left, right, details.orderBy));
+    if (details.cursor) {
+        const cursorDocument = { ...details.cursor, data: details.cursor.data || {} };
+        resultDocuments = resultDocuments.filter(document => compareLocalDocuments(document, cursorDocument, details.orderBy) > 0);
+    }
+    if (Number.isInteger(details.limit)) resultDocuments = resultDocuments.slice(0, details.limit);
+    return { value: { ...value, documents: resultDocuments }, hasPendingWrites };
+}
+
+async function readWithCache(firestore, key, readFromServer, cacheDetails) {
+    const uid = firestore.auth?.currentUser?.uid;
+    let value;
+    let fromCache = false;
+    try {
+        value = await readFromServer();
+        if (uid) await setCachedRead(uid, key, value, cacheDetails);
+        dispatchReadStatus("portal:server-data");
+    } catch (error) {
+        if (!canUseCachedRead(error)) throw error;
+        dispatchReadStatus("portal:server-unavailable");
+        if (!uid) throw error;
+        const cached = await getCachedRead(uid, key);
+        if (!cached) throw error;
+        dispatchReadStatus("portal:offline-data");
+        value = cached.value;
+        fromCache = true;
+    }
+    const pending = uid
+        ? (await getPendingMutations(uid)).filter(mutation => ["pending", "sending"].includes(mutation.status))
+        : [];
+    const optimistic = applyPendingWrites(value, cacheDetails, pending);
+    return { value: optimistic.value, fromCache, hasPendingWrites: optimistic.hasPendingWrites };
+}
+
 export class DocumentSnapshot {
-    constructor(firestore, document, path = document?.path || "") {
+    constructor(firestore, document, path = document?.path || "", fromCache = false, hasPendingWrites = document?.hasPendingWrites === true) {
         this.ref = reference("document", firestore, path);
         this.id = document?.id || path.split("/").at(-1);
         this.revision = document?.revision ?? null;
         this._data = document ? deserializeValue(document.data) : undefined;
-        this.metadata = { hasPendingWrites: false, fromCache: false };
+        this.metadata = { hasPendingWrites, fromCache };
     }
 
     exists() { return this._data !== undefined; }
@@ -157,32 +517,55 @@ export class DocumentSnapshot {
 }
 
 export class QuerySnapshot {
-    constructor(firestore, result) {
-        this.docs = result.documents.map(document => new DocumentSnapshot(firestore, document));
+    constructor(firestore, result, fromCache = false, hasPendingWrites = false) {
+        this.docs = result.documents.map(document => new DocumentSnapshot(firestore, document, document.path, fromCache));
         this.size = this.docs.length;
         this.empty = this.size === 0;
         this.collectionRevision = result.collectionRevision;
-        this.metadata = { hasPendingWrites: false, fromCache: false };
+        this.metadata = { hasPendingWrites, fromCache };
     }
 
     forEach(callback) { this.docs.forEach(callback); }
 }
 
-async function readQuery(queryRef) {
-    const result = await databaseRequest(queryRef.firestore, {
+function makeQueryPayload(queryRef) {
+    return {
         action: "query",
         collectionPath: queryRef.path,
         filters: queryRef.filters,
         orderBy: queryRef.orderBy,
         limit: queryRef.limit,
         cursor: queryRef.cursor
-    });
-    return new QuerySnapshot(queryRef.firestore, result);
+    };
+}
+
+async function readQuery(queryRef) {
+    const payload = makeQueryPayload(queryRef);
+    const { value, fromCache, hasPendingWrites } = await readWithCache(
+        queryRef.firestore,
+        `query:${JSON.stringify(payload)}`,
+        () => databaseRequest(queryRef.firestore, payload),
+        {
+            kind: "query",
+            collectionPath: queryRef.path,
+            filters: queryRef.filters,
+            orderBy: queryRef.orderBy,
+            limit: queryRef.limit,
+            cursor: queryRef.cursor
+        }
+    );
+    return new QuerySnapshot(queryRef.firestore, value, fromCache, hasPendingWrites);
 }
 
 export async function getDoc(documentRef) {
-    const result = await databaseRequest(documentRef.firestore, { action: "get", path: documentRef.path });
-    return new DocumentSnapshot(documentRef.firestore, result.document, documentRef.path);
+    const payload = { action: "get", path: documentRef.path };
+    const { value, fromCache, hasPendingWrites } = await readWithCache(
+        documentRef.firestore,
+        `document:${documentRef.path}`,
+        () => databaseRequest(documentRef.firestore, payload),
+        { kind: "document", path: documentRef.path }
+    );
+    return new DocumentSnapshot(documentRef.firestore, value.document, documentRef.path, fromCache, hasPendingWrites);
 }
 
 export async function getDocs(queryRef) {
@@ -191,11 +574,11 @@ export async function getDocs(queryRef) {
 
 export async function getCountFromServer(queryRef) {
     const snapshot = await getDocs(queryRef);
-    return { data: () => ({ count: snapshot.size }) };
+    return { data: () => ({ count: snapshot.size }), metadata: snapshot.metadata };
 }
 
 export async function setDoc(documentRef, data, options = {}) {
-    await databaseRequest(documentRef.firestore, {
+    return databaseRequest(documentRef.firestore, {
         action: "write",
         write: { type: "set", path: documentRef.path, data: serializeValue(data), merge: options.merge === true }
     });
@@ -209,40 +592,166 @@ export async function updateDoc(documentRef, data) {
 }
 
 export async function deleteDoc(documentRef) {
-    await databaseRequest(documentRef.firestore, { action: "write", write: { type: "delete", path: documentRef.path } });
+    return databaseRequest(documentRef.firestore, { action: "write", write: { type: "delete", path: documentRef.path } });
 }
 
 export async function addDoc(collectionRef, data) {
     const documentRef = doc(collectionRef);
-    await setDoc(documentRef, data);
+    const result = await setDoc(documentRef, data);
+    documentRef.pendingOffline = result?.queued === true;
+    documentRef.requestId = result?.requestId || null;
     return documentRef;
+}
+
+function snapshotCacheKey(referenceValue) {
+    if (referenceValue.__neonKind === "document") return `document:${referenceValue.path}`;
+    const queryRef = referenceValue.__neonKind === "collection" ? query(referenceValue) : referenceValue;
+    return `query:${JSON.stringify(makeQueryPayload(queryRef))}`;
+}
+
+function snapshotReference(referenceValue) {
+    return referenceValue.__neonKind === "collection" ? query(referenceValue) : referenceValue;
+}
+
+function writeAffectsSnapshot(referenceValue, paths) {
+    if (!Array.isArray(paths) || paths.length === 0) return true;
+    const normalized = snapshotReference(referenceValue);
+    return paths.some(path => normalized.__neonKind === "document"
+        ? path === normalized.path
+        : path.split("/").slice(0, -1).join("/") === normalized.path);
+}
+
+export async function refreshCachedReads(firestore) {
+    const config = databaseConfig(firestore);
+    const uid = config?.auth?.currentUser?.uid;
+    if (!uid || globalThis.navigator?.onLine === false) return 0;
+    const records = await getCachedReads(uid);
+    let refreshed = 0;
+    let nextRecord = 0;
+    let stop = false;
+
+    const refreshNext = async () => {
+        while (!stop && nextRecord < records.length) {
+            const record = records[nextRecord++];
+            if (activeSnapshotCacheKeys.has(record.cacheKey)) continue;
+            let payload;
+            if (record.kind === "document") {
+                payload = { action: "get", path: record.path };
+            } else if (record.kind === "query" && record.cacheKey?.startsWith("query:")) {
+                try { payload = JSON.parse(record.cacheKey.slice("query:".length)); } catch { continue; }
+                if (payload?.action !== "query" || payload.collectionPath !== record.collectionPath) continue;
+            } else {
+                continue;
+            }
+
+            try {
+                const value = await databaseRequest(config, payload);
+                await setCachedRead(uid, record.cacheKey, value, record);
+                refreshed += 1;
+            } catch (error) {
+                if (canUseCachedRead(error)) stop = true;
+            }
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(4, records.length) }, () => refreshNext()));
+    return refreshed;
 }
 
 export function onSnapshot(referenceValue, next, error) {
     let active = true;
     let previousFingerprint = null;
+    let lastErrorSignature = "";
+    let readInProgress = false;
+    let readAgain = false;
+    let pollTimer = null;
+    const cacheKey = snapshotCacheKey(referenceValue);
+    activeSnapshotCacheKeys.set(cacheKey, (activeSnapshotCacheKeys.get(cacheKey) || 0) + 1);
+
+    const releaseSnapshotKey = () => {
+        const remaining = (activeSnapshotCacheKeys.get(cacheKey) || 1) - 1;
+        if (remaining > 0) activeSnapshotCacheKeys.set(cacheKey, remaining);
+        else activeSnapshotCacheKeys.delete(cacheKey);
+    };
+
+    const onLocalWrite = event => {
+        if (!active || !writeAffectsSnapshot(referenceValue, event.detail?.paths)) return;
+        if (pollTimer !== null) clearTimeout(pollTimer);
+        pollTimer = null;
+        void read();
+    };
+
+    portalWriteEvents.addEventListener("portal:write-queued", onLocalWrite);
+    portalWriteEvents.addEventListener("portal:write-committed", onLocalWrite);
+    portalWriteEvents.addEventListener("portal:write-synced", onLocalWrite);
+
     const read = async () => {
+        if (!active) return;
+        if (readInProgress) {
+            readAgain = true;
+            return;
+        }
+        readInProgress = true;
         try {
             const snapshot = referenceValue.__neonKind === "document"
                 ? await getDoc(referenceValue)
                 : await getDocs(referenceValue.__neonKind === "collection" ? query(referenceValue) : referenceValue);
             const fingerprint = JSON.stringify(snapshot instanceof DocumentSnapshot
-                ? { exists: snapshot.exists(), data: snapshot.data(), revision: snapshot.revision }
-                : { docs: snapshot.docs.map(document => ({ id: document.id, data: document.data(), revision: document.revision })) });
+                ? { exists: snapshot.exists(), data: snapshot.data(), revision: snapshot.revision, fromCache: snapshot.metadata.fromCache }
+                : {
+                    docs: snapshot.docs.map(document => ({
+                        id: document.id,
+                        data: document.data(),
+                        revision: document.revision,
+                        hasPendingWrites: document.metadata.hasPendingWrites
+                    })),
+                    fromCache: snapshot.metadata.fromCache,
+                    hasPendingWrites: snapshot.metadata.hasPendingWrites
+                });
             if (fingerprint !== previousFingerprint && active) {
                 previousFingerprint = fingerprint;
+                lastErrorSignature = "";
                 next(snapshot);
             }
         } catch (caught) {
             if (active) {
-                active = false;
-                error?.(caught);
+                const signature = `${caught?.status || ""}:${caught?.code || ""}:${caught?.message || ""}`;
+                if (signature !== lastErrorSignature) {
+                    lastErrorSignature = signature;
+                    error?.(caught);
+                }
+                if (!canUseCachedRead(caught)) {
+                    active = false;
+                    releaseSnapshotKey();
+                    portalWriteEvents.removeEventListener("portal:write-queued", onLocalWrite);
+                    portalWriteEvents.removeEventListener("portal:write-committed", onLocalWrite);
+                    portalWriteEvents.removeEventListener("portal:write-synced", onLocalWrite);
+                }
             }
+        } finally {
+            readInProgress = false;
         }
-        if (active) setTimeout(read, POLL_INTERVAL_MS);
+        if (active && readAgain) {
+            readAgain = false;
+            void read();
+        } else if (active) {
+            pollTimer = setTimeout(() => {
+                pollTimer = null;
+                void read();
+            }, POLL_INTERVAL_MS);
+        }
     };
     void read();
-    return () => { active = false; };
+    return () => {
+        if (!active) return;
+        active = false;
+        if (pollTimer !== null) clearTimeout(pollTimer);
+        pollTimer = null;
+        releaseSnapshotKey();
+        portalWriteEvents.removeEventListener("portal:write-queued", onLocalWrite);
+        portalWriteEvents.removeEventListener("portal:write-committed", onLocalWrite);
+        portalWriteEvents.removeEventListener("portal:write-synced", onLocalWrite);
+    };
 }
 
 function makeTransform(name, fields = {}) {
