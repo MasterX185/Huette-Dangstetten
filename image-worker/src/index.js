@@ -22,6 +22,18 @@ import { searchPortalDocumentation } from "./portal-documentation.js";
 import { applyPortalWrite } from "./portal-document-ops.js";
 import { authorizePortalWrite, canReadPortalDocument } from "./portal-policy.js";
 import { createPortalStore, documentPathParts } from "./portal-store.js";
+import { migrateMediaBatch } from "./media-migration.js";
+import {
+    createObjectKey,
+    deleteFile,
+    getFile,
+    getFileMetadata,
+    getStorageProvider,
+    removeFileMetadata,
+    saveFileMetadata,
+    sha256,
+    uploadFile
+} from "./media-storage.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -45,6 +57,22 @@ const PRIVATE_VIDEO_TYPES = new Map([
     ["video/quicktime", "mov"],
     ["video/x-m4v", "m4v"]
 ]);
+const PRIVATE_DOCUMENT_TYPES = new Map([
+    ["application/pdf", "pdf"],
+    ["text/plain", "txt"],
+    ["text/csv", "csv"],
+    ["application/json", "json"],
+    ["application/zip", "zip"],
+    ["application/msword", "doc"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+    ["application/vnd.ms-excel", "xls"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+    ["application/vnd.ms-powerpoint", "ppt"],
+    ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"],
+    ["application/rtf", "rtf"]
+]);
+const PRIVATE_MEDIA_CATEGORIES = new Set(["profile", "blog", "chat", "album", "event", "video", "voucher", "static"]);
+const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
 
 function isOriginAllowed(request, env) {
     const origin = request.headers.get("Origin");
@@ -211,7 +239,7 @@ async function getPrivateMediaAsset(path, env, createRelease = false) {
 }
 
 function privatePhotoPath(path) {
-    if (!/^\/photo\/(?:profile|blog|chat|album|achievement)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/.test(path)) {
+    if (!/^\/photo\/(?:profile|blog|chat|album|achievement|voucher|static)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/.test(path)) {
         throw new Error("Ungültiger Bildpfad");
     }
     return path.slice("/photo/".length);
@@ -221,7 +249,7 @@ function privateMediaPath(path) {
     const parts = path.split("/");
     if (parts.length !== 4 ||
         parts[1] !== "media" ||
-        !["profile", "blog", "chat", "album"].includes(parts[2]) ||
+        !PRIVATE_MEDIA_CATEGORIES.has(parts[2]) ||
         !UUID_PATTERN.test(parts[3])) {
         throw new Error("Ungültiger Medienpfad");
     }
@@ -245,13 +273,84 @@ function encodedFileName(value) {
 
 function mediaContentType(declaredType, fileName) {
     const normalizedType = String(declaredType || "").split(";")[0].trim().toLowerCase();
-    if (PRIVATE_VIDEO_TYPES.has(normalizedType)) {
-        return { contentType: normalizedType, mediaKind: "video" };
-    }
     const extension = fileName.toLowerCase().split(".").pop();
-    const videoType = [...PRIVATE_VIDEO_TYPES.entries()].find(([, allowedExtension]) => allowedExtension === extension)?.[0];
-    if (videoType) return { contentType: videoType, mediaKind: "video" };
-    return { contentType: "application/octet-stream", mediaKind: "file" };
+    const supportedTypes = new Map([...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_DOCUMENT_TYPES]);
+    const typeForExtension = [...supportedTypes.entries()].find(([, allowedExtension]) => allowedExtension === extension)?.[0];
+    const contentType = normalizedType === "application/octet-stream" || !normalizedType
+        ? typeForExtension || "application/octet-stream"
+        : normalizedType;
+    if (!supportedTypes.has(contentType) && contentType !== "application/octet-stream") {
+        return { contentType: null, mediaKind: "file" };
+    }
+    if (typeForExtension && contentType !== "application/octet-stream" && contentType !== typeForExtension) {
+        return { contentType: null, mediaKind: "file" };
+    }
+    return { contentType, mediaKind: PRIVATE_VIDEO_TYPES.has(contentType) ? "video" : "file" };
+}
+
+function extensionForMedia(contentType, fileName) {
+    const match = String(fileName || "").toLowerCase().match(/\.([a-z0-9]{1,10})$/);
+    if (match) return match[1];
+    return [...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_DOCUMENT_TYPES]
+        .find(([type]) => type === contentType)?.[1] || "bin";
+}
+
+function isMediaStorageEnabled(env) {
+    return env.MEDIA_STORAGE_ENABLED === "true";
+}
+
+async function saveObjectMedia(env, { category, id, fileName, mimeType, bytes, ownerUid, legacyPath }) {
+    const checksumSha256 = await sha256(bytes);
+    const extension = extensionForMedia(mimeType, fileName);
+    const objectKey = createObjectKey(category, `${id}-${crypto.randomUUID()}`, checksumSha256, extension);
+    const previousMetadata = await getFileMetadata(env, legacyPath);
+    const { provider } = await uploadFile(env, {
+        category,
+        mimeType,
+        key: objectKey,
+        body: bytes,
+        cacheControl: "private, max-age=300",
+        checksumSha256
+    });
+    let metadata;
+    try {
+        metadata = await saveFileMetadata(env, {
+            id: crypto.randomUUID(),
+            storageProvider: provider,
+            objectKey,
+            originalFilename: fileName || "datei",
+            mimeType,
+            fileSize: bytes.byteLength,
+            checksumSha256,
+            ownerUid,
+            category,
+            legacyPath
+        });
+    } catch (error) {
+        await deleteFile(env, { provider, key: objectKey }).catch(() => {});
+        throw error;
+    }
+    if (previousMetadata && previousMetadata.objectKey !== objectKey) {
+        await deleteFile(env, {
+            provider: previousMetadata.storageProvider,
+            key: previousMetadata.objectKey
+        }).catch(() => {});
+    }
+    return metadata;
+}
+
+function objectResponseBody(body) {
+    return body?.transformToWebStream ? body.transformToWebStream() : body;
+}
+
+function parseMediaRange(header, size) {
+    if (!header) return null;
+    const match = String(header).match(/^bytes=(\d*)-(\d*)$/);
+    if (!match || (!match[1] && !match[2])) return false;
+    const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    const end = match[2] && match[1] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= size) return false;
+    return { start, end };
 }
 
 async function mediaSignature(path, expires, env) {
@@ -294,14 +393,33 @@ async function verifyAlbumMediaAccess(imagePath, user, env) {
         media.mediaUrl === `${env.WORKER_BASE_URL || DEFAULT_WORKER_BASE_URL}/media/${imagePath}`;
 }
 
+async function verifyChatDocumentMediaAccess(path, contextPath, fieldName, expectedUrl, user, env) {
+    if (!path.startsWith("chat/")) return true;
+    if (typeof contextPath !== "string") return false;
+    try {
+        documentPathParts(contextPath);
+    } catch {
+        return false;
+    }
+    const parts = contextPath.split("/");
+    if (parts.length !== 4 || parts[0] !== "chats" || !["messages", "polls"].includes(parts[2])) return false;
+    const store = getPortalStore(env);
+    const document = await store.get(contextPath);
+    if (!document || document.data?.[fieldName] !== expectedUrl) return false;
+    return canReadPortalDocument(store, contextPath, document, {
+        uid: user.payload.sub,
+        payload: user.payload
+    });
+}
+
 async function uploadPrivateMedia(request, env, user, url) {
     const purpose = request.headers.get("X-Media-Purpose");
-    if (!["profile", "blog", "chat", "album"].includes(purpose)) {
+    if (!PRIVATE_MEDIA_CATEGORIES.has(purpose)) {
         return json({ error: "Ungültiger Medienzweck" }, 400, request, env);
     }
-    if (["blog"].includes(purpose) &&
+    if (["blog", "event", "voucher", "static"].includes(purpose) &&
         !(await isAdminFromPortal(user.payload.sub, env))) {
-        return json({ error: "Nur Admins dürfen Blogmedien hochladen" }, 403, request, env);
+        return json({ error: "Nur Admins dürfen diese Medien hochladen" }, 403, request, env);
     }
 
     let suppliedName = request.headers.get("X-Media-Name") || "";
@@ -312,13 +430,14 @@ async function uploadPrivateMedia(request, env, user, url) {
     }
     const fileName = sanitizeMediaName(suppliedName);
     const { contentType, mediaKind } = mediaContentType(request.headers.get("Content-Type"), fileName);
+    if (!contentType) return json({ error: "Dateiendung und Dateityp stimmen nicht überein oder werden nicht unterstützt" }, 415, request, env);
     if (purpose === "profile" && mediaKind !== "video") {
         return json({ error: "Profilmedien müssen ein unterstütztes Videoformat sein" }, 415, request, env);
     }
     const requestLength = request.headers.get("Content-Length");
     const suppliedLength = request.headers.get("X-Media-Length");
     const contentLength = Number(requestLength || suppliedLength);
-    const maxSize = mediaKind === "video" ? 50 * 1024 * 1024 : 25 * 1024 * 1024;
+    const maxSize = mediaKind === "video" ? MAX_MEDIA_BYTES : 25 * 1024 * 1024;
     if (!Number.isSafeInteger(contentLength) || contentLength <= 0 ||
         (requestLength && suppliedLength && Number(requestLength) !== Number(suppliedLength))) {
         return json({ error: "Die Dateigröße konnte nicht geprüft werden" }, 411, request, env);
@@ -335,6 +454,27 @@ async function uploadPrivateMedia(request, env, user, url) {
     const assetId = purpose === "album" ? suppliedId.toLowerCase() : crypto.randomUUID();
     const path = `${purpose}/${assetId}`;
     try {
+        if (isMediaStorageEnabled(env)) {
+            const bytes = new Uint8Array(await request.arrayBuffer());
+            if (bytes.byteLength !== contentLength) return json({ error: "Die tatsächliche Dateigröße stimmt nicht mit der Upload-Angabe überein" }, 400, request, env);
+            if (!bytes.byteLength) return json({ error: "Die Datei ist leer" }, 400, request, env);
+            await saveObjectMedia(env, {
+                category: purpose,
+                id: assetId,
+                fileName,
+                mimeType: contentType,
+                bytes,
+                ownerUid: user.payload.sub,
+                legacyPath: `/media/${path}`
+            });
+            return json({
+                url: `${url.origin}/media/${path}`,
+                name: fileName,
+                mediaType: contentType,
+                mediaKind
+            }, 200, request, env);
+        }
+
         const release = await getPrivateMediaRelease(env, true);
         const assetName = getPrivateMediaAssetName(path);
         const uploadUrl = new URL(release.upload_url.replace(/\{\?name,label\}$/, ""));
@@ -376,10 +516,42 @@ async function servePrivateMedia(request, env, path, url) {
     if (!(await isValidMediaSignature(url.pathname, expires, signature, env))) {
         return json({ error: "Der Medienlink ist ungültig oder abgelaufen" }, 403, request, env);
     }
+    const rangeHeader = request.headers.get("Range");
+    const legacyPath = `/media/${path}`;
+    if (isMediaStorageEnabled(env)) {
+        const metadata = await getFileMetadata(env, legacyPath);
+        if (metadata) {
+            if (metadata.deletedAt) return json({ error: "Datei nicht gefunden" }, 404, request, env);
+            const range = parseMediaRange(rangeHeader, metadata.fileSize);
+            if (range === false) {
+                return json({ error: "Ungültiger Bytebereich" }, 416, request, env, {
+                    "Content-Range": `bytes */${metadata.fileSize}`
+                });
+            }
+            const object = await getFile(env, {
+                provider: metadata.storageProvider,
+                key: metadata.objectKey,
+                range
+            });
+            if (object) {
+                const contentType = metadata.mimeType || object.contentType || "application/octet-stream";
+                const headers = new Headers(corsHeaders(request, env));
+                headers.set("Content-Type", contentType);
+                headers.set("Content-Disposition", `${contentType.startsWith("video/") ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(metadata.originalFilename)}`);
+                headers.set("Accept-Ranges", "bytes");
+                headers.set("Cache-Control", "private, max-age=300");
+                headers.set("X-Content-Type-Options", "nosniff");
+                headers.set("Content-Length", String(range ? range.end - range.start + 1 : metadata.fileSize));
+                if (range) headers.set("Content-Range", `bytes ${range.start}-${range.end}/${metadata.fileSize}`);
+                if (object.etag) headers.set("ETag", object.etag);
+                return new Response(objectResponseBody(object.body), { status: range ? 206 : 200, headers });
+            }
+        }
+    }
+
     const asset = await getPrivateMediaAsset(path, env);
     if (!asset) return json({ error: "Datei nicht gefunden" }, 404, request, env);
     const assetUrl = `/releases/assets/${asset.id}`;
-    const rangeHeader = request.headers.get("Range");
     let response;
     try {
         const assetResult = await githubPhotosApi(assetUrl, {
@@ -438,6 +610,15 @@ async function deletePrivateMedia(request, env, user, path, url) {
     if (media.uploadedBy !== user.payload.sub && !(await isAdminFromPortal(user.payload.sub, env))) {
         return json({ error: "Nur die hochladende Person oder ein Admin darf diese Datei löschen" }, 403, request, env);
     }
+    if (isMediaStorageEnabled(env)) {
+        const legacyPath = `/media/${path}`;
+        const metadata = await getFileMetadata(env, legacyPath);
+        if (metadata) {
+            if (!metadata.deletedAt) await removeFileMetadata(env, legacyPath);
+            await deleteFile(env, { provider: metadata.storageProvider, key: metadata.objectKey });
+            return json({ deleted: true }, 200, request, env);
+        }
+    }
     const asset = await getPrivateMediaAsset(path, env);
     if (!asset) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
     const { response: deleteResponse, data } = await githubPhotosApi(`/releases/assets/${asset.id}`, {
@@ -449,7 +630,7 @@ async function deletePrivateMedia(request, env, user, path, url) {
     return json({ deleted: true }, 200, request, env);
 }
 
-async function servePrivatePhoto(request, env, user, imagePath) {
+async function servePrivatePhoto(request, env, user, imagePath, contextPath = "") {
     if (imagePath.startsWith("album/")) {
         const photoId = imagePath.split("/")[1].split(".")[0];
         const photoDocument = await getPortalStore(env).get(`galleryPhotos/${photoId}`);
@@ -460,6 +641,34 @@ async function servePrivatePhoto(request, env, user, imagePath) {
         const expectedUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
         if (photo.uploadStatus !== "ready" || photo.imageUrl !== expectedUrl) {
             return json({ error: "Foto ist nicht freigegeben" }, 404, request, env);
+        }
+    }
+    if (imagePath.startsWith("chat/")) {
+        const expectedUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
+        if (!(await verifyChatDocumentMediaAccess(imagePath, contextPath, "imageUrl", expectedUrl, user, env))) {
+            return json({ error: "Bild ist in diesem Chat nicht freigegeben" }, 404, request, env);
+        }
+    }
+
+    if (isMediaStorageEnabled(env)) {
+        const metadata = await getFileMetadata(env, `/photo/${imagePath}`);
+        if (metadata) {
+            if (metadata.deletedAt) return json({ error: "Bild nicht gefunden" }, 404, request, env);
+            if (!PRIVATE_IMAGE_TYPES.has(metadata.mimeType)) return json({ error: "Ungültiger Bildtyp" }, 415, request, env);
+            const object = await getFile(env, { provider: metadata.storageProvider, key: metadata.objectKey });
+            if (object) {
+                return new Response(objectResponseBody(object.body), {
+                    status: 200,
+                    headers: {
+                        ...corsHeaders(request, env),
+                        "Content-Type": metadata.mimeType,
+                        "Cache-Control": "private, max-age=300",
+                        "X-Content-Type-Options": "nosniff",
+                        ...(metadata.fileSize ? { "Content-Length": String(metadata.fileSize) } : {}),
+                        ...(object.etag ? { ETag: object.etag } : {})
+                    }
+                });
+            }
         }
     }
 
@@ -503,6 +712,16 @@ async function deletePrivatePhoto(request, env, user, imagePath) {
         return json({ error: "Nur die hochladende Person oder ein Admin darf dieses Foto löschen" }, 403, request, env);
     }
 
+    if (isMediaStorageEnabled(env)) {
+        const legacyPath = `/photo/${imagePath}`;
+        const metadata = await getFileMetadata(env, legacyPath);
+        if (metadata) {
+            if (!metadata.deletedAt) await removeFileMetadata(env, legacyPath);
+            await deleteFile(env, { provider: metadata.storageProvider, key: metadata.objectKey });
+            return json({ deleted: true }, 200, request, env);
+        }
+    }
+
     const contentPath = `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`;
     const ref = encodeURIComponent(env.GITHUB_PHOTOS_BRANCH || "main");
     const { response: fileResponse, data: file } = await githubPhotosApi(`${contentPath}?ref=${ref}`, { method: "GET" }, env);
@@ -521,6 +740,225 @@ async function deletePrivatePhoto(request, env, user, imagePath) {
         return json({ error: data?.message || "Foto konnte im privaten Repository nicht gelöscht werden" }, 502, request, env);
     }
     return json({ deleted: true }, 200, request, env);
+}
+
+function migrationImageType(path) {
+    const extension = path.toLowerCase().split(".").pop();
+    return [...PRIVATE_IMAGE_TYPES.entries()].find(([, allowedExtension]) => allowedExtension === extension)?.[0] || null;
+}
+
+async function listLegacyMedia(env) {
+    const branch = encodeURIComponent(env.GITHUB_PHOTOS_BRANCH || "main");
+    const { response: treeResponse, data: treeData } = await githubPhotosApi(`/git/trees/${branch}?recursive=1`, { method: "GET" }, env);
+    if (!treeResponse.ok || !Array.isArray(treeData?.tree)) {
+        throw new Error(treeData?.message || "GitHub-Foto-Inventar konnte nicht geladen werden");
+    }
+    if (treeData.truncated) throw new Error("GitHub-Inventar ist unvollständig (Tree truncated); bitte vor einer Migration manuell aufteilen");
+
+    const items = [];
+    let unsupportedCount = 0;
+    for (const entry of treeData.tree) {
+        if (entry.type !== "blob" || !entry.path.startsWith("photos/")) continue;
+        const sourcePath = entry.path.slice("photos/".length);
+        const category = sourcePath.split("/")[0];
+        let legacyPath;
+        try {
+            legacyPath = `/photo/${privatePhotoPath(`/photo/${sourcePath}`)}`;
+        } catch {
+            unsupportedCount += 1;
+            continue;
+        }
+        const mimeType = migrationImageType(sourcePath);
+        if (!mimeType || !Number.isSafeInteger(entry.size) || entry.size < 0) {
+            unsupportedCount += 1;
+            continue;
+        }
+        items.push({
+            category,
+            legacyPath,
+            originalFilename: sourcePath.split("/").at(-1),
+            mimeType,
+            extension: sourcePath.toLowerCase().split(".").pop(),
+            size: entry.size,
+            source: "photo",
+            sourcePath
+        });
+    }
+
+    const release = await getPrivateMediaRelease(env, false);
+    if (release) {
+        for (let page = 1; ; page += 1) {
+            const { response, data } = await githubPhotosApi(
+                `/releases/${release.id}/assets?per_page=100&page=${page}`,
+                { method: "GET" },
+                env
+            );
+            if (!response.ok || !Array.isArray(data)) {
+                throw new Error(data?.message || "GitHub-Release-Inventar konnte nicht geladen werden");
+            }
+            for (const asset of data) {
+                const match = String(asset.name || "").match(/^(profile|blog|chat|album|event|voucher|static)-([0-9a-f-]{36})$/i);
+                if (!match || !UUID_PATTERN.test(match[2]) || !Number.isSafeInteger(asset.size) || asset.size < 0) {
+                    unsupportedCount += 1;
+                    continue;
+                }
+                const category = match[1].toLowerCase();
+                const fileName = sanitizeMediaName(asset.label || asset.name);
+                const parsed = mediaContentType(asset.content_type, fileName);
+                const mimeType = parsed.contentType || "application/octet-stream";
+                items.push({
+                    category,
+                    legacyPath: `/media/${category}/${match[2].toLowerCase()}`,
+                    originalFilename: fileName,
+                    mimeType,
+                    extension: extensionForMedia(mimeType, fileName),
+                    size: asset.size,
+                    source: "release",
+                    assetId: asset.id
+                });
+            }
+            if (data.length < 100) break;
+        }
+    }
+
+    return { items, unsupportedCount };
+}
+
+async function readLegacyMedia(item, env) {
+    if (item.source === "photo") {
+        const path = item.sourcePath.split("/").map(encodeURIComponent).join("/");
+        const { response } = await githubPhotosApi(
+            `/contents/photos/${path}?ref=${encodeURIComponent(env.GITHUB_PHOTOS_BRANCH || "main")}`,
+            { method: "GET" },
+            env,
+            true
+        );
+        if (!response.ok || !response.body) throw new Error(`GitHub-Datei konnte nicht gelesen werden (HTTP ${response.status})`);
+        return { body: response.body };
+    }
+
+    const result = await githubPhotosApi(`/releases/assets/${item.assetId}`, {
+        method: "GET",
+        redirect: "manual",
+        headers: { Accept: "application/octet-stream" }
+    }, env, true);
+    let response = result.response;
+    if (response.status === 302) {
+        const downloadUrl = response.headers.get("Location");
+        if (!downloadUrl) throw new Error("GitHub hat keinen Downloadlink zurückgegeben");
+        response = await fetch(downloadUrl);
+    }
+    if (!response.ok || !response.body) throw new Error(`GitHub-Release-Datei konnte nicht gelesen werden (HTTP ${response.status})`);
+    return { body: response.body };
+}
+
+async function handleMediaMigration(request, env, user) {
+    if (!(await isAdminFromPortal(user.payload.sub, env))) {
+        return json({ error: "Nur Admins dürfen Medieninventar und Migration ausführen" }, 403, request, env);
+    }
+    let body;
+    try {
+        body = await request.json();
+    } catch {
+        return json({ error: "Ungültige JSON-Anfrage" }, 400, request, env);
+    }
+    if (!body || !["inventory", "migrate"].includes(body.action)) {
+        return json({ error: "Aktion muss inventory oder migrate sein" }, 400, request, env);
+    }
+
+    const { items, unsupportedCount } = await listLegacyMedia(env);
+    if (body.action === "inventory") {
+        const offset = Number.isInteger(body.offset) && body.offset >= 0 ? body.offset : 0;
+        const page = items.slice(offset, offset + 100);
+        const plannedByProvider = {};
+        for (const item of items) {
+            const provider = getStorageProvider(item.category, item.mimeType);
+            plannedByProvider[provider] = (plannedByProvider[provider] || 0) + 1;
+        }
+        return json({
+            total: items.length,
+            unsupportedCount,
+            plannedByProvider,
+            offset,
+            nextOffset: offset + page.length < items.length ? offset + page.length : null,
+            items: page.map(({ category, legacyPath, originalFilename, mimeType, size }) => ({
+                category, legacyPath, originalFilename, mimeType, size,
+                storageProvider: getStorageProvider(category, mimeType)
+            }))
+        }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+
+    const result = await migrateMediaBatch({
+        env,
+        items,
+        offset: Number.isInteger(body.offset) ? body.offset : 0,
+        limit: Number.isInteger(body.limit) ? body.limit : 5,
+        dryRun: body.dryRun !== false,
+        readLegacyFile: item => readLegacyMedia(item, env)
+    });
+    return json({ ...result, unsupportedCount }, 200, request, env, { "Cache-Control": "no-store" });
+}
+
+async function uploadPrivatePhoto(request, env, user, url) {
+    try {
+        const formData = await request.formData();
+        const image = formData.get("image");
+        const purpose = formData.get("purpose");
+        if (!["profile", "blog", "chat", "album", "achievement", "voucher", "static"].includes(purpose)) {
+            return json({ error: "Ungültiger Bildzweck" }, 400, request, env);
+        }
+        if (!(image instanceof File) || !PRIVATE_IMAGE_TYPES.has(image.type)) {
+            return json({ error: "Erlaubt sind JPEG-, PNG-, WebP-, GIF- und AVIF-Bilder" }, 400, request, env);
+        }
+        if (image.size > 10 * 1024 * 1024) {
+            return json({ error: "Das Bild darf höchstens 10 MB groß sein" }, 413, request, env);
+        }
+        if (["blog", "achievement", "voucher", "static"].includes(purpose) &&
+            !(await isAdminFromPortal(user.payload.sub, env))) {
+            return json({ error: "Nur Admins dürfen diese Bilder hochladen" }, 403, request, env);
+        }
+        const suppliedId = formData.get("assetId");
+        if (purpose === "album" && (typeof suppliedId !== "string" || !UUID_PATTERN.test(suppliedId))) {
+            return json({ error: "Die Foto-ID ist ungültig" }, 400, request, env);
+        }
+
+        const assetId = purpose === "album" ? suppliedId.toLowerCase() : crypto.randomUUID();
+        const fileName = `${assetId}.${PRIVATE_IMAGE_TYPES.get(image.type)}`;
+        const imagePath = `${purpose}/${fileName}`;
+        const imageBytes = new Uint8Array(await image.arrayBuffer());
+        if (isMediaStorageEnabled(env)) {
+            await saveObjectMedia(env, {
+                category: purpose,
+                id: assetId,
+                fileName,
+                mimeType: image.type,
+                bytes: imageBytes,
+                ownerUid: user.payload.sub,
+                legacyPath: `/photo/${imagePath}`
+            });
+            return json({ url: `${url.origin}/photo/${imagePath}`, path: imagePath }, 200, request, env);
+        }
+
+        const { response, data } = await githubPhotosApi(
+            `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`,
+            {
+                method: "PUT",
+                body: JSON.stringify({
+                    message: `Upload private ${purpose} image`,
+                    content: bytesToBase64(imageBytes),
+                    branch: env.GITHUB_PHOTOS_BRANCH || "main"
+                })
+            },
+            env
+        );
+        if (!response.ok || !data?.content?.path) {
+            return json({ error: data?.message || "Upload in das private Foto-Repository fehlgeschlagen" }, 502, request, env);
+        }
+        return json({ url: `${url.origin}/photo/${imagePath}`, path: imagePath }, 200, request, env);
+    } catch (error) {
+        const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 502;
+        return json({ error: error.message || "Bild-Upload fehlgeschlagen" }, status, request, env);
+    }
 }
 
 async function getGoogleAccessToken(env, additionalScopes = []) {
@@ -2089,6 +2527,15 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     }
     const adminCache = new Map();
     const policyReadVersions = new Map();
+    const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "tags"]);
+    const visibleDocument = document => {
+        if (!document || !document.path.startsWith("users/") || document.path.split("/").length !== 2 ||
+            document.path.slice("users/".length) === uid || adminCache.get(uid)?.isAdmin) return document;
+        return {
+            ...document,
+            data: Object.fromEntries(Object.entries(document.data || {}).filter(([key]) => publicUserProfileFields.has(key)))
+        };
+    };
     const policyStore = new Proxy(store, {
         get(target, property) {
             if (property === "get") {
@@ -2110,13 +2557,24 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
             if (!(await canReadPortalDocument(policyStore, body.path, document, user, adminCache))) {
                 return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
             }
-            return json({ document }, 200, request, env);
+            return json({ document: visibleDocument(document) }, 200, request, env);
         }
 
         if (body?.action === "query") {
+            const filters = body.filters || [];
+            const orderBy = body.orderBy || [];
+            if (body.collectionPath === "users") {
+                const profile = await policyStore.get(`users/${uid}`);
+                const isAdmin = profile?.data?.role === "admin";
+                const hasPrivateFieldQuery = !Array.isArray(filters) || filters.some(filter => !publicUserProfileFields.has(filter?.field)) ||
+                    !Array.isArray(orderBy) || orderBy.some(order => !publicUserProfileFields.has(order?.field));
+                if (!isAdmin && hasPrivateFieldQuery) {
+                    return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
+                }
+            }
             const result = await store.query(body.collectionPath, {
-                filters: body.filters || [],
-                orderBy: body.orderBy || [],
+                filters,
+                orderBy,
                 limit: body.limit,
                 cursor: body.cursor || null
             });
@@ -2125,7 +2583,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
                 if (!(await canReadPortalDocument(policyStore, document.path, document, user, adminCache))) {
                     return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
                 }
-                documents.push(document);
+                documents.push(visibleDocument(document));
             }
             return json({ documents, collectionRevision: result.collectionRevision }, 200, request, env);
         }
@@ -2232,7 +2690,7 @@ export default {
             ? !["GET", "DELETE"].includes(request.method)
             : mediaRoute
                 ? !["GET", "DELETE"].includes(request.method)
-                : (!["/upload", "/media-upload", "/media-url", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
+                : (!["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat"].includes(url.pathname) || request.method !== "POST")) {
             return json({ error: "Not found" }, 404, request, env);
         }
 
@@ -2289,7 +2747,7 @@ export default {
             try {
                 const imagePath = privatePhotoPath(url.pathname);
                 return request.method === "GET"
-                    ? await servePrivatePhoto(request, env, user, imagePath)
+                    ? await servePrivatePhoto(request, env, user, imagePath, url.searchParams.get("contextPath") || "")
                     : await deletePrivatePhoto(request, env, user, imagePath);
             } catch (error) {
                 const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 400;
@@ -2323,10 +2781,26 @@ export default {
                 return json({ error: error.message || "Ungültiger Medienpfad" }, 400, request, env);
             }
             try {
-                if (!(await verifyAlbumMediaAccess(path, user, env))) {
+                const hasAccess = path.startsWith("chat/")
+                    ? await verifyChatDocumentMediaAccess(
+                        path,
+                        body.contextPath,
+                        "mediaUrl",
+                        `${url.origin}/media/${path}`,
+                        user,
+                        env
+                    )
+                    : await verifyAlbumMediaAccess(path, user, env);
+                if (!hasAccess) {
                     return json({ error: "Datei ist nicht freigegeben" }, 404, request, env);
                 }
-                if (!(await getPrivateMediaAsset(path, env))) {
+                let mediaExists = false;
+                if (isMediaStorageEnabled(env)) {
+                    const metadata = await getFileMetadata(env, `/media/${path}`);
+                    if (metadata?.deletedAt) return json({ error: "Datei nicht gefunden" }, 404, request, env);
+                    mediaExists = Boolean(metadata);
+                }
+                if (!mediaExists && !(await getPrivateMediaAsset(path, env))) {
                     return json({ error: "Datei nicht gefunden" }, 404, request, env);
                 }
                 const expires = String(Math.floor(Date.now() / 1000) + 1800);
@@ -2345,6 +2819,18 @@ export default {
             } catch (error) {
                 return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
             }
+        }
+
+        if (url.pathname === "/media-migrate") {
+            try {
+                return await handleMediaMigration(request, env, user);
+            } catch (error) {
+                return json({ error: error.message || "Medienmigration fehlgeschlagen" }, 502, request, env);
+            }
+        }
+
+        if (url.pathname === "/upload") {
+            return await uploadPrivatePhoto(request, env, user, url);
         }
 
         if (url.pathname === "/calendar-events") {
@@ -2392,52 +2878,5 @@ export default {
             }
         }
 
-        try {
-            const formData = await request.formData();
-            const image = formData.get("image");
-            const purpose = formData.get("purpose");
-            if (!["profile", "blog", "chat", "album", "achievement"].includes(purpose)) {
-                return json({ error: "Ungültiger Bildzweck" }, 400, request, env);
-            }
-            if (!(image instanceof File) || !PRIVATE_IMAGE_TYPES.has(image.type)) {
-                return json({ error: "Erlaubt sind JPEG-, PNG-, WebP-, GIF- und AVIF-Bilder" }, 400, request, env);
-            }
-            if (image.size > 10 * 1024 * 1024) {
-                return json({ error: "Das Bild darf höchstens 10 MB groß sein" }, 413, request, env);
-            }
-            if (["blog", "achievement"].includes(purpose) &&
-                !(await isAdminFromPortal(user.payload.sub, env))) {
-                return json({ error: "Nur Admins dürfen Blog- und Auszeichnungsbilder hochladen" }, 403, request, env);
-            }
-            const suppliedId = formData.get("assetId");
-            if (purpose === "album" && (typeof suppliedId !== "string" || !/^[0-9a-f-]{36}$/.test(suppliedId))) {
-                return json({ error: "Die Foto-ID ist ungültig" }, 400, request, env);
-            }
-
-            const assetId = purpose === "album" ? suppliedId : crypto.randomUUID();
-            const fileName = `${assetId}.${PRIVATE_IMAGE_TYPES.get(image.type)}`;
-            const imagePath = `${purpose}/${fileName}`;
-            const imageBytes = new Uint8Array(await image.arrayBuffer());
-            const { response, data } = await githubPhotosApi(
-                `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`,
-                {
-                    method: "PUT",
-                    body: JSON.stringify({
-                        message: `Upload private ${purpose} image`,
-                        content: bytesToBase64(imageBytes),
-                        branch: env.GITHUB_PHOTOS_BRANCH || "main"
-                    })
-                },
-                env
-            );
-            if (!response.ok || !data?.content?.path) {
-                return json({ error: data?.message || "Upload in das private Foto-Repository fehlgeschlagen" }, 502, request, env);
-            }
-            const photoUrl = `${url.origin}/photo/${imagePath}`;
-            return json({ url: photoUrl, path: imagePath }, 200, request, env);
-        } catch (error) {
-            const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 502;
-            return json({ error: error.message || "Bild-Upload fehlgeschlagen" }, status, request, env);
-        }
     }
 };

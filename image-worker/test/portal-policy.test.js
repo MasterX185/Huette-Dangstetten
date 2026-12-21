@@ -83,6 +83,32 @@ test("allows admin profile management except onboarding-state changes", async ()
     }, { data: { role: "user" } });
 });
 
+test("allows announcement updates when exported timestamps normalize to UTC", async () => {
+    const store = createStore({ "users/admin-1": { role: "admin" } });
+    const commitTime = "2026-01-01T01:00:00.000Z";
+    const before = {
+        data: {
+            title: "Hinweis",
+            message: "Alt",
+            type: "info",
+            active: true,
+            createdAt: "2026-01-01T00:00:00.000+00:00",
+            updatedAt: "2026-01-01T00:00:00.000+00:00"
+        }
+    };
+    await authorizePortalWrite(store, admin, {
+        type: "set",
+        path: "announcements/current",
+        commitTime,
+        data: {
+            ...before.data,
+            message: "Neu",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: commitTime
+        }
+    }, before);
+});
+
 test("requires a registration voucher to be created with a new user profile", async () => {
     const store = createStore();
     const userWrite = {
@@ -150,4 +176,37 @@ test("members cannot post to private chat rooms they do not belong to", async ()
         path: "chats/global/messages/message-2",
         data: { text: "hello", senderUid: "member-1" }
     }, null);
+});
+
+test("denies private chat content and read metadata to non-members", async () => {
+    const outsider = { uid: "outsider", payload: { email: "outsider@example.com" } };
+    const store = createStore({ "users/outsider": { role: "user", tags: [] } });
+    const roomId = "dm_alice@example.com_bob@example.com";
+    const paths = [
+        `chats/${roomId}/messages/message-1`,
+        `chats/${roomId}/messages/message-1/readBy/alice`,
+        `chats/${roomId}/messages/message-1/reactions/alice`,
+        `chats/${roomId}/readReceipts/alice`,
+        `chats/${roomId}/polls/poll-1`,
+        `chats/${roomId}/polls/poll-1/pollVotes/alice`,
+        "chats/tag_outsider-volunteers/messages/message-2",
+        "users/another-user/readBy/outsider"
+    ];
+
+    for (const path of paths) {
+        assert.equal(await canReadPortalDocument(store, path, { data: {} }, outsider), false, path);
+    }
+});
+
+test("allows chat reads only in global, joined direct-message, and assigned tag rooms", async () => {
+    const member = { uid: "alice", payload: { email: "alice@example.com" } };
+    const store = createStore({ "users/alice": { role: "user", tags: ["volunteers"] } });
+    const document = { data: {} };
+
+    assert.equal(await canReadPortalDocument(store, "chats/global/messages/message-1", document, member), true);
+    assert.equal(await canReadPortalDocument(store, "chats/dm_alice@example.com_bob@example.com/messages/message-1", document, member), true);
+    assert.equal(await canReadPortalDocument(store, "chats/dm_alice@example.com_bob@example.com/messages/message-1/readBy/alice", document, member), true);
+    assert.equal(await canReadPortalDocument(store, "chats/dm_alice@example.com_bob@example.com/readReceipts/alice", document, member), true);
+    assert.equal(await canReadPortalDocument(store, "chats/tag_volunteers/messages/message-1", document, member), true);
+    assert.equal(await canReadPortalDocument(store, "chats/tag_admins/messages/message-1", document, member), false);
 });

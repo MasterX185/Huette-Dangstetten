@@ -33,6 +33,20 @@ function isTimestamp(value) {
     return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
 }
 
+function timestampParts(value) {
+    if (!isTimestamp(value)) return null;
+    const fraction = value.match(/T\d{2}:\d{2}:\d{2}\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/)?.[1];
+    const millis = Date.parse(value);
+    const nanoseconds = fraction ? Number(fraction.padEnd(9, "0").slice(0, 9)) : new Date(millis).getUTCMilliseconds() * 1_000_000;
+    return [Math.floor(millis / 1000), nanoseconds];
+}
+
+function sameTimestamp(left, right) {
+    const leftParts = timestampParts(left);
+    const rightParts = timestampParts(right);
+    return Boolean(leftParts && rightParts && leftParts[0] === rightParts[0] && leftParts[1] === rightParts[1]);
+}
+
 function changedKeys(before, after) {
     const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
     return [...keys].filter(key => JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]));
@@ -416,15 +430,17 @@ async function invitationReader(store, invitationId, user, admins) {
 }
 
 async function canAccessChatRoom(store, roomId, user, admins) {
-    if (roomId === "global" || roomId.includes(user.uid)) return true;
-    const email = String(user.payload?.email || "").toLowerCase();
-    if (email && roomId.toLowerCase().includes(email)) return true;
+    if (roomId === "global") return true;
     if (roomId.startsWith("tag_")) {
         if (await adminStatus(store, user, admins)) return true;
         const profile = await store.get(`users/${user.uid}`);
         return Array.isArray(profile?.data?.tags) && profile.data.tags.includes(roomId.slice(4));
     }
-    return false;
+    if (!roomId.startsWith("dm_")) return false;
+    if (roomId.startsWith(`dm_${user.uid}_`) || roomId.endsWith(`_${user.uid}`)) return true;
+    const email = String(user.payload?.email || "").toLowerCase();
+    const normalizedRoomId = roomId.toLowerCase();
+    return Boolean(email && (normalizedRoomId.startsWith(`dm_${email}_`) || normalizedRoomId.endsWith(`_${email}`)));
 }
 
 export async function canReadPortalDocument(store, path, document, user, admins = new Map()) {
@@ -489,14 +505,14 @@ export async function canReadPortalDocument(store, path, document, user, admins 
         return Array.isArray(task?.data?.assignedUserIds) && task.data.assignedUserIds.includes(user.uid);
     }
     if (root === "chats" && parts.length >= 4) {
+        if (!await canAccessChatRoom(store, parts[1], user, admins)) return false;
         const subcollection = parts[2];
         if (subcollection === "messages" && parts.length === 4) return true;
         if (subcollection === "messages" && parts.length === 6 && ["readBy", "reactions"].includes(parts[4])) return true;
         if (subcollection === "readReceipts" && parts.length === 4) return true;
-        if (subcollection === "polls" && parts.length === 4) return canAccessChatRoom(store, parts[1], user, admins);
-        if (subcollection === "polls" && parts.length === 6 && parts[4] === "pollVotes") return canAccessChatRoom(store, parts[1], user, admins);
+        if (subcollection === "polls" && parts.length === 4) return true;
+        if (subcollection === "polls" && parts.length === 6 && parts[4] === "pollVotes") return true;
     }
-    if (parts.length >= 4 && parts.at(-2) === "readBy") return true;
     return false;
 }
 
@@ -554,7 +570,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         if (isCreate) return data?.userId === user.uid && validString(data.text, 1, 1000) && isTimestamp(data.createdAt) &&
             data.createdAt === write.commitTime && (!Object.hasOwn(data, "updatedAt") || isTimestamp(data.updatedAt)) &&
             hasOnlyKeys(data, new Set(["userId", "text", "createdAt", "updatedAt"])) || deny();
-        return before?.data?.userId === user.uid && data?.userId === user.uid && data?.createdAt === before.data.createdAt &&
+        return before?.data?.userId === user.uid && data?.userId === user.uid && sameTimestamp(data?.createdAt, before.data.createdAt) &&
             data?.updatedAt === write.commitTime && isTimestamp(data?.updatedAt) && validString(data.text, 1, 1000) &&
             changedKeys(before.data, data).every(key => ["text", "updatedAt"].includes(key)) || deny();
     }
@@ -581,14 +597,14 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         if (isDelete) return true;
         if (isCreate) return validCalendarEvent(data, user.uid) && data.createdAt === write.commitTime || deny();
         return validCalendarEvent(data, before.data.createdByUid) && data.createdByUid === before.data.createdByUid &&
-            data.createdAt === before.data.createdAt || deny();
+            sameTimestamp(data.createdAt, before.data.createdAt) || deny();
     }
     if (parts.length === 2 && root === "targetedCalendarEvents") {
         if (!admin) return deny();
         if (isDelete) return true;
         if (isCreate) return validCalendarEvent(data, user.uid, true) && data.createdAt === write.commitTime || deny();
         return validCalendarEvent(data, before.data.createdByUid, true) && data.createdByUid === before.data.createdByUid &&
-            data.createdAt === before.data.createdAt || deny();
+            sameTimestamp(data.createdAt, before.data.createdAt) || deny();
     }
     if (parts.length === 2 && ["tags", "templates", "appConfig", "chat_groups"].includes(root)) return admin || deny();
     if (parts.length === 2 && root === "hutTasks") {
@@ -597,7 +613,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         if (!validHutTask(data)) return deny();
         if (isCreate) return data.createdBy === user.uid || deny();
         const changed = changedKeys(before.data, data);
-        return data.createdBy === before.data.createdBy && data.createdAt === before.data.createdAt &&
+        return data.createdBy === before.data.createdBy && sameTimestamp(data.createdAt, before.data.createdAt) &&
             changed.every(key => ["title", "description", "dueDate", "assignedUserIds", "updatedAt"].includes(key)) || deny();
     }
     if (parts.length === 2 && root === "userAchievements") return admin && isCreate && validUserAchievement(data) || deny();
@@ -632,7 +648,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         if (!validAnnouncement(data)) return deny();
         return isCreate
             ? data.createdAt === write.commitTime && data.updatedAt === write.commitTime || deny()
-            : data.createdAt === before.data.createdAt && data.updatedAt === write.commitTime || deny();
+            : sameTimestamp(data.createdAt, before.data.createdAt) && data.updatedAt === write.commitTime || deny();
     }
     if (root === "hutTasks" && parts.length === 4 && parts[2] === "completions") {
         const canComplete = parts[3] === user.uid && await (async () => {

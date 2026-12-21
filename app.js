@@ -359,14 +359,15 @@ function isSupportedVideoFile(file) {
     return ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v'].includes(file?.type);
 }
 
-function renderPrivateMediaAttachment(url, name, type, className = '') {
+function renderPrivateMediaAttachment(url, name, type, className = '', contextPath = '') {
     if (!isPrivateMediaUrl(url)) return '';
     const safeName = escapeHtml(name || 'Datei herunterladen');
     const classAttribute = className ? ` class="${escapeHtml(className)}"` : '';
+    const contextAttribute = contextPath ? ` data-private-media-context="${escapeHtml(contextPath)}"` : '';
     if (String(type || '').startsWith('video/')) {
-        return `<video${classAttribute} ${mediaSourceAttribute(url)} controls playsinline preload="none" aria-label="${safeName}"></video>`;
+        return `<video${classAttribute} ${mediaSourceAttribute(url, contextPath)} controls playsinline preload="none" aria-label="${safeName}"></video>`;
     }
-    return `<a${classAttribute} data-private-media-link="${escapeHtml(url)}" href="#" aria-disabled="true" rel="noopener">${safeName}</a>`;
+    return `<a${classAttribute} data-private-media-link="${escapeHtml(url)}"${contextAttribute} href="#" aria-disabled="true" rel="noopener">${safeName}</a>`;
 }
 
 function renderTagsHtml(tags = [], maxDisplay = null) {
@@ -9148,11 +9149,13 @@ function buildPollCardElement(poll) {
     const isAnonymous = Boolean(poll.anonymous);
     const allowMultiple = Boolean(poll.allowMultiple);
     const imageUrl = /^https:\/\//i.test(poll.imageUrl || '') ? poll.imageUrl : '';
+    const pollDocumentPath = `chats/${currentChatRoom}/polls/${poll.id}`;
     const mediaMarkup = renderPrivateMediaAttachment(
         poll.mediaUrl,
         poll.mediaName,
         poll.mediaType,
-        String(poll.mediaType || '').startsWith('video/') ? 'chat-poll-video' : 'chat-file-link'
+        String(poll.mediaType || '').startsWith('video/') ? 'chat-poll-video' : 'chat-file-link',
+        pollDocumentPath
     );
     const totalParticipants = votes.size;
     let totalSelections = 0;
@@ -9200,7 +9203,7 @@ function buildPollCardElement(poll) {
         </div>
         ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
-        ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-poll-image" ${imageSourceAttribute(imageUrl)} alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
+        ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-poll-image" ${imageSourceAttribute(imageUrl, pollDocumentPath)} alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
         ${mediaMarkup}
         ${optionsHtml}
         <div class="chat-poll-footer">
@@ -9418,11 +9421,13 @@ function renderActiveChatTimeline() {
             ? messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
             : '';
         const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
+        const messageDocumentPath = `chats/${currentChatRoom}/messages/${message.id}`;
         const mediaMarkup = renderPrivateMediaAttachment(
             msg.mediaUrl,
             msg.mediaName,
             msg.mediaType,
-            String(msg.mediaType || '').startsWith('video/') ? 'chat-video' : 'chat-file-link'
+            String(msg.mediaType || '').startsWith('video/') ? 'chat-video' : 'chat-file-link',
+            messageDocumentPath
         );
         const senderTags = sender?.tags && sender.tags.length > 0 ? renderTagsHtml(sender.tags, 3) : '';
         const readStateHtml = isMe ? getMessageReadStateHtml(message, msg, entry.messageIndex, messageIndexById) : '';
@@ -9442,7 +9447,7 @@ function renderActiveChatTimeline() {
                 </button>
             ` : ''}
             ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
-            ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
+            ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl, messageDocumentPath)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
             ${mediaMarkup}
             <div class="msg-footer">
                 ${timeStr ? `<span class="msg-time">${timeStr}</span>` : ''}
