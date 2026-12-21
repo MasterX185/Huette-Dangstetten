@@ -301,7 +301,7 @@
         .chat-container { display: flex; height: calc(100dvh - 150px); min-height: 360px; background: var(--surface); border-radius: var(--radius-md); border: 1px solid var(--border-strong); overflow: hidden; box-shadow: var(--shadow); position: relative; }
         :root[data-navigation="bottom"] .chat-container { height: calc(100dvh - 190px); }
         .chat-sidebar { width: 320px; flex-shrink: 0; border-right: 1px solid var(--border-strong); display: flex; flex-direction: column; background: var(--surface); z-index: 2; min-height: 0; }
-        .chat-main { flex: 1; display: flex; flex-direction: column; background: var(--background); height: 100%; min-width: 0; min-height: 0; }
+        .chat-main { position: relative; flex: 1; display: flex; flex-direction: column; background: var(--background); height: 100%; min-width: 0; min-height: 0; }
         @media (max-width: 767px) {
             .chat-sidebar { width: 100%; border-right: 0; }
             .chat-main { display: none; }
@@ -328,6 +328,8 @@
         .chat-header-bar { padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--border-strong); display: flex; justify-content: space-between; align-items: center; z-index: 5; }
 
         .chat-messages { flex: 1; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+        .chat-scroll-to-bottom { position: absolute; z-index: 4; right: 18px; bottom: 112px; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 14px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer; }
+        .chat-scroll-to-bottom:hover { border-color: var(--primary); color: var(--primary); }
         .message-row { display: flex; align-items: flex-end; gap: 8px; }
         .message-row.mine { justify-content: flex-end; }
         .message-content-col { display: flex; flex-direction: column; max-width: 80%; min-width: 0; position: relative; }
@@ -4305,6 +4307,17 @@ html.admin-checking #loading-screen {
 .cash-guest-summary small {
     color: var(--text-muted);
     font-size: 0.75rem;
+}
+
+.cash-guest-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.cash-guest-actions button {
+    min-height: 38px;
 }
 
 .cash-guest-link-controls {

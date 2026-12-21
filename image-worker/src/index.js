@@ -2527,6 +2527,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     }
     const adminCache = new Map();
     const policyReadVersions = new Map();
+    const policyCollectionVersions = new Map();
     const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "tags"]);
     const visibleDocument = document => {
         if (!document || !document.path.startsWith("users/") || document.path.split("/").length !== 2 ||
@@ -2543,6 +2544,13 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
                     const document = await target.get(path);
                     policyReadVersions.set(path, document?.revision ?? null);
                     return document;
+                };
+            }
+            if (property === "query") {
+                return async (collectionPath, options) => {
+                    const result = await target.query(collectionPath, options);
+                    policyCollectionVersions.set(collectionPath, result.collectionRevision);
+                    return result;
                 };
             }
             const value = Reflect.get(target, property, target);
@@ -2652,6 +2660,9 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
         if (!writes.length) return json({ committed: true }, 200, request, env);
         for (const [path, revision] of policyReadVersions) {
             if (!expectedDocuments.has(path)) expectedDocuments.set(path, revision);
+        }
+        for (const [path, revision] of policyCollectionVersions) {
+            if (!expectedCollections.has(path)) expectedCollections.set(path, revision);
         }
         const committed = await store.applyWrites(
             [...expectedDocuments].map(([path, revision]) => ({ path, revision })),

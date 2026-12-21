@@ -110,6 +110,37 @@ test("filters, orders, paginates, and returns a collection revision", async () =
     assert.equal(calls.length, 4);
 });
 
+test("filters and paginates guest booking history in SQL beyond the collection scan limit", async () => {
+    const calls = [];
+    const matchingEntry = {
+        document_path: "drinkEntries/entry-9000",
+        collection_path: "drinkEntries",
+        document_id: "entry-9000",
+        data: { userId: "guest_12345678-1234-1234-1234-123456789abc" },
+        revision: "1"
+    };
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            if (statement.includes("FROM portal_documents")) return [matchingEntry];
+            return [{ revision: "12" }];
+        }
+    }));
+
+    const result = await store.query("drinkEntries", {
+        filters: [{ field: "userId", op: "==", value: matchingEntry.data.userId }],
+        limit: 200,
+        cursor: { path: "drinkEntries/entry-4000", id: "entry-4000", data: {} }
+    });
+
+    assert.deepEqual(result.documents.map(document => document.id), ["entry-9000"]);
+    const entryQuery = calls.find(call => call.statement.includes("FROM portal_documents"));
+    assert.match(entryQuery.statement, /data\s*@>\s*jsonb_build_object\('userId'/);
+    assert.deepEqual(entryQuery.parameters, ["drinkEntries", matchingEntry.data.userId, "entry-4000", 200]);
+    assert.ok(calls.indexOf(entryQuery) > calls.findIndex(call => call.statement.includes("portal_collection_versions")));
+    assert.equal(result.collectionRevision, 12);
+});
+
 test("applies optimistic writes atomically with JSON document data", async () => {
     let call;
     const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({

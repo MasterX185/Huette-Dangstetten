@@ -7,6 +7,14 @@ function createStore(documents = {}) {
         async get(path) {
             const data = documents[path];
             return data ? { path, data, revision: 1 } : null;
+        },
+        async query(collectionPath, { filters = [], limit = 5000 } = {}) {
+            const collectionDepth = collectionPath.split("/").length + 1;
+            const matches = Object.entries(documents)
+                .filter(([path]) => path.startsWith(`${collectionPath}/`) && path.split("/").length === collectionDepth)
+                .map(([path, data]) => ({ path, data, revision: 1 }))
+                .filter(document => filters.every(filter => filter.op === "==" && document.data[filter.field] === filter.value));
+            return { documents: matches.slice(0, limit), collectionRevision: 1 };
         }
     };
 }
@@ -19,6 +27,60 @@ test("allows authenticated profile reads and denies private admin collections", 
     assert.equal(await canReadPortalDocument(store, "users/member-1", { data: {} }, member), true);
     assert.equal(await canReadPortalDocument(store, "cashGuests/guest_1", { data: {} }, member), false);
     assert.equal(await canReadPortalDocument(store, "cashGuests/guest_1", { data: {} }, admin), true);
+});
+
+test("allows admins to rename cash guests and delete only guests without booking history", async () => {
+    const guestId = "guest_12345678-1234-1234-1234-123456789abc";
+    const guest = {
+        name: "Alter Name",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        createdBy: admin.uid,
+        createdByName: "Admin"
+    };
+    const store = createStore({
+        "users/admin-1": { role: "admin" },
+        [`cashGuests/${guestId}`]: guest
+    });
+
+    await authorizePortalWrite(store, admin, {
+        type: "update",
+        path: `cashGuests/${guestId}`,
+        data: { ...guest, name: "Neuer Name" }
+    }, { data: guest });
+    await authorizePortalWrite(store, admin, {
+        type: "delete",
+        path: `cashGuests/${guestId}`
+    }, { data: guest });
+
+    const bookedStore = createStore({
+        "users/admin-1": { role: "admin" },
+        [`cashGuests/${guestId}`]: guest,
+        "drinkEntries/entry-1": { userId: guestId, invitationId: "festival-2024" }
+    });
+    await assert.rejects(() => authorizePortalWrite(bookedStore, admin, {
+        type: "delete",
+        path: `cashGuests/${guestId}`
+    }, { data: guest }), /Berechtigung/);
+});
+
+test("allows transferring a guest's ledger entries from different festivals to one account", async () => {
+    const guestId = "guest_12345678-1234-1234-1234-123456789abc";
+    const targetUserId = "member-1";
+    const guest = { name: "Gast", linkingTo: targetUserId };
+    const store = createStore({
+        "users/admin-1": { role: "admin" },
+        [`cashGuests/${guestId}`]: guest,
+        [`users/${targetUserId}`]: { name: "Mitglied" }
+    });
+
+    for (const [entryId, invitationId] of [["entry-1", "festival-2024"], ["entry-2", "festival-2025"]]) {
+        const before = { userId: guestId, userName: "Gast", invitationId };
+        await authorizePortalWrite(store, admin, {
+            type: "update",
+            path: `drinkEntries/${entryId}`,
+            data: { ...before, userId: targetUserId, userName: "Mitglied" }
+        }, { data: before });
+    }
 });
 
 test("restricts invitations and targeted calendar events to recipients", async () => {
