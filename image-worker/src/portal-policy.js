@@ -60,6 +60,10 @@ function validString(value, minLength = 0, maxLength = 10000) {
     return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
 }
 
+function isCashGuestId(value) {
+    return typeof value === "string" && (/^guest_[a-f0-9-]{36}$/.test(value) || /^[A-Za-z0-9_-]{20}$/.test(value));
+}
+
 function validBottomNavigationItems(items) {
     return Array.isArray(items) && items.length > 0 && items.length <= 11 &&
         items.every(item => NAVIGATION_ITEMS.has(item));
@@ -299,7 +303,7 @@ async function validLedgerCommon(store, data, user) {
     if (!invitation || Object.hasOwn(invitation.data, "endedAt")) return false;
     const profile = await store.get(`users/${data.userId}`);
     if (profile) return true;
-    if (!/^guest_[a-f0-9-]{36}$/.test(data.userId)) return false;
+    if (!isCashGuestId(data.userId)) return false;
     const guest = await store.get(`cashGuests/${data.userId}`);
     return Boolean(guest && !Object.hasOwn(guest.data, "linkingTo"));
 }
@@ -385,7 +389,7 @@ async function validRegistrationVoucherRedemptionUpdate(store, write, before, us
 
 async function validLedgerTransfer(store, before, after, user) {
     const changed = changedKeys(before, after);
-    if (!/^guest_[a-f0-9-]{36}$/.test(before.userId || "") || changed.some(key => !["userId", "userName"].includes(key)) || !changed.includes("userId")) return false;
+    if (!isCashGuestId(before.userId) || changed.some(key => !["userId", "userName"].includes(key)) || !changed.includes("userId")) return false;
     const guest = await store.get(`cashGuests/${before.userId}`);
     const target = await store.get(`users/${after.userId}`);
     return Boolean(guest && guest.data.linkingTo === after.userId && target && typeof target.data.name === "string" && after.userName === target.data.name);
@@ -553,19 +557,12 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
     }
     if (parts.length === 2 && root === "cashGuests") {
         if (!admin) return deny();
-        if (isDelete) {
-            if (!/^guest_[a-f0-9-]{36}$/.test(parts[1])) return deny();
-            const bookings = await store.query("drinkEntries", {
-                filters: [{ field: "userId", op: "==", value: parts[1] }],
-                limit: 1
-            });
-            return bookings.documents.length === 0 || deny();
-        }
+        if (isDelete) return true;
         if (isCreate) return /^guest_[a-f0-9-]{36}$/.test(parts[1]) && validCashGuest(data) && !Object.hasOwn(data, "linkingTo") && data.createdBy === user.uid || deny();
         const changed = changedKeys(before.data, data);
-        if (/^guest_[a-f0-9-]{36}$/.test(parts[1]) && !Object.hasOwn(before.data, "linkingTo") &&
+        if (isCashGuestId(parts[1]) && !Object.hasOwn(before.data, "linkingTo") &&
             changed.length === 1 && changed[0] === "name" && validCashGuest(data)) return true;
-        if (!/^guest_[a-f0-9-]{36}$/.test(parts[1]) || Object.hasOwn(before.data, "linkingTo") ||
+        if (!isCashGuestId(parts[1]) || Object.hasOwn(before.data, "linkingTo") ||
             !changed.length || changed.some(key => !["linkingTo", "linkingAt", "linkingBy"].includes(key)) ||
             !data.linkingTo || data.linkingBy !== user.uid || !isTimestamp(data.linkingAt) || !validCashGuest(data)) return deny();
         const target = await store.get(`users/${data.linkingTo}`);

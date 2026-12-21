@@ -1135,12 +1135,10 @@ function renderCashGuests() {
                             <small>${guest.linkingTo
                                 ? `Übertragung aller Hüttenfest-Buchungen läuft${linkedUser ? ` an ${escapeHtml(userDisplayName(linkedUser))}` : ''}.`
                                 : 'Bei der Verknüpfung werden alle Buchungen über sämtliche Hüttenfeste übertragen.'}</small>
-                            ${!guest.linkingTo ? `
-                                <div class="cash-guest-actions">
-                                    <button type="button" class="admin-secondary-button" data-edit-guest="${escapeHtml(guest.id)}">Bearbeiten</button>
-                                    <button type="button" class="admin-secondary-button" data-delete-guest="${escapeHtml(guest.id)}">Löschen</button>
-                                </div>
-                            ` : ''}
+                            <div class="cash-guest-actions">
+                                ${!guest.linkingTo ? `<button type="button" class="admin-secondary-button" data-edit-guest="${escapeHtml(guest.id)}">Bearbeiten</button>` : ''}
+                                <button type="button" class="admin-secondary-button" data-delete-guest="${escapeHtml(guest.id)}">Löschen</button>
+                            </div>
                         `}
                     </div>
                     <div class="cash-guest-link-controls">
@@ -1223,13 +1221,11 @@ async function saveCashGuestName(guest, row) {
 }
 
 async function deleteCashGuest(guest) {
-    if (!isAdmin || !guest || guest.linkingTo) return;
-    const bookings = await getDocs(cashGuestBookingQuery(guest.id, null, 1));
-    if (!bookings.empty) {
-        setStatus('cash-status', 'Dieses Gastkonto hat Buchungshistorie. Verknüpfe es zuerst mit einem Portal-Konto; dabei werden alle Buchungen aller Hüttenfeste übertragen.', 'error');
-        return;
-    }
-    if (!window.confirm(`Gastkonto „${userDisplayName(guest)}“ wirklich löschen?`)) return;
+    if (!isAdmin || !guest) return;
+    const historyNotice = guest.linkingTo
+        ? 'Buchungen bleiben unverändert; bereits übertragene Buchungen bleiben dem Zielkonto zugeordnet. Es findet keine weitere Übertragung statt.'
+        : 'Bereits erfasste Buchungen bleiben als historische Einträge erhalten und werden nicht übertragen.';
+    if (!window.confirm(`Gastkonto „${userDisplayName(guest)}“ löschen? ${historyNotice}`)) return;
     await deleteDoc(doc(db, 'cashGuests', guest.id));
     if (editingCashGuestId === guest.id) editingCashGuestId = '';
     setStatus('cash-status', `Gastkonto „${userDisplayName(guest)}“ wurde gelöscht.`, 'success');

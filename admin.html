@@ -115,7 +115,7 @@
                         <button id="competence-add-guest-button" type="button" class="admin-secondary-button competence-add-guest-button hidden">+ Gastkonto hinzufügen</button>
                         <details class="admin-tools-disclosure cash-guest-manager">
                             <summary>Gastkonten verwalten</summary>
-                            <p>Gastprofile für Personen ohne Portal-Konto verwalten. Beim Verknüpfen werden sämtliche Buchungen aller Hüttenfeste auf das richtige Konto übertragen.</p>
+                            <p>Gastprofile für Personen ohne Portal-Konto verwalten. Du kannst sie direkt löschen; bereits erfasste Buchungen bleiben als historische Einträge erhalten. Beim Verknüpfen werden sämtliche Buchungen aller Hüttenfeste auf das richtige Konto übertragen.</p>
                             <form id="cash-guest-form" class="cash-guest-form">
                                 <label class="admin-field">
                                     <span>Name der Person</span>
@@ -557,6 +557,7 @@
                             <span>Nachricht</span>
                             <textarea id="announcement-message-input" rows="5" maxlength="2000" required></textarea>
                         </label>
+                        <p class="settings-hint">Markdown wird unterstützt, zum Beispiel **fett**, *kursiv*, Überschriften mit #, Listen, Zitate und [Links](https://beispiel.de).</p>
                         <label class="admin-field">
                             <span>Art des Hinweises</span>
                             <select id="announcement-type-input">

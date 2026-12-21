@@ -9,6 +9,7 @@ import {
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
+import { renderMarkdownBlocks } from './markdown.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
@@ -686,14 +687,60 @@ async function ensureUserDocument(user, profileDetails = {}) {
         data.bottomNavigationItems = normalizeBottomNavigationItems(data.bottomNavigationItems);
         await updateDoc(userRef, { bottomNavigationItems: data.bottomNavigationItems });
     }
-    if (created) showRegistrationVoucherPopup();
+    if (created) showRegistrationOnboardingPopup();
     return data;
+}
+
+function showRegistrationOnboardingPopup() {
+    const dialog = document.getElementById('registration-newsletter-dialog');
+    if (!dialog || typeof dialog.showModal !== 'function') {
+        showRegistrationVoucherPopup();
+        return;
+    }
+    if (!dialog.open) dialog.showModal();
 }
 
 function showRegistrationVoucherPopup() {
     const dialog = document.getElementById('registration-voucher-dialog');
     if (dialog && !dialog.open) dialog.showModal();
 }
+
+async function subscribeFromRegistration() {
+    const dialog = document.getElementById('registration-newsletter-dialog');
+    const status = document.getElementById('registration-newsletter-status');
+    const buttons = dialog?.querySelectorAll('button') || [];
+    const user = auth.currentUser;
+    if (!dialog || !user) return;
+
+    buttons.forEach(button => { button.disabled = true; });
+    if (status) status.textContent = 'Deine Anmeldung wird gespeichert …';
+    try {
+        const userRef = doc(db, 'users', user.uid);
+        const snapshot = await getDoc(userRef);
+        if (!snapshot.exists()) throw new Error('Das Nutzerprofil wurde noch nicht angelegt. Bitte versuche es erneut.');
+        const notificationPreferences = {
+            ...DEFAULT_NOTIFICATION_PREFERENCES,
+            ...(snapshot.data().notificationPreferences || {}),
+            emailEnabled: true,
+            newsletter: true
+        };
+        await updateDoc(userRef, { notificationPreferences });
+        if (auth.currentUser?.uid === user.uid && currentUserData) {
+            currentUserData.notificationPreferences = notificationPreferences;
+        }
+        dialog.close();
+    } catch (error) {
+        if (status) status.textContent = `Anmeldung konnte nicht gespeichert werden: ${error.message}`;
+        buttons.forEach(button => { button.disabled = false; });
+    }
+}
+
+const registrationNewsletterDialog = document.getElementById('registration-newsletter-dialog');
+registrationNewsletterDialog?.addEventListener('close', showRegistrationVoucherPopup);
+document.getElementById('registration-newsletter-accept')?.addEventListener('click', subscribeFromRegistration);
+document.getElementById('registration-newsletter-decline')?.addEventListener('click', () => {
+    registrationNewsletterDialog?.close();
+});
 
 // Hilfsfunktion zur Anzeige des Verifizierungs-Status
 async function updateVerificationStatusUI() {
@@ -3288,8 +3335,9 @@ const PORTAL_TOUR_STEPS = [
 
 function maybeStartPortalTour() {
     if (portalTourStarted || currentUserData?.onboardingCompleted !== false) return;
+    const newsletterDialog = document.getElementById('registration-newsletter-dialog');
     const registrationDialog = document.getElementById('registration-voucher-dialog');
-    if (registrationDialog?.open) return;
+    if (newsletterDialog?.open || registrationDialog?.open) return;
     portalTourStarted = true;
     portalTourIndex = 0;
     document.body.classList.add('portal-tour-active');
@@ -5138,54 +5186,11 @@ function formatBlogInline(value) {
 }
 
 function renderMarkdownToHtml(markdownText) {
-    if (!markdownText) return '';
-
-    let html = replaceBlogTokens(markdownText)
-        .replace(/\r\n/g, '\n')
-        .replace(/\n{3,}/g, '\n\n');
-
-    const tokens = html.split(/\n\n+/);
-    const formatted = tokens.map(block => {
-        const trimmed = block.trim();
-        if (!trimmed) return '';
-
-        if (/^#{1,6}\s/.test(trimmed)) {
-            const level = trimmed.match(/^#+/)[0].length;
-            const text = trimmed.replace(/^#{1,6}\s*/, '');
-            return `<h${level}>${formatBlogInline(text)}</h${level}>`;
-        }
-
-        if (/^>\s?/.test(trimmed)) {
-            const quote = trimmed.replace(/^>\s?/gm, '');
-            return `<blockquote>${formatBlogInline(quote)}</blockquote>`;
-        }
-
-        if (/^---+$/.test(trimmed)) {
-            return '<hr>';
-        }
-
-        if (/^!\[[^\]]*\]\(https?:\/\/[^\s)]+\)$/i.test(trimmed)) {
-            return `<figure>${formatBlogInline(trimmed)}</figure>`;
-        }
-
-        if (/^[-*+]\s+/.test(trimmed)) {
-            const items = trimmed.split(/\n(?=[-*+]\s+)/).map(item => item.replace(/^[-*+]\s+/, '')).map(item => `<li>${formatBlogInline(item)}</li>`).join('');
-            return `<ul>${items}</ul>`;
-        }
-
-        if (/^\d+\.\s+/.test(trimmed)) {
-            const items = trimmed.split(/\n(?=\d+\.\s+)/).map(item => item.replace(/^\d+\.\s+/, '')).map(item => `<li>${formatBlogInline(item)}</li>`).join('');
-            return `<ol>${items}</ol>`;
-        }
-
-        if (/^```/.test(trimmed)) {
-            return `<pre><code>${escapeHtml(trimmed.replace(/^```\w*\n?|```$/g, ''))}</code></pre>`;
-        }
-
-        return `<p>${formatBlogInline(trimmed)}</p>`;
+    return renderMarkdownBlocks(markdownText, {
+        formatInline: formatBlogInline,
+        replaceTokens: replaceBlogTokens,
+        escapeHtml
     });
-
-    return formatted.join('');
 }
 
 function renderBlogContent(content) {
@@ -8677,7 +8682,7 @@ function renderHomeAnnouncement() {
     };
     document.getElementById('home-announcement-label').textContent = labels[announcement.type] || labels.info;
     document.getElementById('home-announcement-title').textContent = announcement.title;
-    document.getElementById('home-announcement-message').textContent = announcement.message;
+    document.getElementById('home-announcement-message').innerHTML = renderMarkdownToHtml(announcement.message);
 }
 
 function loadHomeAnnouncement() {

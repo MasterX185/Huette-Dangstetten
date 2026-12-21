@@ -428,7 +428,7 @@
                     <span id="home-announcement-label" class="home-announcement-label"></span>
                     <h3 id="home-announcement-title"></h3>
                 </div>
-                <p id="home-announcement-message"></p>
+                <div id="home-announcement-message" class="home-announcement-message"></div>
             </section>
             <div class="home-overview-grid">
                 <section class="card home-overview-card">
@@ -1358,6 +1358,16 @@
         </div>
     </div>
 </section>
+
+<dialog id="registration-newsletter-dialog" class="admin-dialog registration-newsletter-dialog" aria-labelledby="registration-newsletter-dialog-title">
+    <h2 id="registration-newsletter-dialog-title">Möchtest du den Newsletter abonnieren?</h2>
+    <p>Der Newsletter informiert dich per E-Mail über Neuigkeiten des Hütten-Teams. Das Abonnement ist freiwillig und kann jederzeit in deinen Profileinstellungen beendet werden. Bei Zustimmung schalten wir die dafür nötigen E-Mail-Benachrichtigungen ein.</p>
+    <p id="registration-newsletter-status" role="status" aria-live="polite"></p>
+    <div class="admin-form-actions">
+        <button id="registration-newsletter-accept" class="admin-primary-button" type="button">Ja, Newsletter abonnieren</button>
+        <button id="registration-newsletter-decline" class="admin-secondary-button" type="button">Nein danke</button>
+    </div>
+</dialog>
 
 <dialog id="registration-voucher-dialog" class="admin-dialog registration-voucher-dialog" aria-labelledby="registration-voucher-dialog-title">
     <h2 id="registration-voucher-dialog-title">Dein Registrierungsgeschenk ist da!</h2>

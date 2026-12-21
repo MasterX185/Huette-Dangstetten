@@ -111,9 +111,21 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 - **E-Mail-Versand:** Privates Repository `MasterX185/huette-dangstetten-email`, GitHub Actions und SMTP
 - **Karten:** Leaflet und OpenStreetMap
 
-Die Web-App wird statisch über Vercel bereitgestellt und ist aktuell unter `https://huette-dangstetten.vercel.app` erreichbar. Der Browser greift nie direkt auf Neon zu: Der Cloudflare Worker prüft Firebase-ID-Tokens und setzt Datenbankberechtigungen serverseitig durch. Firestore wird nicht mehr als App-Datenbank verwendet; Authentifizierung, Realtime Database und FCM bleiben bei Firebase. Die Snapshot-Kompatibilität für bisherige Firestore-Listener nutzt derzeit Abfragen im Fünf-Sekunden-Intervall.
+Die Web-App wird statisch über Vercel bereitgestellt und ist aktuell unter `https://huette-dangstetten.vercel.app` erreichbar. Der Browser greift nie direkt auf Neon zu: Der Cloudflare Worker prüft Firebase-ID-Tokens und setzt Datenbankberechtigungen serverseitig durch. Firebase Authentication, Realtime Database und FCM bleiben aktiv; die frühere Firestore-Datenbank wird von der App nicht mehr abgefragt und bleibt bis zur bestätigten Datenparität nur als Backup bestehen. Die Snapshot-Kompatibilität für bisherige Firestore-Listener nutzt derzeit Neon-Abfragen im Fünf-Sekunden-Intervall.
 
-Änderungen an Datenbankberechtigungen müssen in `image-worker/src/portal-policy.js` erfolgen; Firestore-Sicherheitsregeln schützen Neon nicht. Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden. `firestore.rules` bleibt für den alten Firestore-Bestand verfügbar, während `database.rules.json` weiterhin die Firebase Realtime Database schützt.
+Änderungen an Portal-Datenberechtigungen müssen in `image-worker/src/portal-policy.js` erfolgen; Firebase-Regeln schützen Neon nicht. `database.rules.json` gilt weiterhin ausschließlich für die Firebase Realtime Database. Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden.
+
+### Medien-Uploads
+
+Neue Uploads werden vom Cloudflare Worker anhand von Kategorie und MIME-Typ zugeordnet. Dateien werden nicht direkt aus dem Browser in einen Bucket geschrieben; PostgreSQL speichert nur Metadaten und Objektverweise, nicht den Dateiinhalt.
+
+| Upload-Inhalt | Zielspeicher |
+| --- | --- |
+| Profilbilder und Avatare, Blogbilder, Gutschein- und Auszeichnungsbilder, Logos, Banner und statische Grafiken | Neon Object Storage |
+| Chatbilder, Dokumente und Anhänge; Fotoalbum- und Hüttenfestbilder; Event-Anhänge | Backblaze B2 |
+| Videos aller Kategorien, auch Videos aus Profilen | Backblaze B2 |
+
+Die Zuordnung gilt für neue Uploads und bereits migrierte Medien. Nicht migrierte Altdateien können vorübergehend noch über den GitHub-Fallback oder bestehende externe Referenzen (z. B. ImgBB) geladen werden; sie werden nicht automatisch verschoben. Details zu Secrets, Migration und Rollout stehen in [`image-worker/MEDIA-STORAGE.md`](image-worker/MEDIA-STORAGE.md).
 
 ## Einrichtung und Deployment
 
@@ -128,7 +140,7 @@ Die Web-App wird statisch über Vercel bereitgestellt und ist aktuell unter `htt
 
 Die Web-Konfiguration befindet sich in `app.js`. Verwende dort die Konfiguration des eigenen Firebase-Projekts. Authentication, Realtime Database und FCM bleiben aktiv; Neon-Appdaten werden nicht über Firebase-Zugangsdaten gelesen oder geschrieben.
 
-Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database` veröffentlicht, falls sie geändert wurden. Änderungen an `firestore.rules` beeinflussen den Neon-Datenzugriff nicht.
+Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database` veröffentlicht, falls sie geändert wurden. Die frühere Firestore-Datenbank ist kein aktiver App-Datenpfad; ihre bestehenden Cloud-Daten werden durch diese Dokumentations- und Repository-Bereinigung nicht gelöscht.
 
 ### Neon-Datenbank
 
@@ -137,6 +149,8 @@ Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. Die Migrationen `0
 `0004_remove_unused_relational_import.sql` entfernt diese ungenutzten normalisierten Importziele. Die `raw_*`-Tabellen sind Importkopien, nicht der aktive App-Speicher; sie bleiben erhalten, bis Abweichungen zwischen Export und Live-Daten abgeglichen und eine weitere Sicherung erstellt wurden. Beim letzten dokumentierten Abgleich wichen sechs importierte Dokumente vom Firestore-Live-Stand ab und zwei Live-Dokumente fehlten im Import. `neon_auth`-Tabellen werden nicht verändert. Den alten Firestore-Bestand nicht löschen, bevor die Abweichungen geklärt und die Sicherungen geprüft wurden.
 
 Der Worker benötigt die **gepoolte** Neon-Verbindung als Cloudflare-Secret `DATABASE_URL`. Verwende für Schema-Migrationen dagegen eine direkte, ungepoolte Verbindung. Die Verbindungszeichenfolge darf weder in die Web-App, `wrangler.toml`, `.git` noch in Logs gelangen.
+
+Neon verwendet hier keine separat deploybaren Firebase-artigen Datenbankregeln: Die Portal-Zugriffe werden vom Worker in `image-worker/src/portal-policy.js` geprüft. Änderungen daran werden mit `cd image-worker && npx wrangler deploy` veröffentlicht; eine SQL-Migration ist nur erforderlich, wenn sich das Datenbankschema ändert. `firebase deploy --only database` veröffentlicht ausschließlich Regeln für Firebase Realtime Database und ändert keinen Neon-Zugriff.
 
 Der App-Cutover auf Neon ist erfolgt: Das veröffentlichte Frontend verwendet den Neon-Adapter und der Worker liest und schreibt über `portal_documents`. Die Datenparität mit dem bisherigen Firestore-Bestand ist jedoch noch nicht bestätigt; die `raw_*`-Tabellen und der alte Firestore-Bestand dienen bis zum Abgleich als Sicherung. Firebase Authentication, Realtime Database und FCM bleiben bei Firebase.
 
@@ -197,7 +211,6 @@ Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eing
 - `style.css` – Layouts, Designs und Dark Mode
 - `firebase-messaging-sw.js` – Hintergrundbehandlung von Web-Push
 - `admin.html`, `admin.js` – Admin-Panel und Buchungssystem
-- `firestore.rules` – Regeln für den bisherigen Firestore-Bestand
 - `image-worker/src/portal-policy.js` – Neon-Datenbankberechtigungen
 - `image-worker/src/index.js` – Cloudflare Worker
 - `DOCUMENTATION/HELP.md` – ausführliche Benutzerhilfe

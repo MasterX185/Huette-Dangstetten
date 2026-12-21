@@ -20,6 +20,8 @@ Push hängt von Browser, Betriebssystem, Netzwerk und Geräteeinstellungen ab. E
 
 Der Newsletter des Hütten-Teams ist ein **separates, freiwilliges Opt-in** und nicht dasselbe wie Blog-Mitteilungen:
 
+Bei der erstmaligen Kontoanlage fragt ein Dialog, ob du den Newsletter abonnieren möchtest. Bei Zustimmung werden Newsletter und E-Mail-Benachrichtigungen aktiviert; mit **Nein danke** bleibt das Newsletter-Abonnement ausgeschaltet.
+
 1. Öffne **Einstellungen → E-Mail-Benachrichtigungen**.
 2. Aktiviere zuerst **E-Mail-Benachrichtigungen**.
 3. Aktiviere danach **Newsletter des Hütten-Teams**.
