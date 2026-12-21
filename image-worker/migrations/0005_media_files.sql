@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS media_files (
     id uuid PRIMARY KEY,
-    storage_provider text NOT NULL CHECK (storage_provider IN ('neon', 'r2')),
+    storage_provider text NOT NULL CHECK (storage_provider IN ('neon', 'b2')),
     object_key text NOT NULL CHECK (length(object_key) BETWEEN 1 AND 1024),
     original_filename text NOT NULL CHECK (length(original_filename) BETWEEN 1 AND 160),
     mime_type text NOT NULL CHECK (length(mime_type) BETWEEN 1 AND 255),

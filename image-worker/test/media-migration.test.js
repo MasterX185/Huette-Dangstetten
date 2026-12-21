@@ -9,20 +9,12 @@ function migrationEnvironment() {
     return {
         objects,
         rows,
-        __MEDIA_STORAGE_BACKENDS: {
-            neon: {
-                async uploadFile(key, body) { objects.set(`neon:${key}`, body); },
-                async getFile(key) { const body = objects.get(`neon:${key}`); return body ? { body } : null; },
-                async fileExists(key) { return objects.has(`neon:${key}`); },
-                async deleteFile(key) { return objects.delete(`neon:${key}`); }
-            },
-            r2: {
-                async uploadFile(key, body) { objects.set(`r2:${key}`, body); },
-                async getFile(key) { const body = objects.get(`r2:${key}`); return body ? { body } : null; },
-                async fileExists(key) { return objects.has(`r2:${key}`); },
-                async deleteFile(key) { return objects.delete(`r2:${key}`); }
-            }
-        },
+        __MEDIA_STORAGE_BACKENDS: Object.fromEntries(["neon", "b2"].map(provider => [provider, {
+            async uploadFile(key, body) { objects.set(`${provider}:${key}`, body); },
+            async getFile(key) { const body = objects.get(`${provider}:${key}`); return body ? { body } : null; },
+            async fileExists(key) { return objects.has(`${provider}:${key}`); },
+            async deleteFile(key) { return objects.delete(`${provider}:${key}`); }
+        }])),
         __MEDIA_METADATA_STORE: {
             async getFileMetadata(path) { return rows.get(path) || null; },
             async upsertFileMetadata(metadata) { rows.set(metadata.legacyPath, metadata); return metadata; },
@@ -59,6 +51,26 @@ test("migration verifies size and checksum before recording a new reference", as
     assert.equal(result.results[0].checksumSha256, await sha256(image));
     assert.equal(env.rows.get(item.legacyPath).fileSize, image.byteLength);
     assert.equal(env.objects.size, 1);
+});
+
+test("migration sends album media to Backblaze B2 and verifies it before recording metadata", async () => {
+    const env = migrationEnvironment();
+    const albumItem = {
+        ...item,
+        category: "album",
+        legacyPath: "/media/album/album-1",
+        originalFilename: "album.pdf",
+        mimeType: "application/pdf",
+        extension: "pdf"
+    };
+    const result = await migrateMediaBatch({
+        env, items: [albumItem], dryRun: false, readLegacyFile: async () => ({ body: image })
+    });
+    assert.equal(result.results[0].status, "migrated");
+    assert.equal(result.results[0].storageProvider, "b2");
+    assert.equal(env.objects.size, 1);
+    assert.ok([...env.objects.keys()][0].startsWith("b2:"));
+    assert.equal(env.rows.get(albumItem.legacyPath).storageProvider, "b2");
 });
 
 test("migration does not record metadata when the source size or target checksum differs", async () => {

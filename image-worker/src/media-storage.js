@@ -6,11 +6,12 @@ import {
     S3Client
 } from "@aws-sdk/client-s3";
 import { neon } from "@neondatabase/serverless";
+import { DOMParser as WorkerDOMParser } from "@xmldom/xmldom";
 
 const NEON_CATEGORIES = new Set(["profile", "blog", "achievement", "voucher", "static"]);
-const R2_CATEGORIES = new Set(["chat", "album", "event", "video"]);
-const STORAGE_PROVIDERS = new Set(["neon", "r2"]);
-const CATEGORIES = new Set([...NEON_CATEGORIES, ...R2_CATEGORIES]);
+const B2_CATEGORIES = new Set(["chat", "album", "event", "video"]);
+const STORAGE_PROVIDERS = new Set(["neon", "b2"]);
+const CATEGORIES = new Set([...NEON_CATEGORIES, ...B2_CATEGORIES]);
 const METADATA_COLUMNS = `id::text, storage_provider, object_key, original_filename, mime_type,
     file_size::bigint, checksum_sha256, owner_uid, category, legacy_path, created_at, updated_at, deleted_at`;
 
@@ -107,24 +108,63 @@ function assertLegacyPath(legacyPath) {
     }
 }
 
-function s3Client(env) {
-    if (env.__NEON_S3_CLIENT) return env.__NEON_S3_CLIENT;
-    if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.AWS_ENDPOINT_URL_S3 || !env.AWS_REGION) {
-        throw new Error("Neon-Storage-Zugangsdaten oder S3-Endpunkt sind im Worker nicht vollständig konfiguriert");
+export function normalizeS3Endpoint(endpoint) {
+    const trimmed = typeof endpoint === "string" ? endpoint.trim() : "";
+    if (!trimmed) return "";
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+function ensureWorkerXmlParser() {
+    if (typeof globalThis.DOMParser !== "function") {
+        globalThis.DOMParser = WorkerDOMParser;
     }
-    return new S3Client({
+}
+
+function s3Client(env, provider) {
+    const injected = env.__MEDIA_S3_CLIENTS?.[provider] ||
+        (provider === "neon" ? env.__NEON_S3_CLIENT : env.__B2_S3_CLIENT);
+    if (injected) return injected;
+
+    const config = provider === "neon" ? {
+        accessKeyId: env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
         endpoint: env.AWS_ENDPOINT_URL_S3,
         region: env.AWS_REGION,
-        forcePathStyle: true,
+        error: "Neon-Storage-Zugangsdaten oder S3-Endpunkt sind im Worker nicht vollständig konfiguriert"
+    } : provider === "b2" ? {
+        accessKeyId: env.B2_KEY_ID,
+        secretAccessKey: env.B2_APPLICATION_KEY,
+        endpoint: env.B2_ENDPOINT_URL_S3,
+        region: env.B2_REGION,
+        error: "Backblaze-B2-Zugangsdaten oder S3-Endpunkt sind im Worker nicht vollständig konfiguriert"
+    } : null;
+    if (!config) throw new TypeError("Unbekannter Storage-Provider");
+    const endpoint = normalizeS3Endpoint(config.endpoint);
+    if (!config.accessKeyId || !config.secretAccessKey || !endpoint || !config.region) {
+        throw new Error(config.error);
+    }
+    ensureWorkerXmlParser();
+    return new S3Client({
+        endpoint,
+        region: config.region,
+        forcePathStyle: provider === "neon",
         credentials: {
-            accessKeyId: env.AWS_ACCESS_KEY_ID,
-            secretAccessKey: env.AWS_SECRET_ACCESS_KEY
-        }
+            accessKeyId: config.accessKeyId,
+            secretAccessKey: config.secretAccessKey
+        },
+        ...(provider === "b2" ? {
+            requestChecksumCalculation: "WHEN_REQUIRED",
+            responseChecksumValidation: "WHEN_REQUIRED"
+        } : {}),
+        ...(env.__MEDIA_S3_REQUEST_HANDLER ? { requestHandler: env.__MEDIA_S3_REQUEST_HANDLER } : {})
     });
 }
 
-function bucketName(env) {
-    return env.NEON_STORAGE_BUCKET || "uploads";
+function bucketName(env, provider) {
+    if (provider === "neon") return env.NEON_STORAGE_BUCKET || "uploads";
+    if (provider === "b2" && env.B2_BUCKET_NAME) return env.B2_BUCKET_NAME;
+    if (provider === "b2") throw new Error("B2_BUCKET_NAME ist im Worker nicht konfiguriert");
+    throw new TypeError("Unbekannter Storage-Provider");
 }
 
 function injectedBackend(env, provider) {
@@ -138,8 +178,8 @@ function isNotFound(error) {
 
 export function getStorageProvider(category, mimeType = "application/octet-stream") {
     if (!CATEGORIES.has(category)) throw new TypeError("Unbekannte Medienkategorie");
-    if (String(mimeType).toLowerCase().startsWith("video/")) return "r2";
-    return NEON_CATEGORIES.has(category) ? "neon" : "r2";
+    if (String(mimeType).toLowerCase().startsWith("video/")) return "b2";
+    return B2_CATEGORIES.has(category) ? "b2" : "neon";
 }
 
 export function createObjectKey(category, id, checksumSha256, extension = "") {
@@ -161,23 +201,15 @@ export async function uploadFile(env, { category, mimeType, key, body, cacheCont
         await injected.uploadFile(key, bytes, { contentType: mimeType, cacheControl, checksumSha256 });
         return { provider, key };
     }
-
-    if (provider === "r2") {
-        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
-        await env.MEDIA_R2.put(key, bytes, {
-            httpMetadata: { contentType: mimeType, cacheControl },
-            customMetadata: checksumSha256 ? { sha256: checksumSha256 } : undefined
-        });
-    } else {
-        await s3Client(env).send(new PutObjectCommand({
-            Bucket: bucketName(env),
-            Key: key,
-            Body: bytes,
-            ContentType: mimeType,
-            CacheControl: cacheControl,
-            Metadata: checksumSha256 ? { sha256: checksumSha256 } : undefined
-        }));
-    }
+    await s3Client(env, provider).send(new PutObjectCommand({
+        Bucket: bucketName(env, provider),
+        Key: key,
+        Body: bytes,
+        ContentLength: bytes.byteLength,
+        ContentType: mimeType,
+        CacheControl: cacheControl,
+        Metadata: checksumSha256 ? { sha256: checksumSha256 } : undefined
+    }));
     return { provider, key };
 }
 
@@ -187,26 +219,10 @@ export async function getFile(env, { provider, key, range }) {
     const injected = injectedBackend(env, provider);
     if (injected) return injected.getFile(key, { range });
 
-    if (provider === "r2") {
-        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
-        const object = await env.MEDIA_R2.get(key, range ? {
-            range: { offset: range.start, length: range.end - range.start + 1 }
-        } : undefined);
-        if (!object) return null;
-        return {
-            body: object.body,
-            contentType: object.httpMetadata?.contentType || "application/octet-stream",
-            contentLength: object.size,
-            etag: object.httpEtag,
-            cacheControl: object.httpMetadata?.cacheControl,
-            statusCode: range ? 206 : 200
-        };
-    }
-
     let result;
     try {
-        result = await s3Client(env).send(new GetObjectCommand({
-            Bucket: bucketName(env),
+        result = await s3Client(env, provider).send(new GetObjectCommand({
+            Bucket: bucketName(env, provider),
             Key: key,
             ...(range ? { Range: `bytes=${range.start}-${range.end}` } : {})
         }));
@@ -230,13 +246,7 @@ export async function deleteFile(env, { provider, key }) {
     assertObjectKey(key);
     const injected = injectedBackend(env, provider);
     if (injected) return injected.deleteFile(key);
-
-    if (provider === "r2") {
-        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
-        await env.MEDIA_R2.delete(key);
-    } else {
-        await s3Client(env).send(new DeleteObjectCommand({ Bucket: bucketName(env), Key: key }));
-    }
+    await s3Client(env, provider).send(new DeleteObjectCommand({ Bucket: bucketName(env, provider), Key: key }));
     return true;
 }
 
@@ -245,13 +255,8 @@ export async function fileExists(env, { provider, key }) {
     assertObjectKey(key);
     const injected = injectedBackend(env, provider);
     if (injected) return injected.fileExists(key);
-
-    if (provider === "r2") {
-        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
-        return Boolean(await env.MEDIA_R2.head(key));
-    }
     try {
-        await s3Client(env).send(new HeadObjectCommand({ Bucket: bucketName(env), Key: key }));
+        await s3Client(env, provider).send(new HeadObjectCommand({ Bucket: bucketName(env, provider), Key: key }));
         return true;
     } catch (error) {
         if (isNotFound(error)) return false;

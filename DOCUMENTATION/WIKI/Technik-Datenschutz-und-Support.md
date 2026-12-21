@@ -3,18 +3,19 @@
 ## Technischer Aufbau
 
 - Die Web-App besteht aus HTML, CSS und JavaScript-Modulen.
-- Firebase Authentication verwaltet Anmeldungen; Cloud Firestore und Realtime Database speichern App-Daten.
-- Cloud Messaging stellt Browser-Push bereit.
-- Ein Cloudflare Worker verarbeitet private Bilder und E-Mail-Aufträge.
+- Neon PostgreSQL ist die maßgebliche Datenbank für Portal- und Chatdaten. Der Browser greift ausschließlich über den authentifizierten Cloudflare Worker auf Neon zu.
+- Firebase Authentication verwaltet die Anmeldung. Die Firebase Realtime Database wird nur für Live-Presence und Tippstatus verwendet; Firebase Cloud Messaging (FCM) liefert Browser-Push.
+- Private Medien liegen je nach Kategorie in Neon Object Storage oder Backblaze B2 und werden ausschließlich über den Worker abgerufen. Der Browser greift nicht direkt auf die Buckets zu.
+- Der Cloudflare Worker prüft Datenbankberechtigungen und verarbeitet private Medien sowie E-Mail-Aufträge.
 - Das Projekt wird als statische Website ausgeliefert.
 
 Der Bild-Worker speichert auch Auszeichnungs-Thumbnails privat. Uploads für diesen Bildzweck sind auf Admins beschränkt; angemeldete Mitglieder laden die Thumbnails über den authentifizierten Bildabruf.
 
 ## Berechtigungen und Änderungen
 
-Die App-Oberfläche blendet nicht verfügbare Admin-Funktionen aus; dies allein ist keine Zugriffskontrolle. Firestore Security Rules und serverseitige Worker-Prüfungen müssen Berechtigungen unabhängig durchsetzen.
+Die App-Oberfläche blendet nicht verfügbare Admin-Funktionen aus; dies allein ist keine Zugriffskontrolle. Zugriffe auf Neon-Daten prüft der Worker anhand von `image-worker/src/portal-policy.js`; Datenbankänderungen werden über die versionierten SQL-Migrationen verwaltet. `database.rules.json` gilt nur für die Firebase Realtime Database (Presence und Tippstatus). `firestore.rules` ist kein aktiver Berechtigungsmechanismus für die Portal-Datenbank.
 
-Änderungen an Datenfeldern müssen zusammen mit den passenden Firestore-Regeln geprüft werden. Regeländerungen werden nicht automatisch durch eine Veröffentlichung der statischen Website übernommen. Authentifizierungs-Konfiguration – insbesondere TOTP-MFA – ist eine separate Firebase-Projekteinstellung.
+Änderungen an Portal-Datenfeldern müssen zusammen mit `image-worker/src/portal-policy.js`, dem Neon-Schema und passenden Migrationen geprüft werden. Änderungen an Realtime-Database-Daten müssen zu `database.rules.json` passen. Authentifizierungs-Konfiguration – insbesondere TOTP-MFA – ist eine separate Firebase-Projekteinstellung.
 
 Das einmalige Aktivierungsskript `npm run setup:mfa` schaltet den TOTP-Anbieter für das konfigurierte Firebase-Projekt frei. Es benötigt eine lokale Service-Account-Datei über `FIREBASE_SERVICE_ACCOUNT_PATH` oder Application Default Credentials sowie die nötige Berechtigung für Firebase Authentication. Die Datei und Zugangsdaten dürfen nicht eingecheckt oder geteilt werden. Die Aktivierung schaltet die Option für Konten frei, meldet aber nicht automatisch Nutzer für einen zweiten Faktor an; Mitglieder richten ihren eigenen Faktor in den Portal-Einstellungen ein.
 
@@ -31,8 +32,9 @@ Das einmalige Aktivierungsskript `npm run setup:mfa` schaltet den TOTP-Anbieter 
 1. Lade das Portal neu und kontrolliere, ob die Internetverbindung stabil ist.
 2. Bei Anmeldung: Popups und Weiterleitungen für die Portal-Adresse erlauben; bei MFA die Uhrzeit des Geräts automatisch synchronisieren.
 3. Bei Push: Browserberechtigung und Benachrichtigungseinstellungen des Betriebssystems prüfen.
-4. Bei Kasse oder Berechtigungen: Hüttenfest, Nutzer, Produktstatus und Admin-Zuweisung überprüfen.
-5. Sende dem Admin-Team eine kurze Problembeschreibung, Browser und ungefähre Uhrzeit. Teile niemals Passwörter, TOTP-Codes, geheime Schlüssel oder Service-Account-Dateien.
+4. Bei nicht ladenden Medien zuerst den Netzwerkfehler des Worker-Aufrufs prüfen: `/media-url` mit `404` deutet meist auf einen fehlenden/falschen Neon-Chatverweis oder fehlende Raum-Berechtigung; `502` deutet auf Worker-, Neon-Metadaten- oder Storage-Konfiguration hin. Die Browser-CORS-Einstellung des B2-Buckets ist nicht erforderlich, solange die App ausschließlich den Worker-Endpunkt verwendet.
+5. Bei Kasse oder Berechtigungen: Hüttenfest, Nutzer, Produktstatus und Admin-Zuweisung überprüfen.
+6. Sende dem Admin-Team eine kurze Problembeschreibung, Browser, HTTP-Status und ungefähre Uhrzeit. Teile niemals Passwörter, TOTP-Codes, geheime Schlüssel oder Service-Account-Dateien.
 
 ## Support
 

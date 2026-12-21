@@ -56,8 +56,9 @@ async function withFetch(mockFetch, action) {
 }
 
 function makeEnvironment({ adminUids = [], documents = new Map() } = {}) {
-    const objects = { neon: new Map(), r2: new Map() };
+    const objects = { neon: new Map(), b2: new Map() };
     const metadata = new Map();
+    const portalReads = [];
     const backend = provider => ({
         async uploadFile(key, bytes, options) { objects[provider].set(key, { bytes: new Uint8Array(bytes), options }); },
         async getFile(key, { range } = {}) {
@@ -69,37 +70,35 @@ function makeEnvironment({ adminUids = [], documents = new Map() } = {}) {
         async fileExists(key) { return objects[provider].has(key); },
         async deleteFile(key) { return objects[provider].delete(key); }
     });
-    return {
-        objects,
-        metadata,
-        env: {
-            FIREBASE_PROJECT_ID,
-            WORKER_BASE_URL: "https://worker.example",
-            MEDIA_STORAGE_ENABLED: "true",
-            MEDIA_SIGNING_SECRET: "test-signing-secret-not-for-production",
-            GITHUB_PHOTOS_TOKEN: "test-github-token",
-            __MEDIA_STORAGE_BACKENDS: { neon: backend("neon"), r2: backend("r2") },
-            __MEDIA_METADATA_STORE: {
-                async getFileMetadata(path) { return metadata.get(path) || null; },
-                async upsertFileMetadata(row) { metadata.set(row.legacyPath, row); return row; },
-                async deleteFileMetadata(path) {
-                    const row = metadata.get(path);
-                    if (!row) return false;
-                    row.deletedAt ||= new Date().toISOString();
-                    return true;
+    const env = {
+        FIREBASE_PROJECT_ID,
+        WORKER_BASE_URL: "https://worker.example",
+        MEDIA_STORAGE_ENABLED: "true",
+        MEDIA_SIGNING_SECRET: "test-signing-secret-not-for-production",
+        GITHUB_PHOTOS_TOKEN: "test-github-token",
+        __MEDIA_STORAGE_BACKENDS: { neon: backend("neon"), b2: backend("b2") },
+        __MEDIA_METADATA_STORE: {
+            async getFileMetadata(path) { return metadata.get(path) || null; },
+            async upsertFileMetadata(row) { metadata.set(row.legacyPath, row); return row; },
+            async deleteFileMetadata(path) {
+                const row = metadata.get(path);
+                if (!row) return false;
+                row.deletedAt ||= new Date().toISOString();
+                return true;
+            }
+        },
+        __PORTAL_STORE: {
+            async get(path) {
+                portalReads.push(path);
+                if (path.startsWith("users/")) {
+                    const uid = path.slice("users/".length);
+                    return { data: { role: adminUids.includes(uid) ? "admin" : "user" } };
                 }
-            },
-            __PORTAL_STORE: {
-                async get(path) {
-                    if (path.startsWith("users/")) {
-                        const uid = path.slice("users/".length);
-                        return { data: { role: adminUids.includes(uid) ? "admin" : "user" } };
-                    }
-                    return documents.get(path) || null;
-                }
+                return documents.get(path) || null;
             }
         }
     };
+    return { env, objects, metadata, portalReads };
 }
 
 function authHeaders(token, extra = {}) {
@@ -129,7 +128,6 @@ test("photo uploads use Neon and retain the controlled legacy photo URL", async 
         const result = await upload.json();
         assert.match(result.url, /^https:\/\/worker\.example\/photo\/blog\/[0-9a-f-]+\.jpg$/);
         assert.equal(objects.neon.size, 1);
-        assert.equal(objects.r2.size, 0);
         assert.equal(metadata.get(new URL(result.url).pathname).storageProvider, "neon");
 
         const download = await worker.fetch(new Request(result.url, { headers: authHeaders(token) }), env);
@@ -139,9 +137,9 @@ test("photo uploads use Neon and retain the controlled legacy photo URL", async 
     });
 });
 
-test("chat attachments use R2 and are downloaded only through a signed Worker URL", async () => {
+test("chat attachments use Backblaze B2 and are downloaded only through a signed Worker URL", async () => {
     const documents = new Map();
-    const { env, objects, metadata } = makeEnvironment({ documents });
+    const { env, objects, metadata, portalReads } = makeEnvironment({ documents });
     const token = await tokenFor("member-1");
     const bytes = new TextEncoder().encode("private attachment");
     await withFetch(async () => { throw new Error("Unexpected outbound request"); }, async () => {
@@ -158,9 +156,8 @@ test("chat attachments use R2 and are downloaded only through a signed Worker UR
         assert.equal(upload.status, 200);
         const uploaded = await upload.json();
         const legacyPath = new URL(uploaded.url).pathname;
-        assert.equal(objects.r2.size, 1);
-        assert.equal(objects.neon.size, 0);
-        assert.equal(metadata.get(legacyPath).storageProvider, "r2");
+        assert.equal(objects.b2.size, 1);
+        assert.equal(metadata.get(legacyPath).storageProvider, "b2");
 
         const contextPath = "chats/global/messages/chat-message-1";
         documents.set(contextPath, { data: { mediaUrl: uploaded.url } });
@@ -176,6 +173,7 @@ test("chat attachments use R2 and are downloaded only through a signed Worker UR
             body: JSON.stringify({ path: legacyPath, contextPath })
         }), env);
         assert.equal(signedResponse.status, 200);
+        assert.ok(portalReads.includes(contextPath));
         const signed = await signedResponse.json();
         assert.match(signed.url, /[?&]signature=[0-9a-f]{64}$/);
 
@@ -205,7 +203,7 @@ test("chat attachments use R2 and are downloaded only through a signed Worker UR
 
 test("chat images require a readable message context on each Worker download", async () => {
     const documents = new Map();
-    const { env, objects } = makeEnvironment({ documents });
+    const { env, objects, portalReads } = makeEnvironment({ documents });
     const memberToken = await tokenFor("member-1");
     const otherToken = await tokenFor("other-member");
     const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0x02]);
@@ -231,7 +229,8 @@ test("chat images require a readable message context on each Worker download", a
         assert.equal(missingContext.status, 404);
         const forbidden = await worker.fetch(new Request(imageUrl, { headers: authHeaders(otherToken) }), env);
         assert.equal(forbidden.status, 404);
-        assert.equal(objects.r2.size, 1);
+        assert.ok(portalReads.includes(contextPath));
+        assert.equal(objects.b2.size, 1);
     });
 });
 
@@ -275,7 +274,7 @@ test("media uploads fail closed for missing authentication, bad types, size limi
     });
 });
 
-test("only the uploading album member or an admin can delete an R2 media object", async () => {
+test("only the uploading album member or an admin can delete a Backblaze B2 media object", async () => {
     const mediaId = "a7e70944-2e96-4360-b177-bbdcff441e67";
     const documents = new Map();
     const { env, objects, metadata } = makeEnvironment({ documents });
@@ -310,7 +309,7 @@ test("only the uploading album member or an admin can delete an R2 media object"
             headers: authHeaders(otherToken)
         }), env);
         assert.equal(denied.status, 403);
-        assert.equal(objects.r2.size, 1);
+        assert.equal(objects.b2.size, 1);
         assert.equal(metadata.size, 1);
 
         const deleted = await worker.fetch(new Request(mediaUrl, {
@@ -318,7 +317,7 @@ test("only the uploading album member or an admin can delete an R2 media object"
             headers: authHeaders(ownerToken)
         }), env);
         assert.equal(deleted.status, 200);
-        assert.equal(objects.r2.size, 0);
+        assert.equal(objects.b2.size, 0);
         assert.equal(metadata.size, 1);
         assert.ok(metadata.get(`/media/album/${mediaId}`).deletedAt);
 
@@ -331,7 +330,7 @@ test("only the uploading album member or an admin can delete an R2 media object"
     });
 });
 
-test("GitHub remains a working fallback while hybrid storage is disabled", async () => {
+test("GitHub remains a working fallback while both object-storage providers are disabled", async () => {
     const { env, objects, metadata } = makeEnvironment({ adminUids: ["admin-1"] });
     env.MEDIA_STORAGE_ENABLED = "false";
     const token = await tokenFor("admin-1");
@@ -357,7 +356,8 @@ test("GitHub remains a working fallback while hybrid storage is disabled", async
         }), env);
         assert.equal(upload.status, 200);
         const result = await upload.json();
-        assert.equal(objects.neon.size + objects.r2.size, 0);
+        assert.equal(objects.neon.size, 0);
+        assert.equal(objects.b2.size, 0);
         assert.equal(metadata.size, 0);
 
         const download = await worker.fetch(new Request(result.url, { headers: authHeaders(token) }), env);

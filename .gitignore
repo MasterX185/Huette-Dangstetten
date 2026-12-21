@@ -10,3 +10,4 @@ huette-dangstetten-3a737-firebase-adminsdk-fbsvc-81ae365a5f.json
 .neon
 # JetBrains / DataGrip
 .idea/
+.env.local

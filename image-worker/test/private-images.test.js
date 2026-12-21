@@ -19,7 +19,7 @@ test("frontend recognizes private image categories stored through the Worker", (
     assert.match(imageSourceAttribute(`${IMAGE_WORKER_BASE_URL}/photo/chat/image.jpg`, "chats/global/messages/m1"), /data-private-image-context="chats\/global\/messages\/m1"/);
 });
 
-test("frontend recognizes private media categories without accepting external origins", () => {
+test("frontend media URLs stay provider-agnostic and reject external origins", () => {
     const id = "a7e70944-2e96-4360-b177-bbdcff441e67";
     for (const category of ["profile", "blog", "chat", "album", "event", "video", "voucher", "static"]) {
         assert.equal(isPrivateMediaUrl(`${IMAGE_WORKER_BASE_URL}/media/${category}/${id}`), true);

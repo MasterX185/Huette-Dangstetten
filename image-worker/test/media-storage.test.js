@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Readable } from "node:stream";
 import test from "node:test";
 import {
     createObjectKey,
@@ -8,18 +9,22 @@ import {
     getFile,
     getFileMetadata,
     getStorageProvider,
+    normalizeS3Endpoint,
+    readFileBytes,
     saveFileMetadata,
     sha256,
     uploadFile
 } from "../src/media-storage.js";
 
-test("routes durable app images to Neon and user uploads or videos to R2", () => {
-    assert.equal(getStorageProvider("profile", "image/jpeg"), "neon");
-    assert.equal(getStorageProvider("blog", "image/webp"), "neon");
-    assert.equal(getStorageProvider("voucher", "image/png"), "neon");
-    assert.equal(getStorageProvider("chat", "image/jpeg"), "r2");
-    assert.equal(getStorageProvider("album", "image/jpeg"), "r2");
-    assert.equal(getStorageProvider("profile", "video/mp4"), "r2");
+test("routes durable media to Neon and user uploads or videos to Backblaze B2", () => {
+    for (const category of ["profile", "blog", "achievement", "voucher", "static"]) {
+        assert.equal(getStorageProvider(category, "image/jpeg"), "neon");
+    }
+    for (const category of ["chat", "album", "event", "video"]) {
+        assert.equal(getStorageProvider(category, "image/jpeg"), "b2");
+    }
+    assert.equal(getStorageProvider("profile", "video/mp4"), "b2");
+    assert.equal(getStorageProvider("chat", "application/pdf"), "b2");
     assert.throws(() => getStorageProvider("unknown", "image/png"), /Unbekannte Medienkategorie/);
 });
 
@@ -82,7 +87,7 @@ test("metadata rejects provider/category mismatches and invalid legacy reference
     const env = { __MEDIA_METADATA_STORE: {} };
     const metadata = {
         id: "15970a1f-28cd-4ce0-95ba-f7947075e81c",
-        storageProvider: "r2",
+        storageProvider: "unknown",
         objectKey: "profile/avatar/file.jpg",
         originalFilename: "avatar.jpg",
         mimeType: "image/jpeg",
@@ -92,7 +97,7 @@ test("metadata rejects provider/category mismatches and invalid legacy reference
         category: "profile",
         legacyPath: "/photo/profile/avatar.jpg"
     };
-    await assert.rejects(saveFileMetadata(env, metadata), /Provider stimmen nicht überein/);
+    await assert.rejects(saveFileMetadata(env, metadata), /Ungültige Medienmetadaten/);
     await assert.rejects(getFileMetadata(env, "/photo/../private/file.jpg"), /Ungültiger Medienverweis/);
 });
 
@@ -131,59 +136,206 @@ test("Neon S3 operations use the configured private bucket and preserve object m
     assert.equal(calls[0].input.Key, key);
 });
 
-test("Cloudflare R2 uses its binding for upload, ranged download, existence, and delete", async () => {
-    const objects = new Map();
+test("Backblaze B2 S3 operations use isolated credentials, ranged downloads, and the configured bucket", async () => {
+    const calls = [];
+    const bytes = new TextEncoder().encode("chat attachment");
     const env = {
-        MEDIA_R2: {
-            async put(key, body, options) {
-                objects.set(key, { body: new Uint8Array(body), options });
-                return { key };
-            },
-            async get(key, options) {
-                const object = objects.get(key);
-                if (!object) return null;
-                const body = options?.range
-                    ? object.body.slice(options.range.offset, options.range.offset + options.range.length)
-                    : object.body;
-                return {
-                    body,
-                    size: object.body.length,
-                    httpEtag: '"r2-etag"',
-                    httpMetadata: object.options.httpMetadata
-                };
-            },
-            async head(key) { return objects.has(key) ? { key } : null; },
-            async delete(key) { objects.delete(key); }
+        B2_KEY_ID: "b2-key-id",
+        B2_APPLICATION_KEY: "b2-application-key",
+        B2_ENDPOINT_URL_S3: "https://s3.eu-central-003.backblazeb2.com",
+        B2_REGION: "eu-central-003",
+        B2_BUCKET_NAME: "portal-private-media",
+        __B2_S3_CLIENT: {
+            async send(command) {
+                calls.push(command);
+                if (command.constructor.name === "GetObjectCommand") {
+                    return {
+                        Body: bytes.slice(0, 5),
+                        ContentType: "application/pdf",
+                        ContentLength: 5,
+                        ContentRange: `bytes 0-4/${bytes.length}`,
+                        CacheControl: "private, max-age=300"
+                    };
+                }
+                return {};
+            }
         }
     };
-    const bytes = new TextEncoder().encode("chat attachment");
     const key = createObjectKey("chat", "room-file", "c".repeat(64), "pdf");
     const uploaded = await uploadFile(env, {
         category: "chat", mimeType: "application/pdf", key, body: bytes, checksumSha256: "c".repeat(64)
     });
-    assert.equal(uploaded.provider, "r2");
-    assert.equal(objects.get(key).options.httpMetadata.cacheControl, "private, max-age=300");
-    assert.equal(await fileExists(env, uploaded), true);
-    const partial = await getFile(env, { ...uploaded, range: { start: 0, end: 4 } });
+    assert.deepEqual(uploaded, { provider: "b2", key });
+    const partial = await getFile(env, { provider: "b2", key, range: { start: 0, end: 4 } });
     assert.deepEqual(partial.body, bytes.slice(0, 5));
     assert.equal(partial.statusCode, 206);
-    await deleteFile(env, uploaded);
-    assert.equal(await fileExists(env, uploaded), false);
+    assert.equal(partial.contentRange, `bytes 0-4/${bytes.length}`);
+    assert.equal(await fileExists(env, { provider: "b2", key }), true);
+    assert.equal(await deleteFile(env, { provider: "b2", key }), true);
+    assert.deepEqual(calls.map(command => command.constructor.name), [
+        "PutObjectCommand", "GetObjectCommand", "HeadObjectCommand", "DeleteObjectCommand"
+    ]);
+    assert.deepEqual(calls.map(command => command.input.Bucket), Array(4).fill("portal-private-media"));
+    assert.equal(calls[0].input.Key, key);
+    assert.equal(calls[0].input.ContentLength, bytes.byteLength);
+    assert.equal(calls[0].input.ContentType, "application/pdf");
+    assert.equal(calls[0].input.CacheControl, "private, max-age=300");
+    assert.equal(calls[0].input.Metadata.sha256, "c".repeat(64));
+    assert.equal(calls[1].input.Range, "bytes=0-4");
 });
 
-test("Neon and R2 storage failures are reported without falling through to another provider", async () => {
+test("S3 endpoints are normalized before creating storage clients", () => {
+    assert.equal(normalizeS3Endpoint("  s3.eu-central-003.backblazeb2.com  "), "https://s3.eu-central-003.backblazeb2.com");
+    assert.equal(normalizeS3Endpoint(" https://branch.example.storage.neon.tech "), "https://branch.example.storage.neon.tech");
+    assert.equal(normalizeS3Endpoint("http://localhost:9000"), "http://localhost:9000");
+});
+
+test("S3 operations and browser XML parsing work without a native DOMParser", async () => {
+    const nativeParser = globalThis.DOMParser;
+    const bytes = new TextEncoder().encode("worker-compatible object");
+    const requests = [];
+    globalThis.DOMParser = undefined;
+    try {
+        const env = {
+            B2_KEY_ID: "b2-key-id",
+            B2_APPLICATION_KEY: "b2-application-key",
+            B2_ENDPOINT_URL_S3: "  s3.eu-central-003.backblazeb2.com  ",
+            B2_REGION: "eu-central-003",
+            B2_BUCKET_NAME: "portal-private-media",
+            __MEDIA_S3_REQUEST_HANDLER: {
+                async handle(request) {
+                    requests.push(request);
+                    return {
+                        response: {
+                            statusCode: 200,
+                            headers: request.method === "GET" ? {
+                                "content-type": "application/octet-stream",
+                                "content-length": String(bytes.length)
+                            } : {},
+                            body: request.method === "GET" ? Readable.from([bytes]) : Readable.from([])
+                        }
+                    };
+                }
+            }
+        };
+        const key = createObjectKey("album", "worker-runtime", "e".repeat(64), "bin");
+        await uploadFile(env, { category: "album", mimeType: "application/octet-stream", key, body: bytes });
+        const downloaded = await getFile(env, { provider: "b2", key });
+        assert.deepEqual(await readFileBytes(downloaded.body), bytes);
+        assert.equal(typeof globalThis.DOMParser, "function");
+        assert.ok(requests.length >= 2);
+        assert.ok(requests.every(request => request.protocol === "https:"));
+        assert.ok(requests.every(request => request.hostname === "portal-private-media.s3.eu-central-003.backblazeb2.com"));
+        const putRequest = requests.find(request => request.method === "PUT");
+        assert.ok(putRequest);
+        assert.equal(putRequest.headers["content-length"], String(bytes.byteLength));
+        assert.equal(putRequest.headers["x-amz-checksum-crc32"], undefined);
+
+        const { parseXML } = await import("@aws-sdk/xml-builder/dist-es/xml-parser.browser.js");
+        assert.deepEqual(parseXML("<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>"), {
+            Error: { Code: "NoSuchKey", Message: "missing" }
+        });
+    } finally {
+        if (nativeParser === undefined) delete globalThis.DOMParser;
+        else globalThis.DOMParser = nativeParser;
+    }
+});
+
+test("Backblaze B2 uploads files larger than 1 MB as fixed-length binary PUT requests", async () => {
+    const bytes = Uint8Array.from({ length: 1024 * 1024 + 137 }, (_, index) => index % 251);
+    let putRequest;
+    const env = {
+        B2_KEY_ID: "b2-key-id",
+        B2_APPLICATION_KEY: "b2-application-key",
+        B2_ENDPOINT_URL_S3: "s3.eu-central-003.backblazeb2.com",
+        B2_REGION: "eu-central-003",
+        B2_BUCKET_NAME: "portal-private-media",
+        __MEDIA_S3_REQUEST_HANDLER: {
+            async handle(request) {
+                if (request.method === "PUT") putRequest = request;
+                return {
+                    response: {
+                        statusCode: 200,
+                        headers: {},
+                        body: Readable.from([])
+                    }
+                };
+            }
+        }
+    };
+    const key = createObjectKey("video", "large-upload", "f".repeat(64), "mp4");
+
+    await uploadFile(env, { category: "video", mimeType: "video/mp4", key, body: bytes });
+
+    assert.ok(putRequest);
+    assert.equal(putRequest.headers["content-length"], String(bytes.byteLength));
+    assert.equal(putRequest.headers["transfer-encoding"], undefined);
+    assert.equal(putRequest.headers["x-amz-checksum-crc32"], undefined);
+    assert.ok(putRequest.body instanceof Uint8Array);
+    assert.equal(putRequest.body.byteLength, bytes.byteLength);
+    assert.deepEqual(putRequest.body, bytes);
+});
+
+test("S3 XML errors preserve HTTP status, error code, and message without native DOMParser", async () => {
+    const nativeParser = globalThis.DOMParser;
+    globalThis.DOMParser = undefined;
+    try {
+        const env = {
+            B2_KEY_ID: "b2-key-id",
+            B2_APPLICATION_KEY: "b2-application-key",
+            B2_ENDPOINT_URL_S3: "s3.eu-central-003.backblazeb2.com",
+            B2_REGION: "eu-central-003",
+            B2_BUCKET_NAME: "portal-private-media",
+            __MEDIA_S3_REQUEST_HANDLER: {
+                async handle() {
+                    return {
+                        response: {
+                            statusCode: 403,
+                            headers: { "content-type": "application/xml" },
+                            body: Readable.from([
+                                "<Error><Code>SignatureDoesNotMatch</Code><Message>Request signature mismatch</Message></Error>"
+                            ])
+                        }
+                    };
+                }
+            }
+        };
+        const key = createObjectKey("album", "s3-error", "a".repeat(64), "jpg");
+
+        await assert.rejects(
+            uploadFile(env, { category: "album", mimeType: "image/jpeg", key, body: new Uint8Array([1]) }),
+            error => {
+                assert.equal(error.$metadata.httpStatusCode, 403);
+                assert.equal(error.name, "SignatureDoesNotMatch");
+                assert.match(error.message, /Request signature mismatch/);
+                return true;
+            }
+        );
+    } finally {
+        if (nativeParser === undefined) delete globalThis.DOMParser;
+        else globalThis.DOMParser = nativeParser;
+    }
+});
+
+test("Backblaze B2 does not fall back to Neon credentials", async () => {
+    const key = createObjectKey("album", "missing-credentials", "d".repeat(64), "jpg");
+    await assert.rejects(uploadFile({
+        AWS_ACCESS_KEY_ID: "neon-key",
+        AWS_SECRET_ACCESS_KEY: "neon-secret",
+        AWS_ENDPOINT_URL_S3: "https://neon.example",
+        AWS_REGION: "us-east-2",
+        B2_BUCKET_NAME: "portal-private-media"
+    }, {
+        category: "album", mimeType: "image/jpeg", key, body: new Uint8Array([1])
+    }), /Backblaze-B2-Zugangsdaten oder S3-Endpunkt/);
+});
+
+test("Neon storage failures are reported when Neon credentials are missing", async () => {
     const bytes = new Uint8Array([1]);
-    const key = createObjectKey("chat", "missing-binding", "d".repeat(64), "pdf");
-    const neonKey = createObjectKey("blog", "missing-credentials", "e".repeat(64), "jpg");
+    const key = createObjectKey("blog", "missing-credentials", "d".repeat(64), "jpg");
     await assert.rejects(uploadFile({}, {
-        category: "blog", mimeType: "image/jpeg", key: neonKey, body: bytes
+        category: "blog", mimeType: "image/jpeg", key, body: bytes
     }), /Neon-Storage-Zugangsdaten oder S3-Endpunkt/);
-    await assert.rejects(uploadFile({}, {
-        category: "chat", mimeType: "application/pdf", key, body: bytes
-    }), /MEDIA_R2 ist nicht konfiguriert/);
-    await assert.rejects(uploadFile({ MEDIA_R2: { put: async () => { throw new Error("R2 unavailable"); } } }, {
-        category: "chat", mimeType: "application/pdf", key, body: bytes
-    }), /R2 unavailable/);
 });
 
 test("migration target verification compares streamed bytes without buffering a second full file", async () => {
