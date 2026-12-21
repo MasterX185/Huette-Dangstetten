@@ -1,0 +1,339 @@
+import {
+    DeleteObjectCommand,
+    GetObjectCommand,
+    HeadObjectCommand,
+    PutObjectCommand,
+    S3Client
+} from "@aws-sdk/client-s3";
+import { neon } from "@neondatabase/serverless";
+
+const NEON_CATEGORIES = new Set(["profile", "blog", "achievement", "voucher", "static"]);
+const R2_CATEGORIES = new Set(["chat", "album", "event", "video"]);
+const STORAGE_PROVIDERS = new Set(["neon", "r2"]);
+const CATEGORIES = new Set([...NEON_CATEGORIES, ...R2_CATEGORIES]);
+const METADATA_COLUMNS = `id::text, storage_provider, object_key, original_filename, mime_type,
+    file_size::bigint, checksum_sha256, owner_uid, category, legacy_path, created_at, updated_at, deleted_at`;
+
+function mapMetadata(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        storageProvider: row.storage_provider,
+        objectKey: row.object_key,
+        originalFilename: row.original_filename,
+        mimeType: row.mime_type,
+        fileSize: Number(row.file_size),
+        checksumSha256: row.checksum_sha256,
+        ownerUid: row.owner_uid,
+        category: row.category,
+        legacyPath: row.legacy_path,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        deletedAt: row.deleted_at
+    };
+}
+
+function metadataStore(env) {
+    if (env.__MEDIA_METADATA_STORE) return env.__MEDIA_METADATA_STORE;
+    if (!env.DATABASE_URL) throw new Error("DATABASE_URL ist im Worker nicht konfiguriert");
+    const sql = neon(env.DATABASE_URL);
+    return {
+        async getFileMetadata(legacyPath) {
+            const rows = await sql.query(
+                `SELECT ${METADATA_COLUMNS} FROM media_files WHERE legacy_path = $1`,
+                [legacyPath]
+            );
+            return mapMetadata(rows[0]);
+        },
+        async upsertFileMetadata(metadata) {
+            const rows = await sql.query(
+                `INSERT INTO media_files (
+                    id, storage_provider, object_key, original_filename, mime_type,
+                    file_size, checksum_sha256, owner_uid, category, legacy_path
+                 ) VALUES ($1::uuid, $2, $3, $4, $5, $6::bigint, $7, $8, $9, $10)
+                 ON CONFLICT (legacy_path) DO UPDATE SET
+                    storage_provider = EXCLUDED.storage_provider,
+                    object_key = EXCLUDED.object_key,
+                    original_filename = EXCLUDED.original_filename,
+                    mime_type = EXCLUDED.mime_type,
+                    file_size = EXCLUDED.file_size,
+                    checksum_sha256 = EXCLUDED.checksum_sha256,
+                    owner_uid = EXCLUDED.owner_uid,
+                    category = EXCLUDED.category,
+                    deleted_at = NULL,
+                    updated_at = now()
+                 RETURNING ${METADATA_COLUMNS}`,
+                [
+                    metadata.id,
+                    metadata.storageProvider,
+                    metadata.objectKey,
+                    metadata.originalFilename,
+                    metadata.mimeType,
+                    metadata.fileSize,
+                    metadata.checksumSha256,
+                    metadata.ownerUid,
+                    metadata.category,
+                    metadata.legacyPath
+                ]
+            );
+            return mapMetadata(rows[0]);
+        },
+        async deleteFileMetadata(legacyPath) {
+            const rows = await sql.query(
+                "UPDATE media_files SET deleted_at = COALESCE(deleted_at, now()), updated_at = now() WHERE legacy_path = $1 RETURNING id",
+                [legacyPath]
+            );
+            return rows.length > 0;
+        }
+    };
+}
+
+function assertObjectKey(key) {
+    if (typeof key !== "string" || !key || key.length > 1024 || key.startsWith("/") ||
+        key.split("/").some(segment => !segment || segment === "." || segment === "..") ||
+        /[\u0000-\u001f\u007f\\]/.test(key)) {
+        throw new TypeError("Ungültiger Objektschlüssel");
+    }
+}
+
+function assertLegacyPath(legacyPath) {
+    if (typeof legacyPath !== "string" || legacyPath.length > 1500 || !legacyPath.startsWith("/")) {
+        throw new TypeError("Ungültiger Medienverweis");
+    }
+    const segments = legacyPath.slice(1).split("/");
+    if (segments.length < 3 || !["photo", "media"].includes(segments[0]) ||
+        segments.some(segment => !/^[A-Za-z0-9_.-]+$/.test(segment) || segment === "." || segment === "..")) {
+        throw new TypeError("Ungültiger Medienverweis");
+    }
+}
+
+function s3Client(env) {
+    if (env.__NEON_S3_CLIENT) return env.__NEON_S3_CLIENT;
+    if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY || !env.AWS_ENDPOINT_URL_S3 || !env.AWS_REGION) {
+        throw new Error("Neon-Storage-Zugangsdaten oder S3-Endpunkt sind im Worker nicht vollständig konfiguriert");
+    }
+    return new S3Client({
+        endpoint: env.AWS_ENDPOINT_URL_S3,
+        region: env.AWS_REGION,
+        forcePathStyle: true,
+        credentials: {
+            accessKeyId: env.AWS_ACCESS_KEY_ID,
+            secretAccessKey: env.AWS_SECRET_ACCESS_KEY
+        }
+    });
+}
+
+function bucketName(env) {
+    return env.NEON_STORAGE_BUCKET || "uploads";
+}
+
+function injectedBackend(env, provider) {
+    return env.__MEDIA_STORAGE_BACKENDS?.[provider] || null;
+}
+
+function isNotFound(error) {
+    return error?.name === "NotFound" || error?.name === "NoSuchKey" ||
+        error?.$metadata?.httpStatusCode === 404 || error?.status === 404;
+}
+
+export function getStorageProvider(category, mimeType = "application/octet-stream") {
+    if (!CATEGORIES.has(category)) throw new TypeError("Unbekannte Medienkategorie");
+    if (String(mimeType).toLowerCase().startsWith("video/")) return "r2";
+    return NEON_CATEGORIES.has(category) ? "neon" : "r2";
+}
+
+export function createObjectKey(category, id, checksumSha256, extension = "") {
+    if (!CATEGORIES.has(category) || !/^[A-Za-z0-9_-]{1,100}$/.test(id) || !/^[0-9a-f]{64}$/.test(checksumSha256)) {
+        throw new TypeError("Ungültige Objektpfad-Komponenten");
+    }
+    const safeExtension = extension ? String(extension).toLowerCase() : "";
+    if (safeExtension && !/^[a-z0-9]{1,10}$/.test(safeExtension)) throw new TypeError("Ungültige Dateiendung");
+    return `${category}/${id}/${checksumSha256}${safeExtension ? `.${safeExtension}` : ""}`;
+}
+
+export async function uploadFile(env, { category, mimeType, key, body, cacheControl = "private, max-age=300", checksumSha256 }) {
+    const provider = getStorageProvider(category, mimeType);
+    assertObjectKey(key);
+    if (!(body instanceof Uint8Array) && !(body instanceof ArrayBuffer)) throw new TypeError("Dateiinhalt muss binär vorliegen");
+    const bytes = body instanceof Uint8Array ? body : new Uint8Array(body);
+    const injected = injectedBackend(env, provider);
+    if (injected) {
+        await injected.uploadFile(key, bytes, { contentType: mimeType, cacheControl, checksumSha256 });
+        return { provider, key };
+    }
+
+    if (provider === "r2") {
+        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
+        await env.MEDIA_R2.put(key, bytes, {
+            httpMetadata: { contentType: mimeType, cacheControl },
+            customMetadata: checksumSha256 ? { sha256: checksumSha256 } : undefined
+        });
+    } else {
+        await s3Client(env).send(new PutObjectCommand({
+            Bucket: bucketName(env),
+            Key: key,
+            Body: bytes,
+            ContentType: mimeType,
+            CacheControl: cacheControl,
+            Metadata: checksumSha256 ? { sha256: checksumSha256 } : undefined
+        }));
+    }
+    return { provider, key };
+}
+
+export async function getFile(env, { provider, key, range }) {
+    if (!STORAGE_PROVIDERS.has(provider)) throw new TypeError("Unbekannter Storage-Provider");
+    assertObjectKey(key);
+    const injected = injectedBackend(env, provider);
+    if (injected) return injected.getFile(key, { range });
+
+    if (provider === "r2") {
+        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
+        const object = await env.MEDIA_R2.get(key, range ? {
+            range: { offset: range.start, length: range.end - range.start + 1 }
+        } : undefined);
+        if (!object) return null;
+        return {
+            body: object.body,
+            contentType: object.httpMetadata?.contentType || "application/octet-stream",
+            contentLength: object.size,
+            etag: object.httpEtag,
+            cacheControl: object.httpMetadata?.cacheControl,
+            statusCode: range ? 206 : 200
+        };
+    }
+
+    let result;
+    try {
+        result = await s3Client(env).send(new GetObjectCommand({
+            Bucket: bucketName(env),
+            Key: key,
+            ...(range ? { Range: `bytes=${range.start}-${range.end}` } : {})
+        }));
+    } catch (error) {
+        if (isNotFound(error)) return null;
+        throw error;
+    }
+    return {
+        body: result.Body,
+        contentType: result.ContentType || "application/octet-stream",
+        contentLength: result.ContentLength,
+        etag: result.ETag,
+        cacheControl: result.CacheControl,
+        contentRange: result.ContentRange,
+        statusCode: range ? 206 : 200
+    };
+}
+
+export async function deleteFile(env, { provider, key }) {
+    if (!STORAGE_PROVIDERS.has(provider)) throw new TypeError("Unbekannter Storage-Provider");
+    assertObjectKey(key);
+    const injected = injectedBackend(env, provider);
+    if (injected) return injected.deleteFile(key);
+
+    if (provider === "r2") {
+        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
+        await env.MEDIA_R2.delete(key);
+    } else {
+        await s3Client(env).send(new DeleteObjectCommand({ Bucket: bucketName(env), Key: key }));
+    }
+    return true;
+}
+
+export async function fileExists(env, { provider, key }) {
+    if (!STORAGE_PROVIDERS.has(provider)) throw new TypeError("Unbekannter Storage-Provider");
+    assertObjectKey(key);
+    const injected = injectedBackend(env, provider);
+    if (injected) return injected.fileExists(key);
+
+    if (provider === "r2") {
+        if (!env.MEDIA_R2) throw new Error("Das Cloudflare-R2-Binding MEDIA_R2 ist nicht konfiguriert");
+        return Boolean(await env.MEDIA_R2.head(key));
+    }
+    try {
+        await s3Client(env).send(new HeadObjectCommand({ Bucket: bucketName(env), Key: key }));
+        return true;
+    } catch (error) {
+        if (isNotFound(error)) return false;
+        throw error;
+    }
+}
+
+export async function getFileMetadata(env, legacyPath) {
+    assertLegacyPath(legacyPath);
+    return metadataStore(env).getFileMetadata(legacyPath);
+}
+
+export async function saveFileMetadata(env, metadata) {
+    if (!metadata || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(metadata.id || "") || !STORAGE_PROVIDERS.has(metadata.storageProvider) ||
+        !CATEGORIES.has(metadata.category) || typeof metadata.objectKey !== "string" ||
+        typeof metadata.originalFilename !== "string" || metadata.originalFilename.length < 1 || metadata.originalFilename.length > 160 ||
+        typeof metadata.mimeType !== "string" || metadata.mimeType.length < 1 || metadata.mimeType.length > 255 ||
+        !Number.isSafeInteger(metadata.fileSize) || metadata.fileSize < 0 ||
+        !/^[0-9a-f]{64}$/.test(metadata.checksumSha256 || "")) {
+        throw new TypeError("Ungültige Medienmetadaten");
+    }
+    assertObjectKey(metadata.objectKey);
+    assertLegacyPath(metadata.legacyPath);
+    if (getStorageProvider(metadata.category, metadata.mimeType) !== metadata.storageProvider) {
+        throw new TypeError("Medienkategorie und Storage-Provider stimmen nicht überein");
+    }
+    return metadataStore(env).upsertFileMetadata(metadata);
+}
+
+export async function removeFileMetadata(env, legacyPath) {
+    assertLegacyPath(legacyPath);
+    return metadataStore(env).deleteFileMetadata(legacyPath);
+}
+
+export async function sha256(bytes) {
+    const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function readFileBytes(body) {
+    if (body instanceof Uint8Array) return body;
+    if (body instanceof ArrayBuffer) return new Uint8Array(body);
+    if (body?.transformToByteArray) return new Uint8Array(await body.transformToByteArray());
+    if (body instanceof ReadableStream) return new Uint8Array(await new Response(body).arrayBuffer());
+    throw new TypeError("Storage hat keinen lesbaren Dateiinhalt zurückgegeben");
+}
+
+export async function fileMatchesBytes(body, expectedBytes) {
+    const expected = expectedBytes instanceof Uint8Array ? expectedBytes : new Uint8Array(expectedBytes);
+    const stream = body?.transformToWebStream ? body.transformToWebStream() : body;
+    if (stream?.getReader) {
+        const reader = stream.getReader();
+        let offset = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) return offset === expected.byteLength;
+                const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+                if (offset + chunk.byteLength > expected.byteLength) {
+                    await reader.cancel();
+                    return false;
+                }
+                for (let index = 0; index < chunk.byteLength; index += 1) {
+                    if (chunk[index] !== expected[offset + index]) {
+                        await reader.cancel();
+                        return false;
+                    }
+                }
+                offset += chunk.byteLength;
+            }
+        } finally {
+            reader.releaseLock();
+        }
+    }
+    return equalBytes(await readFileBytes(body), expected);
+}
+
+function equalBytes(actual, expected) {
+    if (actual.byteLength !== expected.byteLength) return false;
+    for (let index = 0; index < actual.byteLength; index += 1) {
+        if (actual[index] !== expected[index]) return false;
+    }
+    return true;
+}

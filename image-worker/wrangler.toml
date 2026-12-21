@@ -1,6 +1,7 @@
 name = "huettenportal-image-worker"
 main = "src/index.js"
 compatibility_date = "2026-09-11"
+compatibility_flags = ["nodejs_compat"]
 
 [vars]
 FIREBASE_PROJECT_ID = "huette-dangstetten-3a737"
@@ -9,10 +10,21 @@ ALLOWED_ORIGIN = "https://masterx185.github.io,http://localhost:63342,http://loc
 GITHUB_PHOTOS_REPO = "MasterX185/huette-dangstetten-fotos"
 GITHUB_PHOTOS_BRANCH = "main"
 WORKER_BASE_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev"
+MEDIA_STORAGE_ENABLED = "false"
+NEON_STORAGE_BUCKET = "uploads"
+
+# Set this binding to the existing R2 bucket name before enabling media storage.
+# [[r2_buckets]]
+# binding = "MEDIA_R2"
+# bucket_name = "<EXISTING_R2_BUCKET_NAME>"
 
 # Secrets setzen, niemals hier eintragen:
 # wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 # wrangler secret put GITHUB_TOKEN
 # wrangler secret put GITHUB_PHOTOS_TOKEN
 # wrangler secret put MEDIA_SIGNING_SECRET
+# wrangler secret put AWS_ACCESS_KEY_ID
+# wrangler secret put AWS_SECRET_ACCESS_KEY
+# wrangler secret put AWS_ENDPOINT_URL_S3
+# wrangler secret put AWS_REGION
 # wrangler secret put RECAPTCHA_SECRET_KEY

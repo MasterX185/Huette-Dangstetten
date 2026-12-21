@@ -111,7 +111,7 @@ Bei Problemen wende dich an das Admin-Team. Bitte sende keine Passwörter, Fireb
 - **E-Mail-Versand:** Privates Repository `MasterX185/huette-dangstetten-email`, GitHub Actions und SMTP
 - **Karten:** Leaflet und OpenStreetMap
 
-Die Web-App wird statisch über GitHub Pages gehostet. Der Browser greift nie direkt auf Neon zu: Der Cloudflare Worker prüft Firebase-ID-Tokens und setzt Datenbankberechtigungen serverseitig durch. Firestore wird nicht mehr als App-Datenbank verwendet; Authentifizierung, Realtime Database und FCM bleiben bei Firebase. Die Snapshot-Kompatibilität für bisherige Firestore-Listener nutzt derzeit Abfragen im Fünf-Sekunden-Intervall.
+Die Web-App wird statisch über Vercel bereitgestellt und ist aktuell unter `https://huette-dangstetten.vercel.app` erreichbar. Der Browser greift nie direkt auf Neon zu: Der Cloudflare Worker prüft Firebase-ID-Tokens und setzt Datenbankberechtigungen serverseitig durch. Firestore wird nicht mehr als App-Datenbank verwendet; Authentifizierung, Realtime Database und FCM bleiben bei Firebase. Die Snapshot-Kompatibilität für bisherige Firestore-Listener nutzt derzeit Abfragen im Fünf-Sekunden-Intervall.
 
 Änderungen an Datenbankberechtigungen müssen in `image-worker/src/portal-policy.js` erfolgen; Firestore-Sicherheitsregeln schützen Neon nicht. Änderungen an Benachrichtigungstypen müssen zusammen mit der Web-App auch im Cloudflare Worker veröffentlicht werden. `firestore.rules` bleibt für den alten Firestore-Bestand verfügbar, während `database.rules.json` weiterhin die Firebase Realtime Database schützt.
 
@@ -134,11 +134,11 @@ Die Realtime-Database-Regeln werden separat mit `firebase deploy --only database
 
 Die Neon-Produktionsdatenbank wird über `.neon` ausgewählt. Die Migrationen `0001_portal_documents.sql` bis `0003_portal_document_transactions.sql` richten die aktive `portal_documents`-Ablage ein; `0002` kopiert Dokumente aus `raw_*`-Importtabellen. Der Worker verwendet ausschließlich `portal_documents` und `portal_collection_versions`, nicht die zusätzlich erzeugten normalisierten Tabellen wie `public.users` oder `public.messages`.
 
-`0004_remove_unused_relational_import.sql` entfernt diese ungenutzten normalisierten Importziele. Die `raw_*`-Tabellen bleiben als unveränderte Importkopie erhalten, bis Abweichungen zwischen Export und Live-Daten abgeglichen und eine weitere Sicherung erstellt wurden. `neon_auth`-Tabellen werden nicht verändert. Vor jeder Bereinigung zuerst die Migration auf einem Schema-Branch prüfen; den aktiven Firestore-Bestand nicht löschen.
+`0004_remove_unused_relational_import.sql` entfernt diese ungenutzten normalisierten Importziele. Die `raw_*`-Tabellen sind Importkopien, nicht der aktive App-Speicher; sie bleiben erhalten, bis Abweichungen zwischen Export und Live-Daten abgeglichen und eine weitere Sicherung erstellt wurden. Beim letzten dokumentierten Abgleich wichen sechs importierte Dokumente vom Firestore-Live-Stand ab und zwei Live-Dokumente fehlten im Import. `neon_auth`-Tabellen werden nicht verändert. Den alten Firestore-Bestand nicht löschen, bevor die Abweichungen geklärt und die Sicherungen geprüft wurden.
 
 Der Worker benötigt die **gepoolte** Neon-Verbindung als Cloudflare-Secret `DATABASE_URL`. Verwende für Schema-Migrationen dagegen eine direkte, ungepoolte Verbindung. Die Verbindungszeichenfolge darf weder in die Web-App, `wrangler.toml`, `.git` noch in Logs gelangen.
 
-Vor dem endgültigen Wechsel muss der Firestore-Export vollständig und aktuell sein. Pausiere während eines abschließenden Exports die Schreibzugriffe; erst nach dem Import- und Anzahl-Abgleich werden Worker und Frontend veröffentlicht. Firebase Authentication, Realtime Database und FCM werden dabei nicht migriert.
+Der App-Cutover auf Neon ist erfolgt: Das veröffentlichte Frontend verwendet den Neon-Adapter und der Worker liest und schreibt über `portal_documents`. Die Datenparität mit dem bisherigen Firestore-Bestand ist jedoch noch nicht bestätigt; die `raw_*`-Tabellen und der alte Firestore-Bestand dienen bis zum Abgleich als Sicherung. Firebase Authentication, Realtime Database und FCM bleiben bei Firebase.
 
 ### Cloudflare Worker
 
@@ -157,7 +157,7 @@ npx wrangler secret put RECAPTCHA_SECRET_KEY
 npx wrangler deploy
 ```
 
-Die statische Web-App wird über den GitHub-Pages-Branch `main` veröffentlicht. Prüfe vor dem Push, dass die Neon-API im Worker bereitsteht und `DATABASE_URL` auf die Produktionsbranch zeigt.
+Die statische Web-App wird über das in Vercel konfigurierte Git-Deployment veröffentlicht. Der Cloudflare Worker wird unabhängig davon mit Wrangler deployed. Prüfe vor einer Veröffentlichung, dass `DATABASE_URL` im Worker auf die Neon-Produktionsbranch zeigt.
 
 Erstelle zuvor das private Repository `MasterX185/huette-dangstetten-fotos`. `GITHUB_PHOTOS_TOKEN` muss ein Fine-grained Personal Access Token mit `Contents: Read and write` sein, das ausschließlich dieses Foto-Repository erreicht. Das bestehende `GITHUB_TOKEN` bleibt separat für das private E-Mail-Repository. Der Worker verwendet außerdem die in `image-worker/wrangler.toml` hinterlegte Repository- und Firebase-Projekt-Konfiguration. Secrets werden bei Wrangler interaktiv eingegeben und niemals in die TOML-Datei oder den Quellcode geschrieben. Alte Bilder bei ImgBB werden nicht automatisch migriert.
 

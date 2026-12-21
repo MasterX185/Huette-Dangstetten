@@ -1,8 +1,8 @@
 export const IMAGE_WORKER_BASE_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev';
 export const IMAGE_UPLOAD_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/upload`;
 
-const PRIVATE_IMAGE_PATH = /^\/photo\/(?:profile|blog|chat|album|achievement)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/;
-const PRIVATE_MEDIA_PATH = /^\/media\/(?:profile|blog|chat|album)\/[0-9a-f-]{36}$/i;
+const PRIVATE_IMAGE_PATH = /^\/photo\/(?:profile|blog|chat|album|achievement|voucher|static)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/;
+const PRIVATE_MEDIA_PATH = /^\/media\/(?:profile|blog|chat|album|event|video|voucher|static)\/[0-9a-f-]{36}$/i;
 
 export function isPrivateImageUrl(value) {
     try {
@@ -22,7 +22,7 @@ export function isPrivateMediaUrl(value) {
     }
 }
 
-export function imageSourceAttribute(value) {
+export function imageSourceAttribute(value, contextPath = '') {
     const escaped = String(value).replace(/[&<>"']/g, character => ({
         '&': '&amp;',
         '<': '&lt;',
@@ -30,12 +30,18 @@ export function imageSourceAttribute(value) {
         '"': '&quot;',
         "'": '&#39;'
     })[character]);
-    return isPrivateImageUrl(value)
-        ? `data-private-image="${escaped}"`
-        : `src="${escaped}"`;
+    if (!isPrivateImageUrl(value)) return `src="${escaped}"`;
+    const escapedContext = String(contextPath).replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+    return `data-private-image="${escaped}"${contextPath ? ` data-private-image-context="${escapedContext}"` : ''}`;
 }
 
-export function mediaSourceAttribute(value) {
+export function mediaSourceAttribute(value, contextPath = '') {
     const escaped = String(value).replace(/[&<>"']/g, character => ({
         '&': '&amp;',
         '<': '&lt;',
@@ -43,9 +49,15 @@ export function mediaSourceAttribute(value) {
         '"': '&quot;',
         "'": '&#39;'
     })[character]);
-    return isPrivateMediaUrl(value)
-        ? `data-private-media="${escaped}"`
-        : '';
+    if (!isPrivateMediaUrl(value)) return '';
+    const escapedContext = String(contextPath).replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+    return `data-private-media="${escaped}"${contextPath ? ` data-private-media-context="${escapedContext}"` : ''}`;
 }
 
 export function initializePrivateImageLoader(getIdToken) {
@@ -72,7 +84,9 @@ export function initializePrivateImageLoader(getIdToken) {
         loadingImages.add(image);
         try {
             const token = await getIdToken();
-            const response = await fetch(image.dataset.privateImage, {
+            const imageUrl = new URL(image.dataset.privateImage);
+            if (image.dataset.privateImageContext) imageUrl.searchParams.set('contextPath', image.dataset.privateImageContext);
+            const response = await fetch(imageUrl, {
                 headers: { Authorization: `Bearer ${token}` }
             });
             if (!response.ok) throw new Error(`Bild konnte nicht geladen werden (HTTP ${response.status}).`);
@@ -97,7 +111,7 @@ export function initializePrivateImageLoader(getIdToken) {
         }
     }
 
-    async function getSignedMediaUrl(mediaUrl) {
+    async function getSignedMediaUrl(mediaUrl, contextPath = '') {
         const token = await getIdToken();
         const response = await fetch(`${IMAGE_WORKER_BASE_URL}/media-url`, {
             method: 'POST',
@@ -105,7 +119,10 @@ export function initializePrivateImageLoader(getIdToken) {
                 Authorization: `Bearer ${token}`,
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ path: new URL(mediaUrl).pathname })
+            body: JSON.stringify({
+                path: new URL(mediaUrl).pathname,
+                ...(contextPath ? { contextPath } : {})
+            })
         });
         const result = await response.json();
         if (!response.ok || !isPrivateMediaUrl(result?.url)) {
@@ -123,7 +140,7 @@ export function initializePrivateImageLoader(getIdToken) {
         }
         loadingMedia.add(element);
         try {
-            const signedUrl = await getSignedMediaUrl(mediaUrl);
+            const signedUrl = await getSignedMediaUrl(mediaUrl, element.dataset.privateMediaContext || '');
             if (!element.isConnected) return;
             if (element instanceof HTMLVideoElement) {
                 element.src = signedUrl;
