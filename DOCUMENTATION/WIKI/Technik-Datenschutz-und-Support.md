@@ -13,7 +13,7 @@ Der Bild-Worker speichert auch Auszeichnungs-Thumbnails privat. Uploads für die
 
 ## Berechtigungen und Änderungen
 
-Die App-Oberfläche blendet nicht verfügbare Admin-Funktionen aus; dies allein ist keine Zugriffskontrolle. Zugriffe auf Neon-Daten prüft der Worker anhand von `image-worker/src/portal-policy.js`; Datenbankänderungen werden über die versionierten SQL-Migrationen verwaltet. `database.rules.json` gilt nur für die Firebase Realtime Database (Presence und Tippstatus). `firestore.rules` ist kein aktiver Berechtigungsmechanismus für die Portal-Datenbank.
+Die App-Oberfläche blendet nicht verfügbare Admin-Funktionen aus; dies allein ist keine Zugriffskontrolle. Zugriffe auf Neon-Daten prüft der Worker anhand von `image-worker/src/portal-policy.js`; Datenbankänderungen werden über die versionierten SQL-Migrationen verwaltet. `database.rules.json` gilt nur für die Firebase Realtime Database (Presence und Tippstatus). Die frühere Firestore-Datenbank wird von der App nicht mehr verwendet und bleibt bis zur bestätigten Datenparität als Backup bestehen; ihre Sicherheitsregeln schützen nicht die Neon-Portal-Datenbank.
 
 Änderungen an Portal-Datenfeldern müssen zusammen mit `image-worker/src/portal-policy.js`, dem Neon-Schema und passenden Migrationen geprüft werden. Änderungen an Realtime-Database-Daten müssen zu `database.rules.json` passen. Authentifizierungs-Konfiguration – insbesondere TOTP-MFA – ist eine separate Firebase-Projekteinstellung.
 

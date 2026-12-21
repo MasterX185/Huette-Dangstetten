@@ -72,7 +72,7 @@ test("database endpoint denies private reads and returns allowed documents", asy
     assert.equal(missingPrivate.status, 403);
 });
 
-test("database endpoint allows guest renames and protects guest booking history on deletion", async () => {
+test("database endpoint allows guest renames and deletes guest profiles without deleting booking history", async () => {
     const guestId = "guest_12345678-1234-1234-1234-123456789abc";
     const guestPath = `cashGuests/${guestId}`;
     const guestData = {
@@ -98,19 +98,61 @@ test("database endpoint allows guest renames and protects guest booking history 
         write: { type: "delete", path: guestPath }
     }), {}, admin, () => store);
     assert.equal(deleted.status, 200);
-    assert.ok(store.writes.at(-1).expectedCollections.some(collection => collection.path === "drinkEntries"));
+    assert.equal(store.documents.has(guestPath), false);
+
+    const bookedStore = createStore({
+        "users/admin-1": { path: "users/admin-1", collectionPath: "users", id: "admin-1", data: { role: "admin" }, revision: 1 },
+        [guestPath]: { path: guestPath, collectionPath: "cashGuests", id: guestId, data: { ...guestData, linkingTo: "member-2" }, revision: 1 },
+        "drinkEntries/entry-1": { path: "drinkEntries/entry-1", collectionPath: "drinkEntries", id: "entry-1", data: { userId: guestId, invitationId: "festival-2024" }, revision: 1 }
+    });
+    const deletedWithHistory = await handlePortalDatabase(request({
+        action: "write",
+        write: { type: "delete", path: guestPath }
+    }), {}, admin, () => bookedStore);
+    assert.equal(deletedWithHistory.status, 200);
+    assert.equal(bookedStore.documents.has(guestPath), false);
+    assert.equal(bookedStore.documents.has("drinkEntries/entry-1"), true);
+});
+
+test("database endpoint allows rename and deletion of legacy auto-ID cash guests", async () => {
+    const guestId = "abcdef0123456789abcd";
+    const guestPath = `cashGuests/${guestId}`;
+    const guestData = {
+        name: "Alter Gast",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        createdBy: admin.payload.sub,
+        createdByName: "Admin"
+    };
+    const store = createStore({
+        "users/admin-1": { path: "users/admin-1", collectionPath: "users", id: "admin-1", data: { role: "admin" }, revision: 1 },
+        [guestPath]: { path: guestPath, collectionPath: "cashGuests", id: guestId, data: guestData, revision: 1 }
+    });
+
+    const renamed = await handlePortalDatabase(request({
+        action: "write",
+        write: { type: "update", path: guestPath, data: { ...guestData, name: "Neuer Name" } }
+    }), {}, admin, () => store);
+    assert.equal(renamed.status, 200);
+
+    const deleted = await handlePortalDatabase(request({
+        action: "write",
+        write: { type: "delete", path: guestPath }
+    }), {}, admin, () => store);
+    assert.equal(deleted.status, 200);
+    assert.equal(store.documents.has(guestPath), false);
 
     const bookedStore = createStore({
         "users/admin-1": { path: "users/admin-1", collectionPath: "users", id: "admin-1", data: { role: "admin" }, revision: 1 },
         [guestPath]: { path: guestPath, collectionPath: "cashGuests", id: guestId, data: guestData, revision: 1 },
-        "drinkEntries/entry-1": { path: "drinkEntries/entry-1", collectionPath: "drinkEntries", id: "entry-1", data: { userId: guestId, invitationId: "festival-2024" }, revision: 1 }
+        "drinkEntries/entry-1": { path: "drinkEntries/entry-1", collectionPath: "drinkEntries", id: "entry-1", data: { userId: guestId }, revision: 1 }
     });
-    const refusedDelete = await handlePortalDatabase(request({
+    const deletedWithHistory = await handlePortalDatabase(request({
         action: "write",
         write: { type: "delete", path: guestPath }
     }), {}, admin, () => bookedStore);
-    assert.equal(refusedDelete.status, 403);
-    assert.equal(bookedStore.writes.length, 0);
+    assert.equal(deletedWithHistory.status, 200);
+    assert.equal(bookedStore.documents.has(guestPath), false);
+    assert.equal(bookedStore.documents.has("drinkEntries/entry-1"), true);
 });
 
 test("database endpoint hides private fields on other users' profiles", async () => {

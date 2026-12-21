@@ -3073,14 +3073,22 @@
             align-items: center;
             gap: 8px 12px;
         }
-        .home-announcement-heading h3,
-        .home-announcement p { margin: 0; }
-        .home-announcement p {
+        .home-announcement-heading h3 { margin: 0; }
+        .home-announcement-message {
             margin-top: 8px;
             color: var(--text-muted);
             line-height: 1.55;
-            white-space: pre-wrap;
             overflow-wrap: anywhere;
+        }
+        .home-announcement-message > :first-child { margin-top: 0; }
+        .home-announcement-message > :last-child { margin-bottom: 0; }
+        .home-announcement-message ul,
+        .home-announcement-message ol { padding-left: 1.4em; }
+        .home-announcement-message blockquote {
+            margin-left: 0;
+            padding-left: 12px;
+            border-left: 3px solid var(--border-strong);
+            color: var(--text-muted);
         }
         .home-announcement-label {
             padding: 4px 8px;

@@ -29,7 +29,7 @@ test("allows authenticated profile reads and denies private admin collections", 
     assert.equal(await canReadPortalDocument(store, "cashGuests/guest_1", { data: {} }, admin), true);
 });
 
-test("allows admins to rename cash guests and delete only guests without booking history", async () => {
+test("allows admins to rename and delete cash guest profiles while retaining booking history", async () => {
     const guestId = "guest_12345678-1234-1234-1234-123456789abc";
     const guest = {
         name: "Alter Name",
@@ -57,7 +57,11 @@ test("allows admins to rename cash guests and delete only guests without booking
         [`cashGuests/${guestId}`]: guest,
         "drinkEntries/entry-1": { userId: guestId, invitationId: "festival-2024" }
     });
-    await assert.rejects(() => authorizePortalWrite(bookedStore, admin, {
+    await authorizePortalWrite(bookedStore, admin, {
+        type: "delete",
+        path: `cashGuests/${guestId}`
+    }, { data: guest });
+    await assert.rejects(() => authorizePortalWrite(bookedStore, member, {
         type: "delete",
         path: `cashGuests/${guestId}`
     }, { data: guest }), /Berechtigung/);
@@ -81,6 +85,19 @@ test("allows transferring a guest's ledger entries from different festivals to o
             data: { ...before, userId: targetUserId, userName: "Mitglied" }
         }, { data: before });
     }
+
+    const legacyGuestId = "abcdef0123456789abcd";
+    const legacyStore = createStore({
+        "users/admin-1": { role: "admin" },
+        [`cashGuests/${legacyGuestId}`]: { name: "Altgast", linkingTo: targetUserId },
+        [`users/${targetUserId}`]: { name: "Mitglied" }
+    });
+    const legacyEntry = { userId: legacyGuestId, userName: "Altgast", invitationId: "festival-2023" };
+    await authorizePortalWrite(legacyStore, admin, {
+        type: "update",
+        path: "drinkEntries/legacy-entry",
+        data: { ...legacyEntry, userId: targetUserId, userName: "Mitglied" }
+    }, { data: legacyEntry });
 });
 
 test("restricts invitations and targeted calendar events to recipients", async () => {

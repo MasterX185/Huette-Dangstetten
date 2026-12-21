@@ -13,7 +13,7 @@
 | --- | --- |
 | Profil-, Blog-, Gutschein-, Auszeichnungs- und statische Bilder | Neon Object Storage |
 | Chat-Anhänge, Album-/Hüttenfestfotos und Eventdateien | Backblaze B2 |
-| Videos (unabhängig von der Upload-Kategorie) | Backblaze B2 |
+| Videos (unabhängig von der Upload-Kategorie, z. B. auch Profilvideos) | Backblaze B2 |
 
 Der Worker schreibt unveränderliche Objektpfade mit zufälliger Versions-ID und SHA-256. Der Browser kennt weder Provider noch Bucket-Schlüssel. Metadaten und stabile Legacy-URLs verbleiben in `media_files` beziehungsweise den bestehenden Portal-Dokumenten; Dateiinhalte werden nicht als Base64 in PostgreSQL gespeichert. Private Antworten verwenden `Cache-Control: private, max-age=300`; der bestehende Frontend-Loader lädt Bilder und Medien verzögert.
 

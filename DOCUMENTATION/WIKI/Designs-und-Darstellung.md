@@ -65,4 +65,4 @@ Design und Farbschema sind zwei getrennte Einstellungen. Wähle im Seitenmenü e
 - `test/design-presets.test.mjs` prüft die Anzahl, eindeutige IDs/Namen/Farbtöne, vollständige Hell-/Dunkelpaletten und eindeutige Layoutsignaturen.
 - Neue Designs müssen einen eindeutigen Namen und eine stabile ID erhalten. Bestehende IDs sollten nicht umbenannt werden, weil Nutzerprofile sie speichern.
 
-Änderungen an `design-presets.mjs`, `app.js` oder `style.css` müssen zusammen mit der Web-App veröffentlicht werden. Es ist kein Worker- oder Firestore-Regeldeployment nötig.
+Änderungen an `design-presets.mjs`, `app.js` oder `style.css` müssen zusammen mit der Web-App veröffentlicht werden. Dafür ist kein Worker-Deployment nötig.
