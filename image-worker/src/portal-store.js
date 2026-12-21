@@ -198,6 +198,22 @@ export function createPortalStore(env, createSql = neon) {
                 throw new TypeError("Ungültiger Firestore-Cursor");
             }
 
+            if (collectionPath === "drinkEntries" && filters.length === 1 && filters[0].field === "userId" &&
+                filters[0].op === "==" && typeof filters[0].value === "string" && orderBy.length === 0) {
+                const collectionRevision = await this.getCollectionRevision(collectionPath);
+                const rows = await sql.query(
+                    `SELECT ${DOCUMENT_COLUMNS} FROM portal_documents
+                    WHERE collection_path = $1 AND data @> jsonb_build_object('userId', $2::text)
+                        AND ($3::text IS NULL OR document_id > $3)
+                    ORDER BY document_id ASC LIMIT $4`,
+                    [collectionPath, filters[0].value, cursor?.id || null, limit]
+                );
+                return {
+                    documents: rows.map(mapDocument),
+                    collectionRevision
+                };
+            }
+
             const documents = (await this.list(collectionPath))
                 .filter(document => filters.every(filter => matchesFilter(document, filter)))
                 .filter(document => orderBy.every(order => valueAtPath(document, order.field) !== undefined))

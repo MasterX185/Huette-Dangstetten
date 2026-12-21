@@ -14,11 +14,13 @@ import {
     getDoc,
     getDocs,
     increment,
+    limit,
     onSnapshot,
     query,
     runTransaction,
     serverTimestamp,
     setDoc,
+    startAfter,
     updateDoc,
     where,
     writeBatch
@@ -59,6 +61,7 @@ let currentAnnouncement = null;
 let users = [];
 let newsletterAudienceInitialized = false;
 let guestAccounts = [];
+let editingCashGuestId = '';
 let invitations = [];
 let invitationsLoaded = false;
 let drinks = [];
@@ -1105,7 +1108,7 @@ function renderCashGuests() {
     if (!list) return;
     list.innerHTML = guestAccounts.length
         ? guestAccounts.map(guest => {
-            const purchaseCount = ledgerEntries.filter(entry => entry.userId === guest.id && entry.invitationId === selectedEventId).length;
+            const isEditing = editingCashGuestId === guest.id && !guest.linkingTo;
             const linkedUser = users.find(user => user.id === guest.linkingTo);
             const targetOptions = users.map(user => `
                 <option value="${escapeHtml(user.id)}" ${guest.linkingTo === user.id ? 'selected' : ''}>
@@ -1118,8 +1121,27 @@ function renderCashGuests() {
             return `
                 <article class="cash-guest-row" data-guest-row="${escapeHtml(guest.id)}">
                     <div class="cash-guest-summary">
-                        <strong>${escapeHtml(userDisplayName(guest))}</strong>
-                        <small>${purchaseCount} ${purchaseCount === 1 ? 'Buchung' : 'Buchungen'} im ausgewählten Fest${guest.linkingTo ? ' · Übertragung begonnen' : ' · ohne Portal-Konto'}</small>
+                        ${isEditing ? `
+                            <label class="admin-field">
+                                <span>Gastname bearbeiten</span>
+                                <input type="text" data-guest-name maxlength="120" value="${escapeHtml(userDisplayName(guest))}" required>
+                            </label>
+                            <div class="cash-guest-actions">
+                                <button type="button" class="admin-primary-button" data-save-guest="${escapeHtml(guest.id)}">Speichern</button>
+                                <button type="button" class="admin-secondary-button" data-cancel-guest="${escapeHtml(guest.id)}">Abbrechen</button>
+                            </div>
+                        ` : `
+                            <strong>${escapeHtml(userDisplayName(guest))}</strong>
+                            <small>${guest.linkingTo
+                                ? `Übertragung aller Hüttenfest-Buchungen läuft${linkedUser ? ` an ${escapeHtml(userDisplayName(linkedUser))}` : ''}.`
+                                : 'Bei der Verknüpfung werden alle Buchungen über sämtliche Hüttenfeste übertragen.'}</small>
+                            ${!guest.linkingTo ? `
+                                <div class="cash-guest-actions">
+                                    <button type="button" class="admin-secondary-button" data-edit-guest="${escapeHtml(guest.id)}">Bearbeiten</button>
+                                    <button type="button" class="admin-secondary-button" data-delete-guest="${escapeHtml(guest.id)}">Löschen</button>
+                                </div>
+                            ` : ''}
+                        `}
                     </div>
                     <div class="cash-guest-link-controls">
                         <label class="admin-field">
@@ -1131,7 +1153,7 @@ function renderCashGuests() {
                             </select>
                         </label>
                         <button type="button" class="admin-secondary-button" data-link-guest="${escapeHtml(guest.id)}">
-                            ${guest.linkingTo ? 'Übertragung fortsetzen' : 'Verknüpfen & Käufe übertragen'}
+                            ${guest.linkingTo ? 'Übertragung fortsetzen' : 'Käufe aller Feste übertragen'}
                         </button>
                     </div>
                 </article>
@@ -1169,6 +1191,50 @@ async function createCashGuest(event) {
     }
 }
 
+const CASH_GUEST_BOOKING_PAGE_SIZE = 400;
+
+function cashGuestBookingQuery(guestId, cursor = null, pageSize = CASH_GUEST_BOOKING_PAGE_SIZE) {
+    const constraints = [where('userId', '==', guestId)];
+    if (cursor) constraints.push(startAfter(cursor));
+    constraints.push(limit(pageSize));
+    return query(collection(db, 'drinkEntries'), ...constraints);
+}
+
+async function countCashGuestBookings(guestId) {
+    let count = 0;
+    let cursor = null;
+    while (true) {
+        const page = await getDocs(cashGuestBookingQuery(guestId, cursor));
+        count += page.size;
+        if (page.size < CASH_GUEST_BOOKING_PAGE_SIZE) return count;
+        cursor = page.docs.at(-1);
+    }
+}
+
+async function saveCashGuestName(guest, row) {
+    const name = row?.querySelector('[data-guest-name]')?.value.trim();
+    if (!isAdmin || !guest || !name || name.length > 120 || guest.linkingTo) {
+        setStatus('cash-status', 'Gib einen gültigen Gastnamen mit höchstens 120 Zeichen ein.', 'error');
+        return;
+    }
+    await updateDoc(doc(db, 'cashGuests', guest.id), { name });
+    editingCashGuestId = '';
+    setStatus('cash-status', `Gastkonto wurde in „${name}“ umbenannt.`, 'success');
+}
+
+async function deleteCashGuest(guest) {
+    if (!isAdmin || !guest || guest.linkingTo) return;
+    const bookings = await getDocs(cashGuestBookingQuery(guest.id, null, 1));
+    if (!bookings.empty) {
+        setStatus('cash-status', 'Dieses Gastkonto hat Buchungshistorie. Verknüpfe es zuerst mit einem Portal-Konto; dabei werden alle Buchungen aller Hüttenfeste übertragen.', 'error');
+        return;
+    }
+    if (!window.confirm(`Gastkonto „${userDisplayName(guest)}“ wirklich löschen?`)) return;
+    await deleteDoc(doc(db, 'cashGuests', guest.id));
+    if (editingCashGuestId === guest.id) editingCashGuestId = '';
+    setStatus('cash-status', `Gastkonto „${userDisplayName(guest)}“ wurde gelöscht.`, 'success');
+}
+
 async function linkCashGuest(guest, targetUserId) {
     if (!isAdmin || !guest) return;
     const targetUser = users.find(user => user.id === targetUserId);
@@ -1189,10 +1255,10 @@ async function linkCashGuest(guest, targetUserId) {
     let transferStarted = Boolean(guest.linkingTo);
     try {
         const guestRef = doc(db, 'cashGuests', guest.id);
-        const existingEntries = await getDocs(query(collection(db, 'drinkEntries'), where('userId', '==', guest.id)));
+        const existingEntryCount = await countCashGuestBookings(guest.id);
         const confirmation = guest.linkingTo
-            ? `Die Übertragung für „${userDisplayName(guest)}“ an „${userDisplayName(targetUser)}“ fortsetzen? Noch ${existingEntries.size} Buchungen werden übertragen.`
-            : `Alle ${existingEntries.size} Käufe von „${userDisplayName(guest)}“ an „${userDisplayName(targetUser)}“ übertragen und danach das Gastkonto löschen?`;
+            ? `Die Übertragung aller Hüttenfest-Buchungen für „${userDisplayName(guest)}“ an „${userDisplayName(targetUser)}“ fortsetzen? Noch ${existingEntryCount} Buchungen werden übertragen.`
+            : `Alle ${existingEntryCount} Buchungen aus sämtlichen Hüttenfesten von „${userDisplayName(guest)}“ an „${userDisplayName(targetUser)}“ übertragen und danach das Gastkonto löschen?`;
         if (!window.confirm(confirmation)) return;
 
         if (!guest.linkingTo) {
@@ -1204,19 +1270,24 @@ async function linkCashGuest(guest, targetUserId) {
             transferStarted = true;
         }
 
-        const entries = await getDocs(query(collection(db, 'drinkEntries'), where('userId', '==', guest.id)));
-        for (let offset = 0; offset < entries.docs.length; offset += 400) {
-            const chunk = entries.docs.slice(offset, offset + 400);
+        let cursor = null;
+        let transferredCount = 0;
+        while (true) {
+            const entries = await getDocs(cashGuestBookingQuery(guest.id, cursor));
+            if (entries.empty) break;
             const batch = writeBatch(db);
-            chunk.forEach(entry => batch.update(entry.ref, {
+            entries.docs.forEach(entry => batch.update(entry.ref, {
                 userId: targetUser.id,
                 userName: targetUserName
             }));
             await batch.commit();
-            setStatus('cash-status', `${Math.min(offset + chunk.length, entries.size)} von ${entries.size} Buchungen übertragen …`);
+            transferredCount += entries.size;
+            cursor = entries.docs.at(-1);
+            setStatus('cash-status', `${transferredCount} von ${existingEntryCount} Hüttenfest-Buchungen übertragen …`);
+            if (entries.size < CASH_GUEST_BOOKING_PAGE_SIZE) break;
         }
 
-        const remainingEntries = await getDocs(query(collection(db, 'drinkEntries'), where('userId', '==', guest.id)));
+        const remainingEntries = await getDocs(cashGuestBookingQuery(guest.id, null, 1));
         if (!remainingEntries.empty) {
             throw new Error(`${remainingEntries.size} Buchungen sind noch nicht übertragen. Das Gastkonto bleibt gesperrt; setze die Übertragung erneut fort.`);
         }
@@ -1246,14 +1317,37 @@ async function linkCashGuest(guest, targetUserId) {
 }
 
 async function handleCashGuestAction(event) {
-    const button = event.target.closest('[data-link-guest]');
+    const button = event.target.closest('[data-link-guest], [data-edit-guest], [data-save-guest], [data-cancel-guest], [data-delete-guest]');
     if (!button) return;
-    const guest = guestAccounts.find(account => account.id === button.dataset.linkGuest);
+    const action = button.dataset;
+    const guestId = action.linkGuest || action.editGuest || action.saveGuest || action.cancelGuest || action.deleteGuest;
+    const guest = guestAccounts.find(account => account.id === guestId);
     const row = button.closest('[data-guest-row]');
-    const targetUserId = guest?.linkingTo || row?.querySelector('[data-guest-target]')?.value;
+    if (!guest) return;
+    if (action.editGuest) {
+        editingCashGuestId = guest.id;
+        renderCashGuests();
+        byId('cash-guest-list')?.querySelector('[data-guest-name]')?.focus();
+        return;
+    }
+    if (action.cancelGuest) {
+        editingCashGuestId = '';
+        renderCashGuests();
+        return;
+    }
     button.disabled = true;
     try {
-        await linkCashGuest(guest, targetUserId);
+        if (action.saveGuest) {
+            await saveCashGuestName(guest, row);
+        } else if (action.deleteGuest) {
+            await deleteCashGuest(guest);
+        } else {
+            const targetUserId = guest.linkingTo || row?.querySelector('[data-guest-target]')?.value;
+            await linkCashGuest(guest, targetUserId);
+        }
+    } catch (error) {
+        console.error('Gastkonto konnte nicht geändert werden:', error);
+        setStatus('cash-status', `Gastkonto konnte nicht geändert werden: ${error.message}`, 'error');
     } finally {
         button.disabled = false;
     }

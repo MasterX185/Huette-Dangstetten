@@ -9368,10 +9368,12 @@ document.addEventListener('click', (event) => {
 function renderActiveChatTimeline() {
     const container = document.getElementById('chat-messages');
     if (!container) return;
+    const previousScrollTop = container.scrollTop;
     const wasNearBottom = (container.scrollHeight - container.scrollTop - container.clientHeight) < 80;
 
     if (!hasLoadedActiveChatMessages && !activeChatPolls.length) {
         container.innerHTML = '<em>Nachrichten werden geladen …</em>';
+        updateChatScrollButton();
         return;
     }
 
@@ -9581,7 +9583,18 @@ function renderActiveChatTimeline() {
     }
     if (wasNearBottom || timeline.length <= 20) {
         container.scrollTop = container.scrollHeight;
+    } else {
+        container.scrollTop = previousScrollTop;
     }
+    updateChatScrollButton();
+}
+
+function updateChatScrollButton() {
+    const container = document.getElementById('chat-messages');
+    const button = document.getElementById('chat-scroll-to-bottom');
+    if (!container || !button) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    button.classList.toggle('hidden', distanceFromBottom < 120 || container.scrollHeight <= container.clientHeight);
 }
 
 async function loadOlderChatMessages() {
@@ -9765,7 +9778,11 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     clearMessageReactionsListeners();
     hasLoadedActiveChatMessages = false;
     const messagesContainer = document.getElementById('chat-messages');
-    if (messagesContainer) messagesContainer.innerHTML = '<em>Nachrichten werden geladen …</em>';
+    if (messagesContainer) {
+        messagesContainer.innerHTML = '<em>Nachrichten werden geladen …</em>';
+        messagesContainer.scrollTop = 0;
+    }
+    updateChatScrollButton();
     setChatInputStatus('');
     document.getElementById('active-chat-title').innerText = title;
     document.getElementById('active-chat-sub').innerText = subtitle;
@@ -9872,6 +9889,11 @@ function setupTagSettingsPanel(tagName) {
 }
 
 document.getElementById('chat-send-btn').addEventListener('click', sendChatMessage);
+document.getElementById('chat-messages')?.addEventListener('scroll', updateChatScrollButton, { passive: true });
+document.getElementById('chat-scroll-to-bottom')?.addEventListener('click', () => {
+    const container = document.getElementById('chat-messages');
+    container?.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+});
 document.getElementById('chat-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChatMessage(); });
 document.getElementById('chat-input').addEventListener('input', updateTypingState);
 document.getElementById('chat-reply-cancel-btn')?.addEventListener('click', () => {

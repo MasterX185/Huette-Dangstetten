@@ -553,13 +553,23 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
     }
     if (parts.length === 2 && root === "cashGuests") {
         if (!admin) return deny();
-        if (isDelete) return /^guest_[a-f0-9-]{36}$/.test(parts[1]) && Boolean(before?.data?.linkingTo) || deny();
+        if (isDelete) {
+            if (!/^guest_[a-f0-9-]{36}$/.test(parts[1])) return deny();
+            const bookings = await store.query("drinkEntries", {
+                filters: [{ field: "userId", op: "==", value: parts[1] }],
+                limit: 1
+            });
+            return bookings.documents.length === 0 || deny();
+        }
         if (isCreate) return /^guest_[a-f0-9-]{36}$/.test(parts[1]) && validCashGuest(data) && !Object.hasOwn(data, "linkingTo") && data.createdBy === user.uid || deny();
         const changed = changedKeys(before.data, data);
+        if (/^guest_[a-f0-9-]{36}$/.test(parts[1]) && !Object.hasOwn(before.data, "linkingTo") &&
+            changed.length === 1 && changed[0] === "name" && validCashGuest(data)) return true;
+        if (!/^guest_[a-f0-9-]{36}$/.test(parts[1]) || Object.hasOwn(before.data, "linkingTo") ||
+            !changed.length || changed.some(key => !["linkingTo", "linkingAt", "linkingBy"].includes(key)) ||
+            !data.linkingTo || data.linkingBy !== user.uid || !isTimestamp(data.linkingAt) || !validCashGuest(data)) return deny();
         const target = await store.get(`users/${data.linkingTo}`);
-        return /^guest_[a-f0-9-]{36}$/.test(parts[1]) && validCashGuest(data) && !Object.hasOwn(before.data, "linkingTo") &&
-            changed.length > 0 && changed.every(key => ["linkingTo", "linkingAt", "linkingBy"].includes(key)) &&
-            Boolean(target) && data.linkingBy === user.uid && isTimestamp(data.linkingAt) || deny();
+        return Boolean(target) || deny();
     }
 
     if (root === "blogs" && parts.length === 2) return admin || deny();
