@@ -1,7 +1,6 @@
-import { initializeApp } from "firebase/app";
 import { Capacitor } from "@capacitor/core";
 import {
-    getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+    signInWithEmailAndPassword, createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
     linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
@@ -9,8 +8,18 @@ import {
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "firebase/auth";
-import { getDatabase, ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
-import { getMessaging, getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
+import { ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
+import { getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
+import { auth, db, firebaseApp as app, getPortalMessaging, realtimeDb } from "./src/core/firebase.js";
+import { clearState, updateState } from "./src/core/app-state.js";
+import { openTab, registerLegacyTabRenderer } from "./src/core/router.js";
+import {
+    DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
+    DEFAULT_BOTTOM_NAVIGATION_ITEMS,
+    getBottomNavigationLayout,
+    normalizeNavigationCapacity,
+    normalizeNavigationPreferences
+} from "./src/core/navigation-preferences.js";
 import flatpickr from "flatpickr";
 import "flatpickr/dist/flatpickr.min.css";
 import { German as germanDateLocale } from "flatpickr/dist/l10n/de.js";
@@ -98,16 +107,6 @@ document.getElementById('download-app-update-btn')?.addEventListener('click', as
     }
 });
 
-const firebaseConfig = {
-    apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
-    authDomain: "huette-dangstetten-3a737.firebaseapp.com",
-    databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
-    projectId: "huette-dangstetten-3a737",
-    storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
-    messagingSenderId: "700971650309",
-    appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
-};
-
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 const CALENDAR_FEED_LINK_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-feed-link`;
@@ -150,11 +149,6 @@ async function deleteCalendarEventFromGoogleCalendar(eventId) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
     return syncCalendarEventRequest(auth.currentUser, { action: 'delete', eventType: 'calendarEvent', eventId });
 }
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app, auth);
-const realtimeDb = getDatabase(app);
 
 let isRegistering = false;
 let currentUserData = null;
@@ -345,9 +339,6 @@ const BOTTOM_NAV_ITEMS = [
     { id: 'admin-panel', adminOnly: true },
     { id: 'help', adminOnly: false }
 ];
-const DEFAULT_BOTTOM_NAVIGATION_ITEMS = [
-    'home', 'invite', 'chat', 'blog', 'leaderboard', 'members', 'profile'
-];
 const APP_HISTORY_TABS = ['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help'];
 
 function isValidBottomNavigationItems(items) {
@@ -359,11 +350,7 @@ function isValidBottomNavigationItems(items) {
 }
 
 function normalizeBottomNavigationItems(items) {
-    if (!Array.isArray(items)) return [...DEFAULT_BOTTOM_NAVIGATION_ITEMS];
-    const validItems = [...new Set(items.filter(item =>
-        BOTTOM_NAV_ITEMS.some(option => option.id === item)
-    ))];
-    return validItems.length ? validItems : [...DEFAULT_BOTTOM_NAVIGATION_ITEMS];
+    return normalizeNavigationPreferences({ bottomNavigationItems: items }, BOTTOM_NAV_ITEMS).bottomNavigationItems;
 }
 
 const AVAILABLE_DESIGNS = [
@@ -1966,11 +1953,11 @@ function switchTab(activeBtn, activeContent) {
     }
 }
 
-navInviteBtn?.addEventListener('click', () => selectAppMenuTab('invite'));
-navBlogBtn?.addEventListener('click', () => selectAppMenuTab('blog'));
-navLeaderboardBtn?.addEventListener('click', () => selectAppMenuTab('leaderboard'));
-navChatBtn?.addEventListener('click', () => selectAppMenuTab('chat'));
-navProfileBtn?.addEventListener('click', () => selectAppMenuTab('profile'));
+navInviteBtn?.addEventListener('click', () => { void openTab('invite'); });
+navBlogBtn?.addEventListener('click', () => { void openTab('blog'); });
+navLeaderboardBtn?.addEventListener('click', () => { void openTab('leaderboard'); });
+navChatBtn?.addEventListener('click', () => { void openTab('chat'); });
+navProfileBtn?.addEventListener('click', () => { void openTab('profile'); });
 
 const appMenu = document.getElementById('app-menu');
 const menuScrim = document.getElementById('menu-scrim');
@@ -1985,6 +1972,13 @@ const bottomNavigationCheckbox = document.getElementById('bottom-navigation-enab
 const bottomNavigationStatus = document.getElementById('bottom-navigation-status');
 const bottomNavigationItemsStatus = document.getElementById('bottom-navigation-items-status');
 const bottomNavigationItemCheckboxes = document.querySelectorAll('[data-bottom-navigation-item]');
+const sidebarNavigationItemCheckboxes = document.querySelectorAll('[data-sidebar-navigation-item]');
+const navigationPlacementCheckboxes = [...bottomNavigationItemCheckboxes, ...sidebarNavigationItemCheckboxes];
+const bottomNavigationCapacityInput = document.getElementById('bottom-navigation-capacity');
+const bottomNavigationCapacityValue = document.getElementById('bottom-navigation-capacity-value');
+const bottomNav = document.getElementById('bottom-nav');
+const bottomNavMoreButton = document.getElementById('bottom-nav-more-button');
+const bottomNavMoreMenu = document.getElementById('bottom-nav-more-menu');
 const assistantChatContextCheckbox = document.getElementById('assistant-chat-context-enabled');
 const assistantChatContextStatus = document.getElementById('assistant-chat-context-status');
 const assistantPortalContextCheckbox = document.getElementById('assistant-portal-context-enabled');
@@ -1996,33 +1990,109 @@ function applyNavigationMode(useBottomNavigation) {
     applyBottomNavigationItems();
 }
 
+function getNavigationPreferences() {
+    return normalizeNavigationPreferences(currentUserData, BOTTOM_NAV_ITEMS);
+}
+
+function setBottomNavMoreMenuOpen(isOpen, restoreFocus = false) {
+    const shouldOpen = Boolean(isOpen && bottomNavMoreButton && !bottomNavMoreButton.classList.contains('hidden'));
+    bottomNavMoreMenu?.classList.toggle('hidden', !shouldOpen);
+    bottomNavMoreButton?.setAttribute('aria-expanded', String(shouldOpen));
+    if (!shouldOpen && restoreFocus) bottomNavMoreButton?.focus();
+}
+
+function updateBottomNavMoreActiveState() {
+    const activeOverflowItem = bottomNavMoreMenu?.querySelector('.bottom-nav-item.active:not(.hidden)');
+    bottomNavMoreButton?.classList.toggle('active', Boolean(activeOverflowItem));
+    bottomNavMoreButton?.setAttribute(
+        'aria-label',
+        activeOverflowItem
+            ? `Weitere Bereiche öffnen. Aktiver Bereich: ${activeOverflowItem.getAttribute('aria-label') || 'ausgewählt'}`
+            : 'Weitere Bereiche öffnen'
+    );
+}
+
 function applyBottomNavigationItems() {
-    const selectedItems = normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems);
+    setBottomNavMoreMenuOpen(false);
+    const preferences = getNavigationPreferences();
     const isAdmin = currentUserData?.role === 'admin';
     const useBottomNavigation = Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION);
+    const navigationLayout = getBottomNavigationLayout(preferences, BOTTOM_NAV_ITEMS, isAdmin);
+    const directItems = new Set(navigationLayout.directItems);
+    const overflowItems = new Set(navigationLayout.overflowItems);
+    const sidebarItems = new Set(preferences.sidebarNavigationItems);
 
     document.querySelectorAll('[data-bottom-nav-item]').forEach(item => {
         const itemId = item.dataset.bottomNavItem;
-        const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
-        const isVisible = selectedItems.includes(itemId) && (!itemConfig?.adminOnly || isAdmin);
-        item.classList.toggle('hidden', !isVisible);
+        const isDirect = useBottomNavigation && directItems.has(itemId);
+        const isOverflow = useBottomNavigation && overflowItems.has(itemId);
+        if (isDirect && bottomNav && bottomNavMoreButton) bottomNav.insertBefore(item, bottomNavMoreButton);
+        else if (isOverflow && bottomNavMoreMenu) bottomNavMoreMenu.append(item);
+        else if (bottomNav && bottomNavMoreButton) bottomNav.insertBefore(item, bottomNavMoreButton);
+        item.classList.toggle('hidden', !isDirect && !isOverflow);
     });
+
+    const moreIsVisible = useBottomNavigation && navigationLayout.showMore;
+    bottomNavMoreButton?.classList.toggle('hidden', !moreIsVisible);
+    if (!moreIsVisible) setBottomNavMoreMenuOpen(false);
+
+    if (bottomNavigationCapacityInput) {
+        bottomNavigationCapacityInput.value = String(preferences.bottomNavigationCapacity);
+    }
+    updateBottomNavigationCapacityValue();
 
     document.querySelectorAll('#app-menu [data-menu-tab], #app-menu [data-menu-navigation-item]').forEach(item => {
         const itemId = item.dataset.menuNavigationItem || item.dataset.menuTab?.toLowerCase();
         const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
         const isAvailable = !itemConfig?.adminOnly || isAdmin;
-        const isOnBottomNavigation = useBottomNavigation && selectedItems.includes(itemId);
-        item.classList.toggle('hidden', !isAvailable || isOnBottomNavigation);
+        const isOnSidebar = !useBottomNavigation || sidebarItems.has(itemId);
+        item.classList.toggle('hidden', !isAvailable || !isOnSidebar);
     });
 
-    document.querySelectorAll('[data-bottom-navigation-option]').forEach(option => {
+    document.querySelectorAll('[data-bottom-navigation-option], [data-sidebar-navigation-option]').forEach(option => {
         const itemId = option.dataset.bottomNavigationOption;
-        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === itemId);
+        const navigationItemId = itemId || option.dataset.sidebarNavigationOption;
+        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === navigationItemId);
         const input = option.querySelector('input');
         option.classList.toggle('hidden', Boolean(itemConfig?.adminOnly && !isAdmin));
-        if (input) input.checked = selectedItems.includes(itemId);
+        if (input) {
+            input.checked = option.hasAttribute('data-bottom-navigation-option')
+                ? preferences.bottomNavigationItems.includes(navigationItemId)
+                : preferences.sidebarNavigationItems.includes(navigationItemId);
+        }
     });
+
+    updateBottomNavMoreActiveState();
+}
+
+function updateBottomNavigationCapacityValue() {
+    if (!bottomNavigationCapacityInput || !bottomNavigationCapacityValue) return;
+    const capacity = normalizeNavigationCapacity(bottomNavigationCapacityInput.value);
+    bottomNavigationCapacityValue.textContent = `${capacity} ${capacity === 1 ? 'Bereich' : 'Bereiche'}`;
+}
+
+function handleNavigationPlacementChange(input) {
+    const itemId = input.dataset.bottomNavigationItem || input.dataset.sidebarNavigationItem;
+    const isBottomOption = input.hasAttribute('data-bottom-navigation-item');
+    const otherSelector = isBottomOption ? '[data-sidebar-navigation-item]' : '[data-bottom-navigation-item]';
+    const otherInput = [...navigationPlacementCheckboxes].find(checkbox =>
+        checkbox.matches(otherSelector) &&
+        (checkbox.dataset.bottomNavigationItem || checkbox.dataset.sidebarNavigationItem) === itemId
+    );
+
+    if (input.checked) {
+        if (otherInput) otherInput.checked = false;
+    } else if (otherInput && !otherInput.checked) {
+        const selectedBottomCount = [...bottomNavigationItemCheckboxes].filter(checkbox => checkbox.checked).length;
+        if (isBottomOption && bottomNavigationCheckbox?.checked && selectedBottomCount === 0) {
+            input.checked = true;
+            if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.textContent = 'Lass mindestens einen Bereich direkt in der unteren Leiste.';
+            return;
+        }
+        otherInput.checked = true;
+    }
+
+    void saveBottomNavigationItems();
 }
 
 document.getElementById('bottom-nav')?.addEventListener('keydown', event => {
@@ -2030,8 +2100,30 @@ document.getElementById('bottom-nav')?.addEventListener('keydown', event => {
     event.preventDefault();
     event.currentTarget.scrollBy({
         left: event.key === 'ArrowRight' ? 180 : -180,
-        behavior: 'smooth'
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     });
+});
+
+bottomNavMoreButton?.addEventListener('click', () => {
+    setBottomNavMoreMenuOpen(bottomNavMoreMenu?.classList.contains('hidden'));
+});
+
+bottomNavMoreMenu?.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('[data-bottom-nav-item]')) {
+        setBottomNavMoreMenuOpen(false);
+    }
+});
+
+document.addEventListener('click', event => {
+    if (bottomNavMoreMenu?.classList.contains('hidden')) return;
+    if (bottomNavMoreButton?.contains(event.target) || bottomNavMoreMenu?.contains(event.target)) return;
+    setBottomNavMoreMenuOpen(false);
+});
+
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && bottomNavMoreMenu && !bottomNavMoreMenu.classList.contains('hidden')) {
+        setBottomNavMoreMenuOpen(false, true);
+    }
 });
 
 async function saveNavigationPreference() {
@@ -2045,6 +2137,7 @@ async function saveNavigationPreference() {
     try {
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { bottomNavigation: useBottomNavigation });
         currentUserData.bottomNavigation = useBottomNavigation;
+        updateState({ profile: currentUserData });
         applyNavigationMode(useBottomNavigation);
         if (bottomNavigationStatus) bottomNavigationStatus.innerText = 'Einstellung gespeichert.';
     } catch (error) {
@@ -2057,39 +2150,62 @@ async function saveNavigationPreference() {
 }
 
 async function saveBottomNavigationItems() {
-    const isAdmin = currentUserData?.role === 'admin';
-    const selectedItems = [...bottomNavigationItemCheckboxes]
-        .filter(checkbox => checkbox.checked)
-        .map(checkbox => checkbox.dataset.bottomNavigationItem)
-        .filter(itemId => isAdmin || !BOTTOM_NAV_ITEMS.find(item => item.id === itemId)?.adminOnly);
-
-    if (!selectedItems.length) {
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Wähle mindestens einen Bereich aus.';
-        applyBottomNavigationItems();
-        return;
-    }
     if (!auth.currentUser || !currentUserData) {
         applyBottomNavigationItems();
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Bitte erneut anmelden, um die Auswahl zu speichern.';
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Bitte erneut anmelden, um die Navigation zu speichern.';
         return;
     }
 
-    bottomNavigationItemCheckboxes.forEach(checkbox => {
-        checkbox.disabled = true;
+    const isAdmin = currentUserData.role === 'admin';
+    const previousPreferences = getNavigationPreferences();
+    const availableItems = BOTTOM_NAV_ITEMS.filter(item => !item.adminOnly || isAdmin);
+    let selectedItems = [...bottomNavigationItemCheckboxes]
+        .filter(checkbox => checkbox.checked)
+        .map(checkbox => checkbox.dataset.bottomNavigationItem);
+    let sidebarItems = [...sidebarNavigationItemCheckboxes]
+        .filter(checkbox => checkbox.checked)
+        .map(checkbox => checkbox.dataset.sidebarNavigationItem);
+
+    if (!isAdmin) {
+        const hiddenAdminItems = BOTTOM_NAV_ITEMS.filter(item => item.adminOnly).map(item => item.id);
+        selectedItems.push(...previousPreferences.bottomNavigationItems.filter(item => hiddenAdminItems.includes(item)));
+        sidebarItems.push(...previousPreferences.sidebarNavigationItems.filter(item => hiddenAdminItems.includes(item)));
+    }
+
+    for (const item of availableItems) {
+        if (!selectedItems.includes(item.id) && !sidebarItems.includes(item.id)) sidebarItems.push(item.id);
+    }
+    if (!selectedItems.some(item => availableItems.some(available => available.id === item))) {
+        const firstReachable = availableItems.find(item => sidebarItems.includes(item.id)) || availableItems[0];
+        if (firstReachable) {
+            selectedItems.push(firstReachable.id);
+            sidebarItems = sidebarItems.filter(item => item !== firstReachable.id);
+        }
+    }
+
+    const preferences = normalizeNavigationPreferences({
+        ...currentUserData,
+        bottomNavigationItems: [...new Set(selectedItems)],
+        sidebarNavigationItems: [...new Set(sidebarItems)],
+        bottomNavigationCapacity: bottomNavigationCapacityInput?.value ?? DEFAULT_BOTTOM_NAVIGATION_CAPACITY
+    }, BOTTOM_NAV_ITEMS);
+    const settingsInputs = [...navigationPlacementCheckboxes];
+    settingsInputs.push(...(bottomNavigationCapacityInput ? [bottomNavigationCapacityInput] : []));
+    settingsInputs.forEach(input => {
+        input.disabled = true;
     });
     try {
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), { bottomNavigationItems: selectedItems });
-        currentUserData.bottomNavigationItems = selectedItems;
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), preferences);
+        Object.assign(currentUserData, preferences);
+        updateState({ profile: currentUserData });
         applyBottomNavigationItems();
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Auswahl gespeichert.';
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Navigationseinstellungen gespeichert.';
     } catch (error) {
         applyBottomNavigationItems();
         if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
         console.error('Auswahl der unteren Navigation konnte nicht gespeichert werden:', error);
     } finally {
-        bottomNavigationItemCheckboxes.forEach(checkbox => {
-            checkbox.disabled = false;
-        });
+        settingsInputs.forEach(input => { input.disabled = false; });
     }
 }
 
@@ -2498,12 +2614,15 @@ function getAssistantChatContext() {
 }
 
 function getAssistantSettingsContext() {
+    const navigationPreferences = getNavigationPreferences();
     return {
         design: currentUserData?.design || DEFAULT_DESIGN,
         avatarConfig: normalizeProfileAvatarConfig(currentUserData?.avatarConfig),
         theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
         bottomNavigation: Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION),
-        bottomNavigationItems: normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems),
+        bottomNavigationItems: navigationPreferences.bottomNavigationItems,
+        sidebarNavigationItems: navigationPreferences.sidebarNavigationItems,
+        bottomNavigationCapacity: navigationPreferences.bottomNavigationCapacity,
         emailNotifications: currentUserData?.notificationPreferences?.emailEnabled !== false,
         pushNotifications: currentUserData?.pushPreferences?.pushEnabled === true,
         availableDesigns: AVAILABLE_DESIGNS
@@ -2769,6 +2888,7 @@ async function executeAssistantSetting(action) {
             if (typeof value !== 'boolean') throw new Error('Die Navigations-Einstellung ist ungültig.');
             await updateDoc(userRef, { bottomNavigation: value });
             currentUserData.bottomNavigation = value;
+            updateState({ profile: currentUserData });
             applyNavigationMode(value);
             return `Die untere Navigationsleiste wurde ${value ? 'aktiviert' : 'deaktiviert'}.`;
         case 'bottomNavigationItems': {
@@ -2784,6 +2904,7 @@ async function executeAssistantSetting(action) {
             }
             await updateDoc(userRef, { bottomNavigationItems: selectedItems });
             currentUserData.bottomNavigationItems = selectedItems;
+            updateState({ profile: currentUserData });
             applyBottomNavigationItems();
             return 'Die Bereiche der unteren Navigation wurden aktualisiert.';
         }
@@ -3445,9 +3566,11 @@ themeToggleBtn?.addEventListener('click', () => {
 });
 designSelect?.addEventListener('change', saveDesignPreference);
 bottomNavigationCheckbox?.addEventListener('change', saveNavigationPreference);
-bottomNavigationItemCheckboxes.forEach(checkbox => {
-    checkbox.addEventListener('change', saveBottomNavigationItems);
+navigationPlacementCheckboxes.forEach(checkbox => {
+    checkbox.addEventListener('change', () => handleNavigationPlacementChange(checkbox));
 });
+bottomNavigationCapacityInput?.addEventListener('input', updateBottomNavigationCapacityValue);
+bottomNavigationCapacityInput?.addEventListener('change', saveBottomNavigationItems);
 
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
@@ -3490,7 +3613,7 @@ function initializeAppHistoryNavigation() {
             const tabName = APP_HISTORY_TABS.includes(state.tab)
                 ? state.tab
                 : 'home';
-            selectAppMenuTab(tabName, false, 'restore');
+            void openTab(tabName, { markCurrentChatAsRead: false, historyMode: 'restore' });
             setAppMenuOpen(state.overlay === 'menu');
             setMobileChatOpen(tabName === 'chat' && state.overlay === 'chat-room');
         });
@@ -3687,14 +3810,22 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
     document.querySelectorAll('[data-menu-tab]').forEach(item => {
         item.classList.toggle('active', item.dataset.menuTab === tabName);
     });
+    updateBottomNavMoreActiveState();
+    setBottomNavMoreMenuOpen(false);
     setAppMenuOpen(false);
 }
+
+registerLegacyTabRenderer((tabName, context = {}) => selectAppMenuTab(
+    tabName,
+    context.markCurrentChatAsRead ?? true,
+    context.historyMode || 'push'
+));
 
 openAppMenuBtn?.addEventListener('click', openAppMenuWithHistory);
 closeAppMenuBtn?.addEventListener('click', closeAppMenuWithHistory);
 menuScrim?.addEventListener('click', closeAppMenuWithHistory);
 document.querySelectorAll('[data-menu-tab]').forEach(item => {
-    item.addEventListener('click', () => selectAppMenuTab(item.dataset.menuTab));
+    item.addEventListener('click', () => { void openTab(item.dataset.menuTab); });
 });
 document.querySelectorAll('[data-navigation-href]').forEach(item => {
     item.addEventListener('click', () => {
@@ -3945,7 +4076,7 @@ async function renderPortalTourStep() {
     tour.style.top = '';
     portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
     portalTourHighlightedElement = null;
-    if (step.tab) selectAppMenuTab(step.tab, false, 'restore');
+    if (step.tab) void openTab(step.tab, { markCurrentChatAsRead: false, historyMode: 'restore' });
     if (step.document) selectSupportDocument(step.document);
     setAppMenuOpen(step.menu === true);
     document.getElementById('portal-tour-progress').textContent =
@@ -4892,26 +5023,32 @@ document.addEventListener('visibilitychange', () => {
 onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
+            updateState({ user });
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
             const cachedProfile = await getDocFromCache(doc(db, 'users', user.uid));
+            if (auth.currentUser?.uid !== user.uid) return;
             if (cachedProfile?.exists()) {
                 currentUserData = cachedProfile.data();
                 currentUserProfileUid = user.uid;
+                updateState({ profile: currentUserData });
                 void ensureUserDocument(user).then(profile => {
                     if (auth.currentUser?.uid !== user.uid) return;
                     currentUserData = profile;
                     currentUserProfileUid = user.uid;
+                    updateState({ profile });
                     updateUIForCurrentUser();
                 }).catch(error => console.warn('Gespeichertes Portalprofil wird offline verwendet:', error.message));
             } else {
                 try {
                     currentUserData = await ensureUserDocument(user);
+                    if (auth.currentUser?.uid !== user.uid) return;
                     currentUserProfileUid = user.uid;
                 } catch (error) {
                     console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
                     try {
                         const cachedProfile = await getDoc(doc(db, 'users', user.uid));
+                        if (auth.currentUser?.uid !== user.uid) return;
                         if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
                         currentUserData = cachedProfile.data();
                         currentUserProfileUid = user.uid;
@@ -4924,6 +5061,8 @@ onAuthStateChanged(auth, async (user) => {
                     }
                 }
             }
+            if (auth.currentUser?.uid !== user.uid) return;
+            updateState({ profile: currentUserData });
             void getPendingMutationCount(user.uid).then(count => {
                 window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
             });
@@ -4939,6 +5078,7 @@ onAuthStateChanged(auth, async (user) => {
             await handleRSVPFromURL();
             maybeStartPortalTour();
         } else {
+            clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
             observedAuthenticatedUid = null;
             currentUserProfileUid = null;
@@ -5016,6 +5156,9 @@ onAuthStateChanged(auth, async (user) => {
 
 function updateUIForCurrentUser() {
     if (!currentUserData) return;
+
+    const homeGreetingName = document.getElementById('home-greeting-name');
+    if (homeGreetingName) homeGreetingName.textContent = currentUserData.name || 'Nutzer';
 
     const nameEl = document.getElementById('user-display-name');
     const badgeEl = document.getElementById('header-user-badge');
@@ -5238,7 +5381,7 @@ async function initForegroundPushListener() {
     if (foregroundPushInitialized) return;
     try {
         if (!(await isMessagingSupported())) return;
-        const messaging = getMessaging(app);
+        const messaging = getPortalMessaging();
         foregroundPushInitialized = true;
         onMessage(messaging, (payload) => {
             const title = payload?.notification?.title || payload?.data?.title || 'HüttenPortal';
@@ -5284,7 +5427,7 @@ async function enableWebPushNotifications() {
             return false;
         }
 
-        const messaging = getMessaging(app);
+        const messaging = getPortalMessaging();
         const fcmToken = await getToken(messaging, {
             vapidKey,
             serviceWorkerRegistration: registration
@@ -5437,7 +5580,7 @@ async function loadPushConfig() {
         if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted' && getEffectiveVapidKey()) {
             const registration = await registerPushServiceWorker();
             if (await isMessagingSupported()) {
-                const fcmToken = await getToken(getMessaging(app), {
+                const fcmToken = await getToken(getPortalMessaging(), {
                     vapidKey: getEffectiveVapidKey(),
                     serviceWorkerRegistration: registration
                 });
@@ -5679,7 +5822,7 @@ function initApp() {
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
-    selectAppMenuTab(currentAppTab, false, 'restore');
+    void openTab(currentAppTab, { markCurrentChatAsRead: false, historyMode: 'restore' });
     warmOfflinePortalData();
 }
 
@@ -5773,11 +5916,13 @@ function loadUsers() {
             if (auth.currentUser && docSnap.id === auth.currentUser.uid) {
                 const previousRole = currentUserData?.role;
                 currentUserData = data;
+                updateState({ profile: data });
                 updateUIForCurrentUser();
                 if (previousRole !== currentUserData.role) loadCalendarEvents();
             }
             usersList.push({ id: docSnap.id, ...data });
         });
+        if (auth.currentUser) updateState({ members: usersList });
         usersDataLoaded = true;
         renderDrinkLeaderboard();
         renderUserDirectory();
@@ -6004,7 +6149,7 @@ function renderBlogInteractions(blogId) {
         return `<button type="button" class="blog-reaction-button ${selected ? 'selected' : ''}" data-blog-reaction="${option.id}" aria-pressed="${selected}" aria-label="${option.label}: ${count}"><span aria-hidden="true">${option.emoji}</span><span>${count}</span></button>`;
     }).join('');
     const commentMarkup = comments === undefined
-        ? '<p class="blog-comments-empty">Kommentare werden geladen …</p>'
+        ? '<p class="blog-comments-empty" role="status">Kommentare werden geladen …</p>'
         : comments.length
             ? comments.map(comment => {
                 const author = usersList.find(user => user.id === comment.userId);
@@ -6018,7 +6163,7 @@ function renderBlogInteractions(blogId) {
                     <p>${escapeHtml(comment.text || '')}</p>
                 </article>`;
             }).join('')
-            : '<p class="blog-comments-empty">Noch keine Kommentare. Starte die Unterhaltung.</p>';
+            : '<p class="blog-comments-empty" role="status">Noch keine Kommentare. Starte die Unterhaltung.</p>';
 
     container.innerHTML = `
         <div class="blog-reactions" aria-label="Reaktionen">${reactionButtons}</div>
@@ -6074,33 +6219,37 @@ function renderBlogList(snapshot) {
     const status = document.getElementById('blog-list-status');
     if (!container) return;
     if (status) status.innerText = '';
-    container.innerHTML = '';
+    container.replaceChildren();
     if (snapshot.empty) {
-        container.innerHTML = '<em>Es wurden noch keine Blogbeiträge veröffentlicht.</em>';
+        container.innerHTML = '<p class="blog-empty-state" role="status">Es wurden noch keine Blogbeiträge veröffentlicht.</p>';
         syncBlogInteractionSubscriptions([]);
         return;
     }
 
     snapshot.forEach(docSnap => {
         const blog = docSnap.data();
+        const createdAtDate = blog.createdAt?.toDate?.();
+        const hasValidCreatedAt = createdAtDate instanceof Date && !Number.isNaN(createdAtDate.getTime());
+        const createdAtText = hasValidCreatedAt
+            ? createdAtDate.toLocaleDateString('de-DE', { day: '2-digit', month: 'long', year: 'numeric' })
+            : 'Datum unbekannt';
         const article = document.createElement('article');
-        article.className = 'card';
+        article.className = 'card blog-article';
         article.dataset.blogId = docSnap.id;
-        article.style.padding = '18px';
         article.innerHTML = `
-            <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin-bottom:12px;">
-                <div>
-                    <h4 style="margin:0 0 6px;">${escapeHtml(blog.title || 'Ohne Titel')}</h4>
-                    <div style="font-size:0.75rem; color:var(--text-muted);">Von ${escapeHtml(blog.author || 'Unbekannt')} · ${blog.createdAt?.toDate ? new Date(blog.createdAt.toDate()).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Datum unbekannt'}</div>
+            <header class="blog-article-header">
+                <div class="blog-article-heading">
+                    <h3 class="blog-article-title">${escapeHtml(blog.title || 'Ohne Titel')}</h3>
+                    <p class="blog-article-meta">Von ${escapeHtml(blog.author || 'Unbekannt')} <span aria-hidden="true">·</span> <time${hasValidCreatedAt ? ` datetime="${createdAtDate.toISOString()}"` : ''}>${escapeHtml(createdAtText)}</time></p>
                 </div>
                 ${currentUserData && currentUserData.role === 'admin' ? `
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
-                        <button class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
+                    <div class="blog-admin-actions" role="group" aria-label="Beitragsverwaltung">
+                        <button type="button" class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
+                        <button type="button" class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
                     </div>
                 ` : ''}
-            </div>
-            <div class="blog-preview" style="margin-top:0; padding:0; border:none; background:transparent;">
+            </header>
+            <div class="blog-preview blog-article-preview">
                 <div class="blog-content">${renderBlogContent(blog.content)}</div>
             </div>
             <section class="blog-interactions" data-blog-interactions aria-label="Reaktionen und Kommentare"></section>
@@ -6234,7 +6383,7 @@ function renderGalleryPhotos() {
         ? `<button type="button" class="btn-secondary gallery-load-more-button" data-gallery-load-more ${isLoadingOlderGalleryPhotos ? 'disabled' : ''}>${isLoadingOlderGalleryPhotos ? 'Ältere Medien werden geladen …' : 'Ältere Medien laden'}</button>`
         : '';
     if (!visiblePhotos.length) {
-        container.innerHTML = `<p class="gallery-empty-state">Noch keine Medien. Teile das erste Fest-Highlight!</p>${loadMoreButton}`;
+        container.innerHTML = `<p class="gallery-empty-state" role="status">Noch keine Medien. Teile das erste Fest-Highlight!</p>${loadMoreButton}`;
         container.querySelector('[data-gallery-load-more]')?.addEventListener('click', loadOlderGalleryPhotos);
         return;
     }
@@ -6294,6 +6443,14 @@ function loadGalleryPhotos() {
         }
         renderGalleryPhotos();
     }, error => {
+        const container = document.getElementById('gallery-photo-list');
+        if (container) {
+            const errorState = document.createElement('p');
+            errorState.className = 'gallery-empty-state';
+            errorState.setAttribute('role', 'alert');
+            errorState.textContent = `Fotoalbum konnte nicht geladen werden: ${error.message}`;
+            container.replaceChildren(errorState);
+        }
         setGalleryStatus(`Fotoalbum konnte nicht geladen werden: ${error.message}`, 'error');
         console.error('Fotoalbum konnte nicht geladen werden:', error);
     });
@@ -7624,11 +7781,14 @@ function achievementVoucherCardMarkup(voucher) {
 function renderHomeVouchers() {
     const container = document.getElementById('home-vouchers-list');
     if (!container) return;
+    const availableVouchers = ownAchievementVouchers.filter(voucher => voucher.status === 'available');
     const cards = [
         registrationPromoCardMarkup(auth.currentUser?.uid || ''),
-        ...ownAchievementVouchers
-            .filter(voucher => voucher.status === 'available')
-            .map(achievementVoucherCardMarkup)
+        ...availableVouchers.slice(0, 3).map(achievementVoucherCardMarkup),
+        ...(availableVouchers.length > 3 ? [`<button class="home-overview-item" type="button" data-home-tab="profile">
+            <span>Alle Gutscheine ansehen<small>${availableVouchers.length - 3} weitere im Profil</small></span>
+            <span aria-hidden="true">›</span>
+        </button>`] : [])
     ].filter(Boolean);
     container.innerHTML = cards.length
         ? cards.join('')
@@ -7831,7 +7991,7 @@ function renderUserDirectory() {
                 </button>
             `;
         }).join('')
-        : '<p class="home-overview-empty">Keine Nutzer gefunden.</p>';
+        : '<p class="home-overview-empty" role="status">Keine Nutzer gefunden.</p>';
 }
 
 function renderUserProfile(user) {
@@ -7897,7 +8057,7 @@ function renderUserProfile(user) {
             </article>
         `);
     document.getElementById('user-profile-achievements').innerHTML = [...achievementRows, ...historicalAwards].join('') ||
-        '<p class="home-overview-empty">Noch keine Auszeichnungen eingerichtet.</p>';
+        '<p class="home-overview-empty" role="status">Noch keine Auszeichnungen eingerichtet.</p>';
 
     const voucherSection = document.getElementById('user-profile-vouchers');
     if (user.id === auth.currentUser?.uid) {
@@ -7906,7 +8066,7 @@ function renderUserProfile(user) {
         const availableVouchers = ownAchievementVouchers.filter(voucher => voucher.status === 'available');
         document.getElementById('user-profile-voucher-list').innerHTML = availableVouchers.length
             ? availableVouchers.map(achievementVoucherCardMarkup).join('')
-            : '<p class="home-overview-empty">Keine offenen Gutscheine.</p>';
+            : '<p class="home-overview-empty" role="status">Keine offenen Gutscheine.</p>';
     } else {
         voucherSection.classList.add('hidden');
         renderRegistrationPromoCard('');
@@ -7931,7 +8091,7 @@ function renderUserProfile(user) {
                 </div>
             </article>
         `).join('')
-        : '<p class="home-overview-empty">Für diesen Nutzer gibt es noch keine Buchungen.</p>';
+        : '<p class="home-overview-empty" role="status">Für diesen Nutzer gibt es noch keine Buchungen.</p>';
     renderMemberActivity(
         document.getElementById('user-profile-activity'),
         getMemberActivityItems(user.id),
@@ -8012,18 +8172,24 @@ function renderLeaderboardTable(stats, metric) {
         b.drinkCount - a.drinkCount ||
         a.name.localeCompare(b.name)
     );
-    if (!sorted.length) return '<span class="home-overview-empty">Noch keine Accounts vorhanden.</span>';
-    return `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.82rem;">
-        <thead><tr style="border-bottom:1px solid var(--border-strong);text-align:left;">
-            <th style="padding:7px 5px;">#</th><th style="padding:7px 5px;">Account</th>
-            <th style="padding:7px 5px;text-align:right;">Ausgaben</th><th style="padding:7px 5px;text-align:right;">Getränke</th>
-            <th style="padding:7px 5px;text-align:right;">Einzel</th><th style="padding:7px 5px;text-align:right;">Flatrate-Getränke</th>
-            <th style="padding:7px 5px;text-align:right;">Geschenke</th><th style="padding:7px 5px;text-align:right;">Flatrates gekauft</th>
-        </tr></thead><tbody>${sorted.map((entry, index) => `<tr style="border-bottom:1px solid var(--border);">
-            <td style="padding:7px 5px;">${index + 1}.</td><td style="padding:7px 5px;">${escapeHtml(entry.name)}</td>
-            <td style="padding:7px 5px;text-align:right;">${formatEuro(entry.spentCents)}</td><td style="padding:7px 5px;text-align:right;">${entry.drinkCount}</td>
-            <td style="padding:7px 5px;text-align:right;">${entry.singleCount}</td><td style="padding:7px 5px;text-align:right;">${entry.flatRateDrinkCount}</td>
-            <td style="padding:7px 5px;text-align:right;">${entry.giftCount}</td><td style="padding:7px 5px;text-align:right;">${entry.flatRatePurchaseCount}</td>
+    if (!sorted.length) return '<p class="leaderboard-empty-state" role="status">Noch keine Accounts vorhanden.</p>';
+    const metricLabels = {
+        spending: 'Ausgaben',
+        drinks: 'Getränke',
+        single: 'Einzelkäufe',
+        flatRates: 'gekaufte Flatrates'
+    };
+    return `<div class="leaderboard-table-wrap"><table class="leaderboard-table" aria-label="Rangliste, sortiert nach ${metricLabels[metric] || metricLabels.spending}">
+        <thead><tr>
+            <th scope="col">Platz</th><th scope="col">Mitglied</th>
+            <th scope="col" class="is-numeric">Ausgaben</th><th scope="col" class="is-numeric">Getränke</th>
+            <th scope="col" class="is-numeric">Einzelkäufe</th><th scope="col" class="is-numeric">Flatrate-Getränke</th>
+            <th scope="col" class="is-numeric">Geschenke</th><th scope="col" class="is-numeric">Flatrates gekauft</th>
+        </tr></thead><tbody>${sorted.map((entry, index) => `<tr>
+            <td class="leaderboard-rank">${index + 1}.</td><th scope="row">${escapeHtml(entry.name)}</th>
+            <td class="is-numeric">${formatEuro(entry.spentCents)}</td><td class="is-numeric">${entry.drinkCount}</td>
+            <td class="is-numeric">${entry.singleCount}</td><td class="is-numeric">${entry.flatRateDrinkCount}</td>
+            <td class="is-numeric">${entry.giftCount}</td><td class="is-numeric">${entry.flatRatePurchaseCount}</td>
         </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -8046,15 +8212,15 @@ function renderRecentDrinkEntries() {
         const description = entry.recordType === 'flatRatePurchase'
             ? `Flatrate-Kauf: ${entry.flatRateName}`
             : `${entry.drinkName} (${entry.issueType === 'single' ? 'Einzelkauf' : entry.issueType === 'flatRate' ? 'Flatrate' : 'Geschenk'})`;
-        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-                <div><strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)))}
-                    <div class="home-overview-empty">${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</div>
-                </div>
-                <button class="small-btn delete-btn" type="button" data-ledger-delete="${escapeHtml(entry.id)}">Löschen</button>
+        return `<article class="leaderboard-recent-entry">
+            <div class="leaderboard-recent-entry-content">
+                <strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong>
+                <span>${escapeHtml(description)} · ${formatEuro(Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)))}</span>
+                <small>${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</small>
             </div>
-        </div>`;
-    }).join('') : '<span class="home-overview-empty">Noch keine Buchungen.</span>';
+            <button class="small-btn delete-btn" type="button" data-ledger-delete="${escapeHtml(entry.id)}" aria-label="Buchung von ${escapeHtml(entry.userName || 'Unbekannt')} löschen">Löschen</button>
+        </article>`;
+    }).join('') : '<p class="leaderboard-empty-state" role="status">Noch keine Buchungen.</p>';
     container.querySelectorAll('[data-ledger-delete]').forEach(button => {
         button.addEventListener('click', () => {
             const entry = entries.find(item => item.id === button.dataset.ledgerDelete);
@@ -8078,11 +8244,11 @@ function renderBeverageAuditLogs() {
                     : log.action === 'reactivated' ? 'reaktiviert'
                         : log.action === 'voided' ? 'gelöscht'
                             : 'endgültig gelöscht';
-        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
-            <strong>${escapeHtml(snapshot.name || snapshot.flatRateName || snapshot.drinkName || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}
-            <div class="home-overview-empty">${escapeHtml(log.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt')}</div>
-        </div>`;
-    }).join('') : '<span class="home-overview-empty">Noch keine Produktänderungen.</span>';
+        return `<article class="leaderboard-audit-item">
+            <p><strong>${escapeHtml(snapshot.name || snapshot.flatRateName || snapshot.drinkName || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}</p>
+            <small>${escapeHtml(log.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt')}</small>
+        </article>`;
+    }).join('') : '<p class="leaderboard-empty-state" role="status">Noch keine Produktänderungen.</p>';
 }
 
 function getLedgerAuditSnapshot(entry) {
@@ -9217,6 +9383,7 @@ async function refreshHomeInvitationOverview() {
         homeUpcomingEvents = responses
             .filter(item => item.response?.status === 'yes' && item.date && item.date >= now)
             .sort((a, b) => a.date.getTime() - b.date.getTime());
+        renderInvitationList();
         renderHomeOverview();
         if (selectedUserProfileId === uid) {
             const user = usersList.find(item => item.id === uid);
@@ -9226,6 +9393,7 @@ async function refreshHomeInvitationOverview() {
         if (requestId !== homeInvitationRequestId) return;
         console.error('Einladungsübersicht konnte nicht geladen werden:', error);
         homeInvitationError = 'Einladungen konnten nicht geladen werden.';
+        renderInvitationList();
         renderHomeOverview();
     }
 }
@@ -9239,27 +9407,60 @@ function renderInvitationList() {
         .filter(([, invitation]) => canUserRespondToInvitation(invitation))
         .sort(([, first], [, second]) => (second.createdAt?.toMillis?.() || 0) - (first.createdAt?.toMillis?.() || 0));
     invitationEntries.forEach(([invitationId, invitation]) => {
-        const card = document.createElement('div');
+        const card = document.createElement('button');
+        card.type = 'button';
         card.className = 'card invitation-card';
-        card.style.cursor = 'pointer';
-        card.onclick = () => window.openInvitationModal(invitationId);
+        card.addEventListener('click', () => window.openInvitationModal(invitationId));
+        const isAdmin = currentUserData?.role === 'admin';
+        const parsedDate = parseInvitationDate(invitation.datetime);
+        const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
+        const dateLabel = parsedDate
+            ? `${parsedDate.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}${hasTime ? ` · ${parsedDate.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${invitation.endTime ? `–${invitation.endTime}` : ''}` : ' · Ganztägig'}`
+            : invitation.datetime || 'Datum nicht angegeben';
+        const responseCache = homeInvitationResponsesCache.get(`${auth.currentUser?.uid || ''}:${invitationId}`);
+        const responseStatus = responseCache?.response?.status;
+        const responseStatusText = responseCache
+            ? responseStatus === 'yes'
+                ? 'Zugesagt'
+                : responseStatus === 'no'
+                    ? 'Abgesagt'
+                    : responseStatus
+                        ? 'Rückmeldung prüfen'
+                        : 'Rückmeldung offen'
+            : homeInvitationError
+                ? 'Rückmeldung nicht verfügbar'
+                : 'Rückmeldung wird geladen';
+        const responseStatusClass = responseStatus === 'yes'
+            ? 'is-yes'
+            : responseStatus === 'no'
+                ? 'is-no'
+                : 'is-pending';
         card.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-                <div style="display:flex; flex-direction:column; gap:4px;">
-                    <div style="font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                        <strong>Datum: ${escapeHtml(invitation.datetime || 'Kein Datum')}</strong>
-                        ${invitation.updatedAt ? '<span class="badge-user" style="font-size:0.65rem; padding:1px 4px;">Aktualisiert</span>' : ''}
-                    </div>
-                    <div style="font-size:0.85rem; color:var(--text-muted);">${currentUserData?.role === 'admin' ? `Erstellt von: ${escapeHtml(invitation.createdBy || 'Unbekannt')}` : 'Klick für Details'}</div>
-                </div>
-            </div>
+            <span class="invitation-card-heading">
+                <strong class="invitation-card-title">${escapeHtml(invitation.subject || 'Einladung')}</strong>
+                <span class="invitation-card-badges">
+                    <span class="invitation-card-response ${responseStatusClass}">${responseStatusText}</span>
+                    ${invitation.updatedAt ? '<span class="invitation-card-updated">Aktualisiert</span>' : ''}
+                </span>
+            </span>
+            <span class="invitation-card-details">
+                <span class="invitation-card-detail">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                    <time${parsedDate ? ` datetime="${parsedDate.toISOString()}"` : ''}>${escapeHtml(dateLabel)}</time>
+                </span>
+                ${invitation.location ? `<span class="invitation-card-detail">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                    <span>${escapeHtml(invitation.location)}</span>
+                </span>` : ''}
+                <span class="invitation-card-meta">${isAdmin ? `Erstellt von ${escapeHtml(invitation.createdBy || 'Unbekannt')}` : 'Details und Rückmeldung öffnen'}</span>
+            </span>
+            <span class="invitation-card-chevron" aria-hidden="true">›</span>
         `;
         container.appendChild(card);
     });
 
     if (!invitationEntries.length) {
-        container.innerHTML = '<em>Keine Einladungen vorhanden, in denen du eingetragen bist.</em>';
+        container.innerHTML = '<p class="invitation-empty-state" role="status">Keine aktiven Einladungen für dich vorhanden.</p>';
     }
 }
 
@@ -9298,7 +9499,7 @@ function loadInvitations() {
             console.error('Einladungen konnten nicht geladen werden:', error);
             const container = document.getElementById('invitations-list');
             if (container && !Object.keys(invitationsCache).length) {
-                container.innerHTML = '<em>Einladungen konnten nicht geladen werden. Bitte später erneut versuchen.</em>';
+                container.innerHTML = '<p class="invitation-empty-state" role="status">Einladungen konnten nicht geladen werden. Bitte später erneut versuchen.</p>';
             }
         });
         activeUnsubscribes.push(unsubscribe);
@@ -9583,6 +9784,7 @@ function loadHomeAnnouncement() {
 function renderHomeOverview() {
     renderHomeAnnouncement();
     renderHomeCalendar();
+    renderHomeVouchers();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');
@@ -9621,7 +9823,7 @@ function renderHomeOverview() {
     const pendingList = document.getElementById('home-pending-list');
     if (pendingList) {
         pendingList.innerHTML = homePendingInvitations.length
-            ? homePendingInvitations.slice(0, 5).map(({ invitationId, invitation, date }) => `
+            ? homePendingInvitations.slice(0, 3).map(({ invitationId, invitation, date }) => `
                 <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
                     <span>${escapeHtml(invitation.subject || 'Einladung')}<small>${date ? escapeHtml(formatOverviewDate(date)) : 'Termin ohne Datum'}</small></span>
                     <span aria-hidden="true">›</span>
@@ -9632,7 +9834,7 @@ function renderHomeOverview() {
     const upcomingList = document.getElementById('home-upcoming-list');
     if (upcomingList) {
         upcomingList.innerHTML = homeUpcomingEvents.length
-            ? homeUpcomingEvents.slice(0, 5).map(({ invitationId, invitation, date }) => `
+            ? homeUpcomingEvents.slice(0, 3).map(({ invitationId, invitation, date }) => `
                 <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
                     <span>${escapeHtml(invitation.subject || 'Hütten-Termin')}<small>${escapeHtml(formatOverviewDate(date))}</small></span>
                     <span aria-hidden="true">›</span>
@@ -9643,6 +9845,22 @@ function renderHomeOverview() {
 
 document.getElementById('tab-home-content')?.addEventListener('click', event => {
     if (!(event.target instanceof Element)) return;
+    const homeTabButton = event.target.closest('[data-home-tab]');
+    if (homeTabButton) {
+        void openTab(homeTabButton.dataset.homeTab);
+        return;
+    }
+    const homeScrollButton = event.target.closest('[data-home-scroll-to]');
+    if (homeScrollButton) {
+        const target = document.getElementById(homeScrollButton.dataset.homeScrollTo);
+        if (!target) return;
+        target.scrollIntoView({
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+            block: 'start'
+        });
+        target.focus({ preventScroll: true });
+        return;
+    }
     const invitationButton = event.target.closest('[data-home-invitation]');
     if (invitationButton) {
         window.openInvitationModal(invitationButton.dataset.homeInvitation);
@@ -9652,8 +9870,9 @@ document.getElementById('tab-home-content')?.addEventListener('click', event => 
     if (chatButton) {
         const room = getAccessibleChatRooms().find(item => item.id === chatButton.dataset.homeChatRoom);
         if (!room) return;
-        selectAppMenuTab('chat', false);
-        window.switchChatRoom(room.id, room.title, 'Chat', '');
+        void openTab('chat', { markCurrentChatAsRead: false }).then(opened => {
+            if (opened) window.switchChatRoom(room.id, room.title, 'Chat', '');
+        });
     }
 });
 
@@ -9670,6 +9889,8 @@ function updateChatRoomsUnreadBadges() {
         const count = homeUnreadCounts.get(roomId) || 0;
         badge.textContent = count > 99 ? '99+' : String(count);
         badge.classList.toggle('hidden', count === 0);
+        const roomItem = badge.closest('.chat-room-item');
+        if (roomItem) updateChatRoomAccessibleLabel(roomItem);
     });
 }
 
@@ -9688,6 +9909,7 @@ function updateChatRoomsPresenceUI() {
         }
         const sub = item.querySelector('.room-sub');
         if (sub) sub.textContent = getPresenceLabel(userId);
+        updateChatRoomAccessibleLabel(item);
     });
 }
 
@@ -9699,9 +9921,10 @@ function updateChatRoomsList() {
     const globalItem = document.createElement('div');
     globalItem.className = `chat-room-item ${currentChatRoom === 'global' ? 'active' : ''}`;
     globalItem.dataset.roomId = 'global';
+    setChatRoomItemAccessibleState(globalItem, 'Hütten-Hauptchat, öffentlicher Raum für alle');
     globalItem.innerHTML = `
     <div class="room-avatar-wrap">
-        <div class="room-avatar" style="background:var(--primary-dark); color:white;">
+        <div class="room-avatar" style="background:var(--primary-dark); color:var(--on-primary, #ffffff);">
             <svg class="icon" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
         </div>
     </div>
@@ -9726,9 +9949,10 @@ function updateChatRoomsList() {
             const tagItem = document.createElement('div');
             tagItem.className = `chat-room-item ${currentChatRoom === roomId ? 'active' : ''}`;
             tagItem.dataset.roomId = roomId;
+            setChatRoomItemAccessibleState(tagItem, `Gruppen-Kanal ${tag.name}`);
             tagItem.innerHTML = `
             <div class="room-avatar-wrap">
-                <div class="room-avatar" style="background:var(--primary); color:white;">
+                <div class="room-avatar" style="background:var(--primary); color:var(--on-primary, #ffffff);">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
                 </div>
             </div>
@@ -9753,6 +9977,7 @@ function updateChatRoomsList() {
             dmItem.className = `chat-room-item ${currentChatRoom === dmId ? 'active' : ''}`;
             dmItem.dataset.roomId = dmId;
             dmItem.dataset.presenceUid = u.id;
+            setChatRoomItemAccessibleState(dmItem, `Privater Chat mit ${u.name || u.email}. ${getPresenceLabel(u.id)}`);
             dmItem.innerHTML = `
                 <div class="room-avatar-wrap">
                     <div class="room-avatar">${getAvatarMarkup(u)}</div>
@@ -9771,6 +9996,33 @@ function updateChatRoomsList() {
         }
     });
 }
+
+function setChatRoomItemAccessibleState(item, label) {
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
+    item.dataset.accessibleLabel = label;
+    updateChatRoomAccessibleLabel(item);
+    if (item.classList.contains('active')) item.setAttribute('aria-current', 'page');
+}
+
+function updateChatRoomAccessibleLabel(item) {
+    const parts = [item.dataset.accessibleLabel || 'Chat'];
+    if (item.dataset.presenceUid) parts.push(getPresenceLabel(item.dataset.presenceUid));
+    const unreadCount = homeUnreadCounts.get(item.dataset.roomId) || 0;
+    if (unreadCount > 0) {
+        parts.push(`${unreadCount} ungelesene Nachricht${unreadCount === 1 ? '' : 'en'}`);
+    }
+    item.setAttribute('aria-label', parts.join('. '));
+}
+
+document.getElementById('chat-rooms-list')?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!(event.target instanceof Element)) return;
+    const roomItem = event.target.closest('.chat-room-item[role="button"]');
+    if (!roomItem) return;
+    event.preventDefault();
+    roomItem.click();
+});
 
 function clearMessageReadByListeners() {
     activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
@@ -10265,7 +10517,7 @@ function renderActiveChatTimeline() {
     const wasNearBottom = (container.scrollHeight - container.scrollTop - container.clientHeight) < 80;
 
     if (!hasLoadedActiveChatMessages && !activeChatPolls.length) {
-        container.innerHTML = '<em>Nachrichten werden geladen …</em>';
+        container.innerHTML = '<p class="chat-timeline-state" role="status">Nachrichten werden geladen …</p>';
         updateChatScrollButton();
         return;
     }
@@ -10287,7 +10539,7 @@ function renderActiveChatTimeline() {
         }))
     ].sort((a, b) => a.time - b.time);
 
-    container.innerHTML = timeline.length ? '' : '<em>Noch keine Nachrichten in diesem Kanal.</em>';
+    container.innerHTML = timeline.length ? '' : '<p class="chat-timeline-state" role="status">Noch keine Nachrichten in diesem Kanal.</p>';
 
     timeline.forEach(entry => {
         if (entry.kind === 'poll') {
@@ -10341,7 +10593,7 @@ function renderActiveChatTimeline() {
                     <span>${escapeHtml(msg.replyToText || 'Nachricht')}</span>
                 </button>
             ` : ''}
-            ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
+            ${msg.text ? `<div class="message-text">${escapeHtml(msg.text)}</div>` : ''}
             ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl, messageDocumentPath)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
             ${mediaMarkup}
             <div class="msg-footer">
@@ -10718,7 +10970,7 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     hasLoadedActiveChatMessages = false;
     const messagesContainer = document.getElementById('chat-messages');
     if (messagesContainer) {
-        messagesContainer.innerHTML = '<em>Nachrichten werden geladen …</em>';
+        messagesContainer.innerHTML = '<p class="chat-timeline-state" role="status">Nachrichten werden geladen …</p>';
         messagesContainer.scrollTop = 0;
     }
     updateChatScrollButton();
@@ -10730,8 +10982,10 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     setMobileChatOpen(true);
 
     document.querySelectorAll('.chat-room-item').forEach(el => {
-        if (el.dataset.roomId === roomId) el.classList.add('active');
-        else el.classList.remove('active');
+        const isActive = el.dataset.roomId === roomId;
+        el.classList.toggle('active', isActive);
+        if (isActive) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
     });
 
     const settingsBtn = document.getElementById('toggle-chat-settings-btn');
@@ -10772,7 +11026,11 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
             console.error(`Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
             hasLoadedActiveChatMessages = true;
             if (!activeChatMessages.length && messagesContainer) {
-                messagesContainer.innerText = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+                const errorState = document.createElement('p');
+                errorState.className = 'chat-timeline-state';
+                errorState.setAttribute('role', 'status');
+                errorState.textContent = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+                messagesContainer.replaceChildren(errorState);
             }
             setChatInputStatus(`Nachrichten konnten nicht geladen werden: ${error.message}`);
         }
