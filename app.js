@@ -58,11 +58,14 @@ document.getElementById('download-app-update-btn')?.addEventListener('click', as
         if (Capacitor.isNativePlatform()) {
             const update = await checkForNativeAppUpdate({
                 installedVersion: __HUETTENPORTAL_APP_VERSION__,
+                fallbackToLatestDownload: true,
                 onNoUpdate: ({ reason, release, installedVersion }) => {
                     if (!status) return;
                     status.textContent = reason === 'missing-apk'
                         ? `Im GitHub-Release ${release?.tag_name || ''} ist noch keine APK verfügbar.`
-                        : `Keine neuere APK verfügbar. Installierte Version: ${installedVersion}.`;
+                        : reason === 'release-check-failed'
+                            ? 'Die Version konnte nicht geprüft werden; der direkte APK-Download wurde abgebrochen.'
+                            : `Keine neuere APK verfügbar. Installierte Version: ${installedVersion}.`;
                 },
                 onError: error => {
                     if (status) status.textContent = `Updateprüfung fehlgeschlagen: ${error.message}`;
@@ -71,7 +74,9 @@ document.getElementById('download-app-update-btn')?.addEventListener('click', as
             if (update && !update.downloadStarted && status) {
                 status.textContent = `Version ${update.version} ist verfügbar. Bestätige den Android-Installationsdialog, um fortzufahren.`;
             } else if (update?.downloadStarted && status) {
-                status.textContent = `HüttenPortal ${update.version} wurde an den Android-Installer übergeben.`;
+                status.textContent = update.version
+                    ? `HüttenPortal ${update.version} wird heruntergeladen. Android öffnet den Installer nach Abschluss.`
+                    : 'Der direkte APK-Download wurde gestartet. Android öffnet den Installer nach Abschluss.';
             }
         } else {
             window.location.assign(LATEST_APK_DOWNLOAD_URL);
@@ -1586,6 +1591,72 @@ const tabEventRequestsContent = document.getElementById('tab-event-requests-cont
 const tabHelpContent = document.getElementById('tab-help-content');
 const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
 
+const settingsPanels = [...document.querySelectorAll('[data-settings-panel]')];
+const settingsOverview = document.getElementById('settings-overview');
+const settingsDetail = document.getElementById('settings-detail');
+const settingsDetailTitle = document.getElementById('settings-detail-title');
+const settingsDetailDescription = document.getElementById('settings-detail-description');
+const settingsBackButton = document.getElementById('settings-back-btn');
+const settingsSearchInput = document.getElementById('settings-search-input');
+const settingsMenuList = document.querySelector('.settings-menu-list');
+const settingsSearchItems = [...document.querySelectorAll('[data-settings-open]')];
+const settingsSearchStatus = document.getElementById('settings-search-status');
+let lastOpenedSettingsItem = null;
+
+function normalizeSettingsSearchText(value) {
+    return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/ß/g, 'ss').toLocaleLowerCase('de').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function openSettingsDetail(item, moveFocus = true) {
+    const panel = settingsPanels.find(candidate => candidate.dataset.settingsPanel === item.dataset.settingsOpen);
+    if (!panel) return;
+
+    lastOpenedSettingsItem = item;
+    settingsSearchItems.forEach(menuItem => menuItem.setAttribute('aria-expanded', String(menuItem === item)));
+    settingsPanels.forEach(candidate => candidate.classList.toggle('hidden', candidate !== panel));
+    settingsDetailTitle.textContent = item.dataset.settingsTitle;
+    settingsDetailDescription.textContent = item.dataset.settingsDescription;
+    settingsOverview.classList.add('hidden');
+    settingsDetail.classList.remove('hidden');
+    if (moveFocus) settingsBackButton.focus();
+}
+
+function closeSettingsDetail(moveFocus = false) {
+    settingsDetail.classList.add('hidden');
+    settingsOverview.classList.remove('hidden');
+    settingsPanels.forEach(panel => panel.classList.add('hidden'));
+    settingsSearchItems.forEach(item => item.setAttribute('aria-expanded', 'false'));
+    if (moveFocus) (lastOpenedSettingsItem || settingsSearchInput).focus();
+}
+
+settingsSearchItems.forEach(item => item.addEventListener('click', () => openSettingsDetail(item)));
+settingsBackButton?.addEventListener('click', () => closeSettingsDetail(true));
+settingsSearchInput?.addEventListener('input', () => {
+    const terms = normalizeSettingsSearchText(settingsSearchInput.value).trim().split(/\s+/).filter(Boolean);
+    let visibleCount = 0;
+
+    settingsSearchItems.forEach(item => {
+        const panel = settingsPanels.find(candidate => candidate.dataset.settingsPanel === item.dataset.settingsOpen);
+        const placeholders = [...(panel?.querySelectorAll('input[placeholder], textarea[placeholder]') || [])]
+            .map(field => field.getAttribute('placeholder'))
+            .join(' ');
+        const searchableText = normalizeSettingsSearchText(`${item.textContent} ${item.dataset.settingsDescription} ${panel?.textContent} ${placeholders}`);
+        const compactSearchText = searchableText.replace(/\s+/g, '');
+        const matches = terms.every(term => searchableText.includes(term) || compactSearchText.includes(term));
+        item.classList.toggle('hidden', !matches);
+        if (matches) visibleCount += 1;
+    });
+
+    settingsMenuList?.classList.toggle('hidden', terms.length > 0 && visibleCount === 0);
+    if (settingsSearchStatus) {
+        settingsSearchStatus.classList.toggle('hidden', terms.length === 0 || visibleCount > 0);
+        settingsSearchStatus.textContent = terms.length > 0 && visibleCount === 0
+            ? 'Keine passenden Einstellungen gefunden.'
+            : '';
+    }
+});
+
 function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('[data-menu-tab]').forEach(button => button.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(button => button.classList.remove('active'));
@@ -3076,6 +3147,11 @@ function initializeAppHistoryNavigation() {
         });
         window.addEventListener('huettenportal:android-back', event => {
             const appVisible = Boolean(appSection && !appSection.classList.contains('hidden'));
+            if (appVisible && currentAppTab === 'profile' && settingsDetail && !settingsDetail.classList.contains('hidden')) {
+                event.preventDefault();
+                closeSettingsDetail(true);
+                return;
+            }
             const dialogOpen = Boolean(
                 document.querySelector('dialog[open], .modal-overlay:not(.hidden)') ||
                 (assistantModal && !assistantModal.classList.contains('hidden')) ||

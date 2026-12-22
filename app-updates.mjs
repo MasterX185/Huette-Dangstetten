@@ -95,12 +95,31 @@ export async function checkForNativeAppUpdate({
     fetchImpl = globalThis.fetch,
     confirmUpdate = message => globalThis.window?.confirm?.(message) === true,
     installUpdate = url => APP_UPDATE_PLUGIN.downloadAndInstall({ url }),
+    fallbackToLatestDownload = false,
     onNoUpdate = () => {},
     onError = error => console.warn("HüttenPortal-Updateprüfung fehlgeschlagen:", error)
 } = {}) {
-    if (!isNative || typeof fetchImpl !== "function") return null;
+    if (!isNative) return null;
     try {
-        const release = await fetchLatestRelease(fetchImpl);
+        let release;
+        try {
+            if (typeof fetchImpl !== "function") throw new Error("Der Android-Release kann ohne Netzwerk nicht geprüft werden.");
+            release = await fetchLatestRelease(fetchImpl);
+        } catch (error) {
+            if (!fallbackToLatestDownload) throw error;
+            if (!confirmUpdate("Die neueste Version konnte nicht geprüft werden. Soll der APK-Download trotzdem direkt gestartet werden?")) {
+                onNoUpdate({ reason: "release-check-failed", error, installedVersion });
+                return null;
+            }
+            await installUpdate(LATEST_APK_DOWNLOAD_URL);
+            return {
+                version: null,
+                downloadUrl: LATEST_APK_DOWNLOAD_URL,
+                releaseUrl: LATEST_RELEASE_PAGE,
+                downloadStarted: true,
+                fallbackDownload: true
+            };
+        }
         const update = getAvailableAppUpdate(release, installedVersion);
         if (!update) {
             const comparison = compareReleaseVersions(release?.tag_name, installedVersion);
