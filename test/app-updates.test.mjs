@@ -113,6 +113,35 @@ test('prompts native installs and starts download only after user confirmation',
     assert.equal(requestedUrl, latestRelease.assets[0].browser_download_url);
 });
 
+test('falls back to the stable APK URL in the native app when GitHub release metadata cannot be fetched', async () => {
+    let requestedUrl = '';
+    let prompt = '';
+    const result = await checkForNativeAppUpdate({
+        isNative: true,
+        fallbackToLatestDownload: true,
+        fetchImpl: async () => { throw new TypeError('Failed to fetch'); },
+        confirmUpdate: message => { prompt = message; return true; },
+        installUpdate: async url => { requestedUrl = url; }
+    });
+
+    assert.equal(result.downloadStarted, true);
+    assert.equal(result.fallbackDownload, true);
+    assert.match(prompt, /direkt/i);
+    assert.equal(requestedUrl, LATEST_APK_DOWNLOAD_URL);
+
+    let declinedReason = '';
+    const declined = await checkForNativeAppUpdate({
+        isNative: true,
+        fallbackToLatestDownload: true,
+        fetchImpl: async () => { throw new TypeError('Failed to fetch'); },
+        confirmUpdate: () => false,
+        installUpdate: async () => assert.fail('Download must not start without confirmation'),
+        onNoUpdate: ({ reason }) => { declinedReason = reason; }
+    });
+    assert.equal(declined, null);
+    assert.equal(declinedReason, 'release-check-failed');
+});
+
 test('reports when the latest release has no APK or no newer version', async () => {
     const reasons = [];
     await checkForNativeAppUpdate({
