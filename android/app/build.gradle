@@ -8,7 +8,7 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 def packageMetadata = new groovy.json.JsonSlurper().parse(rootProject.file("../package.json"))
 def appVersion = project.findProperty("appVersion") ?: System.getenv("HUETTENPORTAL_APP_VERSION") ?: packageMetadata.version
-def appVersionCode = project.findProperty("appVersionCode") ?: System.getenv("HUETTENPORTAL_APP_VERSION_CODE") ?: "1"
+def appVersionCode = project.findProperty("appVersionCode") ?: System.getenv("HUETTENPORTAL_APP_VERSION_CODE") ?: "60201"
 def releaseKeystore = System.getenv("ANDROID_KEYSTORE_FILE")
 def releaseSigningConfigured = releaseKeystore && System.getenv("ANDROID_KEYSTORE_PASSWORD") &&
     System.getenv("ANDROID_KEY_ALIAS") && System.getenv("ANDROID_KEY_PASSWORD")

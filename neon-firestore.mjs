@@ -238,11 +238,18 @@ export async function syncPendingWrites(firestore) {
     try {
         const pending = await getPendingMutations(uid);
         for (const mutation of pending) {
-            if (!["pending", "sending"].includes(mutation.status)) continue;
+            const retryableBlocked = mutation.status === "blocked" && (
+                mutation.lastStatus >= 500 ||
+                mutation.lastError === "Datenbankanfrage fehlgeschlagen" ||
+                /\(HTTP 5\d\d\)/.test(mutation.lastError || "") ||
+                mutation.lastError?.includes("0007_offline_mutation_receipts.sql")
+            );
+            if (!["pending", "sending"].includes(mutation.status) && !retryableBlocked) continue;
             await updatePendingMutation(uid, mutation.requestId, {
                 status: "sending",
                 attempts: (mutation.attempts || 0) + 1,
-                lastError: ""
+                lastError: "",
+                lastStatus: null
             });
             try {
                 await databaseRequest(config, mutation.payload, { allowQueue: false });
@@ -254,10 +261,11 @@ export async function syncPendingWrites(firestore) {
                     paths: mutationPaths(mutation.payload)
                 });
             } catch (error) {
-                const blocked = error?.status >= 400 && ![408, 429].includes(error.status);
+                const blocked = error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
                 await updatePendingMutation(uid, mutation.requestId, {
                     status: blocked ? "blocked" : "pending",
-                    lastError: error.message || "Synchronisierung fehlgeschlagen"
+                    lastError: error.message || "Synchronisierung fehlgeschlagen",
+                    lastStatus: Number.isInteger(error?.status) ? error.status : null
                 });
                 if (blocked) dispatchPortalEvent("portal:write-blocked", { uid, requestId: mutation.requestId, error: error.message });
                 break;

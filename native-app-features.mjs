@@ -4,6 +4,16 @@ export function mergePushToken(existingTokens, token, maxTokens = 10) {
     return [token, ...tokens.filter(value => typeof value === 'string' && value !== token)].slice(0, maxTokens);
 }
 
+export function getAppBackAction({ appVisible, historyState, menuOpen, dialogOpen, currentTab, mobileChatOpen }) {
+    if (historyState?.huettenPortal && historyState.overlay) return 'history';
+    if (dialogOpen) return 'close-dialog';
+    if (!appVisible) return 'delegate';
+    if (menuOpen) return 'close-menu';
+    if (currentTab !== 'home') return 'history';
+    if (mobileChatOpen) return 'close-chat';
+    return 'delegate';
+}
+
 export function getSafeNotificationUrl(path, baseHref) {
     try {
         const baseUrl = new URL(baseHref);

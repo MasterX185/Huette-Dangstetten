@@ -1,11 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+    getAppBackAction,
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
     mergePushToken,
     registerNativePushNotifications
 } from '../native-app-features.mjs';
+
+test('uses browser history when Android back is pressed from a non-home tab', () => {
+    assert.equal(getAppBackAction({
+        appVisible: true,
+        historyState: { huettenPortal: true, tab: 'chat', overlay: null },
+        currentTab: 'chat'
+    }), 'history');
+});
+
+test('delegates Android back to the native activity when the app has nothing to close', () => {
+    assert.equal(getAppBackAction({
+        appVisible: true,
+        historyState: { huettenPortal: true, tab: 'home', overlay: null },
+        currentTab: 'home'
+    }), 'delegate');
+});
+
+test('closes a dialog before leaving an unauthenticated screen', () => {
+    assert.equal(getAppBackAction({
+        appVisible: false,
+        dialogOpen: true
+    }), 'close-dialog');
+});
 
 test('merges push tokens without duplicates and keeps the newest tokens', () => {
     assert.deepEqual(mergePushToken(['old', 'current'], 'current'), ['current', 'old']);

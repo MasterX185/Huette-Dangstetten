@@ -566,7 +566,7 @@
                         <li><strong>Mac:</strong> Öffne Kalender → „Ablage“ → „Neues Kalenderabonnement“, füge den Link ein und wähle „Abonnieren“.</li>
                     </ol>
                 </details>
-                <p class="calendar-feed-instructions-note">Kalenderdienste aktualisieren abonnierte Termine regelmäßig, nicht zwingend sofort. Der persönliche Link ist vertraulich und gewährt Zugriff auf die für dich sichtbaren Termine.</p>
+                <p class="calendar-feed-instructions-note">Kalenderdienste aktualisieren abonnierte Termine regelmäßig, nicht zwingend sofort. Der Feed bittet um Aktualisierung alle 15 Minuten; Google kann den Abrufzeitpunkt trotzdem selbst festlegen. Der persönliche Link ist vertraulich und gewährt Zugriff auf die für dich sichtbaren Termine.</p>
                 <p class="calendar-feed-warning">Beim Erneuern wird der vorherige Link sofort ungültig. Wer einen alten Link kennt, verliert dadurch den Zugriff.</p>
             </div>
         </section>
@@ -1379,6 +1379,11 @@
     <form method="dialog" style="display:flex; justify-content:flex-end; margin-top:16px;">
         <button class="btn-primary" type="submit">Alles klar</button>
     </form>
+</dialog>
+
+<dialog id="chat-image-viewer" class="chat-image-viewer" aria-label="Chatbild vergrößert">
+    <button id="chat-image-viewer-close" class="chat-image-viewer-close" type="button" aria-label="Bild schließen">×</button>
+    <img id="chat-image-viewer-image" alt="">
 </dialog>
 
 <!-- Nicht-blockierendes Toast-Feedback -->

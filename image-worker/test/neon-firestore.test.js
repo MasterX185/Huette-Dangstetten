@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import "fake-indexeddb/auto";
-import { clearOfflineUserCache, getPendingMutationCount, getPendingMutations } from "../../offline-data-cache.mjs";
+import {
+    clearOfflineUserCache,
+    enqueuePendingMutation,
+    getPendingMutationCount,
+    getPendingMutations,
+    updatePendingMutation
+} from "../../offline-data-cache.mjs";
 import {
     collection,
     deleteDoc,
@@ -524,6 +530,66 @@ test("keeps snapshot listeners alive across temporary network errors", async () 
         unsubscribe();
         globalThis.setTimeout = originalSetTimeout;
         Object.defineProperty(globalThis, "navigator", { configurable: true, value: originalNavigator });
+        restoreFetch();
+    }
+});
+
+test("keeps queued writes retryable after a server error", async () => {
+    let serverAvailable = false;
+    const restoreFetch = replaceFetch(async () => serverAvailable
+        ? new Response(JSON.stringify({ committed: true }), { status: 200 })
+        : new Response(JSON.stringify({ error: "Datenbankanfrage fehlgeschlagen" }), { status: 500 }));
+
+    try {
+        const uid = "retry-server-error-user";
+        const db = makeFirestore(uid);
+        await setDoc(doc(db, "users", "retry-me"), { name: "Retry" });
+
+        assert.equal(await syncPendingWrites(db), 0);
+        const pending = await getPendingMutations(uid);
+        assert.equal(pending.length, 1);
+        assert.equal(pending[0].status, "pending");
+        assert.equal(pending[0].lastStatus, 500);
+
+        serverAvailable = true;
+        assert.equal(await syncPendingWrites(db), 1);
+        assert.equal(await getPendingMutationCount(uid), 0);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("retries legacy blocked queue entries created by a server error", async () => {
+    const restoreFetch = replaceFetch(async () => new Response(JSON.stringify({ committed: true }), { status: 200 }));
+
+    try {
+        const uid = "retry-legacy-server-error-user";
+        const db = makeFirestore(uid);
+        const payload = {
+            action: "write",
+            requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            write: { type: "set", path: "users/retry-legacy", data: { name: "Retry" } }
+        };
+        const missingMigrationPayload = {
+            action: "write",
+            requestId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            write: { type: "set", path: "users/retry-migration", data: { name: "Retry" } }
+        };
+        await enqueuePendingMutation(uid, payload);
+        await updatePendingMutation(uid, payload.requestId, {
+            status: "blocked",
+            lastError: "Datenbankanfrage fehlgeschlagen"
+        });
+        await enqueuePendingMutation(uid, missingMigrationPayload);
+        await updatePendingMutation(uid, missingMigrationPayload.requestId, {
+            status: "blocked",
+            lastStatus: 412,
+            lastError: "Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql anwenden."
+        });
+
+        assert.equal(await syncPendingWrites(db), 2);
+        assert.equal(await getPendingMutationCount(uid), 0);
+    } finally {
         restoreFetch();
     }
 });

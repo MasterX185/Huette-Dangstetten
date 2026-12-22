@@ -1323,7 +1323,9 @@ async function buildCalendarFeed(items) {
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
         "X-WR-CALNAME:Hüttenportal",
-        "X-WR-TIMEZONE:Europe/Zurich"
+        "X-WR-TIMEZONE:Europe/Zurich",
+        "REFRESH-INTERVAL;VALUE=DURATION:PT15M",
+        "X-PUBLISHED-TTL:PT15M"
     ];
     for (const item of items.slice(0, 10000)) {
         const eventLines = await calendarFeedEvent(item);
@@ -2503,6 +2505,12 @@ async function handleEventRequest(request, env) {
     throw new Error("Unbekannte Anfrage.");
 }
 
+function isMissingMutationReceiptMigration(error) {
+    const detail = `${error?.message || ""} ${error?.cause?.message || ""}`;
+    return ["42P01", "42883"].includes(error?.code || error?.cause?.code) &&
+        /portal_mutation_receipts|portal_apply_idempotent_document_writes/i.test(detail);
+}
+
 export async function handlePortalDatabase(request, env, authenticatedUser, createStore = getPortalStore) {
     const rawBody = await request.text();
     if (new TextEncoder().encode(rawBody).byteLength > 1_500_000) {
@@ -2696,6 +2704,9 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
         }
         return json({ committed: true }, 200, request, env);
     } catch (error) {
+        if (body?.requestId && isMissingMutationReceiptMigration(error)) {
+            return json({ error: "Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql auf den verwendeten Neon-Branch anwenden." }, 412, request, env);
+        }
         const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);
         return json({ error: status >= 500 ? "Datenbankanfrage fehlgeschlagen" : error.message }, status, request, env);
     }
