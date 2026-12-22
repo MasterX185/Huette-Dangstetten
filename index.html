@@ -991,7 +991,13 @@
                 <div id="profile-settings-overview">
                 <div class="settings-section">
                     <h4 class="settings-title">KI-Assistent</h4>
-                    <p class="settings-hint">Optional und standardmäßig aus: Bei Statistikfragen werden deine eigenen Kennzahlen und anonyme Portal-Gesamtsummen an Gemini gesendet; Admins können zusätzlich eine Mitglieder-Topliste erhalten. Bei Fragen zur App kommen passende Auszüge aus Hilfe und Wiki hinzu. Mit deiner Einwilligung werden außerdem die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen übermittelt. Medien und Profil-E-Mail-Adressen als Datenfelder werden nicht übermittelt.</p>
+                    <p class="settings-hint">Mit der Datenbank-Freigabe durchsucht der Assistent passende Einträge aus allen Bereichen, die dein Konto lesen darf. Bei Statistikfragen werden passende Kennzahlen und bei Admins Lager-/Buchungsdaten übermittelt. Profil-E-Mail-Adressen, Telefonnummern, Zugangsdaten und Medienlinks werden herausgefiltert. Chatnachrichten und Einladungen haben eine separate Freigabe.</p>
+                    <label class="notification-option">
+                        <input type="checkbox" id="assistant-portal-context-enabled">
+                        <span>Passende Informationen aus der zugänglichen Portal-Datenbank an Gemini senden</span>
+                    </label>
+                    <span id="assistant-portal-context-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
+                    <p class="settings-hint" style="margin-top:12px;">Die Freigabe unten steuert zusätzlich die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen.</p>
                     <label class="notification-option">
                         <input type="checkbox" id="assistant-chat-context-enabled">
                         <span>Chat- und Einladungs-Kontext an Gemini senden</span>
@@ -1029,7 +1035,7 @@
                         <div><h4 id="profile-avatar-submenu-title">Avatar gestalten</h4><p>Wähle ein Merkmal aus und sieh dir die Vorschau direkt an.</p></div>
                     </div>
                     <div class="settings-section profile-avatar-submenu-section">
-                        <p class="settings-hint">Kombiniere vier Farbpaletten mit jeweils 100 Tönen und vielen Frisuren, Augen, Bärten, Kleidungsstilen und Accessoires. Die kleinen Avatare zeigen jede Auswahl direkt; die große Vorschau enthält deine komplette Kombination.</p>
+                        <p class="settings-hint">Gestalte zehn Bereiche mit jeweils 100 Farben und wähle aus vielen Frisuren, Gesichtsformen, Ausdrücken, Kleidungsstilen und Accessoires. Die kleinen Avatare zeigen jede Auswahl direkt; die große Vorschau enthält deine komplette Kombination.</p>
                         <div class="profile-avatar-editor">
                             <div id="profile-avatar-preview" class="profile-avatar-preview" role="img" aria-label="Live-Vorschau deines Avatars"></div>
                             <div class="profile-avatar-fields">
@@ -1049,6 +1055,21 @@
                                         <div class="profile-avatar-swatches" data-profile-avatar-swatches="hairColor" role="group" aria-label="100 Haarfarben auswählen"></div>
                                     </details>
                                 </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="eyebrowColor">
+                                    <label for="profile-avatar-eyebrow-color">Augenbrauenfarbe</label>
+                                    <input id="profile-avatar-eyebrow-color" type="color" value="#40291f" aria-label="Eigene Augenbrauenfarbe wählen">
+                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="eyebrowColor" role="group" aria-label="100 Augenbrauenfarben auswählen"></div></details>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="eyeColor">
+                                    <label for="profile-avatar-eye-color">Augenfarbe</label>
+                                    <input id="profile-avatar-eye-color" type="color" value="#30282a" aria-label="Eigene Augenfarbe wählen">
+                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="eyeColor" role="group" aria-label="100 Augenfarben auswählen"></div></details>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="facialHairColor">
+                                    <label for="profile-avatar-facial-hair-color">Bartfarbe</label>
+                                    <input id="profile-avatar-facial-hair-color" type="color" value="#40291f" aria-label="Eigene Bartfarbe wählen">
+                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="facialHairColor" role="group" aria-label="100 Bartfarben auswählen"></div></details>
+                                </div>
                                 <div class="profile-avatar-option-field">
                                     <span class="profile-avatar-field-label">Frisur</span>
                                     <select id="profile-avatar-hairstyle" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
@@ -1062,6 +1083,11 @@
                                         <div class="profile-avatar-swatches" data-profile-avatar-swatches="outfitColor" role="group" aria-label="100 Kleidungsfarben auswählen"></div>
                                     </details>
                                 </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="accessoryColor">
+                                    <label for="profile-avatar-accessory-color">Accessoirefarbe</label>
+                                    <input id="profile-avatar-accessory-color" type="color" value="#e3b744" aria-label="Eigene Accessoirefarbe wählen">
+                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="accessoryColor" role="group" aria-label="100 Accessoirefarben auswählen"></div></details>
+                                </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="backgroundColor">
                                     <label for="profile-avatar-background-color">Hintergrundfarbe</label>
                                     <input id="profile-avatar-background-color" type="color" value="#ffb366" aria-label="Eigene Hintergrundfarbe wählen">
@@ -1069,6 +1095,16 @@
                                         <summary>100 Hintergrundfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
                                         <div class="profile-avatar-swatches" data-profile-avatar-swatches="backgroundColor" role="group" aria-label="100 Hintergrundfarben auswählen"></div>
                                     </details>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="noseColor">
+                                    <label for="profile-avatar-nose-color">Nasenfarbe</label>
+                                    <input id="profile-avatar-nose-color" type="color" value="#a56d56" aria-label="Eigene Nasenfarbe wählen">
+                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="noseColor" role="group" aria-label="100 Nasenfarben auswählen"></div></details>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="mouthColor">
+                                    <label for="profile-avatar-mouth-color">Mundfarbe</label>
+                                    <input id="profile-avatar-mouth-color" type="color" value="#9b4e50" aria-label="Eigene Mundfarbe wählen">
+                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="mouthColor" role="group" aria-label="100 Mundfarben auswählen"></div></details>
                                 </div>
                                 <div class="profile-avatar-option-field">
                                     <span class="profile-avatar-field-label">Augen</span>
@@ -1089,6 +1125,26 @@
                                     <span class="profile-avatar-field-label">Accessoire</span>
                                     <select id="profile-avatar-accessory" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
                                     <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="accessory" role="group" aria-label="Accessoire auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Gesichtsform</span>
+                                    <select id="profile-avatar-face-shape" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="faceShape" role="group" aria-label="Gesichtsform auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Augenbrauen</span>
+                                    <select id="profile-avatar-eyebrow-style" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="eyebrowStyle" role="group" aria-label="Augenbrauenform auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Nase</span>
+                                    <select id="profile-avatar-nose-style" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="noseStyle" role="group" aria-label="Nasenform auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Mund &amp; Ausdruck</span>
+                                    <select id="profile-avatar-mouth-style" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="mouthStyle" role="group" aria-label="Mund und Ausdruck auswählen"></div>
                                 </div>
                             </div>
                         </div>

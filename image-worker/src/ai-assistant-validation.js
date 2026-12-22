@@ -1,3 +1,9 @@
+import {
+    isValidProfileAvatarConfig,
+    PROFILE_AVATAR_COLOR_FIELD_NAMES,
+    PROFILE_AVATAR_OPTION_VALUES
+} from "./portal-policy.js";
+
 function aiText(value, maxLength) {
     return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
 }
@@ -10,6 +16,8 @@ export const AI_ALLOWED_DESIGNS = [
     "highcontrast", "compact", "cyberpunk", "clay", "swiss", "sketchbook",
     "gallery"
 ];
+export const AI_AVATAR_OPTION_VALUES = PROFILE_AVATAR_OPTION_VALUES;
+export const AI_AVATAR_COLOR_FIELDS = PROFILE_AVATAR_COLOR_FIELD_NAMES;
 
 const AI_DESIGN_ALIASES = {
     forest: ["wald"],
@@ -40,7 +48,36 @@ function normalizeAiText(value) {
 }
 
 export function canUseAiAdminContext(profile) {
-    return profile?.role === "admin";
+    return profile?.role === "admin" && profile?.assistantPortalContextEnabled === true;
+}
+
+export function validateAiSettingAction(setting, value, isAdmin = false) {
+    if (setting === "design" && typeof value === "string" && AI_ALLOWED_DESIGNS.includes(value)) {
+        return { setting, value };
+    }
+    if (setting === "theme" && ["light", "dark"].includes(value)) {
+        return { setting, value };
+    }
+    if (["bottomNavigation", "emailNotifications", "pushNotifications"].includes(setting) && typeof value === "boolean") {
+        return { setting, value };
+    }
+    if (setting === "bottomNavigationItems" &&
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.length <= 11 &&
+        value.every(item => typeof item === "string" && [
+            "home", "invite", "chat", "blog", "gallery", "leaderboard",
+            "members", "profile", "hut-tasks", "event-requests",
+            "admin-panel", "help"
+        ].includes(item)) &&
+        new Set(value).size === value.length &&
+        (isAdmin || !value.some(item => ["event-requests", "admin-panel"].includes(item)))) {
+        return { setting, value };
+    }
+    if (setting === "avatarConfig" && isValidProfileAvatarConfig(value)) {
+        return { setting, value: Object.fromEntries(Object.entries(value)) };
+    }
+    return null;
 }
 
 const PERSONAL_STATISTIC_FIELDS = [

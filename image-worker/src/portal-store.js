@@ -167,6 +167,24 @@ export function createPortalStore(env, createSql = neon) {
             return rows.map(mapDocument);
         },
 
+        async listSubcollectionDocuments(rootCollection, subcollection, limit = MAX_COLLECTION_SIZE) {
+            if (typeof rootCollection !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(rootCollection) ||
+                typeof subcollection !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(subcollection)) {
+                throw new TypeError("Ungültiger Unterbereich");
+            }
+            if (!Number.isInteger(limit) || limit < 1 || limit > MAX_COLLECTION_SIZE) {
+                throw new RangeError(`limit muss zwischen 1 und ${MAX_COLLECTION_SIZE} liegen`);
+            }
+            const rows = await sql.query(
+                `SELECT ${DOCUMENT_COLUMNS} FROM portal_documents
+                 WHERE collection_path LIKE $1 AND array_length(string_to_array(collection_path, '/'), 1) = 3
+                    AND split_part(collection_path, '/', 1) = $2 AND split_part(collection_path, '/', 3) = $3
+                 ORDER BY collection_path ASC, document_id ASC LIMIT $4`,
+                [`${rootCollection}/%/${subcollection}`, rootCollection, subcollection, limit]
+            );
+            return rows.map(mapDocument);
+        },
+
         async getCollectionRevision(collectionPath) {
             normalizeCollectionPath(collectionPath);
             const rows = await sql.query(

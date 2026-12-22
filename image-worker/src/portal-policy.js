@@ -1,7 +1,7 @@
 const USER_UPDATE_FIELDS = new Set([
     "name", "email", "notificationPreferences", "pushPreferences", "pushTokens",
     "photoURL", "avatarConfig", "design", "bottomNavigation", "bottomNavigationItems",
-    "assistantChatContextEnabled", "onboardingCompleted"
+    "assistantChatContextEnabled", "assistantPortalContextEnabled", "onboardingCompleted"
 ]);
 
 const NAVIGATION_ITEMS = new Set([
@@ -20,23 +20,44 @@ const DESIGNS = new Set([
 const PROFILE_AVATAR_CONFIG_OPTIONS = Object.freeze({
     skinTone: new Set(["fair", "warm", "olive", "deep", "dark"]),
     hairColor: new Set(["black", "brown", "blonde", "auburn", "silver"]),
-    hairstyle: new Set(["short", "long", "curly", "bun", "wavy", "ponytail", "braids", "mohawk", "bob", "afro", "sidepart", "buzzcut"]),
+    eyebrowColor: new Set(["brown"]),
+    eyeColor: new Set(["brown"]),
+    facialHairColor: new Set(["brown"]),
+    hairstyle: new Set(["short", "long", "curly", "bun", "wavy", "ponytail", "braids", "mohawk", "bob", "afro", "sidepart", "buzzcut", "spiky", "twin-buns", "undercut", "locs", "fringe", "shoulder", "pixie", "braided-bun"]),
     outfitColor: new Set(["forest", "blue", "red", "purple", "yellow"]),
+    accessoryColor: new Set(["gold"]),
     backgroundColor: new Set(["sky", "pink", "mint", "sunset", "lavender"]),
+    noseColor: new Set(["natural"]),
+    mouthColor: new Set(["rose"]),
     accessory: new Set([
         "none", "glasses", "round-glasses", "sunglasses", "cap", "beanie", "headphones", "flower", "earrings",
-        "scarf", "bowtie", "bandana", "crown", "headband", "monocle", "mask", "helmet", "leaf-crown"
+        "scarf", "bowtie", "bandana", "crown", "headband", "monocle", "mask", "helmet", "leaf-crown", "bow",
+        "star-clip", "earmuffs", "flower-crown", "necklace", "piercing", "badge"
     ]),
-    eyeStyle: new Set(["normal", "round", "happy", "wink", "sleepy", "sparkle"]),
-    facialHair: new Set(["none", "stubble", "moustache", "beard", "goatee"]),
-    clothingStyle: new Set(["shirt", "hoodie", "jacket", "sweater", "overalls", "outdoor", "uniform"])
+    eyeStyle: new Set(["normal", "round", "happy", "wink", "sleepy", "sparkle", "wide", "lashes", "closed", "star"]),
+    facialHair: new Set(["none", "stubble", "moustache", "beard", "goatee", "handlebar", "chinstrap", "soulpatch", "long-beard"]),
+    clothingStyle: new Set(["shirt", "hoodie", "jacket", "sweater", "overalls", "outdoor", "uniform", "tuxedo", "dress", "tanktop", "polo", "raincoat", "vest", "kimono"]),
+    faceShape: new Set(["oval", "round", "square", "heart", "long"]),
+    eyebrowStyle: new Set(["natural", "soft", "arched", "bold", "thin"]),
+    noseStyle: new Set(["soft", "button", "long", "wide", "none"]),
+    mouthStyle: new Set(["smile", "grin", "neutral", "frown", "open", "laugh", "pout"])
 });
 
 const PROFILE_AVATAR_CONFIG_FIELDS = Object.keys(PROFILE_AVATAR_CONFIG_OPTIONS);
 const PROFILE_AVATAR_REQUIRED_FIELDS = new Set([
     "skinTone", "hairColor", "hairstyle", "outfitColor", "backgroundColor", "accessory"
 ]);
-const PROFILE_AVATAR_COLOR_FIELDS = new Set(["skinTone", "hairColor", "outfitColor", "backgroundColor"]);
+const PROFILE_AVATAR_COLOR_FIELDS = new Set([
+    "skinTone", "hairColor", "eyebrowColor", "eyeColor", "facialHairColor", "outfitColor", "accessoryColor",
+    "backgroundColor", "noseColor", "mouthColor"
+]);
+
+export const PROFILE_AVATAR_OPTION_VALUES = Object.freeze(Object.fromEntries(
+    Object.entries(PROFILE_AVATAR_CONFIG_OPTIONS)
+        .filter(([field]) => !PROFILE_AVATAR_COLOR_FIELDS.has(field))
+        .map(([field, values]) => [field, Object.freeze([...values])])
+));
+export const PROFILE_AVATAR_COLOR_FIELD_NAMES = Object.freeze([...PROFILE_AVATAR_COLOR_FIELDS]);
 
 function deny() {
     throw Object.assign(new Error("Keine Berechtigung für diesen Datenbankzugriff."), { statusCode: 403 });
@@ -81,7 +102,7 @@ function validString(value, minLength = 0, maxLength = 10000) {
     return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
 }
 
-function isValidProfileAvatarConfig(config) {
+export function isValidProfileAvatarConfig(config) {
     if (!isObject(config)) return false;
     const fields = Object.keys(config);
     if (fields.length < PROFILE_AVATAR_REQUIRED_FIELDS.size || fields.length > PROFILE_AVATAR_CONFIG_FIELDS.length ||
@@ -105,10 +126,12 @@ function validBottomNavigationItems(items) {
 function validProfileCreate(data) {
     const allowed = new Set([
         "name", "email", "role", "tags", "design", "notificationPreferences", "pushPreferences",
-        "pushTokens", "bottomNavigation", "bottomNavigationItems", "assistantChatContextEnabled", "onboardingCompleted"
+        "pushTokens", "bottomNavigation", "bottomNavigationItems", "assistantChatContextEnabled",
+        "assistantPortalContextEnabled", "onboardingCompleted"
     ]);
     return data?.role === "user" && Array.isArray(data.tags) && data.tags.length === 0 && hasOnlyKeys(data, allowed) &&
         (!Object.hasOwn(data, "assistantChatContextEnabled") || typeof data.assistantChatContextEnabled === "boolean") &&
+        (!Object.hasOwn(data, "assistantPortalContextEnabled") || typeof data.assistantPortalContextEnabled === "boolean") &&
         (!Object.hasOwn(data, "onboardingCompleted") || typeof data.onboardingCompleted === "boolean") &&
         (!Object.hasOwn(data, "bottomNavigation") || typeof data.bottomNavigation === "boolean") &&
         (!Object.hasOwn(data, "bottomNavigationItems") || (validBottomNavigationItems(data.bottomNavigationItems) && !data.bottomNavigationItems.some(item => ["event-requests", "admin-panel"].includes(item)))) &&
@@ -460,17 +483,22 @@ async function adminStatus(store, user, cache) {
     return profile?.data?.role === "admin";
 }
 
-async function invitationReader(store, invitationId, user, admins) {
+async function cachedDocument(store, path, documents) {
+    if (!documents.has(path)) documents.set(path, await store.get(path));
+    return documents.get(path);
+}
+
+async function invitationReader(store, invitationId, user, admins, documents) {
     if (await adminStatus(store, user, admins)) return true;
-    const invitation = await store.get(`invitations/${invitationId}`);
+    const invitation = await cachedDocument(store, `invitations/${invitationId}`, documents);
     return Boolean(invitation && recipientOfInvitation(invitation.data, user));
 }
 
-async function canAccessChatRoom(store, roomId, user, admins) {
+async function canAccessChatRoom(store, roomId, user, admins, documents) {
     if (roomId === "global") return true;
     if (roomId.startsWith("tag_")) {
         if (await adminStatus(store, user, admins)) return true;
-        const profile = await store.get(`users/${user.uid}`);
+        const profile = await cachedDocument(store, `users/${user.uid}`, documents);
         return Array.isArray(profile?.data?.tags) && profile.data.tags.includes(roomId.slice(4));
     }
     if (!roomId.startsWith("dm_")) return false;
@@ -480,7 +508,7 @@ async function canAccessChatRoom(store, roomId, user, admins) {
     return Boolean(email && (normalizedRoomId.startsWith(`dm_${email}_`) || normalizedRoomId.endsWith(`_${email}`)));
 }
 
-export async function canReadPortalDocument(store, path, document, user, admins = new Map()) {
+export async function canReadPortalDocument(store, path, document, user, admins = new Map(), documents = new Map()) {
     if (!user?.uid) return false;
     const parts = path.split("/");
     const root = parts[0];
@@ -530,19 +558,19 @@ export async function canReadPortalDocument(store, path, document, user, admins 
         return parts[1] === user.uid;
     }
     if (root === "blogs" && parts.length === 4 && ["comments", "reactions"].includes(parts[2])) {
-        return Boolean(await store.get(`blogs/${parts[1]}`));
+        return Boolean(await cachedDocument(store, `blogs/${parts[1]}`, documents));
     }
     if (root === "invitations" && parts.length === 4 && parts[2] === "responses") {
-        return invitationReader(store, parts[1], user, admins);
+        return invitationReader(store, parts[1], user, admins, documents);
     }
     if (root === "hutTasks" && parts.length === 4 && parts[2] === "completions") {
         if (admin) return true;
         if (parts[3] !== user.uid) return false;
-        const task = await store.get(`hutTasks/${parts[1]}`);
+        const task = await cachedDocument(store, `hutTasks/${parts[1]}`, documents);
         return Array.isArray(task?.data?.assignedUserIds) && task.data.assignedUserIds.includes(user.uid);
     }
     if (root === "chats" && parts.length >= 4) {
-        if (!await canAccessChatRoom(store, parts[1], user, admins)) return false;
+        if (!await canAccessChatRoom(store, parts[1], user, admins, documents)) return false;
         const subcollection = parts[2];
         if (subcollection === "messages" && parts.length === 4) return true;
         if (subcollection === "messages" && parts.length === 6 && ["readBy", "reactions"].includes(parts[4])) return true;
@@ -559,6 +587,7 @@ function validProfileUpdate(userId, before, after, user, admin) {
     if (userId !== user.uid || changed.some(key => !USER_UPDATE_FIELDS.has(key))) return false;
     if (changed.includes("onboardingCompleted") && !(before?.onboardingCompleted === false && after.onboardingCompleted === true)) return false;
     if (changed.includes("assistantChatContextEnabled") && typeof after.assistantChatContextEnabled !== "boolean") return false;
+    if (changed.includes("assistantPortalContextEnabled") && typeof after.assistantPortalContextEnabled !== "boolean") return false;
     if (changed.includes("bottomNavigation") && typeof after.bottomNavigation !== "boolean") return false;
     if (changed.includes("bottomNavigationItems") && (!validBottomNavigationItems(after.bottomNavigationItems) || after.bottomNavigationItems.some(item => ["event-requests", "admin-panel"].includes(item)))) return false;
     if (changed.includes("design") && !DESIGNS.has(after.design)) return false;
