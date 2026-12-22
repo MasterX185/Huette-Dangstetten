@@ -82,6 +82,15 @@ jobs:
       - name: Install dependencies
         if: github.event_name == 'release'
         run: npm ci
+      - name: Sync portal assets to Android
+        if: github.event_name == 'release'
+        run: |
+          npm run android:sync
+          test -s android/app/src/main/assets/public/index.html
+          compgen -G 'android/app/src/main/assets/public/assets/*.js' > /dev/null || {
+            echo "Die Web-App wurde nicht in das Android-Projekt synchronisiert." >&2
+            exit 1
+          }
       - name: Build signed Android release
         if: github.event_name == 'release'
         env:
@@ -91,13 +100,21 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          npm run build
           cd android
           ./gradlew --no-daemon \
             -PappVersion="$HUETTENPORTAL_APP_VERSION" \
             -PappVersionCode="${{ steps.release.outputs.version_code }}" \
             assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/HuettenPortal.apk
+          apk_path=app/build/outputs/apk/release/app-release.apk
+          if ! unzip -Z1 "$apk_path" | grep -Fxq 'assets/public/index.html'; then
+            echo "Das Release-APK enthält keine Portal-Startseite." >&2
+            exit 1
+          fi
+          if ! unzip -Z1 "$apk_path" | grep -Eq '^assets/public/assets/[^/]+\.js$'; then
+            echo "Das Release-APK enthält keine Portal-JavaScript-Dateien." >&2
+            exit 1
+          fi
+          cp "$apk_path" app/build/outputs/apk/release/HuettenPortal.apk
       - name: Publish GitHub release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
