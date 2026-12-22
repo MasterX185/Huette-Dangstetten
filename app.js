@@ -52,7 +52,8 @@ import {
     normalizeProfileAvatarConfig,
     PROFILE_AVATAR_COLOR_SWATCHES,
     PROFILE_AVATAR_SELECT_OPTIONS,
-    renderProfileAvatar
+    renderProfileAvatar,
+    shouldSyncProfileAvatarControls
 } from './profile-avatar.mjs';
 
 initializeOfflineStatus();
@@ -399,14 +400,31 @@ function getAvatarMarkup(user, fallback = 'U') {
 const profileAvatarFieldIds = {
     skinTone: 'profile-avatar-skin-tone',
     hairColor: 'profile-avatar-hair-color',
+    eyebrowColor: 'profile-avatar-eyebrow-color',
+    eyeColor: 'profile-avatar-eye-color',
+    facialHairColor: 'profile-avatar-facial-hair-color',
     hairstyle: 'profile-avatar-hairstyle',
     outfitColor: 'profile-avatar-outfit-color',
+    accessoryColor: 'profile-avatar-accessory-color',
     backgroundColor: 'profile-avatar-background-color',
+    noseColor: 'profile-avatar-nose-color',
+    mouthColor: 'profile-avatar-mouth-color',
     accessory: 'profile-avatar-accessory',
     eyeStyle: 'profile-avatar-eye-style',
     facialHair: 'profile-avatar-facial-hair',
-    clothingStyle: 'profile-avatar-clothing-style'
+    clothingStyle: 'profile-avatar-clothing-style',
+    faceShape: 'profile-avatar-face-shape',
+    eyebrowStyle: 'profile-avatar-eyebrow-style',
+    noseStyle: 'profile-avatar-nose-style',
+    mouthStyle: 'profile-avatar-mouth-style'
 };
+
+let profileAvatarEditorDirty = false;
+let profileAvatarEditorUserId = null;
+
+function markProfileAvatarEditorDirty() {
+    profileAvatarEditorDirty = true;
+}
 
 Object.entries(PROFILE_AVATAR_SELECT_OPTIONS).forEach(([field, options]) => {
     const select = document.getElementById(profileAvatarFieldIds[field]);
@@ -498,6 +516,10 @@ function renderProfileAvatarEditorPreview() {
 }
 
 function syncProfileAvatarControls(config) {
+    const userId = auth.currentUser?.uid || null;
+    if (!shouldSyncProfileAvatarControls(profileAvatarEditorDirty, profileAvatarEditorUserId, userId)) return;
+    profileAvatarEditorUserId = userId;
+    profileAvatarEditorDirty = false;
     const avatar = normalizeProfileAvatarConfig(config);
     Object.entries(profileAvatarFieldIds).forEach(([field, id]) => {
         const select = document.getElementById(id);
@@ -508,8 +530,14 @@ function syncProfileAvatarControls(config) {
 
 Object.values(profileAvatarFieldIds).forEach(id => {
     const control = document.getElementById(id);
-    control?.addEventListener('change', renderProfileAvatarEditorPreview);
-    if (control?.type === 'color') control.addEventListener('input', renderProfileAvatarEditorPreview);
+    control?.addEventListener('change', () => {
+        markProfileAvatarEditorDirty();
+        renderProfileAvatarEditorPreview();
+    });
+    if (control?.type === 'color') control.addEventListener('input', () => {
+        markProfileAvatarEditorDirty();
+        renderProfileAvatarEditorPreview();
+    });
 });
 
 document.querySelectorAll('[data-profile-avatar-swatches]').forEach(container => {
@@ -519,6 +547,7 @@ document.querySelectorAll('[data-profile-avatar-swatches]').forEach(container =>
         const field = container.dataset.profileAvatarSwatches;
         const colorInput = document.getElementById(profileAvatarFieldIds[field]);
         if (!colorInput) return;
+        markProfileAvatarEditorDirty();
         colorInput.value = swatch.dataset.avatarColor;
         renderProfileAvatarEditorPreview();
     });
@@ -531,6 +560,7 @@ document.querySelectorAll('[data-profile-avatar-option-picker]').forEach(contain
         const field = container.dataset.profileAvatarOptionPicker;
         const select = document.getElementById(profileAvatarFieldIds[field]);
         if (!select) return;
+        markProfileAvatarEditorDirty();
         select.value = optionButton.dataset.profileAvatarOption;
         renderProfileAvatarEditorPreview();
     });
@@ -568,6 +598,7 @@ document.getElementById('profile-avatar-save-btn')?.addEventListener('click', as
         await updateDoc(doc(db, 'users', user.uid), { avatarConfig, photoURL: null });
         currentUserData.avatarConfig = avatarConfig;
         currentUserData.photoURL = null;
+        profileAvatarEditorDirty = false;
         usersList = usersList.map(profile => profile.id === user.uid ? { ...profile, avatarConfig, photoURL: null } : profile);
         updateUIForCurrentUser();
         updateChatRoomsList();
@@ -858,6 +889,7 @@ async function ensureUserDocument(user, profileDetails = {}) {
                 bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
                 bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
                 assistantChatContextEnabled: false,
+                assistantPortalContextEnabled: false,
                 notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
                 pushPreferences: { ...DEFAULT_PUSH_PREFERENCES },
                 onboardingCompleted: false
@@ -1946,6 +1978,8 @@ const bottomNavigationItemsStatus = document.getElementById('bottom-navigation-i
 const bottomNavigationItemCheckboxes = document.querySelectorAll('[data-bottom-navigation-item]');
 const assistantChatContextCheckbox = document.getElementById('assistant-chat-context-enabled');
 const assistantChatContextStatus = document.getElementById('assistant-chat-context-status');
+const assistantPortalContextCheckbox = document.getElementById('assistant-portal-context-enabled');
+const assistantPortalContextStatus = document.getElementById('assistant-portal-context-status');
 
 function applyNavigationMode(useBottomNavigation) {
     document.documentElement.dataset.navigation = useBottomNavigation ? 'bottom' : 'menu';
@@ -2130,6 +2164,9 @@ function renderAssistantChatContextPreference() {
     if (assistantChatContextCheckbox) {
         assistantChatContextCheckbox.checked = currentUserData?.assistantChatContextEnabled === true;
     }
+    if (assistantPortalContextCheckbox) {
+        assistantPortalContextCheckbox.checked = currentUserData?.assistantPortalContextEnabled === true;
+    }
 }
 
 async function saveAssistantChatContextPreference() {
@@ -2145,8 +2182,8 @@ async function saveAssistantChatContextPreference() {
         currentUserData.assistantChatContextEnabled = enabled;
         if (assistantChatContextStatus) {
             assistantChatContextStatus.innerText = enabled
-                ? 'Einwilligung gespeichert. Der aktuelle Chatraum und deine zugänglichen Einladungen werden einbezogen. Admins können zusätzlich Lager- und Buchungsdaten übermitteln.'
-                : 'Einwilligung widerrufen. Chat- und Einladungsdaten werden nicht an Gemini gesendet. Admins können weiterhin Lager- und Buchungsdaten für ihre Anfragen übermitteln.';
+                ? 'Einwilligung gespeichert. Der aktuelle Chatraum und deine zugänglichen Einladungen werden einbezogen.'
+                : 'Einwilligung widerrufen. Chat- und Einladungsdaten werden nicht an Gemini gesendet.';
         }
     } catch (error) {
         assistantChatContextCheckbox.checked = currentUserData.assistantChatContextEnabled === true;
@@ -2158,6 +2195,33 @@ async function saveAssistantChatContextPreference() {
 }
 
 assistantChatContextCheckbox?.addEventListener('change', saveAssistantChatContextPreference);
+
+async function saveAssistantPortalContextPreference() {
+    if (!assistantPortalContextCheckbox || !auth.currentUser || !currentUserData) {
+        if (assistantPortalContextStatus) assistantPortalContextStatus.innerText = 'Bitte erneut anmelden, um die Einstellung zu speichern.';
+        return;
+    }
+
+    const enabled = assistantPortalContextCheckbox.checked;
+    assistantPortalContextCheckbox.disabled = true;
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), { assistantPortalContextEnabled: enabled });
+        currentUserData.assistantPortalContextEnabled = enabled;
+        if (assistantPortalContextStatus) {
+            assistantPortalContextStatus.innerText = enabled
+                ? 'Freigabe gespeichert. Der Assistent durchsucht passende Einträge aus Bereichen, die dein Konto lesen darf.'
+                : 'Freigabe widerrufen. Portal-Datenbanktreffer werden nicht mehr an Gemini gesendet.';
+        }
+    } catch (error) {
+        assistantPortalContextCheckbox.checked = currentUserData.assistantPortalContextEnabled === true;
+        if (assistantPortalContextStatus) assistantPortalContextStatus.innerText = `Speichern fehlgeschlagen: ${error.message}`;
+        console.error('Einwilligung zur Portal-Datenbanknutzung konnte nicht gespeichert werden:', error);
+    } finally {
+        assistantPortalContextCheckbox.disabled = false;
+    }
+}
+
+assistantPortalContextCheckbox?.addEventListener('change', saveAssistantPortalContextPreference);
 
 const assistantModal = document.getElementById('ai-assistant-modal');
 const assistantMessagesElement = document.getElementById('ai-assistant-messages');
@@ -2384,6 +2448,7 @@ function hideAssistantAction() {
 function summarizeAssistantAction(action) {
     switch (action?.type) {
         case 'set_setting':
+            if (action.setting === 'avatarConfig') return 'Deinen persönlichen Avatar mit der vorgeschlagenen Gestaltung speichern.';
             return `Einstellung „${action.setting}“ auf ${JSON.stringify(action.value)} setzen.`;
         case 'create_task':
             return `Aufgabe: ${action.title}\nZugewiesen an: ${action.assignedTo.join(', ')}${action.dueDate ? `\nFällig: ${action.dueDate}` : ''}${action.description ? `\n\n${action.description}` : ''}`;
@@ -2426,6 +2491,7 @@ function getAssistantChatContext() {
 function getAssistantSettingsContext() {
     return {
         design: currentUserData?.design || DEFAULT_DESIGN,
+        avatarConfig: normalizeProfileAvatarConfig(currentUserData?.avatarConfig),
         theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
         bottomNavigation: Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION),
         bottomNavigationItems: normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems),
@@ -2493,7 +2559,7 @@ function assistantRequestsStatistics(message) {
 }
 
 async function getAssistantInventoryContext() {
-    if (currentUserData?.role !== 'admin') return null;
+    if (currentUserData?.role !== 'admin' || currentUserData?.assistantPortalContextEnabled !== true) return null;
     setAssistantStatus('Aktuelle Lager- und Buchungsdaten werden geladen …');
     const [drinksSnapshot, ingredientsSnapshot, bookingsSnapshot] = await Promise.all([
         getDocs(collection(db, 'drinks')),
@@ -2575,16 +2641,17 @@ async function askAssistant(message, currentMessageId) {
     const requestTimeout = setTimeout(() => requestController.abort('timeout'), 35000);
     try {
         const contextEnabled = currentUserData?.assistantChatContextEnabled === true;
+        const databaseContextEnabled = currentUserData?.assistantPortalContextEnabled === true;
         const conversation = (getActiveAssistantThread()?.messages || [])
             .filter(item => item.id !== currentMessageId && !item.failed)
             .slice(-4)
             .map(item => ({ role: item.role === 'assistant' ? 'model' : 'user', text: item.text.slice(0, 1000) }));
         const chatContext = contextEnabled ? getAssistantChatContext() : [];
         const [adminContext, invitationContext] = await Promise.all([
-            getAssistantInventoryContext(),
+            databaseContextEnabled ? getAssistantInventoryContext() : Promise.resolve(null),
             contextEnabled ? getAssistantInvitationContext() : Promise.resolve([])
         ]);
-        const statisticsContext = assistantRequestsStatistics(message)
+        const statisticsContext = databaseContextEnabled && assistantRequestsStatistics(message)
             ? getAssistantStatisticsContext()
             : null;
         if (requestController.signal.aborted) {
@@ -2662,6 +2729,21 @@ async function executeAssistantSetting(action) {
     const userRef = doc(db, 'users', auth.currentUser.uid);
     const value = action.value;
     switch (action.setting) {
+        case 'avatarConfig': {
+            if (!isValidProfileAvatarConfig(value)) throw new Error('Das vorgeschlagene Avatarprofil ist ungültig.');
+            const avatarConfig = normalizeProfileAvatarConfig(value);
+            await updateDoc(userRef, { avatarConfig, photoURL: null });
+            currentUserData.avatarConfig = avatarConfig;
+            currentUserData.photoURL = null;
+            profileAvatarEditorDirty = false;
+            syncProfileAvatarControls(avatarConfig);
+            usersList = usersList.map(profile => profile.id === auth.currentUser.uid
+                ? { ...profile, avatarConfig, photoURL: null }
+                : profile);
+            updateUIForCurrentUser();
+            updateChatRoomsList();
+            return 'Dein Avatar wurde gespeichert und als Profilbild aktiviert.';
+        }
         case 'design':
             if (typeof value !== 'string' || !AVAILABLE_DESIGNS.includes(value)) {
                 throw new Error('Dieses Design ist nicht verfügbar.');
@@ -3151,7 +3233,8 @@ async function sendAssistantMessage(text, messageId = '') {
             const usedContexts = [
                 result.chatContextUsed ? 'Chatnachrichten' : '',
                 result.invitationContextUsed ? 'Einladungen' : '',
-                result.adminContextUsed ? 'Lager- und Buchungsdaten' : ''
+                result.adminContextUsed ? 'Lager- und Buchungsdaten' : '',
+                result.portalContextUsed ? 'Portal-Datenbank' : ''
             ].filter(Boolean);
             setAssistantStatus(result.actionWarning || (usedContexts.length
                 ? `Berücksichtigt: ${usedContexts.join(', ')}.`
@@ -4854,6 +4937,8 @@ onAuthStateChanged(auth, async (user) => {
             nativePushSigningOutUid = null;
             if (guestRequestSession) return;
             currentUserData = null;
+            profileAvatarEditorDirty = false;
+            profileAvatarEditorUserId = null;
             calendarFeedUrl = '';
             if (calendarFeedUrlInput) calendarFeedUrlInput.value = '';
             calendarFeedOpenLink?.removeAttribute('href');
@@ -5551,6 +5636,7 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
         await updateDoc(doc(db, 'users', user.uid), { photoURL: result.url, avatarConfig: null });
         currentUserData.photoURL = result.url;
         currentUserData.avatarConfig = null;
+        profileAvatarEditorDirty = false;
         usersList = usersList.map(profile => profile.id === user.uid ? { ...profile, photoURL: result.url, avatarConfig: null } : profile);
         updateUIForCurrentUser();
         updateChatRoomsList();

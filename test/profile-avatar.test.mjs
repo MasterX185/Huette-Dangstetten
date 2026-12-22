@@ -5,7 +5,8 @@ import {
     isValidProfileAvatarConfig,
     PROFILE_AVATAR_COLOR_SWATCHES,
     PROFILE_AVATAR_SELECT_OPTIONS,
-    renderProfileAvatar
+    renderProfileAvatar,
+    shouldSyncProfileAvatarControls
 } from '../profile-avatar.mjs';
 
 test('default profile avatar is valid and renders an illustrated character', () => {
@@ -36,12 +37,43 @@ test('offers one hundred distinct color swatches for every color feature', () =>
     }
 });
 
+test('preserves unsaved avatar edits during profile refreshes but resets drafts on account changes', () => {
+    assert.equal(shouldSyncProfileAvatarControls(true, 'member-1', 'member-1'), false);
+    assert.equal(shouldSyncProfileAvatarControls(false, 'member-1', 'member-1'), true);
+    assert.equal(shouldSyncProfileAvatarControls(true, 'member-1', 'member-2'), true);
+});
+
+test('offers independent colors for every avatar detail', () => {
+    for (const field of ['eyebrowColor', 'eyeColor', 'facialHairColor', 'accessoryColor', 'noseColor', 'mouthColor']) {
+        assert.equal(PROFILE_AVATAR_COLOR_SWATCHES[field].length, 100, `${field} should have 100 color choices`);
+    }
+
+    const colorfulAvatar = {
+        ...DEFAULT_PROFILE_AVATAR,
+        eyebrowColor: '#ff00aa',
+        eyeColor: '#00aaff',
+        facialHairColor: '#00ff88',
+        accessoryColor: '#ffaa00',
+        noseColor: '#aabbcc',
+        mouthColor: '#dd11ee'
+    };
+    assert.equal(isValidProfileAvatarConfig(colorfulAvatar), true);
+    const markup = renderProfileAvatar({ ...colorfulAvatar, accessory: 'glasses', facialHair: 'beard' });
+    for (const color of ['#ff00aa', '#00aaff', '#00ff88', '#ffaa00', '#aabbcc', '#dd11ee']) {
+        assert.match(markup, new RegExp(color));
+    }
+});
+
 test('supports detailed hairstyle, face, outfit and accessory options', () => {
     assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.hairstyle.length >= 12);
     assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.accessory.length >= 12);
     assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.eyeStyle.length > 1);
     assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.facialHair.length > 1);
     assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.clothingStyle.length > 1);
+    assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.faceShape.length >= 5);
+    assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.eyebrowStyle.length >= 4);
+    assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.noseStyle.length >= 4);
+    assert.ok(PROFILE_AVATAR_SELECT_OPTIONS.mouthStyle.length >= 5);
 
     const detailedAvatar = {
         ...DEFAULT_PROFILE_AVATAR,

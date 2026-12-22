@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    AI_AVATAR_OPTION_VALUES,
     canUseAiAdminContext,
     inferAiSettingAction,
     isValidAiInvitationDate,
     validateAiInvitationAction,
+    validateAiSettingAction,
     validateAiStatistics
 } from "../src/ai-assistant-validation.js";
+import { DEFAULT_PROFILE_AVATAR } from "../../profile-avatar.mjs";
 
 const validInvitation = {
     type: "create_invitation",
@@ -43,9 +46,10 @@ test("rejects invitations for non-admins and incomplete or oversized actions", (
     assert.equal(validateAiInvitationAction({ ...validInvitation, details: "x".repeat(2001) }, true), null);
 });
 
-test("provides inventory context to admins independently of chat-context consent", () => {
-    assert.equal(canUseAiAdminContext({ role: "admin", assistantChatContextEnabled: false }), true);
-    assert.equal(canUseAiAdminContext({ role: "user", assistantChatContextEnabled: true }), false);
+test("provides inventory context only to admins with portal-database consent", () => {
+    assert.equal(canUseAiAdminContext({ role: "admin", assistantChatContextEnabled: false, assistantPortalContextEnabled: true }), true);
+    assert.equal(canUseAiAdminContext({ role: "admin", assistantChatContextEnabled: true, assistantPortalContextEnabled: false }), false);
+    assert.equal(canUseAiAdminContext({ role: "user", assistantPortalContextEnabled: true }), false);
 });
 
 test("infers confirmation actions only for available designs", () => {
@@ -58,6 +62,17 @@ test("infers confirmation actions only for available designs", () => {
     assert.equal(inferAiSettingAction("Bitte ändere mein Design auf Liquid Glass"), null);
     assert.equal(inferAiSettingAction("Wie ändere ich mein Design?"), null);
     assert.equal(inferAiSettingAction("Ändere mein Design"), null);
+});
+
+test("allows the assistant to propose only valid personal avatar settings", () => {
+    const avatar = { ...DEFAULT_PROFILE_AVATAR, hairstyle: "braids", accessory: "flower-crown" };
+    assert.deepEqual(validateAiSettingAction("avatarConfig", avatar, false), {
+        setting: "avatarConfig",
+        value: avatar
+    });
+    assert.equal(AI_AVATAR_OPTION_VALUES.hairstyle.includes("braids"), true);
+    assert.equal(validateAiSettingAction("avatarConfig", { ...avatar, hairstyle: "not-a-hairstyle" }, false), null);
+    assert.equal(validateAiSettingAction("avatarConfig", { ...avatar, email: "other@example.com" }, false), null);
 });
 
 const validStatistics = {

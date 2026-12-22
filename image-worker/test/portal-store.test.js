@@ -73,6 +73,32 @@ test("uses parameterized SQL for reads, writes, collection queries, and deletes"
     assert.deepEqual(calls[2].parameters, ["users", 25]);
 });
 
+test("lists nested subcollection documents through validated parameterized paths", async () => {
+    const calls = [];
+    const nestedDocument = {
+        document_path: "blogs/post-1/comments/comment-1",
+        collection_path: "blogs/post-1/comments",
+        document_id: "comment-1",
+        data: { text: "A comment" },
+        revision: "2"
+    };
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            return [nestedDocument];
+        }
+    }));
+
+    const documents = await store.listSubcollectionDocuments("blogs", "comments", 25);
+    assert.deepEqual(documents.map(document => document.path), [nestedDocument.document_path]);
+    assert.match(calls[0].statement, /collection_path LIKE \$1/);
+    assert.match(calls[0].statement, /array_length\(string_to_array\(collection_path/);
+    assert.deepEqual(calls[0].parameters, ["blogs/%/comments", "blogs", "comments", 25]);
+    await assert.rejects(() => store.listSubcollectionDocuments("blogs/comments", "reactions"), TypeError);
+    await assert.rejects(() => store.listSubcollectionDocuments("blogs", "comments", 5001), RangeError);
+    assert.equal(calls.length, 1);
+});
+
 test("requires a worker DATABASE_URL", () => {
     assert.throws(() => createPortalStore({}), /DATABASE_URL/);
 });

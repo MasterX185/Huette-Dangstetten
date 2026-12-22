@@ -130,6 +130,25 @@ test("allows members to change safe fields on their own profiles only", async ()
     }, { data: { name: "other" } }), /Berechtigung/);
 });
 
+test("allows database-context consent changes only on the signed-in member's own profile", async () => {
+    const store = createStore({ "users/member-1": { role: "user" } });
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", assistantPortalContextEnabled: true }
+    }, { data: { role: "user", assistantPortalContextEnabled: false } });
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", assistantPortalContextEnabled: "yes" }
+    }, { data: { role: "user", assistantPortalContextEnabled: false } }), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/other-user",
+        data: { role: "user", assistantPortalContextEnabled: true }
+    }, { data: { role: "user", assistantPortalContextEnabled: false } }), /Berechtigung/);
+});
+
 test("allows validated customizable avatars on a member's own profile", async () => {
     const store = createStore({ "users/member-1": { role: "user" } });
     const avatarConfig = {
@@ -155,13 +174,23 @@ test("allows validated customizable avatars on a member's own profile", async ()
     const detailedAvatarConfig = {
         skinTone: "#f5d6bd",
         hairColor: "#9b59b6",
+        eyebrowColor: "#ff00aa",
+        eyeColor: "#00aaff",
+        facialHairColor: "#00ff88",
         hairstyle: "braids",
         outfitColor: "#28745f",
+        accessoryColor: "#ffaa00",
         backgroundColor: "#ffb366",
+        noseColor: "#aabbcc",
+        mouthColor: "#dd11ee",
         accessory: "headphones",
         eyeStyle: "wink",
         facialHair: "beard",
-        clothingStyle: "jacket"
+        clothingStyle: "jacket",
+        faceShape: "heart",
+        eyebrowStyle: "arched",
+        noseStyle: "button",
+        mouthStyle: "grin"
     };
     await authorizePortalWrite(store, member, {
         type: "update",
@@ -177,6 +206,11 @@ test("allows validated customizable avatars on a member's own profile", async ()
         type: "update",
         path: "users/member-1",
         data: { role: "user", avatarConfig: { ...detailedAvatarConfig, skinTone: { hex: "#f5d6bd" } } }
+    }, { data: { role: "user" } }), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", avatarConfig: { ...detailedAvatarConfig, faceShape: "unknown" } }
     }, { data: { role: "user" } }), /Berechtigung/);
 });
 
