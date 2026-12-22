@@ -11,7 +11,13 @@ firebase.initializeApp({
     appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
 });
 
-const messaging = firebase.messaging();
+let messaging = null;
+try {
+    messaging = firebase.messaging();
+} catch (error) {
+    console.warn('Firebase Messaging ist in diesem Service-Worker nicht verfügbar:', error);
+}
+const APP_SHELL_CACHE = 'huettenportal-shell-v6.2.1';
 
 function getScopedUrl(path) {
     try {
@@ -25,7 +31,47 @@ function getScopedUrl(path) {
     }
 }
 
-messaging.onBackgroundMessage((payload) => {
+self.addEventListener('install', event => {
+    event.waitUntil((async () => {
+        const cache = await caches.open(APP_SHELL_CACHE);
+        await Promise.all(['.', 'index.html', 'admin.html', 'manifest.json', 'favicon.ico'].map(path =>
+            cache.add(getScopedUrl(path)).catch(() => undefined)
+        ));
+        await self.skipWaiting();
+    })());
+});
+
+self.addEventListener('activate', event => {
+    event.waitUntil((async () => {
+        const cacheNames = await caches.keys();
+        await Promise.all(cacheNames
+            .filter(cacheName => cacheName.startsWith('huettenportal-shell-') && cacheName !== APP_SHELL_CACHE)
+            .map(cacheName => caches.delete(cacheName)));
+        await self.clients.claim();
+    })());
+});
+
+self.addEventListener('fetch', event => {
+    const request = event.request;
+    const requestUrl = new URL(request.url);
+    if (request.method !== 'GET' || requestUrl.origin !== self.location.origin) return;
+
+    event.respondWith((async () => {
+        const cache = await caches.open(APP_SHELL_CACHE);
+        const cached = await cache.match(request);
+        try {
+            const response = await fetch(request);
+            if (response.ok) await cache.put(request, response.clone());
+            return response;
+        } catch {
+            if (cached) return cached;
+            if (request.mode === 'navigate') return await cache.match(getScopedUrl('index.html')) || Response.error();
+            return Response.error();
+        }
+    })());
+});
+
+messaging?.onBackgroundMessage((payload) => {
     const title = payload?.notification?.title || payload?.data?.title || "HüttenPortal";
     const body = payload?.notification?.body || payload?.data?.body || "Neue Benachrichtigung";
     const targetUrl = getScopedUrl(payload?.data?.url || ".");

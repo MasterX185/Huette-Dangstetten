@@ -1,6 +1,6 @@
 {
   "name": "huette-dangstetten",
-  "version": "6.2.0",
+  "version": "6.2.1",
   "description": "Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog, Fotoalbum, Benachrichtigungen, Getränkerangliste und einem Admin-Bereich.",
   "main": "admin.js",
   "scripts": {

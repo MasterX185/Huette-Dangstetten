@@ -27,7 +27,7 @@ import {
     runTransaction, syncPendingWrites, refreshCachedReads
 } from "./neon-firestore.mjs";
 import { dispatchNotifications } from "./notifications.js";
-import { getNativeSpeechTranscript, getSafeNotificationUrl, mergePushToken, registerNativePushNotifications } from './native-app-features.mjs';
+import { getAppBackAction, getNativeSpeechTranscript, getSafeNotificationUrl, mergePushToken, registerNativePushNotifications } from './native-app-features.mjs';
 import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignLayout, getDesignPalette } from './design-presets.mjs';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
@@ -3062,6 +3062,8 @@ function initializeAppHistoryNavigation() {
     if (!appBackNavigationInitialized) {
         window.addEventListener('popstate', event => {
             if (!appSection || appSection.classList.contains('hidden')) return;
+            const imageViewer = document.getElementById('chat-image-viewer');
+            if (imageViewer?.open && event.state?.overlay !== 'chat-image') imageViewer.close();
             const state = event.state;
             if (!state?.huettenPortal) {
                 setAppMenuOpen(false);
@@ -3075,27 +3077,53 @@ function initializeAppHistoryNavigation() {
             setAppMenuOpen(state.overlay === 'menu');
             setMobileChatOpen(tabName === 'chat' && state.overlay === 'chat-room');
         });
-        window.addEventListener('huettenportal:android-back', () => {
-            if (!appSection || appSection.classList.contains('hidden')) return;
-            const state = history.state;
-            if (state?.huettenPortal && state.overlay) {
+        window.addEventListener('huettenportal:android-back', event => {
+            const appVisible = Boolean(appSection && !appSection.classList.contains('hidden'));
+            const dialogOpen = Boolean(
+                document.querySelector('dialog[open], .modal-overlay:not(.hidden)') ||
+                (assistantModal && !assistantModal.classList.contains('hidden')) ||
+                (assistantActionModal && !assistantActionModal.classList.contains('hidden'))
+            );
+            const action = getAppBackAction({
+                appVisible,
+                historyState: history.state,
+                menuOpen: appMenu?.classList.contains('open'),
+                dialogOpen,
+                currentTab: currentAppTab,
+                mobileChatOpen: document.getElementById('chat-container')?.classList.contains('mobile-chat-open')
+            });
+            if (action === 'history') {
+                event.preventDefault();
                 history.back();
                 return;
             }
-            if (appMenu?.classList.contains('open')) {
+            if (action === 'close-menu') {
+                event.preventDefault();
                 setAppMenuOpen(false);
                 return;
             }
-            const openDialog = [...document.querySelectorAll('dialog[open]')].at(-1);
-            if (openDialog) {
-                openDialog.close();
+            if (action === 'close-dialog') {
+                event.preventDefault();
+                if (assistantActionModal && !assistantActionModal.classList.contains('hidden')) {
+                    hideAssistantAction();
+                    return;
+                }
+                if (assistantModal && !assistantModal.classList.contains('hidden')) {
+                    assistantModal.classList.add('hidden');
+                    assistantModal.classList.remove('history-open');
+                    hideAssistantAction();
+                    return;
+                }
+                const openDialog = [...document.querySelectorAll('dialog[open], .modal-overlay:not(.hidden)')].at(-1);
+                if (openDialog instanceof HTMLDialogElement) openDialog.close();
+                else openDialog?.classList.add('hidden');
                 return;
             }
-            if (currentAppTab !== 'home') {
-                selectAppMenuTab('home', false);
+            if (action === 'close-chat') {
+                event.preventDefault();
+                setMobileChatOpen(false);
                 return;
             }
-            setMobileChatOpen(false);
         });
         appBackNavigationInitialized = true;
     }
@@ -3105,6 +3133,38 @@ function initializeAppHistoryNavigation() {
         : 'home';
     history.replaceState({ ...(history.state || {}), huettenPortal: true, tab: currentAppTab, overlay: null }, '', location.href);
 }
+
+const chatImageViewer = document.getElementById('chat-image-viewer');
+const chatImageViewerImage = document.getElementById('chat-image-viewer-image');
+
+document.addEventListener('click', event => {
+    if (!(event.target instanceof Element)) return;
+    const image = event.target.closest('img.chat-image, img.chat-poll-image');
+    const source = image?.currentSrc || image?.src;
+    if (!image || !source || !chatImageViewer || !chatImageViewerImage || chatImageViewer.open) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    chatImageViewerImage.src = source;
+    chatImageViewerImage.alt = image.alt || 'Chatbild';
+    history.pushState({
+        ...(history.state || {}),
+        huettenPortal: true,
+        tab: APP_HISTORY_TABS.includes(currentAppTab) ? currentAppTab : 'chat',
+        overlay: 'chat-image'
+    }, '', location.href);
+    chatImageViewer.showModal();
+}, true);
+
+document.getElementById('chat-image-viewer-close')?.addEventListener('click', () => {
+    if (history.state?.huettenPortal && history.state.overlay === 'chat-image') history.back();
+    else chatImageViewer?.close();
+});
+
+chatImageViewer?.addEventListener('close', () => {
+    chatImageViewerImage?.removeAttribute('src');
+    if (history.state?.huettenPortal && history.state.overlay === 'chat-image') history.back();
+});
 
 function isChatRoomVisible() {
     const chatMain = document.getElementById('chat-main');
@@ -4384,6 +4444,19 @@ messages.scrollTop = messages.scrollHeight;
     } catch (error) { document.getElementById('admin-event-request-detail').innerText = error.message; }
 }
 
+function resumeOfflinePortalSync() {
+    if (!auth.currentUser || navigator.onLine === false) return;
+    void syncPendingWrites(db)
+        .then(() => refreshCachedReads(db))
+        .catch(error => console.warn('Offline-Daten konnten beim Fortsetzen nicht synchronisiert werden:', error));
+}
+
+window.addEventListener('pageshow', resumeOfflinePortalSync);
+window.addEventListener('online', resumeOfflinePortalSync);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resumeOfflinePortalSync();
+});
+
 onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
@@ -4569,6 +4642,14 @@ function updatePushPermissionUI() {
     const statusEl = document.getElementById('push-permission-status');
     const enableBtn = document.getElementById('enable-push-btn');
     if (!statusEl) return;
+    if (Capacitor.isNativePlatform()) {
+        statusEl.style.color = 'var(--text-muted)';
+        statusEl.innerText = currentUserData?.pushPreferences?.pushEnabled
+            ? 'Native Android-Push ist aktiviert.'
+            : 'Push kann in der Android-App über die Systemberechtigung aktiviert werden.';
+        if (enableBtn) enableBtn.disabled = false;
+        return;
+    }
     if (!('Notification' in window)) {
         statusEl.innerText = 'Dieser Browser unterstützt keine Push-Benachrichtigungen.';
         if (enableBtn) enableBtn.disabled = true;
@@ -5086,10 +5167,26 @@ function initApp() {
     loadInvitations();
     loadCalendarEvents();
     loadHomeAnnouncement();
+    if (!Capacitor.isNativePlatform()) {
+        void registerPushServiceWorker().catch(error => console.warn('Offline-Service-Worker konnte nicht registriert werden:', error));
+    }
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
     selectAppMenuTab(currentAppTab, false, 'restore');
+    warmOfflinePortalData();
+}
+
+function warmOfflinePortalData() {
+    loadUsers();
+    loadTags();
+    loadBlogs();
+    loadGalleryPhotos();
+    loadDrinkLeaderboardData();
+    if (currentUserData?.role === 'admin') {
+        loadTemplates();
+        loadLocations();
+    }
 }
 
 function initMap() {
@@ -5172,6 +5269,7 @@ function loadUsers() {
         renderProfileTags();
         updateChatRoomsList();
         renderChatPresence();
+        preloadOfflineChatMessages();
         if (currentAppTab === 'chat' && tagsDataLoaded) refreshHomeChatSubscriptions();
         renderHomeOverview();
     });
@@ -5191,6 +5289,7 @@ function loadTags() {
         }
         if (currentAppTab === 'profile') renderProfileTags();
         updateChatRoomsList();
+        preloadOfflineChatMessages();
         if (currentAppTab === 'chat' && usersDataLoaded) refreshHomeChatSubscriptions();
     });
     activeUnsubscribes.push(unsub);
@@ -8474,16 +8573,6 @@ calendarFeedCopyButton?.addEventListener('click', async () => {
     }
 });
 
-document.getElementById('home-calendar-create-event')?.addEventListener('click', () => {
-    if (currentUserData?.role !== 'admin') return;
-    selectAppMenuTab('invite');
-    window.setTimeout(() => {
-        const subjectInput = document.getElementById('email-subject-input');
-        subjectInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        subjectInput?.focus();
-    }, 250);
-});
-
 function loadHomeInvitationResponse(invitationId, uid) {
     const cacheKey = `${uid}:${invitationId}`;
     const cachedResponse = homeInvitationResponsesCache.get(cacheKey);
@@ -8688,6 +8777,32 @@ function getAccessibleChatRooms() {
         }
     });
     return rooms;
+}
+
+let offlineChatMessagesWarmedUid = null;
+
+function preloadOfflineChatMessages() {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !currentUserData || !usersDataLoaded || !tagsDataLoaded || offlineChatMessagesWarmedUid === uid) return;
+    offlineChatMessagesWarmedUid = uid;
+    const rooms = [...new Map(getAccessibleChatRooms().map(room => [room.id, room])).values()];
+    const warmBatch = async roomsToWarm => {
+        await Promise.all(roomsToWarm.map(room => getDocs(query(
+            collection(db, `chats/${room.id}/messages`),
+            orderBy('createdAt', 'desc'),
+            limit(50)
+        )).catch(error => {
+            if (auth.currentUser?.uid === uid) {
+                console.warn(`Chatverlauf für ${room.id} konnte nicht offline vorgeladen werden:`, error);
+            }
+        })));
+    };
+    void (async () => {
+        for (let index = 0; index < rooms.length; index += 5) {
+            if (auth.currentUser?.uid !== uid) return;
+            await warmBatch(rooms.slice(index, index + 5));
+        }
+    })();
 }
 
 function getTimestampParts(timestamp) {

@@ -182,6 +182,7 @@ test("member calendar feed link is private and includes only invitations visible
         assert.equal(feedResponse.status, 200);
         assert.match(feedResponse.headers.get("content-type"), /text\/calendar/);
         const calendar = await feedResponse.text();
+        assert.match(calendar, /REFRESH-INTERVAL;VALUE=DURATION:PT15M/);
         assert.match(calendar, /SUMMARY:Arbeitseinsatz/);
         assert.match(calendar, /SUMMARY:Planungstreffen/);
         assert.match(calendar, /SUMMARY:Termin für Mitglied/);

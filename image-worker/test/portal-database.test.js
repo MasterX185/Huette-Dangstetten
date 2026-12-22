@@ -339,3 +339,19 @@ test("database endpoint applies retried offline writes once and rejects reused r
     assert.equal(store.writes.length, 1);
     assert.equal(store.documents.get("users/member-1").data.name, "After");
 });
+
+test("database endpoint identifies a missing offline mutation migration", async () => {
+    const store = createStore();
+    store.getMutationReceipt = async () => {
+        throw Object.assign(new Error('relation "portal_mutation_receipts" does not exist'), { code: "42P01" });
+    };
+
+    const response = await handlePortalDatabase(request({
+        action: "write",
+        requestId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        write: { type: "set", path: "users/member-1", data: { name: "Member" } }
+    }), {}, member, () => store);
+
+    assert.equal(response.status, 412);
+    assert.match((await response.json()).error, /0007_offline_mutation_receipts\.sql/);
+});

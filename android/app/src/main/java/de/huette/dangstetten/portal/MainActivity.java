@@ -1,6 +1,7 @@
 package de.huette.dangstetten.portal;
 
 import android.os.Bundle;
+import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
@@ -15,12 +16,19 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (getBridge() != null && getBridge().getWebView() != null) {
-                    getBridge().getWebView().evaluateJavascript(
-                        "window.dispatchEvent(new Event('huettenportal:android-back'))",
-                        null
-                    );
+                if (getBridge() == null || getBridge().getWebView() == null) {
+                    finish();
+                    return;
                 }
+                WebView webView = getBridge().getWebView();
+                webView.evaluateJavascript(
+                    "(function(){const event=new CustomEvent('huettenportal:android-back',{cancelable:true});window.dispatchEvent(event);return event.defaultPrevented})()",
+                    handled -> {
+                        if ("true".equals(handled)) return;
+                        if (webView.canGoBack()) webView.goBack();
+                        else finish();
+                    }
+                );
             }
         });
     }
