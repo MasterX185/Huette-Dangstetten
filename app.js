@@ -34,6 +34,7 @@ import {
     getAppBackAction,
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
+    isNativePushDisabledForBuild,
     mergePushTokenForUser,
     registerNativePushNotifications,
     removePushToken,
@@ -45,6 +46,14 @@ import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
     initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
 } from "./private-images.js";
+import {
+    DEFAULT_PROFILE_AVATAR,
+    isValidProfileAvatarConfig,
+    normalizeProfileAvatarConfig,
+    PROFILE_AVATAR_COLOR_SWATCHES,
+    PROFILE_AVATAR_SELECT_OPTIONS,
+    renderProfileAvatar
+} from './profile-avatar.mjs';
 
 initializeOfflineStatus();
 void checkForNativeAppUpdate({ installedVersion: __HUETTENPORTAL_APP_VERSION__ });
@@ -377,6 +386,7 @@ function escapeHtml(value) {
 }
 
 function getAvatarMarkup(user, fallback = 'U') {
+    if (isValidProfileAvatarConfig(user?.avatarConfig)) return renderProfileAvatar(user.avatarConfig);
     const photoUrl = typeof user?.photoURL === 'string' && /^https:\/\//i.test(user.photoURL) ? user.photoURL : '';
     if (photoUrl && isPrivateMediaUrl(photoUrl)) {
         return `<video class="private-media-avatar" ${mediaSourceAttribute(photoUrl)} muted playsinline controls preload="none" aria-label="Profilvideo"></video>`;
@@ -385,6 +395,190 @@ function getAvatarMarkup(user, fallback = 'U') {
         ? `<img ${imageSourceAttribute(photoUrl)} alt="" style="width:100%; height:100%; object-fit:cover; border-radius:50%; display:block;">`
         : escapeHtml((user?.name || fallback).slice(0, 1).toUpperCase());
 }
+
+const profileAvatarFieldIds = {
+    skinTone: 'profile-avatar-skin-tone',
+    hairColor: 'profile-avatar-hair-color',
+    hairstyle: 'profile-avatar-hairstyle',
+    outfitColor: 'profile-avatar-outfit-color',
+    backgroundColor: 'profile-avatar-background-color',
+    accessory: 'profile-avatar-accessory',
+    eyeStyle: 'profile-avatar-eye-style',
+    facialHair: 'profile-avatar-facial-hair',
+    clothingStyle: 'profile-avatar-clothing-style'
+};
+
+Object.entries(PROFILE_AVATAR_SELECT_OPTIONS).forEach(([field, options]) => {
+    const select = document.getElementById(profileAvatarFieldIds[field]);
+    if (!select) return;
+    options.forEach(({ value, label }) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        select.append(option);
+    });
+});
+
+function renderProfileAvatarOptionPreviews(avatar) {
+    Object.entries(PROFILE_AVATAR_SELECT_OPTIONS).forEach(([field, options]) => {
+        const picker = document.querySelector(`[data-profile-avatar-option-picker="${field}"]`);
+        if (!picker) return;
+        if (picker.childElementCount !== options.length) {
+            picker.replaceChildren(...options.map(({ value, label }) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'profile-avatar-option-button';
+                button.dataset.profileAvatarOption = value;
+                button.setAttribute('aria-label', label);
+                button.setAttribute('aria-pressed', 'false');
+
+                const preview = document.createElement('span');
+                preview.className = 'profile-avatar-option-preview';
+                preview.setAttribute('aria-hidden', 'true');
+                button.append(preview);
+
+                const optionLabel = document.createElement('span');
+                optionLabel.className = 'profile-avatar-option-label';
+                optionLabel.textContent = label;
+                button.append(optionLabel);
+                return button;
+            }));
+        }
+
+        picker.querySelectorAll('.profile-avatar-option-button').forEach(button => {
+            const option = options.find(candidate => candidate.value === button.dataset.profileAvatarOption);
+            const selected = option?.value === avatar[field];
+            button.setAttribute('aria-pressed', String(selected));
+            const preview = button.querySelector('.profile-avatar-option-preview');
+            if (option && preview) {
+                preview.innerHTML = renderProfileAvatar({ ...avatar, [field]: option.value })
+                    .replace('<svg ', '<svg aria-hidden="true" ');
+            }
+        });
+    });
+}
+
+Object.entries(PROFILE_AVATAR_COLOR_SWATCHES).forEach(([field, swatches]) => {
+    const container = document.querySelector(`[data-profile-avatar-swatches="${field}"]`);
+    if (!container) return;
+    swatches.forEach(({ value, label }) => {
+        const swatch = document.createElement('button');
+        swatch.type = 'button';
+        swatch.className = 'profile-avatar-swatch';
+        swatch.dataset.avatarColor = value;
+        swatch.style.setProperty('--profile-avatar-swatch-color', value);
+        swatch.setAttribute('aria-label', label);
+        swatch.setAttribute('aria-pressed', 'false');
+        container.append(swatch);
+    });
+});
+
+function readProfileAvatarControls() {
+    return Object.fromEntries(Object.entries(profileAvatarFieldIds).map(([field, id]) => [
+        field,
+        document.getElementById(id)?.value || DEFAULT_PROFILE_AVATAR[field]
+    ]));
+}
+
+function renderProfileAvatarEditorPreview() {
+    const avatar = readProfileAvatarControls();
+    const preview = document.getElementById('profile-avatar-preview');
+    if (preview) preview.innerHTML = renderProfileAvatar(avatar);
+    renderProfileAvatarOptionPreviews(avatar);
+    Object.entries(PROFILE_AVATAR_COLOR_SWATCHES).forEach(([field]) => {
+        const input = document.getElementById(profileAvatarFieldIds[field]);
+        const currentColor = input?.value.toLowerCase();
+        const picker = document.querySelector(`[data-profile-avatar-color-picker="${field}"]`);
+        picker?.querySelectorAll('.profile-avatar-swatch').forEach(swatch => {
+            swatch.setAttribute('aria-pressed', String(swatch.dataset.avatarColor === currentColor));
+        });
+        const currentColorLabel = picker?.querySelector('[data-profile-avatar-current-color]');
+        if (currentColorLabel) currentColorLabel.style.setProperty('--profile-avatar-swatch-color', currentColor || 'transparent');
+    });
+}
+
+function syncProfileAvatarControls(config) {
+    const avatar = normalizeProfileAvatarConfig(config);
+    Object.entries(profileAvatarFieldIds).forEach(([field, id]) => {
+        const select = document.getElementById(id);
+        if (select) select.value = avatar[field];
+    });
+    renderProfileAvatarEditorPreview();
+}
+
+Object.values(profileAvatarFieldIds).forEach(id => {
+    const control = document.getElementById(id);
+    control?.addEventListener('change', renderProfileAvatarEditorPreview);
+    if (control?.type === 'color') control.addEventListener('input', renderProfileAvatarEditorPreview);
+});
+
+document.querySelectorAll('[data-profile-avatar-swatches]').forEach(container => {
+    container.addEventListener('click', event => {
+        const swatch = event.target.closest('.profile-avatar-swatch');
+        if (!swatch) return;
+        const field = container.dataset.profileAvatarSwatches;
+        const colorInput = document.getElementById(profileAvatarFieldIds[field]);
+        if (!colorInput) return;
+        colorInput.value = swatch.dataset.avatarColor;
+        renderProfileAvatarEditorPreview();
+    });
+});
+
+document.querySelectorAll('[data-profile-avatar-option-picker]').forEach(container => {
+    container.addEventListener('click', event => {
+        const optionButton = event.target.closest('.profile-avatar-option-button');
+        if (!optionButton) return;
+        const field = container.dataset.profileAvatarOptionPicker;
+        const select = document.getElementById(profileAvatarFieldIds[field]);
+        if (!select) return;
+        select.value = optionButton.dataset.profileAvatarOption;
+        renderProfileAvatarEditorPreview();
+    });
+});
+
+const profileSettingsOverview = document.getElementById('profile-settings-overview');
+const profileAvatarSubmenu = document.getElementById('profile-avatar-submenu');
+const profileAvatarOpenButton = document.getElementById('profile-avatar-open-btn');
+const profileAvatarBackButton = document.getElementById('profile-avatar-back-btn');
+
+function setProfileAvatarSubmenuOpen(isOpen, moveFocus = true) {
+    profileSettingsOverview?.classList.toggle('hidden', isOpen);
+    profileAvatarSubmenu?.classList.toggle('hidden', !isOpen);
+    profileAvatarOpenButton?.setAttribute('aria-expanded', String(isOpen));
+    if (moveFocus) (isOpen ? profileAvatarBackButton : profileAvatarOpenButton)?.focus();
+}
+
+profileAvatarOpenButton?.addEventListener('click', () => setProfileAvatarSubmenuOpen(true));
+profileAvatarBackButton?.addEventListener('click', () => setProfileAvatarSubmenuOpen(false));
+renderProfileAvatarEditorPreview();
+
+document.getElementById('profile-avatar-save-btn')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('profile-avatar-status');
+    const user = auth.currentUser;
+    const avatarConfig = readProfileAvatarControls();
+    if (!user || !isValidProfileAvatarConfig(avatarConfig)) {
+        if (status) status.textContent = 'Bitte melde dich an und wähle gültige Avataroptionen.';
+        return;
+    }
+
+    button.disabled = true;
+    if (status) status.textContent = 'Avatar wird gespeichert …';
+    try {
+        await updateDoc(doc(db, 'users', user.uid), { avatarConfig, photoURL: null });
+        currentUserData.avatarConfig = avatarConfig;
+        currentUserData.photoURL = null;
+        usersList = usersList.map(profile => profile.id === user.uid ? { ...profile, avatarConfig, photoURL: null } : profile);
+        updateUIForCurrentUser();
+        updateChatRoomsList();
+        renderUserDirectory();
+        if (status) status.textContent = 'Dein Avatar wurde gespeichert und wird jetzt als Profilbild verwendet.';
+    } catch (error) {
+        if (status) status.textContent = `Avatar konnte nicht gespeichert werden: ${error.message}`;
+    } finally {
+        button.disabled = false;
+    }
+});
 
 function isSupportedImageFile(file) {
     return ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(file?.type);
@@ -1601,7 +1795,19 @@ const settingsSearchInput = document.getElementById('settings-search-input');
 const settingsMenuList = document.querySelector('.settings-menu-list');
 const settingsSearchItems = [...document.querySelectorAll('[data-settings-open]')];
 const settingsSearchStatus = document.getElementById('settings-search-status');
+const settingsAdminMenuItem = settingsSearchItems.find(item => item.dataset.settingsOpen === 'admin');
+const adminSettingsPanels = [...document.querySelectorAll('[data-admin-settings-panel]')];
+const adminSettingsOverview = document.getElementById('admin-settings-overview');
+const adminSettingsDetail = document.getElementById('admin-settings-detail');
+const adminSettingsDetailTitle = document.getElementById('admin-settings-detail-title');
+const adminSettingsDetailDescription = document.getElementById('admin-settings-detail-description');
+const adminSettingsBackButton = document.getElementById('admin-settings-back-btn');
+const adminSettingsSearchInput = document.getElementById('admin-settings-search-input');
+const adminSettingsMenuList = document.getElementById('admin-settings-menu-list');
+const adminSettingsSearchItems = [...document.querySelectorAll('[data-admin-settings-open]')];
+const adminSettingsSearchStatus = document.getElementById('admin-settings-search-status');
 let lastOpenedSettingsItem = null;
+let lastOpenedAdminSettingsItem = null;
 
 function normalizeSettingsSearchText(value) {
     return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -1623,6 +1829,7 @@ function openSettingsDetail(item, moveFocus = true) {
 }
 
 function closeSettingsDetail(moveFocus = false) {
+    setProfileAvatarSubmenuOpen(false, false);
     settingsDetail.classList.add('hidden');
     settingsOverview.classList.remove('hidden');
     settingsPanels.forEach(panel => panel.classList.add('hidden'));
@@ -1643,7 +1850,8 @@ settingsSearchInput?.addEventListener('input', () => {
             .join(' ');
         const searchableText = normalizeSettingsSearchText(`${item.textContent} ${item.dataset.settingsDescription} ${panel?.textContent} ${placeholders}`);
         const compactSearchText = searchableText.replace(/\s+/g, '');
-        const matches = terms.every(term => searchableText.includes(term) || compactSearchText.includes(term));
+        const hasAccess = item.dataset.settingsOpen !== 'admin' || currentUserData?.role === 'admin';
+        const matches = hasAccess && terms.every(term => searchableText.includes(term) || compactSearchText.includes(term));
         item.classList.toggle('hidden', !matches);
         if (matches) visibleCount += 1;
     });
@@ -1653,6 +1861,55 @@ settingsSearchInput?.addEventListener('input', () => {
         settingsSearchStatus.classList.toggle('hidden', terms.length === 0 || visibleCount > 0);
         settingsSearchStatus.textContent = terms.length > 0 && visibleCount === 0
             ? 'Keine passenden Einstellungen gefunden.'
+            : '';
+    }
+});
+
+function openAdminSettingsDetail(item, moveFocus = true) {
+    const panel = adminSettingsPanels.find(candidate => candidate.dataset.adminSettingsPanel === item.dataset.adminSettingsOpen);
+    if (!panel) return;
+
+    lastOpenedAdminSettingsItem = item;
+    adminSettingsSearchItems.forEach(menuItem => menuItem.setAttribute('aria-expanded', String(menuItem === item)));
+    adminSettingsPanels.forEach(candidate => candidate.classList.toggle('hidden', candidate !== panel));
+    adminSettingsDetailTitle.textContent = item.dataset.adminSettingsTitle;
+    adminSettingsDetailDescription.textContent = item.dataset.adminSettingsDescription;
+    adminSettingsOverview.classList.add('hidden');
+    adminSettingsDetail.classList.remove('hidden');
+    if (moveFocus) adminSettingsBackButton.focus();
+}
+
+function closeAdminSettingsDetail(moveFocus = false) {
+    adminSettingsDetail?.classList.add('hidden');
+    adminSettingsOverview?.classList.remove('hidden');
+    adminSettingsPanels.forEach(panel => panel.classList.add('hidden'));
+    adminSettingsSearchItems.forEach(item => item.setAttribute('aria-expanded', 'false'));
+    if (moveFocus) (lastOpenedAdminSettingsItem || adminSettingsSearchInput)?.focus();
+}
+
+adminSettingsSearchItems.forEach(item => item.addEventListener('click', () => openAdminSettingsDetail(item)));
+adminSettingsBackButton?.addEventListener('click', () => closeAdminSettingsDetail(true));
+adminSettingsSearchInput?.addEventListener('input', () => {
+    const terms = normalizeSettingsSearchText(adminSettingsSearchInput.value).split(/\s+/).filter(Boolean);
+    let visibleCount = 0;
+
+    adminSettingsSearchItems.forEach(item => {
+        const panel = adminSettingsPanels.find(candidate => candidate.dataset.adminSettingsPanel === item.dataset.adminSettingsOpen);
+        const placeholders = [...(panel?.querySelectorAll('input[placeholder], textarea[placeholder]') || [])]
+            .map(field => field.getAttribute('placeholder'))
+            .join(' ');
+        const searchableText = normalizeSettingsSearchText(`${item.textContent} ${item.dataset.adminSettingsDescription} ${panel?.textContent} ${placeholders}`);
+        const compactSearchText = searchableText.replace(/\s+/g, '');
+        const matches = terms.every(term => searchableText.includes(term) || compactSearchText.includes(term));
+        item.classList.toggle('hidden', !matches);
+        if (matches) visibleCount += 1;
+    });
+
+    adminSettingsMenuList?.classList.toggle('hidden', terms.length > 0 && visibleCount === 0);
+    if (adminSettingsSearchStatus) {
+        adminSettingsSearchStatus.classList.toggle('hidden', terms.length === 0 || visibleCount > 0);
+        adminSettingsSearchStatus.textContent = terms.length > 0 && visibleCount === 0
+            ? 'Keine passenden Verwaltungsbereiche gefunden.'
             : '';
     }
 });
@@ -3147,6 +3404,16 @@ function initializeAppHistoryNavigation() {
         });
         window.addEventListener('huettenportal:android-back', event => {
             const appVisible = Boolean(appSection && !appSection.classList.contains('hidden'));
+            if (appVisible && currentAppTab === 'profile' && profileAvatarSubmenu && !profileAvatarSubmenu.classList.contains('hidden')) {
+                event.preventDefault();
+                setProfileAvatarSubmenuOpen(false);
+                return;
+            }
+            if (appVisible && currentAppTab === 'profile' && adminSettingsDetail && !adminSettingsDetail.classList.contains('hidden')) {
+                event.preventDefault();
+                closeAdminSettingsDetail(true);
+                return;
+            }
             if (appVisible && currentAppTab === 'profile' && settingsDetail && !settingsDetail.classList.contains('hidden')) {
                 event.preventDefault();
                 closeSettingsDetail(true);
@@ -4666,9 +4933,15 @@ function updateUIForCurrentUser() {
     const profileAvatar = document.getElementById('user-profile-avatar');
     if (profileName) profileName.innerText = currentUserData.name || 'Profilbild';
     if (profileAvatar) profileAvatar.innerHTML = getAvatarMarkup(currentUserData);
+    syncProfileAvatarControls(currentUserData.avatarConfig);
 
     const isAdmin = currentUserData.role === 'admin';
     menuEventRequestsBtn?.classList.toggle('hidden', !isAdmin);
+    settingsAdminMenuItem?.classList.toggle('hidden', !isAdmin);
+    if (!isAdmin) {
+        if (settingsPanels.some(panel => panel.dataset.settingsPanel === 'admin' && !panel.classList.contains('hidden'))) closeSettingsDetail(false);
+        closeAdminSettingsDetail(false);
+    }
     const menuAdminPanelBtn = document.getElementById('menu-Admin-Panel-btn');
     menuAdminPanelBtn?.classList.toggle('hidden', !isAdmin);
     if (roleBadge) {
@@ -4967,6 +5240,10 @@ async function saveNativePushToken(token) {
 async function enableNativePushNotifications({ requestPermission = true } = {}) {
     const status = document.getElementById('push-notification-status');
     if (!Capacitor.isNativePlatform()) return false;
+    if (isNativePushDisabledForBuild(import.meta.env)) {
+        if (status) status.innerText = 'Native Push ist in dieser Debug-Version nicht verfügbar.';
+        return false;
+    }
     const userUid = auth.currentUser?.uid;
     if (!userUid) return false;
     try {
@@ -5270,10 +5547,14 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
         const result = isSupportedImageFile(file)
             ? await uploadImageToWorker(file, 'profile')
             : await uploadPrivateMedia(file, 'profile');
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), { photoURL: result.url });
+        const user = auth.currentUser;
+        await updateDoc(doc(db, 'users', user.uid), { photoURL: result.url, avatarConfig: null });
         currentUserData.photoURL = result.url;
+        currentUserData.avatarConfig = null;
+        usersList = usersList.map(profile => profile.id === user.uid ? { ...profile, photoURL: result.url, avatarConfig: null } : profile);
         updateUIForCurrentUser();
         updateChatRoomsList();
+        renderUserDirectory();
         fileInput.value = '';
         alert('Profilbild erfolgreich gespeichert.');
     } catch (err) {
@@ -7261,6 +7542,9 @@ function renderHomeVouchers() {
 function userAvatarMarkup(user, allowVideoPreview = false) {
     const name = user.name || user.displayName || 'Nutzer';
     const initial = escapeHtml(name.slice(0, 1).toLocaleUpperCase('de-DE'));
+    if (isValidProfileAvatarConfig(user.avatarConfig)) {
+        return `<span class="user-directory-avatar">${renderProfileAvatar(user.avatarConfig)}</span>`;
+    }
     const photoUrl = typeof user.photoURL === 'string' && /^https:\/\//i.test(user.photoURL)
         ? user.photoURL
         : '';

@@ -18,6 +18,10 @@ export function shouldRegisterNativePushForUser(registeredUid, currentUid) {
     return Boolean(currentUid && registeredUid !== currentUid);
 }
 
+export function isNativePushDisabledForBuild(environment = {}) {
+    return environment.VITE_DISABLE_NATIVE_PUSH === 'true';
+}
+
 export function getAppBackAction({ appVisible, historyState, menuOpen, dialogOpen, currentTab, mobileChatOpen }) {
     if (historyState?.huettenPortal && historyState.overlay) return 'history';
     if (dialogOpen) return 'close-dialog';

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HüttenPortal (Debug)</string>
+    <string name="title_activity_main">HüttenPortal (Debug)</string>
+    <string name="package_name">de.huette.dangstetten.portal.debug</string>
+    <string name="custom_url_scheme">de.huette.dangstetten.portal.debug</string>
+</resources>

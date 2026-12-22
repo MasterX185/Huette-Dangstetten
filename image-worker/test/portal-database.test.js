@@ -179,6 +179,14 @@ test("database endpoint hides private fields on other users' profiles", async ()
             role: "user",
             tags: ["volunteers"],
             photoURL: "https://example.com/avatar.png",
+            avatarConfig: {
+                skinTone: "warm",
+                hairColor: "brown",
+                hairstyle: "curly",
+                outfitColor: "forest",
+                backgroundColor: "sunset",
+                accessory: "glasses"
+            },
             pushTokens: ["private-token"],
             fcmTokens: ["private-fcm-token"],
             notificationPreferences: { newsletter: true },
@@ -199,7 +207,15 @@ test("database endpoint hides private fields on other users' profiles", async ()
         email: "member@example.com",
         role: "user",
         tags: ["volunteers"],
-        photoURL: "https://example.com/avatar.png"
+        photoURL: "https://example.com/avatar.png",
+        avatarConfig: {
+            skinTone: "warm",
+            hairColor: "brown",
+            hairstyle: "curly",
+            outfitColor: "forest",
+            backgroundColor: "sunset",
+            accessory: "glasses"
+        }
     });
 
     const ownProfile = await handlePortalDatabase(request({ action: "get", path: "users/member-1" }), {}, member, () => store);

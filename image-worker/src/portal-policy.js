@@ -1,6 +1,6 @@
 const USER_UPDATE_FIELDS = new Set([
     "name", "email", "notificationPreferences", "pushPreferences", "pushTokens",
-    "photoURL", "design", "bottomNavigation", "bottomNavigationItems",
+    "photoURL", "avatarConfig", "design", "bottomNavigation", "bottomNavigationItems",
     "assistantChatContextEnabled", "onboardingCompleted"
 ]);
 
@@ -16,6 +16,27 @@ const DESIGNS = new Set([
     "aurora", "zen", "retro", "highcontrast", "compact", "cyberpunk", "clay",
     "swiss", "sketchbook", "gallery"
 ]);
+
+const PROFILE_AVATAR_CONFIG_OPTIONS = Object.freeze({
+    skinTone: new Set(["fair", "warm", "olive", "deep", "dark"]),
+    hairColor: new Set(["black", "brown", "blonde", "auburn", "silver"]),
+    hairstyle: new Set(["short", "long", "curly", "bun", "wavy", "ponytail", "braids", "mohawk", "bob", "afro", "sidepart", "buzzcut"]),
+    outfitColor: new Set(["forest", "blue", "red", "purple", "yellow"]),
+    backgroundColor: new Set(["sky", "pink", "mint", "sunset", "lavender"]),
+    accessory: new Set([
+        "none", "glasses", "round-glasses", "sunglasses", "cap", "beanie", "headphones", "flower", "earrings",
+        "scarf", "bowtie", "bandana", "crown", "headband", "monocle", "mask", "helmet", "leaf-crown"
+    ]),
+    eyeStyle: new Set(["normal", "round", "happy", "wink", "sleepy", "sparkle"]),
+    facialHair: new Set(["none", "stubble", "moustache", "beard", "goatee"]),
+    clothingStyle: new Set(["shirt", "hoodie", "jacket", "sweater", "overalls", "outdoor", "uniform"])
+});
+
+const PROFILE_AVATAR_CONFIG_FIELDS = Object.keys(PROFILE_AVATAR_CONFIG_OPTIONS);
+const PROFILE_AVATAR_REQUIRED_FIELDS = new Set([
+    "skinTone", "hairColor", "hairstyle", "outfitColor", "backgroundColor", "accessory"
+]);
+const PROFILE_AVATAR_COLOR_FIELDS = new Set(["skinTone", "hairColor", "outfitColor", "backgroundColor"]);
 
 function deny() {
     throw Object.assign(new Error("Keine Berechtigung für diesen Datenbankzugriff."), { statusCode: 403 });
@@ -60,6 +81,18 @@ function validString(value, minLength = 0, maxLength = 10000) {
     return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
 }
 
+function isValidProfileAvatarConfig(config) {
+    if (!isObject(config)) return false;
+    const fields = Object.keys(config);
+    if (fields.length < PROFILE_AVATAR_REQUIRED_FIELDS.size || fields.length > PROFILE_AVATAR_CONFIG_FIELDS.length ||
+        [...PROFILE_AVATAR_REQUIRED_FIELDS].some(field => !Object.hasOwn(config, field)) ||
+        fields.some(field => !PROFILE_AVATAR_CONFIG_FIELDS.includes(field))) return false;
+    return fields.every(field => PROFILE_AVATAR_COLOR_FIELDS.has(field)
+        ? (PROFILE_AVATAR_CONFIG_OPTIONS[field].has(config[field]) ||
+            (typeof config[field] === "string" && /^#[0-9a-f]{6}$/i.test(config[field])))
+        : PROFILE_AVATAR_CONFIG_OPTIONS[field].has(config[field]));
+}
+
 function isCashGuestId(value) {
     return typeof value === "string" && (/^guest_[a-f0-9-]{36}$/.test(value) || /^[A-Za-z0-9_-]{20}$/.test(value));
 }
@@ -101,10 +134,10 @@ function validCashGuest(data) {
 }
 
 function validProfileImageUrl(value) {
-    return typeof value === "string" && value.length <= 240 && (
+    return value === null || (typeof value === "string" && value.length <= 240 && (
         /^https:\/\/huettenportal-image-worker\.j-s-schulze\.workers\.dev\/photo\/profile\/[0-9a-f-]{36}\.(jpg|png|webp|gif|avif)$/i.test(value) ||
         isWorkerMediaUrl(value, "profile")
-    );
+    ));
 }
 
 function validIngredientEntry(entry, forIssue) {
@@ -530,6 +563,7 @@ function validProfileUpdate(userId, before, after, user, admin) {
     if (changed.includes("bottomNavigationItems") && (!validBottomNavigationItems(after.bottomNavigationItems) || after.bottomNavigationItems.some(item => ["event-requests", "admin-panel"].includes(item)))) return false;
     if (changed.includes("design") && !DESIGNS.has(after.design)) return false;
     if (changed.includes("photoURL") && !validProfileImageUrl(after.photoURL)) return false;
+    if (changed.includes("avatarConfig") && after.avatarConfig !== null && !isValidProfileAvatarConfig(after.avatarConfig)) return false;
     return true;
 }
 
