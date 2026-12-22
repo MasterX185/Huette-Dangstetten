@@ -45,15 +45,35 @@
         </header>
 
         <nav class="admin-panel-tabs" aria-label="Verwaltungsbereiche">
-            <button type="button" class="admin-tab-button active" data-panel-tab="cash">Kasse</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="newsletter" data-admin-only="true">Newsletter</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="catalogue" data-admin-only="true">Produkte &amp; Preise</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="achievements" data-admin-only="true">Auszeichnungen</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="inventory" data-admin-only="true">Lagerverwaltung</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="finance" data-admin-only="true">Finanzübersicht</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="announcements" data-admin-only="true">Startseiten-Hinweis</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
-            <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
+            <div class="admin-panel-tab-group" role="group" aria-label="Hüttenbetrieb">
+                <span class="admin-panel-tab-label">Hüttenbetrieb</span>
+                <div class="admin-panel-tab-buttons">
+                    <button type="button" class="admin-tab-button active" data-panel-tab="cash" aria-current="page">Kasse</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
+                </div>
+            </div>
+            <div class="admin-panel-tab-group" role="group" aria-label="Verwaltung und Bestand">
+                <span class="admin-panel-tab-label">Verwaltung &amp; Bestand</span>
+                <div class="admin-panel-tab-buttons">
+                    <button type="button" class="admin-tab-button" data-panel-tab="catalogue" data-admin-only="true">Produkte &amp; Preise</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="achievements" data-admin-only="true">Auszeichnungen</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="inventory" data-admin-only="true">Lagerverwaltung</button>
+                </div>
+            </div>
+            <div class="admin-panel-tab-group" role="group" aria-label="Finanzen">
+                <span class="admin-panel-tab-label">Finanzen</span>
+                <div class="admin-panel-tab-buttons">
+                    <button type="button" class="admin-tab-button" data-panel-tab="finance" data-admin-only="true">Finanzübersicht</button>
+                </div>
+            </div>
+            <div class="admin-panel-tab-group" role="group" aria-label="Kommunikation">
+                <span class="admin-panel-tab-label">Kommunikation</span>
+                <div class="admin-panel-tab-buttons">
+                    <button type="button" class="admin-tab-button" data-panel-tab="announcements" data-admin-only="true">Startseiten-Hinweis</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="newsletter" data-admin-only="true">Newsletter</button>
+                </div>
+            </div>
         </nav>
 
         <main class="admin-panel-main">

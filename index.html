@@ -36,7 +36,6 @@
     <link rel="manifest" href="manifest.json">
 
     <link rel="stylesheet" href="style.css">
-    <script src="https://www.google.com/recaptcha/api.js?render=6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r" async defer></script>
 </head>
 <body>
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
@@ -166,113 +165,92 @@
                     <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
                 </button>
             </div>
-            <div class="menu-section-label">Bereiche</div>
-            <button class="menu-item active" data-menu-tab="home" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg>
-                <span>Startseite</span>
-            </button>
-            <button class="menu-item" data-menu-tab="invite" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-                <span>Einladungen</span>
-            </button>
-            <button class="menu-item" data-menu-tab="blog" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
-                <span>Blog</span>
-            </button>
-            <button class="menu-item" data-menu-tab="gallery" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-                <span>Fotoalbum</span>
-            </button>
-            <button class="menu-item" data-menu-tab="leaderboard" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg>
-                <span>Rangliste</span>
-            </button>
-            <button class="menu-item" data-menu-tab="members" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                <span>Nutzer</span>
-            </button>
-            <button class="menu-item" data-menu-tab="chat" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                <span>Chat</span>
-            </button>
-            <button class="menu-item" data-menu-tab="profile" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-                <span>Einstellungen</span>
-            </button>
-            <button id="menu-event-requests-btn" class="menu-item hidden" data-menu-tab="event-requests" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 15h8M8 18h5"/></svg>
-                <span>Event-Anfragen</span>
-            </button>
-            <button id="menu-Admin-Panel-btn" class="menu-item hidden" data-menu-tab="Admin-Panel" data-menu-navigation-item="admin-panel" data-navigation-href="admin.html" type="button">
-                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                    <path d="m9 12 2 2 4-4"/>
-                </svg>
-                <span>Admin-Panel</span>
-            </button>
-            <button class="menu-item" type="button" data-menu-navigation-item="hut-tasks" data-navigation-href="admin.html?view=tasks">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>
-                <span>Hütten-Aufgaben</span>
-            </button>
+            <div class="app-menu-category" role="group" aria-label="Start">
+                <div class="menu-section-label">Start</div>
+                <button class="menu-item active" data-menu-tab="home" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg>
+                    <span>Startseite</span>
+                </button>
+            </div>
+            <div class="app-menu-category" role="group" aria-label="Termine und Einladungen">
+                <div class="menu-section-label">Termine &amp; Einladungen</div>
+                <button class="menu-item" data-menu-tab="invite" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                    <span>Einladungen</span>
+                </button>
+                <button id="menu-event-requests-btn" class="menu-item hidden" data-menu-tab="event-requests" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4M3 10h18M5 5h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 15h8M8 18h5"/></svg>
+                    <span>Event-Anfragen</span>
+                </button>
+            </div>
+            <div class="app-menu-category" role="group" aria-label="Community">
+                <div class="menu-section-label">Community</div>
+                <button class="menu-item" data-menu-tab="chat" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span>Chat</span>
+                </button>
+                <button class="menu-item" data-menu-tab="members" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <span>Mitglieder</span>
+                </button>
+            </div>
+            <div class="app-menu-category" role="group" aria-label="Medien">
+                <div class="menu-section-label">Medien</div>
+                <button class="menu-item" data-menu-tab="blog" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 4v15.5"/><path d="M8 7h8M8 11h7"/></svg>
+                    <span>Blog</span>
+                </button>
+                <button class="menu-item" data-menu-tab="gallery" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                    <span>Fotoalbum</span>
+                </button>
+            </div>
+            <div class="app-menu-category" role="group" aria-label="Hüttenbetrieb">
+                <div class="menu-section-label">Hüttenbetrieb</div>
+                <button class="menu-item" data-menu-tab="leaderboard" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg>
+                    <span>Rangliste</span>
+                </button>
+                <button class="menu-item" type="button" data-menu-navigation-item="hut-tasks" data-navigation-href="admin.html?view=tasks">
+                    <svg class="icon" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg>
+                    <span>Hütten-Aufgaben</span>
+                </button>
+            </div>
+            <div class="app-menu-category" role="group" aria-label="Mehr">
+                <div class="menu-section-label">Mehr</div>
+                <button class="menu-item" data-menu-tab="profile" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+                    <span>Einstellungen</span>
+                </button>
+                <button id="menu-help-btn" class="menu-item" data-menu-tab="help" type="button">
+                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    <span>Hilfe &amp; Support</span>
+                </button>
+            </div>
+            <div class="app-menu-category" role="group" aria-label="Administration">
+                <div class="menu-section-label">Administration</div>
+                <button id="menu-Admin-Panel-btn" class="menu-item hidden" data-menu-tab="Admin-Panel" data-menu-navigation-item="admin-panel" data-navigation-href="admin.html" type="button">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        <path d="m9 12 2 2 4-4"/>
+                    </svg>
+                    <span>Admin-Panel</span>
+                </button>
+            </div>
             <div class="menu-divider"></div>
             <div class="menu-section-label">Extern</div>
             <a class="menu-item menu-link" href="https://hutte-dangstetten-2.jimdosite.com/" target="_blank" rel="noopener">
                 <svg class="icon" viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
                 <span>Zur Landingpage</span>
             </a>
-            <div class="menu-divider"></div>
-            <div class="menu-section-label">Erscheinungsbild</div>
-            <div class="menu-design-setting">
-                <label for="design-select">Design</label>
-                <select id="design-select">
-                    <option value="forest">Wald &amp; Hütte (Standard)</option>
-                    <option value="slate">Klar &amp; Sachlich</option>
-                    <option value="terracotta">Warm &amp; Editorial</option>
-                    <option value="dashboard">Dashboard</option>
-                    <option value="pixel">8-Bit Arcade</option>
-                    <option value="nordic">Nordisch</option>
-                    <option value="terminal">Terminal</option>
-                    <option value="newspaper">Zeitung</option>
-                    <option value="blueprint">Bauplan</option>
-                    <option value="botanical">Botanisch</option>
-                    <option value="sunset">Abendrot</option>
-                    <option value="monochrome">Monochrom</option>
-                    <option value="postcard">Postkarte</option>
-                    <option value="copper">Kupferwerkstatt</option>
-                    <option value="minimal">Minimal</option>
-                    <option value="frosted">Frosted Glass</option>
-                    <option value="material3">Material 3 Expressive</option>
-                    <option value="brutalist">Neo-Brutalismus</option>
-                    <option value="bauhaus">Bauhaus</option>
-                    <option value="aurora">Aurora</option>
-                    <option value="zen">Zen</option>
-                    <option value="retro">Retro Print</option>
-                    <option value="highcontrast">High Contrast</option>
-                    <option value="compact">Compact</option>
-                    <option value="cyberpunk">Cyberpunk</option>
-                    <option value="clay">Claymorphism</option>
-                    <option value="swiss">Swiss Grid</option>
-                    <option value="sketchbook">Sketchbook</option>
-                    <option value="gallery">Gallery</option>
-                </select>
-                <span id="design-save-status" aria-live="polite"></span>
-            </div>
-            <button id="theme-toggle-btn" class="menu-item theme-toggle" type="button" aria-pressed="false">
-                <span class="theme-toggle-label">
-                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
-                    <span>Darstellung</span>
-                </span>
-                <span id="theme-toggle-state" class="theme-toggle-state">Hell</span>
-            </button>
-            <button id="menu-help-btn" class="menu-item" data-menu-tab="help" type="button">
-                <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                <span>Hilfe & Support</span>
-            </button>
         </aside>
 
         <header class="app-bar">
             <button id="open-app-menu-btn" class="app-bar-menu" type="button" aria-label="Menü öffnen" aria-controls="app-menu" aria-expanded="false">
                 <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+            </button>
+            <button id="open-settings-recovery-btn" class="app-bar-menu app-bar-settings hidden" type="button" aria-label="Darstellung und Navigation öffnen">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
             </button>
             <div class="app-bar-title">
                 <strong id="app-bar-title">Startseite</strong>
@@ -332,7 +310,12 @@
                 <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 <span>Hilfe</span>
             </button>
+            <button id="bottom-nav-more-button" class="bottom-nav-item hidden" type="button" aria-controls="bottom-nav-more-menu" aria-expanded="false" aria-label="Weitere Bereiche öffnen">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+                <span>Mehr</span>
+            </button>
         </nav>
+        <div id="bottom-nav-more-menu" class="bottom-nav-more-menu hidden" role="group" aria-label="Weitere Navigationsbereiche"></div>
 
         <button id="ai-assistant-open" class="ai-assistant-launcher" type="button" aria-label="KI-Assistent öffnen" aria-controls="ai-assistant-modal">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/><circle cx="12" cy="12" r="4"/></svg>
@@ -411,9 +394,17 @@
 
         <!-- Tab: Startseite -->
         <div id="tab-home-content" class="container">
-            <header style="margin-bottom:20px; padding:0 4px;">
-                <h2>Startseite</h2>
-                <span style="font-size:.88rem; color:var(--text-muted);">Dein kompakter Überblick</span>
+            <header class="home-page-header">
+                <div class="home-page-heading">
+                    <p class="home-page-eyebrow">HÜTTENPORTAL</p>
+                    <h2 class="home-page-title">Hallo, <span id="home-greeting-name">Nutzer</span></h2>
+                    <p class="home-page-subtitle">Das Wichtigste für deinen nächsten Hüttenbesuch auf einen Blick.</p>
+                </div>
+                <div class="home-quick-links" role="group" aria-label="Schnellzugriffe">
+                    <button class="small-btn btn-secondary" type="button" data-home-tab="invite">Einladungen</button>
+                    <button class="small-btn btn-secondary" type="button" data-home-tab="chat">Chat öffnen</button>
+                    <button class="small-btn btn-secondary" type="button" data-home-scroll-to="home-calendar-title">Kalender</button>
+                </div>
             </header>
             <section id="home-announcement-card" class="card home-announcement hidden" role="status" aria-live="polite" aria-atomic="true">
                 <div class="home-announcement-heading">
@@ -422,52 +413,64 @@
                 </div>
                 <div id="home-announcement-message" class="home-announcement-message"></div>
             </section>
-            <div class="home-overview-grid">
-                <section class="card home-overview-card">
-                    <h3>
-                        <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                        Ungelesene Nachrichten <span id="home-unread-count" class="badge-user">0</span>
-                    </h3>
-                    <div id="home-unread-list" class="home-overview-list"><span class="home-overview-empty">Nachrichten werden geladen …</span></div>
-                    <div id="home-unread-status" class="home-overview-empty" role="status"></div>
-                </section>
-                <section class="card home-overview-card">
-                    <h3>
-                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-                        Unbeantwortete Einladungen <span id="home-pending-count" class="badge-user">0</span>
-                    </h3>
-                    <div id="home-pending-list" class="home-overview-list"><span class="home-overview-empty">Einladungen werden geladen …</span></div>
-                </section>
-                <section class="card home-overview-card">
-                    <h3>
-                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-                        Anstehende Termine <span id="home-upcoming-count" class="badge-user">0</span>
-                    </h3>
+            <div class="home-overview-grid home-priority-grid">
+                <section class="card home-next-event-card" aria-labelledby="home-upcoming-heading">
+                    <h3 id="home-upcoming-heading">Nächstes Event <span id="home-upcoming-count" class="badge-user">0</span></h3>
                     <div id="home-upcoming-list" class="home-overview-list"><span class="home-overview-empty">Termine werden geladen …</span></div>
+                    <button id="home-festival-countdown" class="home-festival-countdown hidden" type="button" aria-label="Countdown zum nächsten eingeladenen Hüttenfest">
+                        <span class="home-festival-countdown-label">Nächstes Hüttenfest</span>
+                        <strong id="home-festival-countdown-value"></strong>
+                    </button>
                 </section>
-                <section class="card home-overview-card">
-                    <h3>Deine Gutscheine</h3>
-                    <div id="home-vouchers-list" class="home-overview-list"><span class="home-overview-empty">Gutscheine werden geladen …</span></div>
+                <section class="home-important-section" aria-labelledby="home-important-heading">
+                    <h3 id="home-important-heading">Wichtiges</h3>
+                    <div class="home-important-item">
+                        <h4>Offene Einladungen <span id="home-pending-count" class="badge-user">0</span></h4>
+                        <div id="home-pending-list" class="home-overview-list"><span class="home-overview-empty">Einladungen werden geladen …</span></div>
+                    </div>
                 </section>
             </div>
-            <section class="card home-calendar-card" aria-labelledby="home-calendar-title">
-                <div class="home-calendar-heading">
-                    <div>
-                        <h3 id="home-calendar-title">Kalender &amp; Termine</h3>
-                        <p>Allgemeine Termine sehen alle Mitglieder. Einladungen sehen nur Admins und ausgewählte Empfänger.</p>
+            <section class="home-activity-section" aria-labelledby="home-activity-heading">
+                <h3 id="home-activity-heading">Aktivität</h3>
+                <div class="home-activity-grid">
+                    <div class="home-activity-group">
+                        <h4>Ungelesene Nachrichten <span id="home-unread-count" class="badge-user">0</span></h4>
+                        <div id="home-unread-list" class="home-overview-list"><span class="home-overview-empty">Nachrichten werden geladen …</span></div>
+                        <div id="home-unread-status" class="home-overview-empty" role="status"></div>
                     </div>
+                    <div class="home-activity-group">
+                        <h4>Neue Blogbeiträge</h4>
+                        <div id="home-blog-list" class="home-overview-list" role="region" aria-label="Aktuelle Blogbeiträge"><span class="home-overview-empty">Beiträge werden geladen …</span></div>
+                    </div>
+                </div>
+            </section>
+            <details id="home-vouchers-details" class="home-secondary-disclosure">
+                <summary>Deine Gutscheine</summary>
+                <div id="home-vouchers-list" class="home-overview-list"><span class="home-overview-empty">Gutscheine werden geladen …</span></div>
+            </details>
+            <details id="home-calendar-details" class="card home-calendar-card" aria-labelledby="home-calendar-title">
+                <summary class="home-calendar-summary">
+                    <span class="home-calendar-summary-copy">
+                        <span id="home-calendar-title" class="home-calendar-title" role="heading" aria-level="3" tabindex="-1">Kalender &amp; Termine</span>
+                        <span class="home-calendar-summary-description">Monatsansicht, Kalender-Abo und weitere Termine</span>
+                    </span>
+                    <span class="home-calendar-expand-label" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="home-calendar-content">
+                    <p class="home-calendar-description">Allgemeine Termine sehen alle Mitglieder. Einladungen sehen nur Admins und ausgewählte Empfänger.</p>
                     <div class="home-calendar-actions">
                         <button type="button" class="small-btn btn-secondary" id="home-calendar-subscribe" aria-controls="calendar-feed-modal">Kalender abonnieren</button>
                         <button type="button" class="btn-primary hidden" id="home-calendar-create-event">Termin erstellen</button>
                         <div class="home-calendar-controls" aria-label="Kalendermonat auswählen">
                             <button type="button" class="small-btn btn-secondary" id="home-calendar-prev" aria-label="Vorheriger Monat">‹</button>
                             <strong id="home-calendar-month" aria-live="polite"></strong>
+                            <button type="button" class="small-btn btn-secondary" id="home-calendar-today" aria-label="Zum aktuellen Monat wechseln">Heute</button>
                             <button type="button" class="small-btn btn-secondary" id="home-calendar-next" aria-label="Nächster Monat">›</button>
                         </div>
                     </div>
+                    <div id="home-calendar-grid" class="home-calendar-grid" role="grid" aria-label="Termine im ausgewählten Monat"></div>
                 </div>
-                <div id="home-calendar-grid" class="home-calendar-grid" role="grid" aria-label="Termine im ausgewählten Monat"></div>
-            </section>
+            </details>
         </div>
 
         <section id="calendar-event-form-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="calendar-event-form-title">
@@ -591,12 +594,14 @@
 
             <!-- Admin Editor -->
             <div id="admin-invite-creator-card" class="card hidden">
-                <h3 style="margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                    Neue Einladung oder Termin erstellen
-                </h3>
+                <details class="area-disclosure invite-editor-disclosure">
+                    <summary>
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                        Neue Einladung oder Termin erstellen
+                    </summary>
                 <p class="settings-hint">Du kannst hier auch unabhängige Termine wie Arbeitseinsätze anlegen. Nur ausgewählte Personen erhalten Zugriff und eine Benachrichtigung.</p>
 
+                <h4 class="invite-editor-section-title">Empfänger</h4>
                 <div class="form-group">
                     <label>Empfänger auswählen (erhalten die E-Mail und Portal-Zugriff)</label>
                     <p class="settings-hint">Nur ausgewählte Personen erhalten die Einladung und können sie im Portal öffnen.</p>
@@ -615,6 +620,7 @@
                     </div>
                 </div>
 
+                <h4 class="invite-editor-section-title">Termin</h4>
                 <div class="form-group">
                     <label>Datum & Uhrzeit</label>
                     <input type="text" id="datetime-picker" placeholder="Datum auswählen">
@@ -630,6 +636,7 @@
                     <input type="text" id="invitation-location-input" maxlength="500" placeholder="z. B. Hütte Dangstetten">
                 </div>
 
+                <h4 class="invite-editor-section-title">Betreff und Nachricht</h4>
                 <div class="form-group">
                     <label>Betreff</label>
                     <input type="text" id="email-subject-input" placeholder="z. B. Arbeitseinsatz oder Hüttenfest">
@@ -640,6 +647,7 @@
                     <textarea id="email-message-input" rows="3" placeholder="Beschreibung des Termins und weitere Hinweise"></textarea>
                 </div>
 
+                <h4 class="invite-editor-section-title">Kartenstandort</h4>
                 <div class="form-group">
                     <label>Standort auf Karte wählen</label>
                     <select id="location-select"><option value="custom">-- Eigene Karten-Pin verwenden --</option></select>
@@ -660,11 +668,12 @@
                 </div>
 
                 <button id="send-invite-btn" class="btn-primary" style="margin-top: 8px;">Einladung / Termin senden</button>
+                </details>
             </div>
 
             <!-- Einladungsliste -->
-            <h3 style="margin: 20px 0 12px 4px;">Aktive Einladungen</h3>
-            <div id="invitations-list"></div>
+            <h3 id="invitation-list-heading" class="invitation-list-heading">Aktive Einladungen</h3>
+            <div id="invitations-list" role="region" aria-labelledby="invitation-list-heading"></div>
         </div>
 
         <!-- Tab 2: Chat -->
@@ -674,18 +683,18 @@
                 <div id="chat-sidebar" class="chat-sidebar">
                     <div class="chat-sidebar-header">
                         <span style="font-weight: 700; font-size: 1rem;">Chats & Kanäle</span>
-                        <button id="new-chat-btn" class="small-btn" style="display: flex; align-items: center; gap: 4px;" title="Neuer Chat / Kanal">
+                        <button id="new-chat-btn" class="small-btn" type="button" aria-label="Neuen Chat oder Kanal erstellen" title="Neuer Chat / Kanal" style="display: flex; align-items: center; gap: 4px;">
                             <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                             Neu
                         </button>
                     </div>
-                    <div id="chat-rooms-list" style="flex: 1; overflow-y: auto;"></div>
+                    <div id="chat-rooms-list" role="group" aria-label="Chats und Kanäle" style="flex: 1; overflow-y: auto;"></div>
                 </div>
 <!-- Chat Hauptfenster -->
 <div id="chat-main" class="chat-main">
     <div class="chat-header-bar">
         <div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
-            <button id="mobile-back-btn" class="small-btn btn-secondary" style="padding: 6px 10px;" title="Zurück zur Übersicht">
+            <button id="mobile-back-btn" class="small-btn btn-secondary" type="button" aria-label="Zurück zur Chatübersicht" style="padding: 6px 10px;" title="Zurück zur Übersicht">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
             <div id="active-chat-avatar" class="room-avatar" style="width: 36px; height: 36px; font-size: 0.85rem;"></div>
@@ -696,7 +705,7 @@
                 <div id="chat-typing-status" aria-live="polite"></div>
             </div>
         </div>
-        <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" style="padding: 6px 10px;" title="Chat-Einstellungen">
+        <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
     </div>
@@ -717,14 +726,19 @@
                         <button id="chat-reply-cancel-btn" class="chat-reply-cancel-btn" type="button" aria-label="Antwort abbrechen" title="Antwort abbrechen">×</button>
                     </div>
 
-                    <div class="chat-input-area">
+                    <div class="chat-input-area" role="group" aria-label="Chatnachricht schreiben">
                         <input type="file" id="chat-image-file-input" accept="*/*" hidden>
-                        <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild, Video oder Datei hochladen" aria-label="Bild, Video oder Datei hochladen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></button>
-                        <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
-                        <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
-                        <input type="text" id="chat-input" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
-                        <button id="chat-send-btn" class="btn-primary" style="width: auto; border-radius: 20px; padding: 10px 18px;">
-                            <svg class="icon icon-sm" style="stroke: white;" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                        <details class="chat-input-tools">
+                            <summary class="chat-tool-btn" aria-label="Weitere Chat-Aktionen" title="Weitere Chat-Aktionen"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></summary>
+                            <div class="chat-input-tools-menu" role="group" aria-label="Weitere Chat-Aktionen">
+                                <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild, Video oder Datei hochladen" aria-label="Bild, Video oder Datei hochladen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></button>
+                                <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
+                                <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
+                            </div>
+                        </details>
+                        <input type="text" id="chat-input" aria-label="Chatnachricht" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
+                        <button id="chat-send-btn" class="btn-primary" type="button" aria-label="Nachricht senden" title="Nachricht senden" style="width: auto; border-radius: 20px; padding: 10px 18px;">
+                            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                         </button>
                     </div>
                     <div id="chat-input-status" class="chat-input-status" aria-live="polite"></div>
@@ -752,13 +766,14 @@
                 </div>
                 <div id="leaderboard-overall" class="leaderboard-grid"></div>
             </section>
-            <section class="card">
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-                    <h3 style="margin:0;">Einzelnes Hüttenfest</h3>
+            <details class="card area-disclosure leaderboard-event-disclosure">
+                <summary>Rangliste je Hüttenfest</summary>
+                <div class="leaderboard-event-controls">
+                    <label for="leaderboard-event-select">Hüttenfest auswählen</label>
                     <select id="leaderboard-event-select" aria-label="Hüttenfest für Rangliste auswählen"></select>
                 </div>
                 <div id="leaderboard-event" style="margin-top:14px;"></div>
-            </section>
+            </details>
             <section id="leaderboard-admin-controls" class="card hidden">
                 <h3>Kasse &amp; Artikelverwaltung</h3>
                 <p class="settings-hint">Getränke, Flatrates und Buchungen werden jetzt zentral im neuen Admin-Panel verwaltet.</p>
@@ -767,20 +782,11 @@
         </div>
 
         <div id="tab-members-content" class="container hidden">
-            <header style="margin-bottom:20px; padding:0 4px;">
-                <h2>Nutzer</h2>
-                <span style="font-size:.88rem; color:var(--text-muted);">Mitglieder finden, Aktivität ansehen und Fortschritte entdecken.</span>
+            <header class="members-page-header">
+                <h2 id="members-page-title">Mitglieder</h2>
+                <p>Mitglieder finden, Aktivität ansehen und Fortschritte entdecken.</p>
             </header>
             <p id="members-status" class="settings-hint" role="status" aria-live="polite"></p>
-            <section class="card members-overview-card" aria-labelledby="members-overview-title">
-                <div>
-                    <h3 id="members-overview-title">Aktivität &amp; Statistiken</h3>
-                    <p class="settings-hint">Ein gemeinsamer Überblick über die erfassten HüttenPortal-Aktivitäten.</p>
-                </div>
-                <div id="members-overview-statistics" class="user-statistics-grid"></div>
-                <h4>Zuletzt passiert</h4>
-                <div id="members-activity-feed" class="members-activity-feed"></div>
-            </section>
             <section id="user-directory-panel" class="card">
                 <label class="admin-search-field">
                     <span class="sr-only">Nutzer suchen</span>
@@ -788,6 +794,13 @@
                 </label>
                 <div id="user-directory-list" class="user-directory-grid"></div>
             </section>
+            <details class="card members-overview-card area-disclosure" aria-labelledby="members-overview-title">
+                <summary id="members-overview-title">Aktivität &amp; Statistiken</summary>
+                <p class="settings-hint">Ein gemeinsamer Überblick über die erfassten HüttenPortal-Aktivitäten.</p>
+                <div id="members-overview-statistics" class="user-statistics-grid"></div>
+                <h4>Zuletzt passiert</h4>
+                <div id="members-activity-feed" class="members-activity-feed"></div>
+            </details>
             <section id="user-profile-panel" class="hidden">
                 <button id="user-profile-back" type="button" class="small-btn btn-secondary">← Alle Nutzer</button>
                 <div id="user-profile-header" class="card user-profile-heading"></div>
@@ -795,22 +808,22 @@
                     <h3>Gesamtstatistik</h3>
                     <div id="user-profile-statistics" class="user-statistics-grid"></div>
                 </section>
-                <section class="card">
-                    <h3>Auszeichnungen &amp; Fortschritt</h3>
+                <details class="card area-disclosure">
+                    <summary><span role="heading" aria-level="3">Auszeichnungen &amp; Fortschritt</span></summary>
                     <div id="user-profile-achievements" class="user-achievements-grid"></div>
-                </section>
-                <section class="card">
-                    <h3>Aktivitätsverlauf</h3>
+                </details>
+                <details class="card area-disclosure">
+                    <summary><span role="heading" aria-level="3">Aktivitätsverlauf</span></summary>
                     <p class="settings-hint">Erfasste Kassenbuchungen und erhaltene Auszeichnungen.</p>
                     <div id="user-profile-activity" class="members-activity-feed"></div>
-                </section>
-                <section id="user-profile-vouchers" class="card hidden">
-                    <h3>Deine Gutscheine</h3>
+                </details>
+                <details id="user-profile-vouchers" class="card area-disclosure hidden">
+                    <summary><span role="heading" aria-level="3">Deine Gutscheine</span></summary>
                     <div id="user-profile-registration-promo" class="registration-voucher-card hidden"></div>
                     <div id="user-profile-voucher-list" class="user-achievements-grid"></div>
-                </section>
-                <section class="card">
-                    <h3>Statistik je Hüttenfest</h3>
+                </details>
+                <details class="card area-disclosure">
+                    <summary><span role="heading" aria-level="3">Statistik je Hüttenfest</span></summary>
                     <div class="user-statistics-chart-controls">
                         <label>
                             <span>Kennzahl</span>
@@ -835,17 +848,27 @@
                     </div>
                     <div id="user-profile-statistics-chart" class="user-statistics-chart"></div>
                     <div id="user-profile-events" class="user-profile-event-list"></div>
-                </section>
+                </details>
             </section>
         </div>
 
         <!-- Tab 3: Blog -->
         <div id="tab-blog-content" class="container hidden">
-            <div class="card">
-                <h3 style="margin-bottom: 16px;">Blog</h3>
+            <section class="card blog-page">
+                <header class="blog-page-header">
+                    <div>
+                        <h2 id="blog-list-heading">Blogbeiträge</h2>
+                        <p>Neuigkeiten und Geschichten aus dem HüttenPortal.</p>
+                    </div>
+                </header>
 
-                <div id="blog-admin-create" class="hidden" style="margin-bottom: 20px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 16px; background: var(--background);">
-                    <h4 id="blog-form-title" style="margin-bottom: 12px;">Neuen Blogbeitrag erstellen</h4>
+                <nav class="area-subnav" aria-label="Blog-Unterbereiche">
+                    <button type="button" class="area-subnav-button active" data-blog-view="list" aria-controls="blog-articles-panel" aria-pressed="true">Beiträge</button>
+                    <button type="button" id="blog-editor-nav-button" class="area-subnav-button hidden" data-blog-view="editor" aria-controls="blog-admin-create" aria-pressed="false">Editor</button>
+                </nav>
+
+                <div id="blog-admin-create" class="blog-admin-editor hidden" aria-labelledby="blog-form-title">
+                    <h3 id="blog-form-title" class="blog-editor-heading">Neuen Blogbeitrag erstellen</h3>
                     <div class="form-group">
                         <label>Titel</label>
                         <input type="text" id="blog-title-input" placeholder="Titel des Beitrags">
@@ -896,9 +919,11 @@
                     </div>
                 </div>
 
-                <div id="blog-list-status" role="status" style="font-size:.8rem; color:var(--text-muted);"></div>
-                <div id="blog-list"></div>
-            </div>
+                <div id="blog-articles-panel" class="blog-list-panel">
+                    <div id="blog-list-status" class="blog-status" role="status" aria-live="polite"></div>
+                    <div id="blog-list" class="blog-list" role="region" aria-labelledby="blog-list-heading"></div>
+                </div>
+            </section>
         </div>
 
         <div id="tab-gallery-content" class="container hidden">
@@ -909,6 +934,8 @@
                         <p>Teile Fotos, Videos und Dateien von Hüttenfesten und gemeinsamen Highlights. Inhalte sehen nur angemeldete Mitglieder.</p>
                     </div>
                 </header>
+                <details class="area-disclosure gallery-upload-disclosure">
+                    <summary>Foto, Video oder Datei teilen</summary>
                 <form id="gallery-upload-form" class="gallery-upload-form">
                     <label class="form-group">
                         <span>Fest oder Anlass</span>
@@ -925,10 +952,13 @@
                     <button id="gallery-upload-button" type="submit" class="btn-primary">Medium hochladen</button>
                     <p id="gallery-upload-status" class="gallery-status" role="status" aria-live="polite"></p>
                 </form>
+                </details>
             </section>
             <section class="card">
-                <h3>Fotos der Mitglieder</h3>
-                <div id="gallery-photo-list" class="gallery-photo-grid"></div>
+                <h3 id="gallery-photo-list-title">Fotos der Mitglieder</h3>
+                <div id="gallery-photo-list" class="gallery-photo-grid" role="region" aria-labelledby="gallery-photo-list-title">
+                    <p class="gallery-empty-state" role="status">Medien werden geladen …</p>
+                </div>
             </section>
         </div>
 
@@ -983,7 +1013,7 @@
                 <div id="settings-detail" class="settings-detail hidden">
                     <div class="settings-detail-header">
                         <button id="settings-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zu den Einstellungen">
-                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
                         </button>
                         <div><h4 id="settings-detail-title"></h4><p id="settings-detail-description"></p></div>
                     </div>
@@ -1030,7 +1060,7 @@
                 <div id="profile-avatar-submenu" class="profile-avatar-submenu hidden" aria-labelledby="profile-avatar-submenu-title">
                     <div class="settings-detail-header profile-avatar-submenu-header">
                         <button id="profile-avatar-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zu den Profileinstellungen">
-                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
                         </button>
                         <div><h4 id="profile-avatar-submenu-title">Avatar gestalten</h4><p>Wähle ein Merkmal aus und sieh dir die Vorschau direkt an.</p></div>
                     </div>
@@ -1155,6 +1185,52 @@
                 </section>
                 <section id="settings-panel-display" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="display">
                 <div class="settings-section">
+                    <h4 class="settings-title">Erscheinungsbild</h4>
+                    <p class="settings-hint">Wähle eines der verfügbaren Designs und lege die helle oder dunkle Darstellung fest.</p>
+                    <div class="menu-design-setting settings-design-setting">
+                        <label for="design-select">Design</label>
+                        <select id="design-select">
+                            <option value="forest">Wald &amp; Hütte (Standard)</option>
+                            <option value="slate">Klar &amp; Sachlich</option>
+                            <option value="terracotta">Warm &amp; Editorial</option>
+                            <option value="dashboard">Dashboard</option>
+                            <option value="pixel">8-Bit Arcade</option>
+                            <option value="nordic">Nordisch</option>
+                            <option value="terminal">Terminal</option>
+                            <option value="newspaper">Zeitung</option>
+                            <option value="blueprint">Bauplan</option>
+                            <option value="botanical">Botanisch</option>
+                            <option value="sunset">Abendrot</option>
+                            <option value="monochrome">Monochrom</option>
+                            <option value="postcard">Postkarte</option>
+                            <option value="copper">Kupferwerkstatt</option>
+                            <option value="minimal">Minimal</option>
+                            <option value="frosted">Frosted Glass</option>
+                            <option value="material3">Material 3 Expressive</option>
+                            <option value="brutalist">Neo-Brutalismus</option>
+                            <option value="bauhaus">Bauhaus</option>
+                            <option value="aurora">Aurora</option>
+                            <option value="zen">Zen</option>
+                            <option value="retro">Retro Print</option>
+                            <option value="highcontrast">High Contrast</option>
+                            <option value="compact">Compact</option>
+                            <option value="cyberpunk">Cyberpunk</option>
+                            <option value="clay">Claymorphism</option>
+                            <option value="swiss">Swiss Grid</option>
+                            <option value="sketchbook">Sketchbook</option>
+                            <option value="gallery">Gallery</option>
+                        </select>
+                        <span id="design-save-status" aria-live="polite"></span>
+                    </div>
+                    <button id="theme-toggle-btn" class="btn-secondary theme-toggle settings-theme-toggle" type="button" aria-pressed="false">
+                        <span class="theme-toggle-label">
+                            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
+                            <span>Helles oder dunkles Design</span>
+                        </span>
+                        <span id="theme-toggle-state" class="theme-toggle-state">Hell</span>
+                    </button>
+                </div>
+                <div class="settings-section">
                     <h4 class="settings-title">Navigation</h4>
                     <p class="settings-hint">Zeige die Hauptnavigation kompakt am unteren Bildschirmrand statt im Seitenmenü.</p>
                     <label class="notification-option">
@@ -1163,8 +1239,14 @@
                     </label>
                     <span id="bottom-navigation-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                     <div class="settings-section" style="margin-top:12px;">
-                        <h4 class="settings-title">Elemente der unteren Leiste</h4>
-                        <p class="settings-hint">Wähle die Bereiche für die untere Navigationsleiste aus. Nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar.</p>
+                        <h4 class="settings-title">Untere Leiste und Seitenmenü</h4>
+                        <label class="navigation-capacity-label" for="bottom-navigation-capacity">
+                            <span>Direkt sichtbare Bereiche</span>
+                            <output id="bottom-navigation-capacity-value" for="bottom-navigation-capacity">4 Bereiche</output>
+                        </label>
+                        <input id="bottom-navigation-capacity" class="navigation-capacity-input" type="range" min="1" max="12" step="1" value="4" aria-label="Anzahl direkt sichtbarer Navigationsbereiche">
+                        <p class="settings-hint">Wenn mehr Bereiche für die untere Leiste ausgewählt sind, erscheinen die übrigen unter „Mehr“.</p>
+                        <h5 class="navigation-placement-heading">Direkt in der unteren Leiste</h5>
                         <div id="bottom-navigation-item-options" class="navigation-option-list">
                             <label class="notification-option" data-bottom-navigation-option="home"><input type="checkbox" data-bottom-navigation-item="home"><span>Startseite</span></label>
                             <label class="notification-option" data-bottom-navigation-option="invite"><input type="checkbox" data-bottom-navigation-item="invite"><span>Einladungen</span></label>
@@ -1178,6 +1260,24 @@
                             <label class="notification-option" data-bottom-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
                             <label class="notification-option" data-bottom-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="admin-panel"><span>Admin-Panel</span></label>
                             <label class="notification-option" data-bottom-navigation-option="help"><input type="checkbox" data-bottom-navigation-item="help"><span>Hilfe &amp; Support</span></label>
+                        </div>
+                        <h5 class="navigation-placement-heading">Reihenfolge der unteren Leiste</h5>
+                        <ol id="bottom-navigation-order" class="navigation-order-list" aria-label="Reihenfolge der Bereiche in der unteren Navigationsleiste"></ol>
+                        <p class="settings-hint">Verschiebe ausgewählte Bereiche mit den Pfeiltasten nach oben oder unten.</p>
+                        <h5 class="navigation-placement-heading">Im Seitenmenü</h5>
+                        <div id="sidebar-navigation-item-options" class="navigation-option-list">
+                            <label class="notification-option" data-sidebar-navigation-option="home"><input type="checkbox" data-sidebar-navigation-item="home"><span>Startseite</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="invite"><input type="checkbox" data-sidebar-navigation-item="invite"><span>Einladungen</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="chat"><input type="checkbox" data-sidebar-navigation-item="chat"><span>Chat</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="blog"><input type="checkbox" data-sidebar-navigation-item="blog"><span>Blog</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="gallery"><input type="checkbox" data-sidebar-navigation-item="gallery"><span>Fotoalbum</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="leaderboard"><input type="checkbox" data-sidebar-navigation-item="leaderboard"><span>Rangliste</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="members"><input type="checkbox" data-sidebar-navigation-item="members"><span>Nutzer</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="profile"><input type="checkbox" data-sidebar-navigation-item="profile"><span>Einstellungen</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="hut-tasks"><input type="checkbox" data-sidebar-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-sidebar-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-sidebar-navigation-item="admin-panel"><span>Admin-Panel</span></label>
+                            <label class="notification-option" data-sidebar-navigation-option="help"><input type="checkbox" data-sidebar-navigation-item="help"><span>Hilfe &amp; Support</span></label>
                         </div>
                         <span id="bottom-navigation-items-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                     </div>
@@ -1303,7 +1403,7 @@
                     <div id="mfa-factor-list" class="mfa-factor-list"></div>
                     <span id="mfa-settings-status" role="status" aria-live="polite" style="display:block; margin-top:10px; font-size:0.8rem; color:var(--text-muted);"></span>
                 </div>
-                <button id="logout-btn" class="btn-secondary" style="width: 100%; margin-top: 20px; color: var(--danger); border-color: #fee2e2; background: #fef2f2;">Abmelden</button>
+                <button id="logout-btn" class="settings-danger-button" type="button">Abmelden</button>
                 </section>
                 <section id="settings-panel-app" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="app">
                 <div class="settings-section">
@@ -1382,7 +1482,7 @@
                         <div id="admin-settings-detail" class="admin-settings-detail hidden">
                             <div class="settings-detail-header">
                                 <button id="admin-settings-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zur Admin-Verwaltung">
-                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
                                 </button>
                                 <div><h4 id="admin-settings-detail-title"></h4><p id="admin-settings-detail-description"></p></div>
                             </div>
@@ -1643,7 +1743,7 @@
 <dialog id="registration-voucher-dialog" class="admin-dialog registration-voucher-dialog" aria-labelledby="registration-voucher-dialog-title">
     <h2 id="registration-voucher-dialog-title">Dein Registrierungsgeschenk ist da!</h2>
     <div class="registration-voucher-card">
-        <img src="registration-voucher.jpeg" alt="Gutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten">
+        <img data-src="registration-voucher.jpeg" alt="Gutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten" loading="lazy" decoding="async" fetchpriority="low">
         <div>
             <strong>10 kaufen + 1 gratis</strong>
             <p>Bei einem Hüttenfest zehn alkoholfreie Getränke als Einzelkäufe bezahlen und danach einmalig ein alkoholfreies Getränk gratis erhalten. Flatrates zählen nicht; der Fortschritt gilt nur für dieses Fest und verfällt mit dessen Ende.</p>
@@ -1663,6 +1763,6 @@
     <div id="rsvp-toast" role="status" aria-live="polite" class="hidden" style="position:fixed; right:16px; bottom:calc(76px + env(safe-area-inset-bottom, 0px)); z-index:2500; max-width:min(92vw, 420px); padding:12px 16px; border-radius:var(--radius-md); background:var(--surface); color:var(--text); border:1px solid var(--border-strong); box-shadow:var(--shadow); font-size:0.88rem; font-weight:600;"></div>
 
     <!-- Haupt-Skript -->
-    <script type="module" src="app.js"></script>
+    <script type="module" src="/src/main.js"></script>
 </body>
 </html>

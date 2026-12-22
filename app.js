@@ -1,7 +1,6 @@
-import { initializeApp } from "firebase/app";
 import { Capacitor } from "@capacitor/core";
 import {
-    getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+    signInWithEmailAndPassword, createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
     linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
@@ -9,13 +8,26 @@ import {
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "firebase/auth";
-import { getDatabase, ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
-import { getMessaging, getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
-import flatpickr from "flatpickr";
-import "flatpickr/dist/flatpickr.min.css";
-import { German as germanDateLocale } from "flatpickr/dist/l10n/de.js";
-import * as L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
+import { getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
+import { auth, db, firebaseApp as app, getPortalMessaging, realtimeDb } from "./src/core/firebase.js";
+import { clearState, updateState } from "./src/core/app-state.js";
+import { openTab, registerLegacyTabRenderer } from "./src/core/router.js";
+import {
+    DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
+    DEFAULT_BOTTOM_NAVIGATION_ITEMS,
+    getBottomNavigationLayout,
+    moveNavigationItem,
+    normalizeNavigationCapacity,
+    normalizeNavigationPreferences,
+    placeNavigationItemsInOrder
+} from "./src/core/navigation-preferences.js";
+import {
+    findNextInvitedFestival,
+    formatFestivalCountdown,
+    isInvitationRecipient
+} from "./src/core/festival-countdown.js";
+import { createRecaptchaLoader } from './src/core/recaptcha-loader.js';
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import { renderMarkdownBlocks } from './markdown.mjs';
 import { checkForNativeAppUpdate, LATEST_APK_DOWNLOAD_URL } from './app-updates.mjs';
@@ -41,7 +53,13 @@ import {
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from './native-app-features.mjs';
-import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignLayout, getDesignPalette } from './design-presets.mjs';
+import { EXTRA_DESIGNS } from './design-presets.mjs';
+import {
+    AVAILABLE_DESIGNS,
+    DEFAULT_DESIGN,
+    applyDesign as applyDesignToRoot,
+    applyDesignPalette as applyDesignPaletteToRoot
+} from './src/core/design-system.js';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
     initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
@@ -98,22 +116,17 @@ document.getElementById('download-app-update-btn')?.addEventListener('click', as
     }
 });
 
-const firebaseConfig = {
-    apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
-    authDomain: "huette-dangstetten-3a737.firebaseapp.com",
-    databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
-    projectId: "huette-dangstetten-3a737",
-    storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
-    messagingSenderId: "700971650309",
-    appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
-};
-
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 const CALENDAR_FEED_LINK_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-feed-link`;
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
 const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
 const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
+const loadRegistrationRecaptcha = createRecaptchaLoader({
+    windowRef: window,
+    documentRef: document,
+    scriptUrl: `https://www.google.com/recaptcha/api.js?render=${RECAPTCHA_SITE_KEY}`
+});
 
 async function syncInvitationWithGoogleCalendar(invitation) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
@@ -151,11 +164,6 @@ async function deleteCalendarEventFromGoogleCalendar(eventId) {
     return syncCalendarEventRequest(auth.currentUser, { action: 'delete', eventType: 'calendarEvent', eventId });
 }
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app, auth);
-const realtimeDb = getDatabase(app);
-
 let isRegistering = false;
 let currentUserData = null;
 let observedAuthenticatedUid = null;
@@ -168,6 +176,7 @@ let tagsListenerStarted = false;
 let templatesListenerStarted = false;
 let locationsListenerStarted = false;
 let blogsListenerStarted = false;
+let latestBlogSnapshot = null;
 let galleryListenerStarted = false;
 let leaderboardListenersStarted = false;
 let usersDataLoaded = false;
@@ -188,6 +197,8 @@ let selectedFlatRateDrinkIds = new Set();
 let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
+let leafletModulePromise = null;
+let flatpickrModulePromise = null;
 const initialNotificationParams = new URLSearchParams(globalThis.location?.search || '');
 const supportedInitialTabs = new Set(['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help']);
 const initialNotificationTab = initialNotificationParams.get('tab');
@@ -225,6 +236,9 @@ let adminEventRequests = [];
 let activeAdminEventRequest = null;
 let homePendingInvitations = [];
 let homeUpcomingEvents = [];
+let homeInvitedEvents = [];
+let homeFestivalCountdownTimer = null;
+let homeFestivalCountdownKey = '';
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
 let activeHomeAnnouncement = null;
@@ -329,7 +343,6 @@ let nativePushSigningOutUid = null;
 function getEffectiveVapidKey() {
     return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
 }
-const DEFAULT_DESIGN = 'forest';
 const DEFAULT_BOTTOM_NAVIGATION = true;
 const BOTTOM_NAV_ITEMS = [
     { id: 'home', adminOnly: false },
@@ -345,36 +358,18 @@ const BOTTOM_NAV_ITEMS = [
     { id: 'admin-panel', adminOnly: true },
     { id: 'help', adminOnly: false }
 ];
-const DEFAULT_BOTTOM_NAVIGATION_ITEMS = [
-    'home', 'invite', 'chat', 'blog', 'leaderboard', 'members', 'profile'
-];
 const APP_HISTORY_TABS = ['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help'];
 
 function isValidBottomNavigationItems(items) {
     return Array.isArray(items) &&
-        items.length > 0 &&
         items.length <= BOTTOM_NAV_ITEMS.length &&
         new Set(items).size === items.length &&
         items.every(item => BOTTOM_NAV_ITEMS.some(option => option.id === item));
 }
 
 function normalizeBottomNavigationItems(items) {
-    if (!Array.isArray(items)) return [...DEFAULT_BOTTOM_NAVIGATION_ITEMS];
-    const validItems = [...new Set(items.filter(item =>
-        BOTTOM_NAV_ITEMS.some(option => option.id === item)
-    ))];
-    return validItems.length ? validItems : [...DEFAULT_BOTTOM_NAVIGATION_ITEMS];
+    return normalizeNavigationPreferences({ bottomNavigationItems: items }, BOTTOM_NAV_ITEMS).bottomNavigationItems;
 }
-
-const AVAILABLE_DESIGNS = [
-    'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
-    'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
-    'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
-    'frosted', 'material3', 'brutalist', 'bauhaus',
-    'aurora', 'zen', 'retro', 'highcontrast', 'compact',
-    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery',
-    ...EXTRA_DESIGNS.map(design => design.id)
-];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
 function escapeHtml(value) {
@@ -971,7 +966,13 @@ function showRegistrationOnboardingPopup() {
 
 function showRegistrationVoucherPopup() {
     const dialog = document.getElementById('registration-voucher-dialog');
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    const image = dialog.querySelector('img[data-src]');
+    if (image && !image.hasAttribute('src')) {
+        image.src = image.dataset.src;
+        image.loading = 'eager';
+    }
+    dialog.showModal();
 }
 
 async function subscribeFromRegistration() {
@@ -1094,6 +1095,7 @@ function stopAllListeners() {
     templatesListenerStarted = false;
     locationsListenerStarted = false;
     blogsListenerStarted = false;
+    latestBlogSnapshot = null;
     galleryListenerStarted = false;
     leaderboardListenersStarted = false;
     usersDataLoaded = false;
@@ -1158,6 +1160,7 @@ function stopAllListeners() {
     homeUnreadRefreshAt.clear();
     homeUnreadLoading.clear();
     homeUnreadHasLoaded = false;
+    renderHomeBlogActivity();
 }
 
 function toRealtimeKey(value) {
@@ -1746,11 +1749,14 @@ window.closeModal = () => {
     document.getElementById('invitation-modal').classList.add('hidden');
 };
 
-window.startEditingInvitation = (invId) => {
+window.startEditingInvitation = async (invId) => {
     if (currentUserData?.role !== 'admin') return;
     const inv = invitationsCache[invId];
     if (!inv) return;
     window.closeModal();
+    const inviteEditor = document.querySelector('.invite-editor-disclosure');
+    if (inviteEditor) inviteEditor.open = true;
+    await initFlatpickr();
 
     const pickerEl = document.getElementById('datetime-picker');
     if (pickerEl._flatpickr) {
@@ -1960,22 +1966,29 @@ function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('.nav-btn').forEach(button => button.classList.remove('active'));
     [tabHomeContent, tabInviteContent, tabBlogContent, tabGalleryContent, tabLeaderboardContent, tabMembersContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
-    if (activeContent) activeContent.classList.remove('hidden');
+    if (activeContent) {
+        activeContent.classList.remove('hidden', 'app-tab-entering');
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            activeContent.classList.add('app-tab-entering');
+            requestAnimationFrame(() => requestAnimationFrame(() => activeContent.classList.remove('app-tab-entering')));
+        }
+    }
     if (activeContent === tabInviteContent && map) {
         setTimeout(() => map.invalidateSize(), 200);
     }
 }
 
-navInviteBtn?.addEventListener('click', () => selectAppMenuTab('invite'));
-navBlogBtn?.addEventListener('click', () => selectAppMenuTab('blog'));
-navLeaderboardBtn?.addEventListener('click', () => selectAppMenuTab('leaderboard'));
-navChatBtn?.addEventListener('click', () => selectAppMenuTab('chat'));
-navProfileBtn?.addEventListener('click', () => selectAppMenuTab('profile'));
+navInviteBtn?.addEventListener('click', () => { void openTab('invite'); });
+navBlogBtn?.addEventListener('click', () => { void openTab('blog'); });
+navLeaderboardBtn?.addEventListener('click', () => { void openTab('leaderboard'); });
+navChatBtn?.addEventListener('click', () => { void openTab('chat'); });
+navProfileBtn?.addEventListener('click', () => { void openTab('profile'); });
 
 const appMenu = document.getElementById('app-menu');
 const menuScrim = document.getElementById('menu-scrim');
 const appBarTitle = document.getElementById('app-bar-title');
 const openAppMenuBtn = document.getElementById('open-app-menu-btn');
+const settingsRecoveryBtn = document.getElementById('open-settings-recovery-btn');
 const closeAppMenuBtn = document.getElementById('close-app-menu-btn');
 const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const themeToggleState = document.getElementById('theme-toggle-state');
@@ -1985,6 +1998,14 @@ const bottomNavigationCheckbox = document.getElementById('bottom-navigation-enab
 const bottomNavigationStatus = document.getElementById('bottom-navigation-status');
 const bottomNavigationItemsStatus = document.getElementById('bottom-navigation-items-status');
 const bottomNavigationItemCheckboxes = document.querySelectorAll('[data-bottom-navigation-item]');
+const sidebarNavigationItemCheckboxes = document.querySelectorAll('[data-sidebar-navigation-item]');
+const navigationPlacementCheckboxes = [...bottomNavigationItemCheckboxes, ...sidebarNavigationItemCheckboxes];
+const bottomNavigationCapacityInput = document.getElementById('bottom-navigation-capacity');
+const bottomNavigationCapacityValue = document.getElementById('bottom-navigation-capacity-value');
+const bottomNavigationOrder = document.getElementById('bottom-navigation-order');
+const bottomNav = document.getElementById('bottom-nav');
+const bottomNavMoreButton = document.getElementById('bottom-nav-more-button');
+const bottomNavMoreMenu = document.getElementById('bottom-nav-more-menu');
 const assistantChatContextCheckbox = document.getElementById('assistant-chat-context-enabled');
 const assistantChatContextStatus = document.getElementById('assistant-chat-context-status');
 const assistantPortalContextCheckbox = document.getElementById('assistant-portal-context-enabled');
@@ -1996,42 +2017,208 @@ function applyNavigationMode(useBottomNavigation) {
     applyBottomNavigationItems();
 }
 
+function getNavigationPreferences() {
+    return normalizeNavigationPreferences(currentUserData, BOTTOM_NAV_ITEMS);
+}
+
+function setBottomNavMoreMenuOpen(isOpen, restoreFocus = false) {
+    const shouldOpen = Boolean(isOpen && bottomNavMoreButton && !bottomNavMoreButton.classList.contains('hidden'));
+    bottomNavMoreMenu?.classList.toggle('hidden', !shouldOpen);
+    bottomNavMoreButton?.setAttribute('aria-expanded', String(shouldOpen));
+    if (!shouldOpen && restoreFocus) bottomNavMoreButton?.focus();
+}
+
+function updateBottomNavMoreActiveState() {
+    const activeOverflowItem = bottomNavMoreMenu?.querySelector('.bottom-nav-item.active:not(.hidden)');
+    bottomNavMoreButton?.classList.toggle('active', Boolean(activeOverflowItem));
+    bottomNavMoreButton?.setAttribute(
+        'aria-label',
+        activeOverflowItem
+            ? `Weitere Bereiche öffnen. Aktiver Bereich: ${activeOverflowItem.getAttribute('aria-label') || 'ausgewählt'}`
+            : 'Weitere Bereiche öffnen'
+    );
+}
+
 function applyBottomNavigationItems() {
-    const selectedItems = normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems);
+    setBottomNavMoreMenuOpen(false);
+    const preferences = getNavigationPreferences();
     const isAdmin = currentUserData?.role === 'admin';
     const useBottomNavigation = Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION);
+    const navigationLayout = getBottomNavigationLayout(preferences, BOTTOM_NAV_ITEMS, isAdmin);
+    const directItems = new Set(navigationLayout.directItems);
+    const overflowItems = new Set(navigationLayout.overflowItems);
+    const sidebarItems = new Set(preferences.sidebarNavigationItems);
+    const hasCurrentPreferences = Number(currentUserData?.navigationPreferencesVersion) >= 2;
 
-    document.querySelectorAll('[data-bottom-nav-item]').forEach(item => {
+    const bottomNavigationElements = new Map(
+        [...document.querySelectorAll('[data-bottom-nav-item]')]
+            .map(item => [item.dataset.bottomNavItem, item])
+    );
+    bottomNavigationElements.forEach(item => {
         const itemId = item.dataset.bottomNavItem;
-        const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
-        const isVisible = selectedItems.includes(itemId) && (!itemConfig?.adminOnly || isAdmin);
-        item.classList.toggle('hidden', !isVisible);
+        const isDirect = useBottomNavigation && directItems.has(itemId);
+        const isOverflow = useBottomNavigation && overflowItems.has(itemId);
+        if (!isOverflow && bottomNav) bottomNav.insertBefore(item, bottomNavMoreButton);
+        item.classList.toggle('hidden', !isDirect && !isOverflow);
     });
+    placeNavigationItemsInOrder(
+        bottomNav,
+        navigationLayout.directItems.map(itemId => bottomNavigationElements.get(itemId)),
+        bottomNavMoreButton
+    );
+    placeNavigationItemsInOrder(
+        bottomNavMoreMenu,
+        navigationLayout.overflowItems.map(itemId => bottomNavigationElements.get(itemId))
+    );
+
+    const moreIsVisible = useBottomNavigation && navigationLayout.showMore;
+    bottomNavMoreButton?.classList.toggle('hidden', !moreIsVisible);
+    if (!moreIsVisible) setBottomNavMoreMenuOpen(false);
+    bottomNav?.classList.toggle('hidden', useBottomNavigation && !directItems.size && !overflowItems.size);
+
+    if (bottomNavigationCapacityInput) {
+        bottomNavigationCapacityInput.value = String(preferences.bottomNavigationCapacity);
+    }
+    updateBottomNavigationCapacityValue();
 
     document.querySelectorAll('#app-menu [data-menu-tab], #app-menu [data-menu-navigation-item]').forEach(item => {
         const itemId = item.dataset.menuNavigationItem || item.dataset.menuTab?.toLowerCase();
         const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
         const isAvailable = !itemConfig?.adminOnly || isAdmin;
-        const isOnBottomNavigation = useBottomNavigation && selectedItems.includes(itemId);
-        item.classList.toggle('hidden', !isAvailable || isOnBottomNavigation);
+        const isOnSidebar = sidebarItems.has(itemId) || (!hasCurrentPreferences && !useBottomNavigation);
+        item.classList.toggle('hidden', !isAvailable || !isOnSidebar);
     });
+    const settingsReachable = sidebarItems.has('profile') ||
+        (useBottomNavigation && (directItems.has('profile') || overflowItems.has('profile')));
+    settingsRecoveryBtn?.classList.toggle('hidden', settingsReachable || !currentUserData);
 
-    document.querySelectorAll('[data-bottom-navigation-option]').forEach(option => {
+    document.querySelectorAll('[data-bottom-navigation-option], [data-sidebar-navigation-option]').forEach(option => {
         const itemId = option.dataset.bottomNavigationOption;
-        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === itemId);
+        const navigationItemId = itemId || option.dataset.sidebarNavigationOption;
+        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === navigationItemId);
         const input = option.querySelector('input');
         option.classList.toggle('hidden', Boolean(itemConfig?.adminOnly && !isAdmin));
-        if (input) input.checked = selectedItems.includes(itemId);
+        if (input) {
+            input.checked = option.hasAttribute('data-bottom-navigation-option')
+                ? preferences.bottomNavigationItems.includes(navigationItemId)
+                : preferences.sidebarNavigationItems.includes(navigationItemId);
+        }
     });
+
+    renderBottomNavigationOrder();
+    updateBottomNavMoreActiveState();
 }
+
+function renderBottomNavigationOrder() {
+    if (!bottomNavigationOrder) return;
+    const selectedItems = getNavigationPreferences().bottomNavigationItems.filter(itemId =>
+        [...bottomNavigationItemCheckboxes].some(checkbox =>
+            checkbox.dataset.bottomNavigationItem === itemId && checkbox.checked
+        )
+    );
+
+    if (!selectedItems.length) {
+        const emptyState = document.createElement('li');
+        emptyState.className = 'navigation-order-empty';
+        emptyState.textContent = 'Keine Bereiche für die untere Leiste ausgewählt.';
+        bottomNavigationOrder.replaceChildren(emptyState);
+        return;
+    }
+
+    bottomNavigationOrder.replaceChildren(...selectedItems.map((itemId, index) => {
+        const checkbox = [...bottomNavigationItemCheckboxes].find(input => input.dataset.bottomNavigationItem === itemId);
+        const label = checkbox?.closest('label')?.querySelector('span')?.textContent.trim() || itemId;
+        const row = document.createElement('li');
+        row.className = 'navigation-order-item';
+
+        const title = document.createElement('span');
+        title.textContent = label;
+        row.append(title);
+
+        const controls = document.createElement('span');
+        controls.className = 'navigation-order-controls';
+        [['up', '↑', 'nach oben verschieben', index === 0], ['down', '↓', 'nach unten verschieben', index === selectedItems.length - 1]]
+            .forEach(([direction, glyph, action, disabled]) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'navigation-order-button';
+                button.dataset.navigationOrderItem = itemId;
+                button.dataset.navigationOrderMove = direction;
+                button.setAttribute('aria-label', `${label} ${action}`);
+                button.disabled = disabled;
+                button.textContent = glyph;
+                controls.append(button);
+            });
+        row.append(controls);
+        return row;
+    }));
+}
+
+function updateBottomNavigationCapacityValue() {
+    if (!bottomNavigationCapacityInput || !bottomNavigationCapacityValue) return;
+    const capacity = normalizeNavigationCapacity(bottomNavigationCapacityInput.value);
+    bottomNavigationCapacityValue.textContent = `${capacity} ${capacity === 1 ? 'Bereich' : 'Bereiche'}`;
+}
+
+function handleNavigationPlacementChange(input) {
+    const itemId = input.dataset.bottomNavigationItem || input.dataset.sidebarNavigationItem;
+    renderBottomNavigationOrder();
+    if (bottomNavigationItemsStatus && itemId) {
+        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === itemId);
+        const otherInput = [...navigationPlacementCheckboxes].find(checkbox =>
+            checkbox !== input &&
+            (checkbox.dataset.bottomNavigationItem || checkbox.dataset.sidebarNavigationItem) === itemId
+        );
+        if (!input.checked && !otherInput?.checked) {
+            const label = input.closest('label')?.querySelector('span')?.textContent.trim() || itemConfig?.id || itemId;
+            bottomNavigationItemsStatus.textContent = `${label} wird in keiner Navigation angezeigt.`;
+        }
+    }
+    void saveBottomNavigationItems();
+}
+
+bottomNavigationOrder?.addEventListener('click', event => {
+    const button = event.target instanceof Element
+        ? event.target.closest('[data-navigation-order-move]')
+        : null;
+    if (!button) return;
+    const nextOrder = moveNavigationItem(
+        getNavigationPreferences().bottomNavigationItems,
+        button.dataset.navigationOrderItem,
+        button.dataset.navigationOrderMove
+    );
+    void saveBottomNavigationItems(nextOrder);
+});
 
 document.getElementById('bottom-nav')?.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     event.currentTarget.scrollBy({
         left: event.key === 'ArrowRight' ? 180 : -180,
-        behavior: 'smooth'
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
     });
+});
+
+bottomNavMoreButton?.addEventListener('click', () => {
+    setBottomNavMoreMenuOpen(bottomNavMoreMenu?.classList.contains('hidden'));
+});
+
+bottomNavMoreMenu?.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('[data-bottom-nav-item]')) {
+        setBottomNavMoreMenuOpen(false);
+    }
+});
+
+document.addEventListener('click', event => {
+    if (bottomNavMoreMenu?.classList.contains('hidden')) return;
+    if (bottomNavMoreButton?.contains(event.target) || bottomNavMoreMenu?.contains(event.target)) return;
+    setBottomNavMoreMenuOpen(false);
+});
+
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && bottomNavMoreMenu && !bottomNavMoreMenu.classList.contains('hidden')) {
+        setBottomNavMoreMenuOpen(false, true);
+    }
 });
 
 async function saveNavigationPreference() {
@@ -2045,6 +2232,7 @@ async function saveNavigationPreference() {
     try {
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { bottomNavigation: useBottomNavigation });
         currentUserData.bottomNavigation = useBottomNavigation;
+        updateState({ profile: currentUserData });
         applyNavigationMode(useBottomNavigation);
         if (bottomNavigationStatus) bottomNavigationStatus.innerText = 'Einstellung gespeichert.';
     } catch (error) {
@@ -2056,40 +2244,69 @@ async function saveNavigationPreference() {
     }
 }
 
-async function saveBottomNavigationItems() {
-    const isAdmin = currentUserData?.role === 'admin';
-    const selectedItems = [...bottomNavigationItemCheckboxes]
-        .filter(checkbox => checkbox.checked)
-        .map(checkbox => checkbox.dataset.bottomNavigationItem)
-        .filter(itemId => isAdmin || !BOTTOM_NAV_ITEMS.find(item => item.id === itemId)?.adminOnly);
-
-    if (!selectedItems.length) {
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Wähle mindestens einen Bereich aus.';
-        applyBottomNavigationItems();
-        return;
-    }
+async function saveBottomNavigationItems(requestedBottomOrder = null) {
     if (!auth.currentUser || !currentUserData) {
         applyBottomNavigationItems();
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Bitte erneut anmelden, um die Auswahl zu speichern.';
+        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Bitte erneut anmelden, um die Navigation zu speichern.';
         return;
     }
 
-    bottomNavigationItemCheckboxes.forEach(checkbox => {
-        checkbox.disabled = true;
+    const isAdmin = currentUserData.role === 'admin';
+    const previousPreferences = getNavigationPreferences();
+    const availableItems = BOTTOM_NAV_ITEMS.filter(item => !item.adminOnly || isAdmin);
+    const checkedBottomItems = new Set([...bottomNavigationItemCheckboxes]
+        .filter(checkbox => checkbox.checked)
+        .map(checkbox => checkbox.dataset.bottomNavigationItem));
+    let selectedItems = Array.isArray(requestedBottomOrder)
+        ? requestedBottomOrder.filter(item => checkedBottomItems.has(item))
+        : previousPreferences.bottomNavigationItems.filter(item => checkedBottomItems.has(item));
+    for (const checkbox of bottomNavigationItemCheckboxes) {
+        const itemId = checkbox.dataset.bottomNavigationItem;
+        if (checkbox.checked && !selectedItems.includes(itemId)) selectedItems.push(itemId);
+    }
+    let sidebarItems = [...sidebarNavigationItemCheckboxes]
+        .filter(checkbox => checkbox.checked)
+        .map(checkbox => checkbox.dataset.sidebarNavigationItem);
+
+    if (!isAdmin) {
+        const hiddenAdminItems = BOTTOM_NAV_ITEMS.filter(item => item.adminOnly).map(item => item.id);
+        selectedItems.push(...previousPreferences.bottomNavigationItems.filter(item => hiddenAdminItems.includes(item)));
+        sidebarItems.push(...previousPreferences.sidebarNavigationItems.filter(item => hiddenAdminItems.includes(item)));
+    }
+
+    const preferences = normalizeNavigationPreferences({
+        ...currentUserData,
+        bottomNavigationItems: [...new Set(selectedItems)],
+        sidebarNavigationItems: [...new Set(sidebarItems)],
+        bottomNavigationCapacity: bottomNavigationCapacityInput?.value ?? DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
+        navigationPreferencesVersion: 2
+    }, BOTTOM_NAV_ITEMS);
+    const settingsInputs = [...navigationPlacementCheckboxes];
+    settingsInputs.push(...(bottomNavigationCapacityInput ? [bottomNavigationCapacityInput] : []));
+    settingsInputs.push(...(bottomNavigationOrder?.querySelectorAll('button') || []));
+    settingsInputs.forEach(input => {
+        input.disabled = true;
     });
     try {
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), { bottomNavigationItems: selectedItems });
-        currentUserData.bottomNavigationItems = selectedItems;
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), preferences);
+        Object.assign(currentUserData, preferences);
+        updateState({ profile: currentUserData });
         applyBottomNavigationItems();
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Auswahl gespeichert.';
+        const hiddenCount = availableItems.filter(item =>
+            !preferences.bottomNavigationItems.includes(item.id) &&
+            !preferences.sidebarNavigationItems.includes(item.id)
+        ).length;
+        if (bottomNavigationItemsStatus) {
+            bottomNavigationItemsStatus.innerText = hiddenCount
+                ? `Navigationseinstellungen gespeichert. ${hiddenCount} ${hiddenCount === 1 ? 'Bereich ist' : 'Bereiche sind'} ausgeblendet.`
+                : 'Navigationseinstellungen gespeichert.';
+        }
     } catch (error) {
         applyBottomNavigationItems();
         if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
         console.error('Auswahl der unteren Navigation konnte nicht gespeichert werden:', error);
     } finally {
-        bottomNavigationItemCheckboxes.forEach(checkbox => {
-            checkbox.disabled = false;
-        });
+        settingsInputs.forEach(input => { input.disabled = false; });
     }
 }
 
@@ -2097,32 +2314,17 @@ function applyTheme(theme) {
     const isDark = theme === 'dark';
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
     localStorage.setItem('huettenportal-theme', isDark ? 'dark' : 'light');
-    applyDesignPalette(document.documentElement.dataset.design, isDark);
+    applyDesignPaletteToRoot(document.documentElement, document.documentElement.dataset.design, isDark);
     themeToggleBtn?.setAttribute('aria-pressed', String(isDark));
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
 }
 
-function applyDesignPalette(design, isDark) {
-    const root = document.documentElement;
-    EXTRA_DESIGN_VARIABLES.forEach(variable => root.style.removeProperty(variable));
-    const palette = getDesignPalette(design, isDark);
-    if (!palette) return;
-    Object.entries(palette).forEach(([variable, value]) => root.style.setProperty(variable, value));
-}
-
 function applyDesign(design) {
-    const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
-    const root = document.documentElement;
-    root.dataset.design = selectedDesign;
-    const layout = getDesignLayout(selectedDesign);
-    if (layout) {
-        root.dataset.layout = layout.id;
-        root.dataset.layoutFamily = layout.family;
-    } else {
-        delete root.dataset.layout;
-        delete root.dataset.layoutFamily;
-    }
-    applyDesignPalette(selectedDesign, document.documentElement.dataset.theme === 'dark');
+    const selectedDesign = applyDesignToRoot(
+        document.documentElement,
+        design,
+        document.documentElement.dataset.theme === 'dark'
+    );
     if (designSelect) designSelect.value = selectedDesign;
     return selectedDesign;
 }
@@ -2498,12 +2700,15 @@ function getAssistantChatContext() {
 }
 
 function getAssistantSettingsContext() {
+    const navigationPreferences = getNavigationPreferences();
     return {
         design: currentUserData?.design || DEFAULT_DESIGN,
         avatarConfig: normalizeProfileAvatarConfig(currentUserData?.avatarConfig),
         theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
         bottomNavigation: Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION),
-        bottomNavigationItems: normalizeBottomNavigationItems(currentUserData?.bottomNavigationItems),
+        bottomNavigationItems: navigationPreferences.bottomNavigationItems,
+        sidebarNavigationItems: navigationPreferences.sidebarNavigationItems,
+        bottomNavigationCapacity: navigationPreferences.bottomNavigationCapacity,
         emailNotifications: currentUserData?.notificationPreferences?.emailEnabled !== false,
         pushNotifications: currentUserData?.pushPreferences?.pushEnabled === true,
         availableDesigns: AVAILABLE_DESIGNS
@@ -2769,6 +2974,7 @@ async function executeAssistantSetting(action) {
             if (typeof value !== 'boolean') throw new Error('Die Navigations-Einstellung ist ungültig.');
             await updateDoc(userRef, { bottomNavigation: value });
             currentUserData.bottomNavigation = value;
+            updateState({ profile: currentUserData });
             applyNavigationMode(value);
             return `Die untere Navigationsleiste wurde ${value ? 'aktiviert' : 'deaktiviert'}.`;
         case 'bottomNavigationItems': {
@@ -2784,6 +2990,7 @@ async function executeAssistantSetting(action) {
             }
             await updateDoc(userRef, { bottomNavigationItems: selectedItems });
             currentUserData.bottomNavigationItems = selectedItems;
+            updateState({ profile: currentUserData });
             applyBottomNavigationItems();
             return 'Die Bereiche der unteren Navigation wurden aktualisiert.';
         }
@@ -3445,13 +3652,16 @@ themeToggleBtn?.addEventListener('click', () => {
 });
 designSelect?.addEventListener('change', saveDesignPreference);
 bottomNavigationCheckbox?.addEventListener('change', saveNavigationPreference);
-bottomNavigationItemCheckboxes.forEach(checkbox => {
-    checkbox.addEventListener('change', saveBottomNavigationItems);
+navigationPlacementCheckboxes.forEach(checkbox => {
+    checkbox.addEventListener('change', () => handleNavigationPlacementChange(checkbox));
 });
+bottomNavigationCapacityInput?.addEventListener('input', updateBottomNavigationCapacityValue);
+bottomNavigationCapacityInput?.addEventListener('change', saveBottomNavigationItems);
 
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
     menuScrim?.classList.toggle('hidden', !isOpen);
+    document.body.classList.toggle('app-menu-open', isOpen);
     openAppMenuBtn?.setAttribute('aria-expanded', String(isOpen));
 }
 
@@ -3490,7 +3700,7 @@ function initializeAppHistoryNavigation() {
             const tabName = APP_HISTORY_TABS.includes(state.tab)
                 ? state.tab
                 : 'home';
-            selectAppMenuTab(tabName, false, 'restore');
+            void openTab(tabName, { markCurrentChatAsRead: false, historyMode: 'restore' });
             setAppMenuOpen(state.overlay === 'menu');
             setMobileChatOpen(tabName === 'chat' && state.overlay === 'chat-room');
         });
@@ -3651,7 +3861,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
             loadLocations();
         }
     }
-    if (tabName === 'blog') loadBlogs();
+    if (tabName === 'blog' || tabName === 'home') loadBlogs();
     if (tabName === 'gallery') loadGalleryPhotos();
     if (tabName === 'profile') renderProfileTags();
     if (tabName === 'leaderboard' || tabName === 'members') {
@@ -3687,14 +3897,27 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
     document.querySelectorAll('[data-menu-tab]').forEach(item => {
         item.classList.toggle('active', item.dataset.menuTab === tabName);
     });
+    updateBottomNavMoreActiveState();
+    setBottomNavMoreMenuOpen(false);
     setAppMenuOpen(false);
 }
+
+registerLegacyTabRenderer((tabName, context = {}) => selectAppMenuTab(
+    tabName,
+    context.markCurrentChatAsRead ?? true,
+    context.historyMode || 'push'
+));
 
 openAppMenuBtn?.addEventListener('click', openAppMenuWithHistory);
 closeAppMenuBtn?.addEventListener('click', closeAppMenuWithHistory);
 menuScrim?.addEventListener('click', closeAppMenuWithHistory);
+settingsRecoveryBtn?.addEventListener('click', async () => {
+    await openTab('profile');
+    const displaySettingsItem = document.querySelector('[data-settings-open="display"]');
+    if (displaySettingsItem) openSettingsDetail(displaySettingsItem);
+});
 document.querySelectorAll('[data-menu-tab]').forEach(item => {
-    item.addEventListener('click', () => selectAppMenuTab(item.dataset.menuTab));
+    item.addEventListener('click', () => { void openTab(item.dataset.menuTab); });
 });
 document.querySelectorAll('[data-navigation-href]').forEach(item => {
     item.addEventListener('click', () => {
@@ -3945,7 +4168,7 @@ async function renderPortalTourStep() {
     tour.style.top = '';
     portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
     portalTourHighlightedElement = null;
-    if (step.tab) selectAppMenuTab(step.tab, false, 'restore');
+    if (step.tab) void openTab(step.tab, { markCurrentChatAsRead: false, historyMode: 'restore' });
     if (step.document) selectSupportDocument(step.document);
     setAppMenuOpen(step.menu === true);
     document.getElementById('portal-tour-progress').textContent =
@@ -4142,13 +4365,11 @@ authToggleBtn?.addEventListener('click', () => {
 });
 
 async function verifyRegistrationRecaptcha() {
-    if (!window.grecaptcha) {
-        throw new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.');
-    }
+    const recaptcha = await loadRegistrationRecaptcha();
     const captchaToken = await new Promise((resolve, reject) => {
-        window.grecaptcha.ready(async () => {
+        recaptcha.ready(async () => {
             try {
-                resolve(await window.grecaptcha.execute(RECAPTCHA_SITE_KEY, { action: 'register' }));
+                resolve(await recaptcha.execute(RECAPTCHA_SITE_KEY, { action: 'register' }));
             } catch {
                 reject(new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht gestartet werden. Bitte versuche es erneut.'));
             }
@@ -4892,26 +5113,32 @@ document.addEventListener('visibilitychange', () => {
 onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
+            updateState({ user });
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
             const cachedProfile = await getDocFromCache(doc(db, 'users', user.uid));
+            if (auth.currentUser?.uid !== user.uid) return;
             if (cachedProfile?.exists()) {
                 currentUserData = cachedProfile.data();
                 currentUserProfileUid = user.uid;
+                updateState({ profile: currentUserData });
                 void ensureUserDocument(user).then(profile => {
                     if (auth.currentUser?.uid !== user.uid) return;
                     currentUserData = profile;
                     currentUserProfileUid = user.uid;
+                    updateState({ profile });
                     updateUIForCurrentUser();
                 }).catch(error => console.warn('Gespeichertes Portalprofil wird offline verwendet:', error.message));
             } else {
                 try {
                     currentUserData = await ensureUserDocument(user);
+                    if (auth.currentUser?.uid !== user.uid) return;
                     currentUserProfileUid = user.uid;
                 } catch (error) {
                     console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
                     try {
                         const cachedProfile = await getDoc(doc(db, 'users', user.uid));
+                        if (auth.currentUser?.uid !== user.uid) return;
                         if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
                         currentUserData = cachedProfile.data();
                         currentUserProfileUid = user.uid;
@@ -4924,6 +5151,8 @@ onAuthStateChanged(auth, async (user) => {
                     }
                 }
             }
+            if (auth.currentUser?.uid !== user.uid) return;
+            updateState({ profile: currentUserData });
             void getPendingMutationCount(user.uid).then(count => {
                 window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
             });
@@ -4939,6 +5168,7 @@ onAuthStateChanged(auth, async (user) => {
             await handleRSVPFromURL();
             maybeStartPortalTour();
         } else {
+            clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
             observedAuthenticatedUid = null;
             currentUserProfileUid = null;
@@ -4977,6 +5207,11 @@ onAuthStateChanged(auth, async (user) => {
             pendingTotpSecret = null;
             homePendingInvitations = [];
             homeUpcomingEvents = [];
+            homeInvitedEvents = [];
+            if (homeFestivalCountdownTimer) clearInterval(homeFestivalCountdownTimer);
+            homeFestivalCountdownTimer = null;
+            homeFestivalCountdownKey = '';
+            document.getElementById('home-festival-countdown')?.classList.add('hidden');
             homeInvitationError = '';
             activeHomeAnnouncement = null;
             renderHomeAnnouncement();
@@ -5017,6 +5252,9 @@ onAuthStateChanged(auth, async (user) => {
 function updateUIForCurrentUser() {
     if (!currentUserData) return;
 
+    const homeGreetingName = document.getElementById('home-greeting-name');
+    if (homeGreetingName) homeGreetingName.textContent = currentUserData.name || 'Nutzer';
+
     const nameEl = document.getElementById('user-display-name');
     const badgeEl = document.getElementById('header-user-badge');
     const roleBadge = document.getElementById('user-role-badge');
@@ -5047,8 +5285,7 @@ function updateUIForCurrentUser() {
     const adminElements = [
         document.getElementById('admin-section'),
         document.getElementById('admin-invite-creator-card'),
-        document.getElementById('home-calendar-create-event'),
-        document.getElementById('blog-admin-create')
+        document.getElementById('home-calendar-create-event')
     ];
 
     adminElements.forEach(el => {
@@ -5057,6 +5294,8 @@ function updateUIForCurrentUser() {
             else el.classList.add('hidden');
         }
     });
+    document.getElementById('blog-editor-nav-button')?.classList.toggle('hidden', !isAdmin);
+    if (!isAdmin) setBlogView('list');
 
     renderProfileTags();
     renderNotificationSettings();
@@ -5238,7 +5477,7 @@ async function initForegroundPushListener() {
     if (foregroundPushInitialized) return;
     try {
         if (!(await isMessagingSupported())) return;
-        const messaging = getMessaging(app);
+        const messaging = getPortalMessaging();
         foregroundPushInitialized = true;
         onMessage(messaging, (payload) => {
             const title = payload?.notification?.title || payload?.data?.title || 'HüttenPortal';
@@ -5284,7 +5523,7 @@ async function enableWebPushNotifications() {
             return false;
         }
 
-        const messaging = getMessaging(app);
+        const messaging = getPortalMessaging();
         const fcmToken = await getToken(messaging, {
             vapidKey,
             serviceWorkerRegistration: registration
@@ -5437,7 +5676,7 @@ async function loadPushConfig() {
         if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted' && getEffectiveVapidKey()) {
             const registration = await registerPushServiceWorker();
             if (await isMessagingSupported()) {
-                const fcmToken = await getToken(getMessaging(app), {
+                const fcmToken = await getToken(getPortalMessaging(), {
                     vapidKey: getEffectiveVapidKey(),
                     serviceWorkerRegistration: registration
                 });
@@ -5666,10 +5905,6 @@ function initApp() {
         if (!auth.currentUser) throw new Error('Du musst angemeldet sein, um private Bilder zu laden.');
         return auth.currentUser.getIdToken();
     });
-    if (currentUserData && currentUserData.role === 'admin') {
-        initMap();
-        initFlatpickr();
-    }
     loadInvitations();
     loadCalendarEvents();
     loadHomeAnnouncement();
@@ -5679,7 +5914,7 @@ function initApp() {
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
-    selectAppMenuTab(currentAppTab, false, 'restore');
+    void openTab(currentAppTab, { markCurrentChatAsRead: false, historyMode: 'restore' });
     warmOfflinePortalData();
 }
 
@@ -5709,27 +5944,79 @@ function warmOfflineAdminData() {
     });
 }
 
-function initMap() {
-    if (map) return;
+function loadLeafletModule() {
+    if (!leafletModulePromise) {
+        leafletModulePromise = Promise.all([
+            import('leaflet'),
+            import('leaflet/dist/leaflet.css')
+        ]).then(([leafletModule]) => leafletModule.default || leafletModule).catch(error => {
+            leafletModulePromise = null;
+            throw error;
+        });
+    }
+    return leafletModulePromise;
+}
+
+function loadFlatpickrModule() {
+    if (!flatpickrModulePromise) {
+        flatpickrModulePromise = Promise.all([
+            import('flatpickr'),
+            import('flatpickr/dist/l10n/de.js'),
+            import('flatpickr/dist/flatpickr.min.css')
+        ]).then(([flatpickrModule, localeModule]) => ({
+            flatpickr: flatpickrModule.default || flatpickrModule,
+            germanLocale: localeModule.German
+        })).catch(error => {
+            flatpickrModulePromise = null;
+            throw error;
+        });
+    }
+    return flatpickrModulePromise;
+}
+
+async function initMap() {
+    if (map || currentUserData?.role !== 'admin') return;
     const mapContainer = document.getElementById('map');
     if (!mapContainer) return;
 
-    map = L.map('map').setView([47.5750, 8.2860], 14);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
-}
-
-function initFlatpickr() {
-    const pickerEl = document.getElementById('datetime-picker');
-    if (pickerEl && !pickerEl._flatpickr) {
-        flatpickr("#datetime-picker", {
-            enableTime: true,
-            dateFormat: "d.m.Y H:i",
-            time_24hr: true,
-            locale: germanDateLocale,
-            defaultDate: new Date()
-        });
+    try {
+        const L = await loadLeafletModule();
+        const editorDisclosure = document.querySelector('.invite-editor-disclosure');
+        if (map || !mapContainer.isConnected || !editorDisclosure?.open || currentUserData?.role !== 'admin') return;
+        map = L.map('map').setView([47.5750, 8.2860], 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+        setTimeout(() => map?.invalidateSize(), 200);
+    } catch (error) {
+        console.error('Kartenmodul konnte nicht geladen werden:', error);
     }
 }
+
+async function initFlatpickr() {
+    const pickerEl = document.getElementById('datetime-picker');
+    if (!pickerEl || pickerEl._flatpickr || currentUserData?.role !== 'admin') return;
+
+    try {
+        const { flatpickr, germanLocale } = await loadFlatpickrModule();
+        if (pickerEl.isConnected && !pickerEl._flatpickr && currentUserData?.role === 'admin') {
+            flatpickr(pickerEl, {
+                enableTime: true,
+                dateFormat: 'd.m.Y H:i',
+                time_24hr: true,
+                locale: germanLocale,
+                defaultDate: new Date()
+            });
+        }
+    } catch (error) {
+        console.error('Datumsauswahl konnte nicht geladen werden:', error);
+    }
+}
+
+document.querySelector('.invite-editor-disclosure')?.addEventListener('toggle', event => {
+    if (!event.currentTarget.open || currentUserData?.role !== 'admin') return;
+    void initMap();
+    void initFlatpickr();
+    setTimeout(() => map?.invalidateSize(), 200);
+});
 
 let loadingScreenHidden = false;
 
@@ -5773,11 +6060,13 @@ function loadUsers() {
             if (auth.currentUser && docSnap.id === auth.currentUser.uid) {
                 const previousRole = currentUserData?.role;
                 currentUserData = data;
+                updateState({ profile: data });
                 updateUIForCurrentUser();
                 if (previousRole !== currentUserData.role) loadCalendarEvents();
             }
             usersList.push({ id: docSnap.id, ...data });
         });
+        if (auth.currentUser) updateState({ members: usersList });
         usersDataLoaded = true;
         renderDrinkLeaderboard();
         renderUserDirectory();
@@ -6004,7 +6293,7 @@ function renderBlogInteractions(blogId) {
         return `<button type="button" class="blog-reaction-button ${selected ? 'selected' : ''}" data-blog-reaction="${option.id}" aria-pressed="${selected}" aria-label="${option.label}: ${count}"><span aria-hidden="true">${option.emoji}</span><span>${count}</span></button>`;
     }).join('');
     const commentMarkup = comments === undefined
-        ? '<p class="blog-comments-empty">Kommentare werden geladen …</p>'
+        ? '<p class="blog-comments-empty" role="status">Kommentare werden geladen …</p>'
         : comments.length
             ? comments.map(comment => {
                 const author = usersList.find(user => user.id === comment.userId);
@@ -6018,7 +6307,7 @@ function renderBlogInteractions(blogId) {
                     <p>${escapeHtml(comment.text || '')}</p>
                 </article>`;
             }).join('')
-            : '<p class="blog-comments-empty">Noch keine Kommentare. Starte die Unterhaltung.</p>';
+            : '<p class="blog-comments-empty" role="status">Noch keine Kommentare. Starte die Unterhaltung.</p>';
 
     container.innerHTML = `
         <div class="blog-reactions" aria-label="Reaktionen">${reactionButtons}</div>
@@ -6070,37 +6359,43 @@ function syncBlogInteractionSubscriptions(blogIds) {
 }
 
 function renderBlogList(snapshot) {
+    latestBlogSnapshot = snapshot;
+    renderHomeBlogActivity();
     const container = document.getElementById('blog-list');
     const status = document.getElementById('blog-list-status');
-    if (!container) return;
+    if (!container || currentAppTab !== 'blog') return;
     if (status) status.innerText = '';
-    container.innerHTML = '';
+    container.replaceChildren();
     if (snapshot.empty) {
-        container.innerHTML = '<em>Es wurden noch keine Blogbeiträge veröffentlicht.</em>';
+        container.innerHTML = '<p class="blog-empty-state" role="status">Es wurden noch keine Blogbeiträge veröffentlicht.</p>';
         syncBlogInteractionSubscriptions([]);
         return;
     }
 
     snapshot.forEach(docSnap => {
         const blog = docSnap.data();
+        const createdAtDate = blog.createdAt?.toDate?.();
+        const hasValidCreatedAt = createdAtDate instanceof Date && !Number.isNaN(createdAtDate.getTime());
+        const createdAtText = hasValidCreatedAt
+            ? createdAtDate.toLocaleDateString('de-DE', { day: '2-digit', month: 'long', year: 'numeric' })
+            : 'Datum unbekannt';
         const article = document.createElement('article');
-        article.className = 'card';
+        article.className = 'card blog-article';
         article.dataset.blogId = docSnap.id;
-        article.style.padding = '18px';
         article.innerHTML = `
-            <div style="display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin-bottom:12px;">
-                <div>
-                    <h4 style="margin:0 0 6px;">${escapeHtml(blog.title || 'Ohne Titel')}</h4>
-                    <div style="font-size:0.75rem; color:var(--text-muted);">Von ${escapeHtml(blog.author || 'Unbekannt')} · ${blog.createdAt?.toDate ? new Date(blog.createdAt.toDate()).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Datum unbekannt'}</div>
+            <header class="blog-article-header">
+                <div class="blog-article-heading">
+                    <h3 class="blog-article-title">${escapeHtml(blog.title || 'Ohne Titel')}</h3>
+                    <p class="blog-article-meta">Von ${escapeHtml(blog.author || 'Unbekannt')} <span aria-hidden="true">·</span> <time${hasValidCreatedAt ? ` datetime="${createdAtDate.toISOString()}"` : ''}>${escapeHtml(createdAtText)}</time></p>
                 </div>
                 ${currentUserData && currentUserData.role === 'admin' ? `
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
-                        <button class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
+                    <div class="blog-admin-actions" role="group" aria-label="Beitragsverwaltung">
+                        <button type="button" class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
+                        <button type="button" class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
                     </div>
                 ` : ''}
-            </div>
-            <div class="blog-preview" style="margin-top:0; padding:0; border:none; background:transparent;">
+            </header>
+            <div class="blog-preview blog-article-preview">
                 <div class="blog-content">${renderBlogContent(blog.content)}</div>
             </div>
             <section class="blog-interactions" data-blog-interactions aria-label="Reaktionen und Kommentare"></section>
@@ -6208,12 +6503,17 @@ async function refreshSavedBlogList() {
 }
 
 function loadBlogs() {
-    if (blogsListenerStarted) return;
+    if (blogsListenerStarted) {
+        if (currentAppTab === 'blog' && latestBlogSnapshot) renderBlogList(latestBlogSnapshot);
+        return;
+    }
     blogsListenerStarted = true;
     const blogQuery = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
     const unsub = onSnapshot(blogQuery, renderBlogList, error => {
         const status = document.getElementById('blog-list-status');
         if (status) status.innerText = `Blogbeiträge konnten nicht geladen werden: ${error.message}`;
+        const homeList = document.getElementById('home-blog-list');
+        if (homeList) homeList.innerHTML = '<span class="home-overview-empty" role="alert">Blogbeiträge konnten nicht geladen werden.</span>';
         console.error('Blogbeiträge konnten nicht geladen werden:', error);
     });
     activeUnsubscribes.push(unsub);
@@ -6234,7 +6534,7 @@ function renderGalleryPhotos() {
         ? `<button type="button" class="btn-secondary gallery-load-more-button" data-gallery-load-more ${isLoadingOlderGalleryPhotos ? 'disabled' : ''}>${isLoadingOlderGalleryPhotos ? 'Ältere Medien werden geladen …' : 'Ältere Medien laden'}</button>`
         : '';
     if (!visiblePhotos.length) {
-        container.innerHTML = `<p class="gallery-empty-state">Noch keine Medien. Teile das erste Fest-Highlight!</p>${loadMoreButton}`;
+        container.innerHTML = `<p class="gallery-empty-state" role="status">Noch keine Medien. Teile das erste Fest-Highlight!</p>${loadMoreButton}`;
         container.querySelector('[data-gallery-load-more]')?.addEventListener('click', loadOlderGalleryPhotos);
         return;
     }
@@ -6294,6 +6594,14 @@ function loadGalleryPhotos() {
         }
         renderGalleryPhotos();
     }, error => {
+        const container = document.getElementById('gallery-photo-list');
+        if (container) {
+            const errorState = document.createElement('p');
+            errorState.className = 'gallery-empty-state';
+            errorState.setAttribute('role', 'alert');
+            errorState.textContent = `Fotoalbum konnte nicht geladen werden: ${error.message}`;
+            container.replaceChildren(errorState);
+        }
         setGalleryStatus(`Fotoalbum konnte nicht geladen werden: ${error.message}`, 'error');
         console.error('Fotoalbum konnte nicht geladen werden:', error);
     });
@@ -6456,7 +6764,7 @@ window.editBlog = async (blogId) => {
 
         titleInput.value = blog.title || '';
         contentInput.value = blog.content || '';
-        document.getElementById('blog-admin-create').classList.remove('hidden');
+        setBlogView('editor');
         formTitle.innerText = 'Blogbeitrag bearbeiten';
         createBtn.innerText = 'Änderungen speichern';
         cancelBtn.classList.remove('hidden');
@@ -6489,6 +6797,18 @@ function resetBlogForm() {
     document.getElementById('cancel-blog-edit-btn').classList.add('hidden');
     document.getElementById('cancel-blog-edit-btn').removeAttribute('data-blog-id');
     updateBlogPreview();
+    setBlogView('list');
+}
+
+function setBlogView(view) {
+    const activeView = view === 'editor' && currentUserData?.role === 'admin' ? 'editor' : 'list';
+    document.getElementById('blog-admin-create')?.classList.toggle('hidden', activeView !== 'editor');
+    document.getElementById('blog-articles-panel')?.classList.toggle('hidden', activeView !== 'list');
+    document.querySelectorAll('[data-blog-view]').forEach(button => {
+        const isActive = button.dataset.blogView === activeView;
+        button.classList.toggle('active', isActive);
+        button.setAttribute('aria-pressed', String(isActive));
+    });
 }
 
 function insertBlogMarkdown(type) {
@@ -6619,6 +6939,13 @@ document.getElementById('gallery-photo-list')?.addEventListener('click', event =
 
 document.getElementById('blog-content-input')?.addEventListener('input', updateBlogPreview);
 document.getElementById('cancel-blog-edit-btn')?.addEventListener('click', resetBlogForm);
+document.querySelectorAll('[data-blog-view]').forEach(button => {
+    button.addEventListener('click', () => {
+        if (button.dataset.blogView === 'editor' && currentUserData?.role !== 'admin') return;
+        setBlogView(button.dataset.blogView);
+        if (button.dataset.blogView === 'editor') document.getElementById('blog-title-input')?.focus();
+    });
+});
 
 document.getElementById('create-blog-btn')?.addEventListener('click', async () => {
     if (!currentUserData || currentUserData.role !== 'admin') return;
@@ -7624,15 +7951,43 @@ function achievementVoucherCardMarkup(voucher) {
 function renderHomeVouchers() {
     const container = document.getElementById('home-vouchers-list');
     if (!container) return;
+    const availableVouchers = ownAchievementVouchers.filter(voucher => voucher.status === 'available');
     const cards = [
         registrationPromoCardMarkup(auth.currentUser?.uid || ''),
-        ...ownAchievementVouchers
-            .filter(voucher => voucher.status === 'available')
-            .map(achievementVoucherCardMarkup)
+        ...availableVouchers.slice(0, 3).map(achievementVoucherCardMarkup),
+        ...(availableVouchers.length > 3 ? [`<button class="home-overview-item" type="button" data-home-tab="profile">
+            <span>Alle Gutscheine ansehen<small>${availableVouchers.length - 3} weitere im Profil</small></span>
+            <span aria-hidden="true">›</span>
+        </button>`] : [])
     ].filter(Boolean);
     container.innerHTML = cards.length
         ? cards.join('')
         : '<span class="home-overview-empty">Keine aktiven Gutscheine.</span>';
+}
+
+function renderHomeBlogActivity() {
+    const container = document.getElementById('home-blog-list');
+    if (!container) return;
+    if (!latestBlogSnapshot) {
+        container.innerHTML = '<span class="home-overview-empty">Beiträge werden geladen …</span>';
+        return;
+    }
+    if (latestBlogSnapshot.empty) {
+        container.innerHTML = '<span class="home-overview-empty">Noch keine Blogbeiträge veröffentlicht.</span>';
+        return;
+    }
+    container.innerHTML = latestBlogSnapshot.docs.slice(0, 2).map(blogDoc => {
+        const blog = blogDoc.data();
+        const createdAt = blog.createdAt?.toDate?.();
+        const dateLabel = createdAt instanceof Date && !Number.isNaN(createdAt.getTime())
+            ? createdAt.toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })
+            : '';
+        const meta = [blog.author || 'Mitglied', dateLabel].filter(Boolean).join(' · ');
+        return `<button class="home-overview-item" type="button" data-home-tab="blog">
+            <span>${escapeHtml(blog.title || 'Blogbeitrag')}<small>${escapeHtml(meta)}</small></span>
+            <span aria-hidden="true">›</span>
+        </button>`;
+    }).join('');
 }
 
 function userAvatarMarkup(user, allowVideoPreview = false) {
@@ -7831,7 +8186,7 @@ function renderUserDirectory() {
                 </button>
             `;
         }).join('')
-        : '<p class="home-overview-empty">Keine Nutzer gefunden.</p>';
+        : '<p class="home-overview-empty" role="status">Keine Nutzer gefunden.</p>';
 }
 
 function renderUserProfile(user) {
@@ -7897,7 +8252,7 @@ function renderUserProfile(user) {
             </article>
         `);
     document.getElementById('user-profile-achievements').innerHTML = [...achievementRows, ...historicalAwards].join('') ||
-        '<p class="home-overview-empty">Noch keine Auszeichnungen eingerichtet.</p>';
+        '<p class="home-overview-empty" role="status">Noch keine Auszeichnungen eingerichtet.</p>';
 
     const voucherSection = document.getElementById('user-profile-vouchers');
     if (user.id === auth.currentUser?.uid) {
@@ -7906,7 +8261,7 @@ function renderUserProfile(user) {
         const availableVouchers = ownAchievementVouchers.filter(voucher => voucher.status === 'available');
         document.getElementById('user-profile-voucher-list').innerHTML = availableVouchers.length
             ? availableVouchers.map(achievementVoucherCardMarkup).join('')
-            : '<p class="home-overview-empty">Keine offenen Gutscheine.</p>';
+            : '<p class="home-overview-empty" role="status">Keine offenen Gutscheine.</p>';
     } else {
         voucherSection.classList.add('hidden');
         renderRegistrationPromoCard('');
@@ -7931,7 +8286,7 @@ function renderUserProfile(user) {
                 </div>
             </article>
         `).join('')
-        : '<p class="home-overview-empty">Für diesen Nutzer gibt es noch keine Buchungen.</p>';
+        : '<p class="home-overview-empty" role="status">Für diesen Nutzer gibt es noch keine Buchungen.</p>';
     renderMemberActivity(
         document.getElementById('user-profile-activity'),
         getMemberActivityItems(user.id),
@@ -8012,18 +8367,24 @@ function renderLeaderboardTable(stats, metric) {
         b.drinkCount - a.drinkCount ||
         a.name.localeCompare(b.name)
     );
-    if (!sorted.length) return '<span class="home-overview-empty">Noch keine Accounts vorhanden.</span>';
-    return `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.82rem;">
-        <thead><tr style="border-bottom:1px solid var(--border-strong);text-align:left;">
-            <th style="padding:7px 5px;">#</th><th style="padding:7px 5px;">Account</th>
-            <th style="padding:7px 5px;text-align:right;">Ausgaben</th><th style="padding:7px 5px;text-align:right;">Getränke</th>
-            <th style="padding:7px 5px;text-align:right;">Einzel</th><th style="padding:7px 5px;text-align:right;">Flatrate-Getränke</th>
-            <th style="padding:7px 5px;text-align:right;">Geschenke</th><th style="padding:7px 5px;text-align:right;">Flatrates gekauft</th>
-        </tr></thead><tbody>${sorted.map((entry, index) => `<tr style="border-bottom:1px solid var(--border);">
-            <td style="padding:7px 5px;">${index + 1}.</td><td style="padding:7px 5px;">${escapeHtml(entry.name)}</td>
-            <td style="padding:7px 5px;text-align:right;">${formatEuro(entry.spentCents)}</td><td style="padding:7px 5px;text-align:right;">${entry.drinkCount}</td>
-            <td style="padding:7px 5px;text-align:right;">${entry.singleCount}</td><td style="padding:7px 5px;text-align:right;">${entry.flatRateDrinkCount}</td>
-            <td style="padding:7px 5px;text-align:right;">${entry.giftCount}</td><td style="padding:7px 5px;text-align:right;">${entry.flatRatePurchaseCount}</td>
+    if (!sorted.length) return '<p class="leaderboard-empty-state" role="status">Noch keine Accounts vorhanden.</p>';
+    const metricLabels = {
+        spending: 'Ausgaben',
+        drinks: 'Getränke',
+        single: 'Einzelkäufe',
+        flatRates: 'gekaufte Flatrates'
+    };
+    return `<div class="leaderboard-table-wrap"><table class="leaderboard-table" aria-label="Rangliste, sortiert nach ${metricLabels[metric] || metricLabels.spending}">
+        <thead><tr>
+            <th scope="col">Platz</th><th scope="col">Mitglied</th>
+            <th scope="col" class="is-numeric">Ausgaben</th><th scope="col" class="is-numeric">Getränke</th>
+            <th scope="col" class="is-numeric">Einzelkäufe</th><th scope="col" class="is-numeric">Flatrate-Getränke</th>
+            <th scope="col" class="is-numeric">Geschenke</th><th scope="col" class="is-numeric">Flatrates gekauft</th>
+        </tr></thead><tbody>${sorted.map((entry, index) => `<tr>
+            <td class="leaderboard-rank">${index + 1}.</td><th scope="row">${escapeHtml(entry.name)}</th>
+            <td class="is-numeric">${formatEuro(entry.spentCents)}</td><td class="is-numeric">${entry.drinkCount}</td>
+            <td class="is-numeric">${entry.singleCount}</td><td class="is-numeric">${entry.flatRateDrinkCount}</td>
+            <td class="is-numeric">${entry.giftCount}</td><td class="is-numeric">${entry.flatRatePurchaseCount}</td>
         </tr>`).join('')}</tbody></table></div>`;
 }
 
@@ -8046,15 +8407,15 @@ function renderRecentDrinkEntries() {
         const description = entry.recordType === 'flatRatePurchase'
             ? `Flatrate-Kauf: ${entry.flatRateName}`
             : `${entry.drinkName} (${entry.issueType === 'single' ? 'Einzelkauf' : entry.issueType === 'flatRate' ? 'Flatrate' : 'Geschenk'})`;
-        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
-                <div><strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong> · ${escapeHtml(description)} · ${formatEuro(Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)))}
-                    <div class="home-overview-empty">${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</div>
-                </div>
-                <button class="small-btn delete-btn" type="button" data-ledger-delete="${escapeHtml(entry.id)}">Löschen</button>
+        return `<article class="leaderboard-recent-entry">
+            <div class="leaderboard-recent-entry-content">
+                <strong>${escapeHtml(entry.userName || 'Unbekannt')}</strong>
+                <span>${escapeHtml(description)} · ${formatEuro(Math.max(0, (Number(entry.chargedCents) || 0) - (Number(entry.checkoutDiscountCents) || 0)))}</span>
+                <small>${escapeHtml(entry.eventName || 'Hüttenfest')} · ${escapeHtml(timestamp)}</small>
             </div>
-        </div>`;
-    }).join('') : '<span class="home-overview-empty">Noch keine Buchungen.</span>';
+            <button class="small-btn delete-btn" type="button" data-ledger-delete="${escapeHtml(entry.id)}" aria-label="Buchung von ${escapeHtml(entry.userName || 'Unbekannt')} löschen">Löschen</button>
+        </article>`;
+    }).join('') : '<p class="leaderboard-empty-state" role="status">Noch keine Buchungen.</p>';
     container.querySelectorAll('[data-ledger-delete]').forEach(button => {
         button.addEventListener('click', () => {
             const entry = entries.find(item => item.id === button.dataset.ledgerDelete);
@@ -8078,11 +8439,11 @@ function renderBeverageAuditLogs() {
                     : log.action === 'reactivated' ? 'reaktiviert'
                         : log.action === 'voided' ? 'gelöscht'
                             : 'endgültig gelöscht';
-        return `<div style="padding:6px 0;border-bottom:1px solid var(--border);">
-            <strong>${escapeHtml(snapshot.name || snapshot.flatRateName || snapshot.drinkName || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}
-            <div class="home-overview-empty">${escapeHtml(log.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt')}</div>
-        </div>`;
-    }).join('') : '<span class="home-overview-empty">Noch keine Produktänderungen.</span>';
+        return `<article class="leaderboard-audit-item">
+            <p><strong>${escapeHtml(snapshot.name || snapshot.flatRateName || snapshot.drinkName || 'Produkt')}</strong> ${action} · ${escapeHtml(log.recordedByName || 'Admin')}</p>
+            <small>${escapeHtml(log.createdAt?.toDate?.().toLocaleString('de-DE') || 'Zeit unbekannt')}</small>
+        </article>`;
+    }).join('') : '<p class="leaderboard-empty-state" role="status">Noch keine Produktänderungen.</p>';
 }
 
 function getLedgerAuditSnapshot(entry) {
@@ -8744,6 +9105,7 @@ function renderHomeCalendar() {
 
     const year = homeCalendarMonth.getFullYear();
     const month = homeCalendarMonth.getMonth();
+    const today = new Date();
     monthLabel.textContent = homeCalendarMonth.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
     const eventsByDay = new Map();
     Object.entries(invitationsCache).forEach(([invitationId, invitation]) => {
@@ -8772,6 +9134,9 @@ function renderHomeCalendar() {
     const dayMarkup = Array.from({ length: cellCount }, (_, index) => {
         const day = index - firstWeekday + 1;
         if (day < 1 || day > daysInMonth) return '<div class="home-calendar-day is-empty" role="gridcell" aria-hidden="true"></div>';
+        const isToday = year === today.getFullYear() && month === today.getMonth() && day === today.getDate();
+        const todayAttribute = isToday ? 'aria-current="date"' : '';
+        const dayLabel = `${isToday ? 'Heute, ' : ''}${day}. ${monthLabel.textContent}`;
         const events = (eventsByDay.get(day) || []).sort((first, second) => first.date - second.date);
         const eventMarkup = events.slice(0, 3).map(({ invitationId, calendarEventId, invitation, date, isCalendarEvent }) => {
             const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
@@ -8787,7 +9152,7 @@ function renderHomeCalendar() {
         const moreMarkup = events.length > 3
             ? `<span class="home-calendar-more">+${events.length - 3} weitere</span>`
             : '';
-        return `<div class="home-calendar-day${events.length ? ' has-events' : ''}" role="gridcell" aria-label="${day}. ${monthLabel.textContent}">
+        return `<div class="home-calendar-day${events.length ? ' has-events' : ''}${isToday ? ' is-today' : ''}" role="gridcell" ${todayAttribute} aria-label="${escapeHtml(dayLabel)}">
             <span class="home-calendar-day-number">${day}</span>${eventMarkup}${moreMarkup}
         </div>`;
     }).join('');
@@ -8800,6 +9165,11 @@ document.getElementById('home-calendar-prev')?.addEventListener('click', () => {
 });
 document.getElementById('home-calendar-next')?.addEventListener('click', () => {
     homeCalendarMonth = new Date(homeCalendarMonth.getFullYear(), homeCalendarMonth.getMonth() + 1, 1);
+    renderHomeCalendar();
+});
+document.getElementById('home-calendar-today')?.addEventListener('click', () => {
+    const today = new Date();
+    homeCalendarMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     renderHomeCalendar();
 });
 document.getElementById('home-calendar-grid')?.addEventListener('click', event => {
@@ -9214,9 +9584,16 @@ async function refreshHomeInvitationOverview() {
         homePendingInvitations = responses
             .filter(item => !item.response?.status || !['yes', 'no'].includes(item.response.status))
             .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
+        homeInvitedEvents = responses
+            .filter(item => item.response?.status !== 'no' && (
+                isInvitationRecipient(item.invitation, auth.currentUser) ||
+                Boolean(item.response?.status && item.response.status !== 'no')
+            ))
+            .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
         homeUpcomingEvents = responses
             .filter(item => item.response?.status === 'yes' && item.date && item.date >= now)
             .sort((a, b) => a.date.getTime() - b.date.getTime());
+        renderInvitationList();
         renderHomeOverview();
         if (selectedUserProfileId === uid) {
             const user = usersList.find(item => item.id === uid);
@@ -9226,6 +9603,7 @@ async function refreshHomeInvitationOverview() {
         if (requestId !== homeInvitationRequestId) return;
         console.error('Einladungsübersicht konnte nicht geladen werden:', error);
         homeInvitationError = 'Einladungen konnten nicht geladen werden.';
+        renderInvitationList();
         renderHomeOverview();
     }
 }
@@ -9239,27 +9617,60 @@ function renderInvitationList() {
         .filter(([, invitation]) => canUserRespondToInvitation(invitation))
         .sort(([, first], [, second]) => (second.createdAt?.toMillis?.() || 0) - (first.createdAt?.toMillis?.() || 0));
     invitationEntries.forEach(([invitationId, invitation]) => {
-        const card = document.createElement('div');
+        const card = document.createElement('button');
+        card.type = 'button';
         card.className = 'card invitation-card';
-        card.style.cursor = 'pointer';
-        card.onclick = () => window.openInvitationModal(invitationId);
+        card.addEventListener('click', () => window.openInvitationModal(invitationId));
+        const isAdmin = currentUserData?.role === 'admin';
+        const parsedDate = parseInvitationDate(invitation.datetime);
+        const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
+        const dateLabel = parsedDate
+            ? `${parsedDate.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}${hasTime ? ` · ${parsedDate.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${invitation.endTime ? `–${invitation.endTime}` : ''}` : ' · Ganztägig'}`
+            : invitation.datetime || 'Datum nicht angegeben';
+        const responseCache = homeInvitationResponsesCache.get(`${auth.currentUser?.uid || ''}:${invitationId}`);
+        const responseStatus = responseCache?.response?.status;
+        const responseStatusText = responseCache
+            ? responseStatus === 'yes'
+                ? 'Zugesagt'
+                : responseStatus === 'no'
+                    ? 'Abgesagt'
+                    : responseStatus
+                        ? 'Rückmeldung prüfen'
+                        : 'Rückmeldung offen'
+            : homeInvitationError
+                ? 'Rückmeldung nicht verfügbar'
+                : 'Rückmeldung wird geladen';
+        const responseStatusClass = responseStatus === 'yes'
+            ? 'is-yes'
+            : responseStatus === 'no'
+                ? 'is-no'
+                : 'is-pending';
         card.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-                <div style="display:flex; flex-direction:column; gap:4px;">
-                    <div style="font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                        <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                        <strong>Datum: ${escapeHtml(invitation.datetime || 'Kein Datum')}</strong>
-                        ${invitation.updatedAt ? '<span class="badge-user" style="font-size:0.65rem; padding:1px 4px;">Aktualisiert</span>' : ''}
-                    </div>
-                    <div style="font-size:0.85rem; color:var(--text-muted);">${currentUserData?.role === 'admin' ? `Erstellt von: ${escapeHtml(invitation.createdBy || 'Unbekannt')}` : 'Klick für Details'}</div>
-                </div>
-            </div>
+            <span class="invitation-card-heading">
+                <strong class="invitation-card-title">${escapeHtml(invitation.subject || 'Einladung')}</strong>
+                <span class="invitation-card-badges">
+                    <span class="invitation-card-response ${responseStatusClass}">${responseStatusText}</span>
+                    ${invitation.updatedAt ? '<span class="invitation-card-updated">Aktualisiert</span>' : ''}
+                </span>
+            </span>
+            <span class="invitation-card-details">
+                <span class="invitation-card-detail">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                    <time${parsedDate ? ` datetime="${parsedDate.toISOString()}"` : ''}>${escapeHtml(dateLabel)}</time>
+                </span>
+                ${invitation.location ? `<span class="invitation-card-detail">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                    <span>${escapeHtml(invitation.location)}</span>
+                </span>` : ''}
+                <span class="invitation-card-meta">${isAdmin ? `Erstellt von ${escapeHtml(invitation.createdBy || 'Unbekannt')}` : 'Details und Rückmeldung öffnen'}</span>
+            </span>
+            <span class="invitation-card-chevron" aria-hidden="true">›</span>
         `;
         container.appendChild(card);
     });
 
     if (!invitationEntries.length) {
-        container.innerHTML = '<em>Keine Einladungen vorhanden, in denen du eingetragen bist.</em>';
+        container.innerHTML = '<p class="invitation-empty-state" role="status">Keine aktiven Einladungen für dich vorhanden.</p>';
     }
 }
 
@@ -9298,7 +9709,7 @@ function loadInvitations() {
             console.error('Einladungen konnten nicht geladen werden:', error);
             const container = document.getElementById('invitations-list');
             if (container && !Object.keys(invitationsCache).length) {
-                container.innerHTML = '<em>Einladungen konnten nicht geladen werden. Bitte später erneut versuchen.</em>';
+                container.innerHTML = '<p class="invitation-empty-state" role="status">Einladungen konnten nicht geladen werden. Bitte später erneut versuchen.</p>';
             }
         });
         activeUnsubscribes.push(unsubscribe);
@@ -9580,9 +9991,43 @@ function loadHomeAnnouncement() {
     activeUnsubscribes.push(unsubscribe);
 }
 
+function renderHomeFestivalCountdown() {
+    const countdown = document.getElementById('home-festival-countdown');
+    const value = document.getElementById('home-festival-countdown-value');
+    if (!countdown || !value) return;
+
+    const user = auth.currentUser;
+    const event = findNextInvitedFestival(homeInvitedEvents, user);
+    if (!event) {
+        if (homeFestivalCountdownTimer) clearInterval(homeFestivalCountdownTimer);
+        homeFestivalCountdownTimer = null;
+        homeFestivalCountdownKey = '';
+        countdown.classList.add('hidden');
+        countdown.removeAttribute('data-home-invitation');
+        return;
+    }
+
+    const eventKey = `${event.invitationId}:${event.date.getTime()}`;
+    const eventTitle = event.invitation.subject || event.invitation.title || 'Hüttenfest';
+    const isTimed = /\d{1,2}:\d{2}/.test(String(event.invitation.datetime || ''));
+    countdown.dataset.homeInvitation = event.invitationId;
+    countdown.classList.remove('hidden');
+    value.textContent = formatFestivalCountdown(event);
+    countdown.setAttribute('aria-label', `${eventTitle}. ${value.textContent}. Einladung öffnen.`);
+
+    if (homeFestivalCountdownKey !== eventKey) {
+        if (homeFestivalCountdownTimer) clearInterval(homeFestivalCountdownTimer);
+        homeFestivalCountdownKey = eventKey;
+        homeFestivalCountdownTimer = setInterval(renderHomeFestivalCountdown, isTimed ? 1000 : 60000);
+    }
+}
+
 function renderHomeOverview() {
     renderHomeAnnouncement();
     renderHomeCalendar();
+    renderHomeFestivalCountdown();
+    renderHomeVouchers();
+    renderHomeBlogActivity();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');
@@ -9607,7 +10052,7 @@ function renderHomeOverview() {
         unreadList.innerHTML = !homeUnreadHasLoaded
             ? '<span class="home-overview-empty">Öffne den Chat, um ungelesene Nachrichten zu aktualisieren.</span>'
             : unreadRooms.length
-            ? unreadRooms.slice(0, 5).map(([roomId, count]) => {
+            ? unreadRooms.slice(0, 3).map(([roomId, count]) => {
                 const room = roomsById.get(roomId);
                 if (!room) return '';
                 return `<button class="home-overview-item" type="button" data-home-chat-room="${escapeHtml(roomId)}">
@@ -9621,7 +10066,7 @@ function renderHomeOverview() {
     const pendingList = document.getElementById('home-pending-list');
     if (pendingList) {
         pendingList.innerHTML = homePendingInvitations.length
-            ? homePendingInvitations.slice(0, 5).map(({ invitationId, invitation, date }) => `
+            ? homePendingInvitations.slice(0, 3).map(({ invitationId, invitation, date }) => `
                 <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
                     <span>${escapeHtml(invitation.subject || 'Einladung')}<small>${date ? escapeHtml(formatOverviewDate(date)) : 'Termin ohne Datum'}</small></span>
                     <span aria-hidden="true">›</span>
@@ -9632,17 +10077,47 @@ function renderHomeOverview() {
     const upcomingList = document.getElementById('home-upcoming-list');
     if (upcomingList) {
         upcomingList.innerHTML = homeUpcomingEvents.length
-            ? homeUpcomingEvents.slice(0, 5).map(({ invitationId, invitation, date }) => `
-                <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
-                    <span>${escapeHtml(invitation.subject || 'Hütten-Termin')}<small>${escapeHtml(formatOverviewDate(date))}</small></span>
-                    <span aria-hidden="true">›</span>
-                </button>`).join('')
+            ? homeUpcomingEvents.slice(0, 1).map(({ invitationId, invitation, date, response }) => {
+                const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
+                const endTime = hasTime && invitation.endTime ? `–${invitation.endTime}` : '';
+                const eventDateLabel = hasTime
+                    ? `${formatOverviewDate(date)}${endTime}`
+                    : `${date.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: 'long', year: 'numeric' })} · Ganztägig`;
+                const responseStatus = response?.status;
+                const responseLabel = responseStatus === 'yes' ? 'Zugesagt' : 'Rückmeldung prüfen';
+                return `<button class="home-overview-item home-next-event-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
+                    <span><strong>${escapeHtml(invitation.subject || 'Hütten-Termin')}</strong>
+                        <small>${escapeHtml(eventDateLabel)}</small>
+                        ${invitation.location ? `<small>Ort: ${escapeHtml(invitation.location)}</small>` : ''}
+                        <small class="home-event-response">${responseLabel}</small>
+                    </span>
+                    <span aria-hidden="true">Details ›</span>
+                </button>`;
+            }).join('')
             : '<span class="home-overview-empty">Keine bestätigten Termine in nächster Zeit.</span>';
     }
 }
 
 document.getElementById('tab-home-content')?.addEventListener('click', event => {
     if (!(event.target instanceof Element)) return;
+    const homeTabButton = event.target.closest('[data-home-tab]');
+    if (homeTabButton) {
+        void openTab(homeTabButton.dataset.homeTab);
+        return;
+    }
+    const homeScrollButton = event.target.closest('[data-home-scroll-to]');
+    if (homeScrollButton) {
+        const target = document.getElementById(homeScrollButton.dataset.homeScrollTo);
+        if (!target) return;
+        const disclosure = target.closest('details');
+        if (disclosure) disclosure.open = true;
+        target.scrollIntoView({
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+            block: 'start'
+        });
+        target.focus({ preventScroll: true });
+        return;
+    }
     const invitationButton = event.target.closest('[data-home-invitation]');
     if (invitationButton) {
         window.openInvitationModal(invitationButton.dataset.homeInvitation);
@@ -9652,8 +10127,9 @@ document.getElementById('tab-home-content')?.addEventListener('click', event => 
     if (chatButton) {
         const room = getAccessibleChatRooms().find(item => item.id === chatButton.dataset.homeChatRoom);
         if (!room) return;
-        selectAppMenuTab('chat', false);
-        window.switchChatRoom(room.id, room.title, 'Chat', '');
+        void openTab('chat', { markCurrentChatAsRead: false }).then(opened => {
+            if (opened) window.switchChatRoom(room.id, room.title, 'Chat', '');
+        });
     }
 });
 
@@ -9670,6 +10146,8 @@ function updateChatRoomsUnreadBadges() {
         const count = homeUnreadCounts.get(roomId) || 0;
         badge.textContent = count > 99 ? '99+' : String(count);
         badge.classList.toggle('hidden', count === 0);
+        const roomItem = badge.closest('.chat-room-item');
+        if (roomItem) updateChatRoomAccessibleLabel(roomItem);
     });
 }
 
@@ -9688,6 +10166,7 @@ function updateChatRoomsPresenceUI() {
         }
         const sub = item.querySelector('.room-sub');
         if (sub) sub.textContent = getPresenceLabel(userId);
+        updateChatRoomAccessibleLabel(item);
     });
 }
 
@@ -9699,9 +10178,10 @@ function updateChatRoomsList() {
     const globalItem = document.createElement('div');
     globalItem.className = `chat-room-item ${currentChatRoom === 'global' ? 'active' : ''}`;
     globalItem.dataset.roomId = 'global';
+    setChatRoomItemAccessibleState(globalItem, 'Hütten-Hauptchat, öffentlicher Raum für alle');
     globalItem.innerHTML = `
     <div class="room-avatar-wrap">
-        <div class="room-avatar" style="background:var(--primary-dark); color:white;">
+        <div class="room-avatar" style="background:var(--primary-dark); color:var(--on-primary, #ffffff);">
             <svg class="icon" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
         </div>
     </div>
@@ -9726,9 +10206,10 @@ function updateChatRoomsList() {
             const tagItem = document.createElement('div');
             tagItem.className = `chat-room-item ${currentChatRoom === roomId ? 'active' : ''}`;
             tagItem.dataset.roomId = roomId;
+            setChatRoomItemAccessibleState(tagItem, `Gruppen-Kanal ${tag.name}`);
             tagItem.innerHTML = `
             <div class="room-avatar-wrap">
-                <div class="room-avatar" style="background:var(--primary); color:white;">
+                <div class="room-avatar" style="background:var(--primary); color:var(--on-primary, #ffffff);">
                     <svg class="icon" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
                 </div>
             </div>
@@ -9753,6 +10234,7 @@ function updateChatRoomsList() {
             dmItem.className = `chat-room-item ${currentChatRoom === dmId ? 'active' : ''}`;
             dmItem.dataset.roomId = dmId;
             dmItem.dataset.presenceUid = u.id;
+            setChatRoomItemAccessibleState(dmItem, `Privater Chat mit ${u.name || u.email}. ${getPresenceLabel(u.id)}`);
             dmItem.innerHTML = `
                 <div class="room-avatar-wrap">
                     <div class="room-avatar">${getAvatarMarkup(u)}</div>
@@ -9771,6 +10253,33 @@ function updateChatRoomsList() {
         }
     });
 }
+
+function setChatRoomItemAccessibleState(item, label) {
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
+    item.dataset.accessibleLabel = label;
+    updateChatRoomAccessibleLabel(item);
+    if (item.classList.contains('active')) item.setAttribute('aria-current', 'page');
+}
+
+function updateChatRoomAccessibleLabel(item) {
+    const parts = [item.dataset.accessibleLabel || 'Chat'];
+    if (item.dataset.presenceUid) parts.push(getPresenceLabel(item.dataset.presenceUid));
+    const unreadCount = homeUnreadCounts.get(item.dataset.roomId) || 0;
+    if (unreadCount > 0) {
+        parts.push(`${unreadCount} ungelesene Nachricht${unreadCount === 1 ? '' : 'en'}`);
+    }
+    item.setAttribute('aria-label', parts.join('. '));
+}
+
+document.getElementById('chat-rooms-list')?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!(event.target instanceof Element)) return;
+    const roomItem = event.target.closest('.chat-room-item[role="button"]');
+    if (!roomItem) return;
+    event.preventDefault();
+    roomItem.click();
+});
 
 function clearMessageReadByListeners() {
     activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
@@ -10051,7 +10560,11 @@ function buildPollCardElement(poll) {
     });
 
     const pollDate = getChatMessageDate(poll);
-    const timeStr = pollDate ? pollDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const timeStr = pollDate
+        ? pollDate.toLocaleString('de-DE', {
+            day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        })
+        : '';
 
     const badges = [];
     if (isAnonymous) badges.push('<span class="chat-poll-badge">Anonym</span>');
@@ -10086,7 +10599,7 @@ function buildPollCardElement(poll) {
     card.innerHTML = `
         <div class="chat-poll-header">
             <span>Umfrage von <strong>${escapeHtml(poll.createdByName || 'Nutzer')}</strong></span>
-            <div class="chat-poll-header-actions"><span>${timeStr}</span></div>
+            <div class="chat-poll-header-actions">${timeStr ? `<time class="msg-time" datetime="${pollDate.toISOString()}">${timeStr}</time>` : ''}</div>
         </div>
         ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
@@ -10265,7 +10778,7 @@ function renderActiveChatTimeline() {
     const wasNearBottom = (container.scrollHeight - container.scrollTop - container.clientHeight) < 80;
 
     if (!hasLoadedActiveChatMessages && !activeChatPolls.length) {
-        container.innerHTML = '<em>Nachrichten werden geladen …</em>';
+        container.innerHTML = '<p class="chat-timeline-state" role="status">Nachrichten werden geladen …</p>';
         updateChatScrollButton();
         return;
     }
@@ -10287,7 +10800,7 @@ function renderActiveChatTimeline() {
         }))
     ].sort((a, b) => a.time - b.time);
 
-    container.innerHTML = timeline.length ? '' : '<em>Noch keine Nachrichten in diesem Kanal.</em>';
+    container.innerHTML = timeline.length ? '' : '<p class="chat-timeline-state" role="status">Noch keine Nachrichten in diesem Kanal.</p>';
 
     timeline.forEach(entry => {
         if (entry.kind === 'poll') {
@@ -10313,7 +10826,9 @@ function renderActiveChatTimeline() {
         msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
         const messageDate = getChatMessageDate(msg);
         const timeStr = messageDate
-            ? messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            ? messageDate.toLocaleString('de-DE', {
+                day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+            })
             : '';
         const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
         const messageDocumentPath = `chats/${currentChatRoom}/messages/${message.id}`;
@@ -10341,11 +10856,11 @@ function renderActiveChatTimeline() {
                     <span>${escapeHtml(msg.replyToText || 'Nachricht')}</span>
                 </button>
             ` : ''}
-            ${msg.text ? `<div>${escapeHtml(msg.text)}</div>` : ''}
+            ${msg.text ? `<div class="message-text">${escapeHtml(msg.text)}</div>` : ''}
             ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl, messageDocumentPath)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
             ${mediaMarkup}
             <div class="msg-footer">
-                ${timeStr ? `<span class="msg-time">${timeStr}</span>` : ''}
+                ${timeStr ? `<time class="msg-time" datetime="${messageDate.toISOString()}">${timeStr}</time>` : ''}
                 ${message.hasPendingWrites
                     ? '<span class="msg-pending-status" title="Wartet auf Synchronisierung" aria-label="Wartet auf Synchronisierung">◷</span>'
                     : readStateHtml}
@@ -10718,7 +11233,7 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     hasLoadedActiveChatMessages = false;
     const messagesContainer = document.getElementById('chat-messages');
     if (messagesContainer) {
-        messagesContainer.innerHTML = '<em>Nachrichten werden geladen …</em>';
+        messagesContainer.innerHTML = '<p class="chat-timeline-state" role="status">Nachrichten werden geladen …</p>';
         messagesContainer.scrollTop = 0;
     }
     updateChatScrollButton();
@@ -10730,8 +11245,10 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
     setMobileChatOpen(true);
 
     document.querySelectorAll('.chat-room-item').forEach(el => {
-        if (el.dataset.roomId === roomId) el.classList.add('active');
-        else el.classList.remove('active');
+        const isActive = el.dataset.roomId === roomId;
+        el.classList.toggle('active', isActive);
+        if (isActive) el.setAttribute('aria-current', 'page');
+        else el.removeAttribute('aria-current');
     });
 
     const settingsBtn = document.getElementById('toggle-chat-settings-btn');
@@ -10772,7 +11289,11 @@ window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
             console.error(`Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
             hasLoadedActiveChatMessages = true;
             if (!activeChatMessages.length && messagesContainer) {
-                messagesContainer.innerText = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+                const errorState = document.createElement('p');
+                errorState.className = 'chat-timeline-state';
+                errorState.setAttribute('role', 'status');
+                errorState.textContent = `Nachrichten konnten nicht geladen werden: ${error.message}`;
+                messagesContainer.replaceChildren(errorState);
             }
             setChatInputStatus(`Nachrichten konnten nicht geladen werden: ${error.message}`);
         }
@@ -10866,6 +11387,19 @@ function scrollToChatMessage(messageId) {
 
 document.getElementById('chat-image-btn')?.addEventListener('click', () => {
     document.getElementById('chat-image-file-input')?.click();
+});
+
+const chatInputTools = document.querySelector('.chat-input-tools');
+chatInputTools?.querySelector('.chat-input-tools-menu')?.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('button')) chatInputTools.open = false;
+});
+document.addEventListener('click', event => {
+    if (chatInputTools?.open && !chatInputTools.contains(event.target)) chatInputTools.open = false;
+});
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !chatInputTools?.open) return;
+    chatInputTools.open = false;
+    chatInputTools.querySelector('summary')?.focus();
 });
 
 document.getElementById('chat-image-file-input')?.addEventListener('change', async (event) => {

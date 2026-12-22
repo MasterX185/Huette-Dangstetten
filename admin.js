@@ -1,8 +1,7 @@
-import { initializeApp } from "firebase/app";
 import {
-    getAuth,
     onAuthStateChanged
 } from "firebase/auth";
+import { auth, db } from "./src/core/firebase.js";
 import {
     getFirestore,
     arrayUnion,
@@ -38,31 +37,11 @@ import {
     initializePrivateImageLoader
 } from "./private-images.js";
 import { isValidProfileAvatarConfig, renderProfileAvatar } from './profile-avatar.mjs';
+import { DEFAULT_DESIGN, applyDesign as applyDesignToRoot } from './src/core/design-system.js';
 
 initializeOfflineStatus();
 
-const firebaseConfig = {
-    apiKey: "AIzaSyCLhOlcwKeqtdNNF_HrFA0xavgOgZjHMPw",
-    authDomain: "huette-dangstetten-3a737.firebaseapp.com",
-    databaseURL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
-    projectId: "huette-dangstetten-3a737",
-    storageBucket: "huette-dangstetten-3a737.firebasestorage.app",
-    appId: "1:700971650309:web:0793b2667578bc8eea7b6c"
-};
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app, auth);
 const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
-const availableDesigns = [
-    'forest', 'slate', 'terracotta', 'dashboard', 'pixel', 'nordic',
-    'terminal', 'newspaper', 'blueprint', 'botanical', 'sunset',
-    'monochrome', 'postcard', 'copper', 'minimal', 'frosted',
-    'material3', 'brutalist', 'bauhaus', 'aurora', 'zen', 'retro',
-    'highcontrast', 'compact', 'cyberpunk', 'clay', 'swiss',
-    'sketchbook', 'gallery'
-];
-
 let currentUser;
 let observedAuthenticatedUid = null;
 let currentUserData;
@@ -308,15 +287,12 @@ function dateKey(date) {
 }
 
 function applyDesignAndTheme() {
-    const design = availableDesigns.includes(currentUserData?.design)
-        ? currentUserData.design
-        : 'forest';
-    document.documentElement.dataset.design = design;
-
+    const root = document.documentElement;
     const savedTheme = localStorage.getItem('huettenportal-theme');
     const isDark = savedTheme === 'dark' ||
         (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    root.dataset.theme = isDark ? 'dark' : 'light';
+    applyDesignToRoot(root, currentUserData?.design || DEFAULT_DESIGN, isDark);
 }
 
 function hideLoadingScreen() {
@@ -350,7 +326,10 @@ function setActivePanel(panelName, historyMode = 'push') {
     }
 
     document.querySelectorAll('[data-panel-tab]').forEach(button => {
-        button.classList.toggle('active', button.dataset.panelTab === panelName);
+        const isActive = button.dataset.panelTab === panelName;
+        button.classList.toggle('active', isActive);
+        if (isActive) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
     });
     document.querySelectorAll('.admin-panel-view').forEach(panel => {
         panel.classList.toggle('hidden', panel.id !== `admin-view-${panelName}`);
