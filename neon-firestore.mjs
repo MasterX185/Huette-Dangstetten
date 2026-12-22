@@ -10,9 +10,11 @@ import {
     updatePendingMutation
 } from "./offline-data-cache.mjs";
 import { syncQueuedNotification } from "./notification-queue.mjs";
+import { syncQueuedCalendarEventRequest } from "./calendar-sync-queue.mjs";
 import {
-    consumeNativeCompletedRequests,
+    acknowledgeNativeCompletedRequests,
     enqueueNativeBackgroundRequest,
+    getNativeCompletedRequests,
     getNativePendingRequestIds
 } from "./native-app-features.mjs";
 
@@ -255,11 +257,14 @@ export async function syncPendingWrites(firestore) {
     knownFirestoreByUid.set(uid, config);
     let synced = 0;
     try {
-        const completedInBackground = await consumeNativeCompletedRequests(uid).catch(() => []);
+        const completedInBackground = await getNativeCompletedRequests(uid).catch(() => []);
+        const acknowledgedRequestIds = [];
+        const localMutations = await getPendingMutations(uid);
         for (const completed of completedInBackground) {
             if (!completed?.requestId) continue;
-            const mutation = (await getPendingMutations(uid)).find(item => item.requestId === completed.requestId);
+            const mutation = localMutations.find(item => item.requestId === completed.requestId);
             await removePendingMutation(uid, completed.requestId);
+            acknowledgedRequestIds.push(completed.requestId);
             dispatchPortalEvent("portal:write-synced", {
                 uid,
                 requestId: completed.requestId,
@@ -267,6 +272,7 @@ export async function syncPendingWrites(firestore) {
             });
             synced += 1;
         }
+        await acknowledgeNativeCompletedRequests(uid, acknowledgedRequestIds).catch(() => {});
         const backgroundRequestIds = new Set(await getNativePendingRequestIds(uid).catch(() => []));
         const pending = (await getPendingMutations(uid)).filter(mutation => !backgroundRequestIds.has(mutation.requestId));
         for (const mutation of pending) {
@@ -286,6 +292,8 @@ export async function syncPendingWrites(firestore) {
             try {
                 if (mutation.payload?.action === "notify") {
                     await syncQueuedNotification(currentUser, mutation.payload);
+                } else if (mutation.payload?.queueType === "calendar") {
+                    await syncQueuedCalendarEventRequest(currentUser, mutation.payload);
                 } else {
                     await databaseRequest(config, mutation.payload, { allowQueue: false });
                 }
@@ -463,7 +471,7 @@ function compareLocalDocuments(left, right, orderBy) {
     return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 }
 
-function applyPendingWrites(value, details, mutations) {
+function applyPendingWrites(value, details, mutations, filterCompleteCache = false) {
     const writes = mutations.flatMap(mutation => mutationWrites(mutation.payload)
         .map(write => ({ write, commitTime: new Date(mutation.createdAt || Date.now()).toISOString() })));
     if (details.kind === "document") {
@@ -510,7 +518,8 @@ function applyPendingWrites(value, details, mutations) {
     }
 
     let resultDocuments = [...documents.values()]
-        .filter(document => !changedPaths.has(document.path) || (details.filters || []).every(filter => matchesLocalFilter(document, filter)))
+        .filter(document => (!filterCompleteCache && !changedPaths.has(document.path)) ||
+            (details.filters || []).every(filter => matchesLocalFilter(document, filter)))
         .filter(document => (details.orderBy || []).every(order => localFieldValue(document, order.field) !== undefined));
     resultDocuments.sort((left, right) => compareLocalDocuments(left, right, details.orderBy));
     if (details.cursor) {
@@ -525,6 +534,7 @@ async function readWithCache(firestore, key, readFromServer, cacheDetails) {
     const uid = firestore.auth?.currentUser?.uid;
     let value;
     let fromCache = false;
+    let filterCompleteCache = false;
     try {
         value = await readFromServer();
         if (uid) await setCachedRead(uid, key, value, cacheDetails);
@@ -533,7 +543,16 @@ async function readWithCache(firestore, key, readFromServer, cacheDetails) {
         if (!canUseCachedRead(error)) throw error;
         dispatchReadStatus("portal:server-unavailable");
         if (!uid) throw error;
-        const cached = await getCachedRead(uid, key);
+        let cached = await getCachedRead(uid, key);
+        if (!cached && cacheDetails.kind === "query") {
+            const cachedReads = await getCachedReads(uid);
+            cached = cachedReads.find(record => record.kind === "query" &&
+                record.collectionPath === cacheDetails.collectionPath &&
+                Array.isArray(record.filters) && record.filters.length === 0 &&
+                Array.isArray(record.orderBy) && record.orderBy.length === 0 &&
+                record.limit == null && !record.cursor) || null;
+            filterCompleteCache = Boolean(cached);
+        }
         if (!cached) throw error;
         dispatchReadStatus("portal:offline-data");
         value = cached.value;
@@ -542,7 +561,7 @@ async function readWithCache(firestore, key, readFromServer, cacheDetails) {
     const pending = uid
         ? (await getPendingMutations(uid)).filter(mutation => ["pending", "sending"].includes(mutation.status))
         : [];
-    const optimistic = applyPendingWrites(value, cacheDetails, pending);
+    const optimistic = applyPendingWrites(value, cacheDetails, pending, filterCompleteCache);
     return { value: optimistic.value, fromCache, hasPendingWrites: optimistic.hasPendingWrites };
 }
 
@@ -610,6 +629,27 @@ export async function getDoc(documentRef) {
         { kind: "document", path: documentRef.path }
     );
     return new DocumentSnapshot(documentRef.firestore, value.document, documentRef.path, fromCache, hasPendingWrites);
+}
+
+export async function getDocFromCache(documentRef) {
+    const firestore = documentRef.firestore;
+    const uid = firestore.auth?.currentUser?.uid;
+    if (!uid) return null;
+    const path = documentRef.path;
+    const cachedDocument = await getCachedRead(uid, `document:${path}`);
+    if (cachedDocument) {
+        return new DocumentSnapshot(firestore, cachedDocument.value?.document, path, true);
+    }
+
+    const collectionPath = path.split("/").slice(0, -1).join("/");
+    const cachedReads = await getCachedReads(uid);
+    const cachedCollection = cachedReads.find(record => record.kind === "query" &&
+        record.collectionPath === collectionPath &&
+        Array.isArray(record.filters) && record.filters.length === 0 &&
+        Array.isArray(record.orderBy) && record.orderBy.length === 0 &&
+        record.limit == null && !record.cursor);
+    const document = cachedCollection?.value?.documents?.find(item => item.path === path);
+    return document ? new DocumentSnapshot(firestore, document, path, true) : null;
 }
 
 export async function getDocs(queryRef) {

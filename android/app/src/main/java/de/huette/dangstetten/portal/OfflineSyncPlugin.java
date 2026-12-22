@@ -13,6 +13,11 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "OfflineSync")
 public class OfflineSyncPlugin extends Plugin {
 
+    @Override
+    public void load() {
+        OfflineSyncWorker.enqueue(getContext());
+    }
+
     @PluginMethod
     public void enqueueRequest(PluginCall call) {
         try {
@@ -57,10 +62,10 @@ public class OfflineSyncPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void consumeCompleted(PluginCall call) {
+    public void getCompletedRequests(PluginCall call) {
         try {
             String uid = call.getString("uid", "");
-            JSONArray requests = OfflineSyncQueue.consumeCompleted(getContext(), uid);
+            JSONArray requests = OfflineSyncQueue.completedRequests(getContext(), uid);
             JSObject result = new JSObject();
             result.put("requests", new JSArray(requests.toString()));
             call.resolve(result);
@@ -69,11 +74,24 @@ public class OfflineSyncPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void acknowledgeCompleted(PluginCall call) {
+        try {
+            String uid = call.getString("uid", "");
+            JSArray requestIds = call.getArray("requestIds");
+            if (requestIds == null) requestIds = new JSArray();
+            OfflineSyncQueue.acknowledgeCompleted(getContext(), uid, requestIds);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Abgeschlossene Android-Aufträge konnten nicht bestätigt werden.", error);
+        }
+    }
+
     private boolean isAllowedEndpoint(String endpoint) {
         Uri uri = Uri.parse(endpoint);
         return "https".equals(uri.getScheme()) &&
             "huettenportal-image-worker.j-s-schulze.workers.dev".equals(uri.getHost()) &&
-            ("/database".equals(uri.getPath()) || "/notify".equals(uri.getPath())) &&
+            ("/database".equals(uri.getPath()) || "/notify".equals(uri.getPath()) || "/calendar-events".equals(uri.getPath())) &&
             uri.getUserInfo() == null && uri.getPort() == -1 && uri.getQuery() == null && uri.getFragment() == null;
     }
 }

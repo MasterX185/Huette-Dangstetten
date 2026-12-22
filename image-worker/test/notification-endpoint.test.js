@@ -25,6 +25,10 @@ test("calendar event notifications are admin-only and archive mail only for opte
         .sign(firebasePrivateKey);
     const adminToken = await tokenFor("calendar-admin");
     const memberToken = await tokenFor("calendar-member");
+    const notificationReceipts = new Map();
+    const fcmRequests = [];
+    const fcmMessages = [];
+    const updatedPushTokens = [];
     const env = {
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
@@ -34,6 +38,17 @@ test("calendar event notifications are admin-only and archive mail only for opte
         }),
         GITHUB_TOKEN: "test-github-token",
         __PORTAL_STORE: {
+            async getMutationReceipt(ownerUid, requestId) {
+                return notificationReceipts.get(`${ownerUid}:${requestId}`) || null;
+            },
+            async applyIdempotentWrites(ownerUid, requestId, requestHash) {
+                const key = `${ownerUid}:${requestId}`;
+                const existingHash = notificationReceipts.get(key);
+                if (existingHash && existingHash !== requestHash) return "conflict";
+                if (existingHash) return "duplicate";
+                notificationReceipts.set(key, requestHash);
+                return "committed";
+            },
             async get(path) {
                 if (!path.startsWith("users/")) return null;
                 const uid = path.split("/").at(-1);
@@ -44,10 +59,24 @@ test("calendar event notifications are admin-only and archive mail only for opte
                         name: uid,
                         email: optedIn ? "member@example.com" : `${uid}@example.com`,
                         role: uid === "calendar-admin" ? "admin" : "member",
-                        notificationPreferences: { emailEnabled: true, calendarEvents: optedIn }
+                        notificationPreferences: { emailEnabled: true, calendarEvents: optedIn },
+                        ...(uid === "calendar-subscriber" ? {
+                            pushPreferences: { pushEnabled: true, calendarEvents: true },
+                            pushTokens: ["valid-fcm-token", "expired-fcm-token"]
+                        } : {})
                     },
                     revision: 1
                 };
+            },
+            async getCollectionRevision() {
+                return 1;
+            },
+            async applyWrites(_documents, _collections, writes) {
+                for (const write of writes) {
+                    if (write.path === "users/calendar-subscriber" && write.type === "update") {
+                        updatedPushTokens.push(write.data.pushTokens);
+                    }
+                }
             }
         }
     };
@@ -70,6 +99,16 @@ test("calendar event notifications are admin-only and archive mail only for opte
         const requestUrl = String(url);
         if (requestUrl === "https://oauth2.googleapis.com/token") {
             return new Response(JSON.stringify({ access_token: "google-access-token" }), { status: 200 });
+        }
+        if (requestUrl.startsWith(`https://fcm.googleapis.com/v1/projects/${firebaseProjectId}/messages:send`)) {
+            const message = JSON.parse(options.body).message;
+            assert.equal(options.headers.Authorization, "Bearer google-access-token");
+            fcmRequests.push(message.token);
+            fcmMessages.push(message);
+            if (message.token === "expired-fcm-token") {
+                return new Response(JSON.stringify({ error: { status: "UNREGISTERED", message: "Token is no longer registered." } }), { status: 404 });
+            }
+            return new Response(JSON.stringify({ name: `projects/${firebaseProjectId}/messages/test-message` }), { status: 200 });
         }
         if (requestUrl.endsWith("/actions/variables/EMAIL_ENABLED")) {
             return new Response(JSON.stringify({ value: "true" }), { status: 200 });
@@ -96,6 +135,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
             method: "POST",
             headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
             body: JSON.stringify({
+                requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
                 type: "calendarEvents",
                 recipientUids: ["calendar-subscriber", "calendar-opted-out"],
                 title: "Neuer Termin: Helfertreffen",
@@ -108,12 +148,17 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.deepEqual(await response.json(), {
             email: 1,
             emailErrors: [],
-            push: 0,
-            pushEnabledRecipients: 0,
-            pushTargets: 0,
+            push: 1,
+            pushEnabledRecipients: 1,
+            pushTargets: 2,
             pushErrors: [],
             emailEnabled: true
         });
+        assert.deepEqual(fcmRequests, ["valid-fcm-token", "expired-fcm-token"]);
+        assert.equal(fcmMessages[0].notification.title, "Neuer Termin: Helfertreffen");
+        assert.match(fcmMessages[0].notification.body, /Treffpunkt an der Hütte/);
+        assert.match(fcmMessages[0].data.url, /\?tab=home&calendarEventId=event-1$/);
+        assert.deepEqual(updatedPushTokens, [["valid-fcm-token"]]);
         assert.equal(archivedRequests.length, 1);
         const archivedContent = Buffer.from(archivedRequests[0].content, "base64").toString("utf8");
         assert.match(archivedContent, /category: Benachrichtigung/);
@@ -121,6 +166,39 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.match(archivedContent, /member@example\.com/);
         assert.doesNotMatch(archivedContent, /calendar-opted-out@example\.com/);
         assert.match(archivedContent, /Treffpunkt an der Hütte\./);
+
+        const retryResponse = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                type: "calendarEvents",
+                recipientUids: ["calendar-subscriber", "calendar-opted-out"],
+                title: "Neuer Termin: Helfertreffen",
+                body: "22.06.2027 18:00\n\nTreffpunkt an der Hütte.",
+                data: { calendarEventId: "event-1", datetime: "22.06.2027 18:00" }
+            })
+        }), env);
+        assert.equal(retryResponse.status, 200);
+        assert.equal((await retryResponse.json()).duplicate, true);
+        assert.equal(archivedRequests.length, 1);
+        assert.equal(fcmRequests.length, 2);
+
+        const conflictingResponse = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                type: "calendarEvents",
+                recipientUids: ["calendar-subscriber"],
+                title: "Anderer Termin",
+                body: "Darf nicht erneut zugestellt werden.",
+                data: { calendarEventId: "event-1" }
+            })
+        }), env);
+        assert.equal(conflictingResponse.status, 409);
+        assert.match((await conflictingResponse.json()).error, /mit anderen Daten/);
+        assert.equal(archivedRequests.length, 1);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;

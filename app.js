@@ -21,13 +21,25 @@ import { renderMarkdownBlocks } from './markdown.mjs';
 import { checkForNativeAppUpdate, getLatestAndroidApk, LATEST_RELEASE_PAGE } from './app-updates.mjs';
 import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
 import { initializeOfflineStatus } from './offline-status.mjs';
+import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
-    runTransaction, syncPendingWrites, refreshCachedReads
+    runTransaction, syncPendingWrites, refreshCachedReads, getDocFromCache
 } from "./neon-firestore.mjs";
 import { dispatchNotifications } from "./notifications.js";
-import { getAppBackAction, getNativeSpeechTranscript, getSafeNotificationUrl, mergePushToken, registerNativePushNotifications } from './native-app-features.mjs';
+import { syncCalendarEventRequest } from "./calendar-sync-queue.mjs";
+import {
+    ensureNativePushPermission,
+    getAppBackAction,
+    getNativeSpeechTranscript,
+    getSafeNotificationUrl,
+    mergePushTokenForUser,
+    registerNativePushNotifications,
+    removePushToken,
+    shouldRegisterNativePushForUser,
+    writeTextToClipboard
+} from './native-app-features.mjs';
 import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignLayout, getDesignPalette } from './design-presets.mjs';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
@@ -84,7 +96,6 @@ const firebaseConfig = {
 
 const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/email-settings";
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
-const GOOGLE_CALENDAR_EVENTS_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-events`;
 const CALENDAR_FEED_LINK_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-feed-link`;
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
 const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
@@ -92,78 +103,38 @@ const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
 
 async function syncInvitationWithGoogleCalendar(invitation) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
-    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-            invitationId: invitation.id,
-            datetime: invitation.datetime,
-            subject: invitation.subject,
-            details: invitation.details,
-            mapsUrl: invitation.mapsUrl
-        })
+    return syncCalendarEventRequest(auth.currentUser, {
+        invitationId: invitation.id,
+        datetime: invitation.datetime,
+        endTime: invitation.endTime,
+        subject: invitation.subject,
+        details: invitation.details,
+        location: invitation.location,
+        mapsUrl: invitation.mapsUrl
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || result?.synced !== true) {
-        throw new Error(result?.error || `Google Kalender konnte nicht synchronisiert werden (HTTP ${response.status}).`);
-    }
 }
 
 async function deleteInvitationFromGoogleCalendar(invitationId) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
-    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ action: 'delete', invitationId })
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || result?.deleted !== true) {
-        throw new Error(result?.error || `Google Kalendertermin konnte nicht gelöscht werden (HTTP ${response.status}).`);
-    }
+    return syncCalendarEventRequest(auth.currentUser, { action: 'delete', invitationId });
 }
 
 async function syncCalendarEventWithGoogleCalendar(event) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
-    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-            eventType: 'calendarEvent',
-            eventId: event.id,
-            datetime: event.datetime,
-            subject: event.subject,
-            details: event.details
-        })
+    return syncCalendarEventRequest(auth.currentUser, {
+        eventType: 'calendarEvent',
+        eventId: event.id,
+        datetime: event.datetime,
+        endTime: event.endTime,
+        subject: event.subject,
+        details: event.details,
+        location: event.location
     });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || result?.synced !== true) {
-        throw new Error(result?.error || `Google Kalender konnte nicht synchronisiert werden (HTTP ${response.status}).`);
-    }
 }
 
 async function deleteCalendarEventFromGoogleCalendar(eventId) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
-    const response = await fetch(GOOGLE_CALENDAR_EVENTS_WORKER_URL, {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ action: 'delete', eventType: 'calendarEvent', eventId })
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || result?.deleted !== true) {
-        throw new Error(result?.error || `Google Kalendertermin konnte nicht gelöscht werden (HTTP ${response.status}).`);
-    }
+    return syncCalendarEventRequest(auth.currentUser, { action: 'delete', eventType: 'calendarEvent', eventId });
 }
 
 const app = initializeApp(firebaseConfig);
@@ -174,6 +145,7 @@ const realtimeDb = getDatabase(app);
 let isRegistering = false;
 let currentUserData = null;
 let observedAuthenticatedUid = null;
+let currentUserProfileUid = null;
 let usersList = [];
 let tagsList = [];
 let templatesList = [];
@@ -202,7 +174,13 @@ let selectedFlatRateDrinkIds = new Set();
 let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
-let currentChatRoom = "global";
+const initialNotificationParams = new URLSearchParams(globalThis.location?.search || '');
+const supportedInitialTabs = new Set(['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help']);
+const initialNotificationTab = initialNotificationParams.get('tab');
+const initialNotificationRoomId = initialNotificationParams.get('roomId') || '';
+let currentChatRoom = initialNotificationRoomId && !/[\/\u0000-\u001f]/.test(initialNotificationRoomId)
+    ? initialNotificationRoomId
+    : 'global';
 let latestChatMessageTimestamp = null;
 let activeChatUnsubscribe = null;
 let activeReadReceiptsUnsubscribe = null;
@@ -225,7 +203,9 @@ const blogCommentStates = new Map();
 let homeCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let appInitialized = false;
 let appBackNavigationInitialized = false;
-let currentAppTab = 'home';
+let currentAppTab = supportedInitialTabs.has(initialNotificationTab) ? initialNotificationTab : 'home';
+let pendingNotificationCalendarEventId = initialNotificationParams.get('calendarEventId') || '';
+let pendingNotificationInvitationId = initialNotificationParams.get('invitationId') || '';
 let guestRequestSession = null;
 let adminEventRequests = [];
 let activeAdminEventRequest = null;
@@ -328,6 +308,9 @@ let loadedPushVapidKey = '';
 let pushServiceWorkerRegistration = null;
 let foregroundPushInitialized = false;
 let nativePushRegistrationPromise = null;
+let nativePushRegistrationUid = null;
+let nativeFcmToken = '';
+let nativePushSigningOutUid = null;
 
 function getEffectiveVapidKey() {
     return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
@@ -1310,9 +1293,10 @@ window.deleteInvitation = async (invitationId) => {
     if (!currentUserData || currentUserData.role !== 'admin') return;
     if (confirm("Möchtest du diese Einladung und den Termin im Google Kalender wirklich löschen?")) {
         try {
-            await deleteInvitationFromGoogleCalendar(invitationId);
+            const calendarResult = await deleteInvitationFromGoogleCalendar(invitationId);
             await deleteDoc(doc(db, "invitations", invitationId));
             window.closeModal();
+            if (calendarResult?.queued) showRsvpToast('Löschung ist vorgemerkt und wird bei Netzwerkverbindung an Google Kalender gesendet.', 'info');
         } catch (err) {
             alert('Einladung konnte nicht vollständig gelöscht werden: ' + err.message);
         }
@@ -1417,7 +1401,7 @@ window.openInvitationModal = async (invId) => {
             </div>
             <div>
                 <div class="inv-info-label">Datum &amp; Uhrzeit</div>
-                <div class="inv-info-value">${escapeHtml(inv.datetime || 'Nicht angegeben')}</div>
+                <div class="inv-info-value">${escapeHtml(inv.datetime || 'Nicht angegeben')}${inv.endTime ? `–${escapeHtml(inv.endTime)}` : ''}</div>
             </div>
         </div>
         ${inv.details ? `
@@ -1429,6 +1413,12 @@ window.openInvitationModal = async (invId) => {
                 <div class="inv-info-label">Hinweise</div>
                 <div class="inv-info-value">${escapeHtml(inv.details)}</div>
             </div>
+        </div>` : ''}
+        ${inv.location ? `<div class="inv-info-row">
+            <div class="inv-info-icon">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+            </div>
+            <div><div class="inv-info-label">Ort</div><div class="inv-info-value">${escapeHtml(inv.location)}</div></div>
         </div>` : ''}
         ${isAdmin ? `<div class="inv-info-row">
             <div class="inv-info-icon">
@@ -1532,6 +1522,8 @@ window.startEditingInvitation = (invId) => {
 
     document.getElementById('email-subject-input').value = inv.subject || '';
     document.getElementById('email-message-input').value = inv.details || '';
+    document.getElementById('invitation-end-time-picker').value = inv.endTime || '';
+    document.getElementById('invitation-location-input').value = inv.location || '';
 
     selectedUserEmails.clear();
     const recipientIds = Array.isArray(inv.recipientIds) ? inv.recipientIds : [];
@@ -2705,14 +2697,18 @@ async function executeAssistantInvitation(action) {
         });
 
         let calendarSyncError = '';
+        let calendarSyncQueued = false;
+        let calendarSyncBackgroundQueued = false;
         try {
-            await syncInvitationWithGoogleCalendar({
+            const calendarResult = await syncInvitationWithGoogleCalendar({
                 id: invitationRef.id,
                 datetime,
                 subject,
                 details,
                 mapsUrl
             });
+            calendarSyncQueued = Boolean(calendarResult?.queued);
+            calendarSyncBackgroundQueued = Boolean(calendarResult?.backgroundQueued);
         } catch (error) {
             console.error('Einladung wurde gespeichert, Google Kalender konnte aber nicht synchronisiert werden:', error);
             calendarSyncError = error.message || 'Unbekannter Fehler';
@@ -2736,6 +2732,8 @@ async function executeAssistantInvitation(action) {
         );
         const calendarStatus = calendarSyncError
             ? ` Der Termin konnte nicht in den Google Kalender eingetragen werden: ${calendarSyncError}`
+            : calendarSyncQueued
+                ? ` Der Google-Kalendertermin ist vorgemerkt${calendarSyncBackgroundQueued ? ' und wird im Android-Hintergrund synchronisiert.' : ' und wird beim nächsten Online-Start synchronisiert.'}`
             : ' Der Termin wurde in den gemeinsamen Google Kalender eingetragen.';
         if (result?.emailEnabled === false) {
             return `Einladung „${subject}“ gespeichert. Der E-Mail-Versand ist pausiert; sie ist für ${recipients.length} ausgewählte Personen im Portal verfügbar.${calendarStatus}`;
@@ -2900,7 +2898,7 @@ assistantMessagesElement?.addEventListener('click', async event => {
         const message = getActiveAssistantThread()?.messages.find(item => item.id === copyButton.dataset.assistantCopy);
         if (!message) return;
         try {
-            await navigator.clipboard.writeText(message.text);
+            await writeTextToClipboard(message.text);
             setAssistantStatus('Antwort in die Zwischenablage kopiert.');
         } catch (error) {
             console.error('Antwort konnte nicht kopiert werden:', error);
@@ -4462,20 +4460,34 @@ onAuthStateChanged(auth, async (user) => {
         if (user) {
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
-            try {
-                currentUserData = await ensureUserDocument(user);
-            } catch (error) {
-                console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
+            const cachedProfile = await getDocFromCache(doc(db, 'users', user.uid));
+            if (cachedProfile?.exists()) {
+                currentUserData = cachedProfile.data();
+                currentUserProfileUid = user.uid;
+                void ensureUserDocument(user).then(profile => {
+                    if (auth.currentUser?.uid !== user.uid) return;
+                    currentUserData = profile;
+                    currentUserProfileUid = user.uid;
+                    updateUIForCurrentUser();
+                }).catch(error => console.warn('Gespeichertes Portalprofil wird offline verwendet:', error.message));
+            } else {
                 try {
-                    const cachedProfile = await getDoc(doc(db, 'users', user.uid));
-                    if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
-                    currentUserData = cachedProfile.data();
-                } catch {
-                    authMessage.style.color = 'var(--danger)';
-                    authMessage.innerText = 'Du bist angemeldet, aber dein gespeichertes Portalprofil ist auf diesem Gerät nicht verfügbar. Öffne das Portal einmal mit Internetverbindung, damit der Offlinezugriff eingerichtet wird.';
-                    authSection.classList.remove('hidden');
-                    appSection.classList.add('hidden');
-                    return;
+                    currentUserData = await ensureUserDocument(user);
+                    currentUserProfileUid = user.uid;
+                } catch (error) {
+                    console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
+                    try {
+                        const cachedProfile = await getDoc(doc(db, 'users', user.uid));
+                        if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
+                        currentUserData = cachedProfile.data();
+                        currentUserProfileUid = user.uid;
+                    } catch {
+                        authMessage.style.color = 'var(--danger)';
+                        authMessage.innerText = 'Du bist angemeldet, aber dein gespeichertes Portalprofil ist auf diesem Gerät nicht verfügbar. Öffne das Portal einmal mit Internetverbindung, damit der Offlinezugriff eingerichtet wird.';
+                        authSection.classList.remove('hidden');
+                        appSection.classList.add('hidden');
+                        return;
+                    }
                 }
             }
             void getPendingMutationCount(user.uid).then(count => {
@@ -4495,6 +4507,9 @@ onAuthStateChanged(auth, async (user) => {
         } else {
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
             observedAuthenticatedUid = null;
+            currentUserProfileUid = null;
+            nativePushRegistrationUid = null;
+            nativePushSigningOutUid = null;
             if (guestRequestSession) return;
             currentUserData = null;
             calendarFeedUrl = '';
@@ -4857,12 +4872,14 @@ async function enableWebPushNotifications() {
 }
 
 async function saveNativePushToken(token) {
-    if (!token?.value || !auth.currentUser) return;
-    const uid = auth.currentUser.uid;
-    const nextTokens = mergePushToken(currentUserData?.pushTokens, token.value);
+    if (typeof token?.value === 'string' && token.value) nativeFcmToken = token.value;
+    const uid = auth.currentUser?.uid;
+    if (!nativeFcmToken || !uid || currentUserProfileUid !== uid || nativePushSigningOutUid === uid) return;
+    const nextTokens = mergePushTokenForUser(uid, currentUserProfileUid, currentUserData?.pushTokens, nativeFcmToken);
+    if (!nextTokens) return;
     try {
         await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
-        if (auth.currentUser?.uid === uid && currentUserData) currentUserData.pushTokens = nextTokens;
+        if (auth.currentUser?.uid === uid && currentUserProfileUid === uid && currentUserData) currentUserData.pushTokens = nextTokens;
         const status = document.getElementById('push-notification-status');
         if (status) status.innerText = 'Native Push ist auf diesem Gerät registriert.';
     } catch (error) {
@@ -4875,11 +4892,17 @@ async function saveNativePushToken(token) {
 async function enableNativePushNotifications({ requestPermission = true } = {}) {
     const status = document.getElementById('push-notification-status');
     if (!Capacitor.isNativePlatform()) return false;
+    const userUid = auth.currentUser?.uid;
+    if (!userUid) return false;
     try {
         const { PushNotifications } = await import('@capacitor/push-notifications');
+        const installingListeners = !nativePushRegistrationPromise;
         if (!nativePushRegistrationPromise) {
             nativePushRegistrationPromise = registerNativePushNotifications(PushNotifications, {
-                registration: saveNativePushToken,
+                registration: token => {
+                    if (token?.value) nativeFcmToken = token.value;
+                    return saveNativePushToken(token);
+                },
                 registrationError: error => {
                     console.error('Native FCM-Registrierung fehlgeschlagen:', error);
                     if (status) status.innerText = `Native Push-Registrierung fehlgeschlagen: ${error?.error || 'Unbekannter Fehler'}`;
@@ -4890,7 +4913,8 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
                     showRsvpToast(`${title}: ${body}`, 'info');
                 },
                 pushNotificationActionPerformed: action => {
-                    const targetUrl = getSafeNotificationUrl(action?.notification?.data?.url, window.location.href);
+                    const data = action?.notification?.data || {};
+                    const targetUrl = getSafeNotificationUrl(data.url || data.portal_url || '/', window.location.href);
                     if (targetUrl) window.location.assign(targetUrl);
                 }
             }, { requestPermission }).catch(error => {
@@ -4899,6 +4923,13 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
             });
         }
         await nativePushRegistrationPromise;
+        if (auth.currentUser?.uid !== userUid || currentUserProfileUid !== userUid) return false;
+        if (!installingListeners && shouldRegisterNativePushForUser(nativePushRegistrationUid, userUid)) {
+            await ensureNativePushPermission(PushNotifications, requestPermission);
+            await PushNotifications.register();
+        }
+        nativePushRegistrationUid = userUid;
+        if (nativeFcmToken) await saveNativePushToken({ value: nativeFcmToken });
         if (requestPermission) {
             const masterCheckbox = document.getElementById('notify-push-enabled');
             if (masterCheckbox) masterCheckbox.checked = true;
@@ -4912,6 +4943,14 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
         if (status) status.innerText = `Native Push-Aktivierung fehlgeschlagen: ${error.message}`;
         return false;
     }
+}
+
+async function removeNativePushTokenForUser(uid) {
+    if (!uid || currentUserProfileUid !== uid || !nativeFcmToken || !Array.isArray(currentUserData?.pushTokens)) return;
+    const nextTokens = removePushToken(currentUserData.pushTokens, nativeFcmToken);
+    if (nextTokens.length === currentUserData.pushTokens.length) return;
+    await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
+    if (auth.currentUser?.uid === uid && currentUserProfileUid === uid) currentUserData.pushTokens = nextTokens;
 }
 
 async function enablePushNotifications() {
@@ -5113,8 +5152,23 @@ document.getElementById('change-email-btn')?.addEventListener('click', async () 
 });
 
 document.getElementById('logout-btn')?.addEventListener('click', async () => {
-    await clearPresenceAndTypingBeforeSignOut();
-    await signOut(auth);
+    const uid = auth.currentUser?.uid;
+    nativePushSigningOutUid = uid;
+    try {
+        await nativePushRegistrationPromise?.catch(() => {});
+        if (uid) {
+            try {
+                await removeNativePushTokenForUser(uid);
+            } catch (error) {
+                console.warn('Native FCM-Token konnte vor dem Abmelden nicht entfernt werden:', error);
+            }
+        }
+        await clearPresenceAndTypingBeforeSignOut();
+        nativePushRegistrationUid = null;
+        await signOut(auth);
+    } finally {
+        if (auth.currentUser?.uid === uid) nativePushSigningOutUid = null;
+    }
 });
 
 document.getElementById('upload-profile-image-btn')?.addEventListener('click', async () => {
@@ -5186,7 +5240,21 @@ function warmOfflinePortalData() {
     if (currentUserData?.role === 'admin') {
         loadTemplates();
         loadLocations();
+        warmOfflineAdminData();
     }
+}
+
+function warmOfflineAdminData() {
+    const uid = auth.currentUser?.uid;
+    if (!uid || currentUserData?.role !== 'admin') return;
+    void warmAdminOfflineCache({
+        uid,
+        isCurrentUser: expectedUid => auth.currentUser?.uid === expectedUid,
+        loadCollection: name => getDocs(collection(db, name)),
+        loadDocument: (name, id) => getDoc(doc(db, name, id)),
+        loadTaskCompletions: taskId => getDocs(collection(db, 'hutTasks', taskId, 'completions')),
+        onError: (name, error) => console.warn(`Admin-Daten ${name} konnten nicht offline vorgeladen werden:`, error)
+    });
 }
 
 function initMap() {
@@ -7993,10 +8061,17 @@ async function createNewInvitation() {
     }
 
     const datetime = document.getElementById('datetime-picker').value;
+    const endTime = document.getElementById('invitation-end-time-picker').value;
+    const location = document.getElementById('invitation-location-input').value.trim();
     const subjectTemplate = document.getElementById('email-subject-input').value;
     const messageTemplate = document.getElementById('email-message-input').value;
     const center = map ? map.getCenter() : { lat: 47.5750, lng: 8.2860 };
     const mapsUrl = `https://www.google.com/maps?q=${center.lat},${center.lng}`;
+
+    if (!parseInvitationDate(datetime) || (endTime && !isInvitationEndTimeValid(datetime, endTime))) {
+        alert('Bitte gib eine gültige Startzeit ein; die Endzeit muss später am selben Tag liegen.');
+        return;
+    }
 
     const recipientIds = selectedUsers.map(user => user.id);
 
@@ -8006,22 +8081,30 @@ async function createNewInvitation() {
             createdBy: auth.currentUser.email,
             recipientIds,
             datetime,
+            ...(endTime ? { endTime } : {}),
             subject: subjectTemplate,
             details: messageTemplate,
+            ...(location ? { location } : {}),
             mapsUrl,
             createdAt: serverTimestamp()
         });
         invitationSaved = true;
 
         let calendarSyncError = '';
+        let calendarSyncQueued = false;
+        let calendarSyncBackgroundQueued = false;
         try {
-            await syncInvitationWithGoogleCalendar({
+            const calendarResult = await syncInvitationWithGoogleCalendar({
                 id: invitationRef.id,
                 datetime,
+                endTime,
                 subject: subjectTemplate,
                 details: messageTemplate,
+                location,
                 mapsUrl
             });
+            calendarSyncQueued = Boolean(calendarResult?.queued);
+            calendarSyncBackgroundQueued = Boolean(calendarResult?.backgroundQueued);
         } catch (error) {
             console.error('Einladung wurde gespeichert, Google Kalender konnte aber nicht synchronisiert werden:', error);
             calendarSyncError = error.message || 'Unbekannter Fehler';
@@ -8047,6 +8130,8 @@ const result = await dispatchNotifications(
 
         const calendarStatus = calendarSyncError
             ? `Google Kalender konnte nicht synchronisiert werden: ${calendarSyncError}`
+            : calendarSyncQueued
+                ? `Google-Kalendertermin ist vorgemerkt${calendarSyncBackgroundQueued ? ' und wird im Android-Hintergrund synchronisiert.' : ' und wird beim nächsten Online-Start synchronisiert.'}`
             : 'Termin wurde im gemeinsamen Google Kalender eingetragen.';
         alert(result?.emailEnabled === false
             ? `Einladung im Portal gespeichert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen. ${calendarStatus}`
@@ -8070,11 +8155,18 @@ window.updateAndResendInvitation = async (invId) => {
     }
 
     const datetime = document.getElementById('datetime-picker').value;
+    const endTime = document.getElementById('invitation-end-time-picker').value;
+    const location = document.getElementById('invitation-location-input').value.trim();
     const subjectTemplate = document.getElementById('email-subject-input').value;
     const messageTemplate = document.getElementById('email-message-input').value;
     const center = map ? map.getCenter() : { lat: 47.5750, lng: 8.2860 };
     const mapsUrl = `https://www.google.com/maps?q=${center.lat},${center.lng}`;
     const recipientIds = selectedUsers.map(user => user.id);
+
+    if (!parseInvitationDate(datetime) || (endTime && !isInvitationEndTimeValid(datetime, endTime))) {
+        alert('Bitte gib eine gültige Startzeit ein; die Endzeit muss später am selben Tag liegen.');
+        return;
+    }
 
     let invitationSaved = false;
     try {
@@ -8082,22 +8174,30 @@ window.updateAndResendInvitation = async (invId) => {
             recipientIds,
             recipients: deleteField(),
             datetime,
+            endTime: endTime || deleteField(),
             subject: subjectTemplate,
             details: messageTemplate,
+            location: location || deleteField(),
             mapsUrl,
             updatedAt: serverTimestamp()
         });
         invitationSaved = true;
 
         let calendarSyncError = '';
+        let calendarSyncQueued = false;
+        let calendarSyncBackgroundQueued = false;
         try {
-            await syncInvitationWithGoogleCalendar({
+            const calendarResult = await syncInvitationWithGoogleCalendar({
                 id: invId,
                 datetime,
+                endTime,
                 subject: subjectTemplate,
                 details: messageTemplate,
+                location,
                 mapsUrl
             });
+            calendarSyncQueued = Boolean(calendarResult?.queued);
+            calendarSyncBackgroundQueued = Boolean(calendarResult?.backgroundQueued);
         } catch (error) {
             console.error('Einladung wurde aktualisiert, Google Kalender konnte aber nicht synchronisiert werden:', error);
             calendarSyncError = error.message || 'Unbekannter Fehler';
@@ -8123,6 +8223,8 @@ window.updateAndResendInvitation = async (invId) => {
         resetSendButtonToCreate();
         const calendarStatus = calendarSyncError
             ? `Google Kalender konnte nicht synchronisiert werden: ${calendarSyncError}`
+            : calendarSyncQueued
+                ? `Google-Kalendertermin ist vorgemerkt${calendarSyncBackgroundQueued ? ' und wird im Android-Hintergrund synchronisiert.' : ' und wird beim nächsten Online-Start synchronisiert.'}`
             : 'Termin wurde im gemeinsamen Google Kalender aktualisiert.';
         alert(result?.emailEnabled === false
             ? `Einladung im Portal aktualisiert. Der E-Mail-Versand ist pausiert; nur die ausgewählten Personen können sie im Portal öffnen. ${calendarStatus}`
@@ -8157,6 +8259,16 @@ function parseInvitationDate(value) {
     }
     const date = new Date(text);
     return text && !Number.isNaN(date.getTime()) ? date : null;
+}
+
+function isInvitationEndTimeValid(datetime, endTime) {
+    const startMatch = String(datetime || '').trim().match(/(?:^|\s)(\d{1,2}):(\d{2})$/);
+    const endMatch = String(endTime || '').trim().match(/^(\d{2}):(\d{2})$/);
+    if (!parseInvitationDate(datetime) || !startMatch || !endMatch) return false;
+    const startMinutes = Number(startMatch[1]) * 60 + Number(startMatch[2]);
+    const endMinutes = Number(endMatch[1]) * 60 + Number(endMatch[2]);
+    return startMinutes < 24 * 60 && Number(startMatch[2]) < 60 &&
+        endMinutes < 24 * 60 && Number(endMatch[2]) < 60 && endMinutes > startMinutes;
 }
 
 function formatOverviewDate(date) {
@@ -8209,7 +8321,7 @@ function renderHomeCalendar() {
         const eventMarkup = events.slice(0, 3).map(({ invitationId, calendarEventId, invitation, date, isCalendarEvent }) => {
             const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
             const time = hasTime
-                ? date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+                ? `${date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}${invitation.endTime ? `–${invitation.endTime}` : ''}`
                 : 'Ganztägig';
             const title = `${invitation.subject || 'Termin'} · ${time}`;
             const eventAttribute = isCalendarEvent
@@ -8307,10 +8419,16 @@ function openCalendarEventDetails(eventId) {
     const date = parseInvitationDate(calendarEvent.datetime);
     const hasTime = /\d{1,2}:\d{2}/.test(String(calendarEvent.datetime || ''));
     document.getElementById('calendar-event-details-title').textContent = calendarEvent.subject || 'Termin';
-    document.getElementById('calendar-event-details-datetime').textContent = date
-        ? `${date.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}${hasTime ? ` · ${date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ' · Ganztägig'}`
-        : calendarEvent.datetime || '';
-    document.getElementById('calendar-event-details-description').textContent = calendarEvent.details || 'Keine weiteren Details.';
+    let dateLabel = date?.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) || '';
+    if (date && hasTime) {
+        dateLabel += ` · ${date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`;
+        if (calendarEvent.endTime) dateLabel += `–${calendarEvent.endTime}`;
+    } else if (date) {
+        dateLabel += ' · Ganztägig';
+    }
+    document.getElementById('calendar-event-details-datetime').textContent = dateLabel || calendarEvent.datetime || '';
+    const description = [calendarEvent.details, calendarEvent.location ? `Ort: ${calendarEvent.location}` : ''].filter(Boolean).join('\n\n');
+    document.getElementById('calendar-event-details-description').textContent = description || 'Keine weiteren Details.';
     document.getElementById('calendar-event-details-status').textContent = '';
     document.getElementById('calendar-event-delete')?.classList.toggle('hidden', currentUserData?.role !== 'admin');
     calendarEventDetailsModal.classList.remove('hidden');
@@ -8346,10 +8464,16 @@ calendarEventForm?.addEventListener('submit', async event => {
     const subject = document.getElementById('calendar-event-subject').value.trim();
     const date = document.getElementById('calendar-event-date').value;
     const time = document.getElementById('calendar-event-time').value;
+    const endTime = document.getElementById('calendar-event-end-time').value;
+    const location = document.getElementById('calendar-event-location').value.trim();
     const details = document.getElementById('calendar-event-details').value.trim();
     const selectedAudience = calendarEventForm.querySelector('[name="calendar-event-audience"]:checked')?.value === 'selected';
     const audienceUserIds = selectedAudience ? getSelectedCalendarEventAudienceUserIds() : [];
     if (!subject || !date) return;
+    if (endTime && (!time || endTime <= time)) {
+        calendarEventFormStatus.textContent = 'Die Endzeit muss nach einer angegebenen Startzeit liegen.';
+        return;
+    }
     if (selectedAudience && !audienceUserIds.length) {
         calendarEventFormStatus.textContent = 'Wähle mindestens eine Person aus oder stelle die Sichtbarkeit auf alle Mitglieder.';
         return;
@@ -8369,6 +8493,8 @@ calendarEventForm?.addEventListener('submit', async event => {
             createdByUid: auth.currentUser.uid,
             createdAt: serverTimestamp()
         };
+        if (endTime) eventData.endTime = endTime;
+        if (location) eventData.location = location;
         if (selectedAudience) eventData.audienceUserIds = audienceUserIds;
         const eventRef = await addDoc(collection(db, eventCollection), eventData);
         let calendarStatus = '';
@@ -8376,8 +8502,12 @@ calendarEventForm?.addEventListener('submit', async event => {
             calendarStatus = 'Der Termin erscheint nicht im gemeinsamen Google Kalender.';
         } else {
             try {
-                await syncCalendarEventWithGoogleCalendar({ id: eventRef.id, subject, datetime, details });
-                calendarStatus = 'Er wurde außerdem im gemeinsamen Google Kalender gespeichert.';
+                const calendarResult = await syncCalendarEventWithGoogleCalendar({
+                    id: eventRef.id, subject, datetime, endTime, details, location
+                });
+                calendarStatus = calendarResult?.queued
+                    ? `Er ist für Google Kalender vorgemerkt${calendarResult.backgroundQueued ? ' und wird im Android-Hintergrund synchronisiert.' : ' und wird beim nächsten Online-Start synchronisiert.'}`
+                    : 'Er wurde außerdem im gemeinsamen Google Kalender gespeichert.';
             } catch (error) {
                 console.error('Allgemeiner Termin konnte nicht nach Google Kalender synchronisiert werden:', error);
                 calendarStatus = `Google Kalender konnte nicht synchronisiert werden: ${error.message}`;
@@ -8441,11 +8571,15 @@ document.getElementById('calendar-event-delete')?.addEventListener('click', asyn
     button.disabled = true;
     status.textContent = 'Termin wird gelöscht …';
     try {
+        let calendarResult = null;
         if (calendarEvent.eventCollection !== 'targetedCalendarEvents') {
-            await deleteCalendarEventFromGoogleCalendar(calendarEvent.id || eventId);
+            calendarResult = await deleteCalendarEventFromGoogleCalendar(calendarEvent.id || eventId);
         }
         await deleteDoc(doc(db, calendarEvent.eventCollection || 'calendarEvents', calendarEvent.id || eventId));
         closeCalendarEventDetails();
+        if (calendarResult?.queued) {
+            showRsvpToast('Löschung ist vorgemerkt und wird bei Netzwerkverbindung an Google Kalender gesendet.', 'info');
+        }
     } catch (error) {
         console.error('Allgemeiner Termin konnte nicht gelöscht werden:', error);
         status.textContent = error.message || 'Der Termin konnte nicht gelöscht werden.';
@@ -8561,7 +8695,7 @@ calendarFeedGenerateButton?.addEventListener('click', async () => {
 calendarFeedCopyButton?.addEventListener('click', async () => {
     if (!calendarFeedUrl || !calendarFeedUrlInput) return;
     try {
-        await navigator.clipboard.writeText(calendarFeedUrl);
+        await writeTextToClipboard(calendarFeedUrl);
         calendarFeedStatus.textContent = 'Kalender-Link in die Zwischenablage kopiert.';
     } catch {
         calendarFeedUrlInput.focus();
@@ -8676,6 +8810,14 @@ function renderInvitationList() {
 
 function rebuildInvitationsCache() {
     invitationsCache = Object.assign({}, ...invitationSnapshotSources.values());
+    if (pendingNotificationInvitationId && invitationsCache[pendingNotificationInvitationId]) {
+        const invitationId = pendingNotificationInvitationId;
+        pendingNotificationInvitationId = '';
+        void window.openInvitationModal(invitationId);
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('invitationId');
+        history.replaceState(history.state, '', cleanUrl);
+    }
     if (leaderboardListenersStarted) {
         leaderboardEventsList = Object.entries(invitationsCache).map(([id, invitation]) => ({ id, ...invitation }));
         renderDrinkLeaderboard();
@@ -8730,6 +8872,18 @@ function loadCalendarEvents() {
     const renderEvents = () => {
         calendarEventsCache = { ...publicEvents, ...targetedEvents };
         renderHomeCalendar();
+        if (pendingNotificationCalendarEventId) {
+            const eventId = calendarEventsCache[pendingNotificationCalendarEventId]
+                ? pendingNotificationCalendarEventId
+                : `targeted_${pendingNotificationCalendarEventId}`;
+            if (calendarEventsCache[eventId]) {
+                pendingNotificationCalendarEventId = '';
+                openCalendarEventDetails(eventId);
+                const cleanUrl = new URL(window.location.href);
+                cleanUrl.searchParams.delete('calendarEventId');
+                history.replaceState(history.state, '', cleanUrl);
+            }
+        }
     };
     const publicUnsubscribe = onSnapshot(collection(db, 'calendarEvents'), snapshot => {
         publicEvents = Object.fromEntries(snapshot.docs.map(docSnap => [docSnap.id, {

@@ -24,6 +24,7 @@
   "homepage": "https://github.com/MasterX185/huette-dangstetten#readme",
   "dependencies": {
     "@capacitor/android": "^9.2.0",
+    "@capacitor/clipboard": "^9.0.3",
     "@capacitor/core": "^9.2.0",
     "@capacitor/push-notifications": "^9.0.3",
     "@capgo/capacitor-speech-recognition": "^9.0.1",

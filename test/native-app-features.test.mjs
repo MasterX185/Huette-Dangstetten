@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     getAppBackAction,
+    ensureNativePushPermission,
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
     mergePushToken,
-    registerNativePushNotifications
+    mergePushTokenForUser,
+    removePushToken,
+    registerNativePushNotifications,
+    shouldRegisterNativePushForUser,
+    writeTextToClipboard
 } from '../native-app-features.mjs';
 
 test('uses browser history when Android back is pressed from a non-home tab', () => {
@@ -37,17 +42,32 @@ test('merges push tokens without duplicates and keeps the newest tokens', () => 
     assert.deepEqual(mergePushToken(['old'], ''), ['old']);
 });
 
+test('keeps native tokens scoped to the current account and removes them on logout', () => {
+    assert.deepEqual(mergePushTokenForUser('user-a', 'user-a', ['old'], 'new'), ['new', 'old']);
+    assert.equal(mergePushTokenForUser('user-b', 'user-a', ['user-a-token'], 'user-b-token'), null);
+    assert.deepEqual(removePushToken(['native-token', 'web-token', 'native-token'], 'native-token'), ['web-token']);
+    assert.equal(shouldRegisterNativePushForUser('user-a', 'user-b'), true);
+    assert.equal(shouldRegisterNativePushForUser('user-b', 'user-b'), false);
+});
+
 test('allows same-origin notification targets and rejects external destinations', () => {
     const baseHref = 'capacitor://localhost/index.html';
     assert.equal(getSafeNotificationUrl('/?tab=chat', baseHref), 'capacitor://localhost/?tab=chat');
+    assert.equal(
+        getSafeNotificationUrl('https://huette-dangstetten.vercel.app/?tab=home&calendarEventId=event-1', baseHref),
+        'capacitor://localhost/?tab=home&calendarEventId=event-1'
+    );
     assert.equal(getSafeNotificationUrl('https://example.com/phishing', baseHref), null);
     assert.equal(getSafeNotificationUrl('javascript:alert(1)', baseHref), null);
 });
 
 test('requests native push permission and installs listeners before registering', async () => {
     const registeredEvents = [];
+    const registeredHandlers = new Map();
     let permissionRequested = false;
     let registrationStarted = false;
+    let foregroundNotification = null;
+    let openedNotification = null;
     const plugin = {
         checkPermissions: async () => ({ receive: 'prompt' }),
         requestPermissions: async () => {
@@ -57,6 +77,7 @@ test('requests native push permission and installs listeners before registering'
         addListener: async (eventName, handler) => {
             assert.equal(registrationStarted, false);
             registeredEvents.push(eventName);
+            registeredHandlers.set(eventName, handler);
             return { handler, remove: async () => {} };
         },
         register: async () => {
@@ -67,8 +88,12 @@ test('requests native push permission and installs listeners before registering'
     const listeners = await registerNativePushNotifications(plugin, {
         registration: () => {},
         registrationError: () => {},
-        pushNotificationReceived: () => {},
-        pushNotificationActionPerformed: () => {}
+        pushNotificationReceived: notification => {
+            foregroundNotification = notification;
+        },
+        pushNotificationActionPerformed: action => {
+            openedNotification = action;
+        }
     });
 
     assert.equal(permissionRequested, true);
@@ -80,6 +105,12 @@ test('requests native push permission and installs listeners before registering'
         'pushNotificationActionPerformed'
     ]);
     assert.equal(listeners.length, 4);
+    const notification = { title: 'Neuer Termin' };
+    const action = { notification };
+    await registeredHandlers.get('pushNotificationReceived')(notification);
+    await registeredHandlers.get('pushNotificationActionPerformed')(action);
+    assert.equal(foregroundNotification, notification);
+    assert.equal(openedNotification, action);
 });
 
 test('does not request push permission during automatic startup when permission is not granted', async () => {
@@ -98,6 +129,19 @@ test('does not request push permission during automatic startup when permission 
         /Push-Berechtigung/
     );
     assert.equal(registrationStarted, false);
+});
+
+test('checks permission again before registering native push for a switched account', async () => {
+    let permissionRequested = false;
+    const plugin = {
+        checkPermissions: async () => ({ receive: 'prompt' }),
+        requestPermissions: async () => {
+            permissionRequested = true;
+            return { receive: 'granted' };
+        }
+    };
+    assert.deepEqual(await ensureNativePushPermission(plugin, true), { receive: 'granted' });
+    assert.equal(permissionRequested, true);
 });
 
 test('native speech requests permission, verifies availability, and returns German transcript', async () => {
@@ -129,4 +173,20 @@ test('native speech stops if permission is denied or no recognition service is a
         start: async () => assert.fail('Recognition must not start when unavailable')
     };
     await assert.rejects(getNativeSpeechTranscript(unavailablePlugin), /kein Spracherkennungsdienst/);
+});
+
+test('writes copied text through the browser clipboard fallback', async () => {
+    const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    let copiedText = '';
+    Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { clipboard: { writeText: async value => { copiedText = value; } } }
+    });
+    try {
+        await writeTextToClipboard('https://example.test/calendar.ics');
+        assert.equal(copiedText, 'https://example.test/calendar.ics');
+    } finally {
+        if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+        else delete globalThis.navigator;
+    }
 });

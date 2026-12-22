@@ -59,8 +59,10 @@ test("member calendar feed link is private and includes only invitations visible
         document("projects/project/databases/(default)/documents/invitations/invited-event", {
             recipientIds: [memberUid],
             datetime: "21.06.2027 18:30",
+            endTime: "19:30",
             subject: "Arbeitseinsatz",
             details: "Gemeinsame Vorbereitung",
+            location: "Versammlungsraum",
             mapsUrl: "https://www.google.com/maps?q=47.575,8.286"
         }),
         document("projects/project/databases/(default)/documents/invitations/invited-all-day", {
@@ -78,8 +80,10 @@ test("member calendar feed link is private and includes only invitations visible
     const calendarEvents = [
         document("projects/project/databases/(default)/documents/calendarEvents/shared-planning", {
             datetime: "23.06.2027 19:00",
+            endTime: "21:30",
             subject: "Planungstreffen",
-            details: "Offen für alle Mitglieder"
+            details: "Offen für alle Mitglieder",
+            location: "Hütte Dangstetten"
         })
     ];
     const targetedCalendarEvents = [
@@ -187,7 +191,11 @@ test("member calendar feed link is private and includes only invitations visible
         assert.match(calendar, /SUMMARY:Planungstreffen/);
         assert.match(calendar, /SUMMARY:Termin für Mitglied/);
         assert.match(calendar, /DTSTART:20270623T170000Z/);
+        assert.match(calendar, /DTEND:20270623T193000Z/);
+        assert.match(calendar, /LOCATION:Hütte Dangstetten/);
         assert.match(calendar, /DTSTART:20270621T163000Z/);
+        assert.match(calendar, /DTEND:20270621T173000Z/);
+        assert.match(calendar, /LOCATION:Versammlungsraum/);
         assert.ok(calendar.includes('DESCRIPTION:Gemeinsame Vorbereitung\\n\\nKartenlink:'));
         assert.match(calendar, /SUMMARY:Ganztägiger Termin/);
         assert.match(calendar, /DTSTART;VALUE=DATE:20270622/);

@@ -1,9 +1,6 @@
 package de.huette.dangstetten.portal;
 
 import android.content.Context;
-import android.net.ConnectivityManager;
-import android.net.NetworkCapabilities;
-import android.net.Network;
 import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.work.Constraints;
@@ -109,14 +106,18 @@ public class OfflineSyncWorker extends Worker {
         String idToken = tokenResponse.optString("id_token");
         String newRefreshToken = tokenResponse.optString("refresh_token", refreshToken);
         if (idToken.isEmpty()) throw new IOException("Firebase hat kein Zugriffstoken geliefert.");
-        OfflineSyncQueue.updateRefreshToken(getApplicationContext(), task.getString("uid"), task.getString("requestId"), newRefreshToken);
+        try {
+            OfflineSyncQueue.updateRefreshToken(getApplicationContext(), task.optString("uid"), newRefreshToken);
+        } catch (Exception error) {
+            throw new IOException("Firebase-Refresh-Token konnte nicht lokal aktualisiert werden.", error);
+        }
         return idToken;
     }
 
     private int sendRequest(String endpoint, String accessToken, JSONObject requestBody) throws IOException, PermanentSyncException {
         Uri uri = Uri.parse(endpoint);
         if (!"https".equals(uri.getScheme()) || !"huettenportal-image-worker.j-s-schulze.workers.dev".equals(uri.getHost()) ||
-            !("/database".equals(uri.getPath()) || "/notify".equals(uri.getPath()))) {
+            !("/database".equals(uri.getPath()) || "/notify".equals(uri.getPath()) || "/calendar-events".equals(uri.getPath()))) {
             throw new PermanentSyncException(400);
         }
         HttpResult response = request(endpoint, "application/json", requestBody.toString(), accessToken);

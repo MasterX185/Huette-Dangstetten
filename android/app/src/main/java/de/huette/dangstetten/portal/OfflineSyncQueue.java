@@ -6,7 +6,6 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
@@ -57,45 +56,69 @@ final class OfflineSyncQueue {
 
     static synchronized JSONArray pendingRequestIds(Context context, String uid) throws Exception {
         JSONArray result = new JSONArray();
-        for (int index = 0; index < pendingTasks(context).length(); index++) {
-            JSONObject task = pendingTasks(context).getJSONObject(index);
+        JSONObject state = readState(context);
+        JSONArray tasks = state.optJSONArray("tasks");
+        if (tasks == null) tasks = new JSONArray();
+        for (int index = 0; index < tasks.length(); index++) {
+            JSONObject task = tasks.getJSONObject(index);
             if (uid.equals(task.optString("uid")) && !"blocked".equals(task.optString("status"))) {
                 result.put(task.optString("requestId"));
+            }
+        }
+        JSONArray completed = state.optJSONArray("completed");
+        if (completed != null) {
+            for (int index = 0; index < completed.length(); index++) {
+                JSONObject item = completed.getJSONObject(index);
+                if (uid.equals(item.optString("uid"))) result.put(item.optString("requestId"));
             }
         }
         return result;
     }
 
-    static synchronized JSONArray consumeCompleted(Context context, String uid) throws Exception {
-        JSONObject state = readState(context);
-        JSONArray completed = state.optJSONArray("completed");
-        JSONArray remaining = new JSONArray();
+    static synchronized JSONArray completedRequests(Context context, String uid) throws Exception {
+        JSONArray completed = readState(context).optJSONArray("completed");
         JSONArray result = new JSONArray();
-        if (completed == null) completed = new JSONArray();
+        if (completed == null) return result;
         for (int index = 0; index < completed.length(); index++) {
             JSONObject item = completed.getJSONObject(index);
             if (uid.equals(item.optString("uid"))) result.put(item);
-            else remaining.put(item);
         }
-        state.put("completed", remaining);
-        writeState(context, state);
         return result;
     }
 
-    static synchronized void updateRefreshToken(Context context, String uid, String requestId, String refreshToken) throws Exception {
+    static synchronized void acknowledgeCompleted(Context context, String uid, JSONArray requestIds) throws Exception {
+        JSONObject state = readState(context);
+        JSONArray completed = state.optJSONArray("completed");
+        JSONArray remaining = new JSONArray();
+        if (completed == null) completed = new JSONArray();
+        for (int index = 0; index < completed.length(); index++) {
+            JSONObject item = completed.getJSONObject(index);
+            boolean acknowledged = false;
+            for (int requestIndex = 0; requestIndex < requestIds.length(); requestIndex++) {
+                if (item.optString("requestId").equals(requestIds.optString(requestIndex))) {
+                    acknowledged = true;
+                    break;
+                }
+            }
+            if (!uid.equals(item.optString("uid")) || !acknowledged) remaining.put(item);
+        }
+        state.put("completed", remaining);
+        writeState(context, state);
+    }
+
+    static synchronized void updateRefreshToken(Context context, String uid, String refreshToken) throws Exception {
         JSONObject state = readState(context);
         JSONArray tasks = state.optJSONArray("tasks");
         if (tasks == null) return;
         for (int index = 0; index < tasks.length(); index++) {
             JSONObject task = tasks.getJSONObject(index);
-            if (uid.equals(task.optString("uid")) && requestId.equals(task.optString("requestId"))) {
+            if (uid.equals(task.optString("uid"))) {
                 task.put("refreshToken", refreshToken);
                 tasks.put(index, task);
-                state.put("tasks", tasks);
-                writeState(context, state);
-                return;
             }
         }
+        state.put("tasks", tasks);
+        writeState(context, state);
     }
 
     static synchronized void complete(Context context, String uid, String requestId) throws Exception {
