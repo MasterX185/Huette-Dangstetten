@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.database.Cursor;
+import java.util.Locale;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -48,7 +49,7 @@ public class AppUpdatePlugin extends Plugin {
     public void downloadAndInstall(PluginCall call) {
         String rawUrl = call.getString("url", "");
         Uri uri = Uri.parse(rawUrl);
-        String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase();
+        String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
         if (!"https".equals(uri.getScheme()) || !"github.com".equals(uri.getHost()) ||
             !path.startsWith("/masterx185/huette-dangstetten/releases/download/") ||
             !path.endsWith(".apk") || uri.getUserInfo() != null || uri.getPort() != -1 ||
