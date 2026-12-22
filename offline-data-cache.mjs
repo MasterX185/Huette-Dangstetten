@@ -110,6 +110,10 @@ export async function setCachedRead(uid, key, value, details = {}) {
                 kind: details.kind || "query",
                 path: details.path || "",
                 collectionPath: details.collectionPath || "",
+                filters: Array.isArray(details.filters) ? details.filters : [],
+                orderBy: Array.isArray(details.orderBy) ? details.orderBy : [],
+                limit: details.limit ?? null,
+                cursor: details.cursor || null,
                 size: serializedSize,
                 updatedAt: Date.now()
             });

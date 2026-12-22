@@ -962,7 +962,9 @@ async function uploadPrivatePhoto(request, env, user, url) {
 }
 
 async function getGoogleAccessToken(env, additionalScopes = []) {
-    if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON fehlt");
+    if (!env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+        throw Object.assign(new Error("FIREBASE_SERVICE_ACCOUNT_JSON fehlt"), { statusCode: 503 });
+    }
     const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
     const privateKey = await importPKCS8(serviceAccount.private_key, "RS256");
     const assertion = await new SignJWT({
@@ -1068,12 +1070,21 @@ function buildGoogleCalendarEvent(payload) {
         typeof itemId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(itemId) ||
         typeof payload.subject !== "string" || !payload.subject.trim() || payload.subject.length > 200 ||
         (payload.details !== undefined && (typeof payload.details !== "string" || payload.details.length > 2000)) ||
-        (payload.mapsUrl !== undefined && (typeof payload.mapsUrl !== "string" || payload.mapsUrl.length > 2048))) {
+        (payload.mapsUrl !== undefined && (typeof payload.mapsUrl !== "string" || payload.mapsUrl.length > 2048)) ||
+        (payload.endTime !== undefined && (typeof payload.endTime !== "string" || payload.endTime.length > 5)) ||
+        (payload.location !== undefined && (typeof payload.location !== "string" || payload.location.length > 500))) {
         throw invalidCalendarRequest("Die Termindaten sind unvollständig oder ungültig.");
     }
 
     const dateTime = parseCalendarInvitationDateTime(payload.datetime);
     if (!dateTime) throw invalidCalendarRequest("Datum und Uhrzeit des Termins sind ungültig.");
+
+    const endTime = payload.endTime?.trim() || "";
+    const endDateTime = endTime ? parseCalendarInvitationDateTime(`${dateTime.date} ${endTime}`) : null;
+    if (endTime && (dateTime.hour === null || !endDateTime || endDateTime.hour === null ||
+        endDateTime.hour * 60 + endDateTime.minute <= dateTime.hour * 60 + dateTime.minute)) {
+        throw invalidCalendarRequest("Die Endzeit muss nach der Startzeit am selben Tag liegen.");
+    }
 
     let mapsUrl = "";
     if (payload.mapsUrl) {
@@ -1101,7 +1112,9 @@ function buildGoogleCalendarEvent(payload) {
                 : { invitationId: itemId }
         }
     };
-    if (mapsUrl) event.location = mapsUrl;
+    const location = payload.location?.trim() || "";
+    if (location) event.location = location;
+    else if (mapsUrl) event.location = mapsUrl;
 
     if (dateTime.hour === null) {
         event.start = { date: dateTime.date };
@@ -1114,8 +1127,16 @@ function buildGoogleCalendarEvent(payload) {
             throw invalidCalendarRequest(error.message);
         }
         event.start = { dateTime: start.toISOString(), timeZone: GOOGLE_CALENDAR_TIME_ZONE };
+        let end;
+        try {
+            end = endTime
+                ? localCalendarDateTimeToUtc(endDateTime)
+                : new Date(start.getTime() + GOOGLE_CALENDAR_EVENT_DURATION_MS);
+        } catch (error) {
+            throw invalidCalendarRequest(error.message);
+        }
         event.end = {
-            dateTime: new Date(start.getTime() + GOOGLE_CALENDAR_EVENT_DURATION_MS).toISOString(),
+            dateTime: end.toISOString(),
             timeZone: GOOGLE_CALENDAR_TIME_ZONE
         };
     }
@@ -1275,6 +1296,11 @@ function nextCalendarFeedDate(date) {
 async function calendarFeedEvent(item) {
     const dateTime = parseCalendarInvitationDateTime(item.datetime);
     if (!dateTime || typeof item.subject !== "string" || !item.subject.trim()) return null;
+    const endTime = typeof item.endTime === "string" ? item.endTime.trim() : "";
+    const endDateTime = endTime ? parseCalendarInvitationDateTime(`${dateTime.date} ${endTime}`) : null;
+    if ((item.endTime !== undefined && (typeof item.endTime !== "string" || item.endTime.length > 5)) ||
+        (endTime && (dateTime.hour === null || !endDateTime || endDateTime.hour === null ||
+            endDateTime.hour * 60 + endDateTime.minute <= dateTime.hour * 60 + dateTime.minute))) return null;
 
     const itemType = item.calendarEvent === true ? "calendar-event" : "invitation";
     const idHash = await hashCalendarFeedToken(`huettenportal-${itemType}:${item.id}`);
@@ -1295,7 +1321,15 @@ async function calendarFeedEvent(item) {
             return null;
         }
         lines.push(`DTSTART:${formatIcsUtcDate(start)}`);
-        lines.push(`DTEND:${formatIcsUtcDate(new Date(start.getTime() + GOOGLE_CALENDAR_EVENT_DURATION_MS))}`);
+        let end;
+        try {
+            end = endTime
+                ? localCalendarDateTimeToUtc(endDateTime)
+                : new Date(start.getTime() + GOOGLE_CALENDAR_EVENT_DURATION_MS);
+        } catch {
+            return null;
+        }
+        lines.push(`DTEND:${formatIcsUtcDate(end)}`);
     }
 
     let mapsUrl = "";
@@ -1309,7 +1343,9 @@ async function calendarFeedEvent(item) {
     }
     const details = typeof item.details === "string" ? item.details.slice(0, 2000) : "";
     const description = [details, mapsUrl ? `Kartenlink: ${mapsUrl}` : ""].filter(Boolean).join("\n\n");
+    const location = typeof item.location === "string" ? item.location.trim().slice(0, 500) : "";
     if (description) lines.push(`DESCRIPTION:${escapeCalendarText(description)}`);
+    if (location) lines.push(`LOCATION:${escapeCalendarText(location)}`);
     if (mapsUrl) lines.push(`URL:${mapsUrl}`);
     lines.push("END:VEVENT");
     return lines;
@@ -1633,6 +1669,22 @@ function getWebPushLink(candidate) {
     }
 }
 
+function getNotificationTargetUrl(type, data) {
+    const url = new URL(getWebPushLink(data?.url || data?.portal_url));
+    if (type === "calendarEvents" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.calendarEventId || ""))) {
+        url.searchParams.set("tab", "home");
+        url.searchParams.set("calendarEventId", data.calendarEventId);
+    } else if (type === "invitations" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.invitationId || ""))) {
+        url.searchParams.set("tab", "invite");
+        url.searchParams.set("invitationId", data.invitationId);
+    } else if (type === "chat" && typeof data?.roomId === "string" && data.roomId.length <= 128 &&
+        data.roomId.length > 0 && !/[\/\u0000-\u001f]/.test(data.roomId)) {
+        url.searchParams.set("tab", "chat");
+        url.searchParams.set("roomId", data.roomId);
+    }
+    return url.href;
+}
+
 async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) {
     if (!tokens.length) return { sent: 0, invalidTokens: [], errors: [] };
     if (!env.FIREBASE_PROJECT_ID) {
@@ -1687,13 +1739,15 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
             } else {
                 const errData = await response.json().catch(() => null);
                 const errCode = errData?.error?.details?.find(d => d.errorCode)?.errorCode || errData?.error?.status;
-                if (errCode === "UNREGISTERED" || response.status === 404) {
+                const isInvalidToken = errCode === "UNREGISTERED" || response.status === 404;
+                if (isInvalidToken) {
                     invalidTokens.push(token);
+                } else {
+                    errors.push({
+                        code: errCode || `HTTP_${response.status}`,
+                        message: String(errData?.error?.message || `FCM antwortete mit HTTP ${response.status}.`).slice(0, 300)
+                    });
                 }
-                errors.push({
-                    code: errCode || `HTTP_${response.status}`,
-                    message: String(errData?.error?.message || `FCM antwortete mit HTTP ${response.status}.`).slice(0, 300)
-                });
             }
         } catch (err) {
             console.warn("FCM-Push fehlgeschlagen:", err);
@@ -1783,6 +1837,46 @@ async function sendNotifications(request, env, user) {
         !(await isAdminFromPortal(user.payload.sub, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
     }
+    const requestId = payload.requestId || "";
+    const notificationStore = getPortalStore(env);
+    let requestHash = "";
+    if (requestId) {
+        if (!UUID_PATTERN.test(requestId)) throw Object.assign(new Error("Ungültige Benachrichtigungs-ID"), { statusCode: 400 });
+        const intent = {
+            type: payload.type,
+            recipientUids: payload.recipientUids,
+            title: payload.title || "",
+            body: payload.body || "",
+            data: payload.data || {}
+        };
+        requestHash = await sha256(new TextEncoder().encode(JSON.stringify(intent)));
+        if (typeof notificationStore.getMutationReceipt === "function") {
+            let existingHash;
+            try {
+                existingHash = await notificationStore.getMutationReceipt(user.payload.sub, requestId);
+            } catch (error) {
+                if (isMissingMutationReceiptMigration(error)) {
+                    throw Object.assign(new Error("Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql anwenden."), { statusCode: 412 });
+                }
+                throw error;
+            }
+            if (existingHash) {
+                if (existingHash !== requestHash) {
+                    throw Object.assign(new Error("Benachrichtigungs-ID wurde mit anderen Daten erneut verwendet."), { statusCode: 409 });
+                }
+                return {
+                    email: 0,
+                    emailErrors: [],
+                    push: 0,
+                    pushEnabledRecipients: 0,
+                    pushTargets: 0,
+                    pushErrors: [],
+                    emailEnabled: false,
+                    duplicate: true
+                };
+            }
+        }
+    }
     let emailEnabled = false;
     const emailErrors = [];
     if (payload.type !== "test") {
@@ -1809,7 +1903,8 @@ async function sendNotifications(request, env, user) {
         datetime: payload.data?.datetime || "",
         mapsUrl: payload.data?.mapsUrl || "",
         sender: senderName,
-        ...(payload.data || {})
+        ...(payload.data || {}),
+        url: getNotificationTargetUrl(payload.type, payload.data || {})
     };
 
     const recipients = [];
@@ -1867,31 +1962,53 @@ async function sendNotifications(request, env, user) {
         pushTargets: pushTargets.reduce((count, target) => count + target.tokens.length, 0),
         pushErrors: pushErrors.slice(0, 5)
     };
-    if (!recipients.length) return { email: 0, emailErrors, ...pushSummary, emailEnabled };
-
-    const category = notificationEmailCategory(payload.type);
-    const mapsUrl = extraParams.mapsUrl || extraParams.maps_url || "";
-    const context = {
-        notificationType: payload.type,
-        ...extraParams,
-        maps_url: mapsUrl,
-        status_url: extraParams.status_url || extraParams.statusUrl || "",
-        maps_display: mapsUrl ? "inline-block" : "none",
-        status_display: extraParams.status_url || extraParams.statusUrl ? "inline-block" : "none"
-    };
-    let archived = false;
-    try {
-        archived = await archiveEmail(category, recipients, title, body, context, env, emailEnabled);
-    } catch (error) {
-        emailErrors.push(String(error?.message || "E-Mail-Auftrag konnte nicht archiviert werden."));
-        console.error("E-Mail-Auftrag konnte nicht archiviert werden:", error);
+    let result;
+    if (!recipients.length) {
+        result = { email: 0, emailErrors, ...pushSummary, emailEnabled };
+    } else {
+        const category = notificationEmailCategory(payload.type);
+        const mapsUrl = extraParams.mapsUrl || extraParams.maps_url || "";
+        const context = {
+            notificationType: payload.type,
+            ...extraParams,
+            maps_url: mapsUrl,
+            status_url: extraParams.status_url || extraParams.statusUrl || "",
+            maps_display: mapsUrl ? "inline-block" : "none",
+            status_display: extraParams.status_url || extraParams.statusUrl ? "inline-block" : "none"
+        };
+        let archived = false;
+        try {
+            archived = await archiveEmail(category, recipients, title, body, context, env, emailEnabled);
+        } catch (error) {
+            emailErrors.push(String(error?.message || "E-Mail-Auftrag konnte nicht archiviert werden."));
+            console.error("E-Mail-Auftrag konnte nicht archiviert werden:", error);
+        }
+        result = {
+            email: archived ? recipients.length : 0,
+            emailErrors,
+            ...pushSummary,
+            emailEnabled
+        };
     }
-    return {
-        email: archived ? recipients.length : 0,
-        emailErrors,
-        ...pushSummary,
-        emailEnabled
-    };
+
+    if (result.emailErrors.length || result.pushErrors.length) {
+        throw Object.assign(new Error("Mindestens eine Benachrichtigung konnte nicht zugestellt werden."), { statusCode: 502 });
+    }
+    if (requestId && typeof notificationStore.applyIdempotentWrites === "function") {
+        let committed;
+        try {
+            committed = await notificationStore.applyIdempotentWrites(user.payload.sub, requestId, requestHash, [], [], []);
+        } catch (error) {
+            if (isMissingMutationReceiptMigration(error)) {
+                throw Object.assign(new Error("Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql anwenden."), { statusCode: 412 });
+            }
+            throw error;
+        }
+        if (committed === "conflict") {
+            throw Object.assign(new Error("Benachrichtigung konnte nicht eindeutig gespeichert werden."), { statusCode: 409 });
+        }
+    }
+    return result;
 }
 
 async function handleEmailSettings(request, env, user) {
@@ -2892,7 +3009,7 @@ export default {
             try {
                 return json(await sendNotifications(request, env, user), 200, request, env);
             } catch (error) {
-                return json({ error: error.message || "Benachrichtigungen konnten nicht versendet werden" }, 400, request, env);
+                return json({ error: error.message || "Benachrichtigungen konnten nicht versendet werden" }, error.statusCode || 400, request, env);
             }
         }
 

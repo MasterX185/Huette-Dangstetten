@@ -218,8 +218,10 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
                 eventType: "calendarEvent",
                 eventId: "calendar-event-123",
                 datetime: "24.06.2027 18:30",
+                endTime: "20:30",
                 subject: "Helfertreffen",
-                details: "Planung ohne Einladung."
+                details: "Planung ohne Einladung.",
+                location: "Hütte Dangstetten"
             })
         }), env);
         assert.equal(independentEvent.status, 200);
@@ -227,7 +229,24 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         const standaloneEvent = [...storedEvents.values()].find(event => event.extendedProperties?.private?.calendarEventId === "calendar-event-123");
         assert.ok(standaloneEvent);
         assert.equal(standaloneEvent.summary, "Helfertreffen");
+        assert.equal(standaloneEvent.start.dateTime, "2027-06-24T16:30:00.000Z");
+        assert.equal(standaloneEvent.end.dateTime, "2027-06-24T18:30:00.000Z");
+        assert.equal(standaloneEvent.location, "Hütte Dangstetten");
         assert.notEqual(standaloneEvent.id, googleEvent.id);
+
+        const invalidEndTime = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                eventType: "calendarEvent",
+                eventId: "invalid-end-time",
+                datetime: "24.06.2027 18:30",
+                endTime: "18:00",
+                subject: "Ungültiger Termin"
+            })
+        }), env);
+        assert.equal(invalidEndTime.status, 400);
+        assert.equal(calendarRequests.length, 12);
 
         const deletedIndependentEvent = await worker.fetch(new Request(endpoint, {
             method: "POST",

@@ -25,10 +25,12 @@ import {
     where,
     writeBatch,
     syncPendingWrites,
-    refreshCachedReads
+    refreshCachedReads,
+    getDocFromCache
 } from "./neon-firestore.mjs";
 import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
 import { initializeOfflineStatus } from './offline-status.mjs';
+import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import { dispatchNotifications } from "./notifications.js";
 import {
     IMAGE_UPLOAD_WORKER_URL,
@@ -4233,6 +4235,54 @@ function initializePage() {
     renderCart();
     renderTasks();
     renderShoppingItems();
+    if (isAdmin) {
+        const uid = currentUser.uid;
+        void warmAdminOfflineCache({
+            uid,
+            isCurrentUser: expectedUid => auth.currentUser?.uid === expectedUid,
+            loadCollection: name => getDocs(collection(db, name)),
+            loadDocument: (name, id) => getDoc(doc(db, name, id)),
+            loadTaskCompletions: taskId => getDocs(collection(db, 'hutTasks', taskId, 'completions')),
+            onError: (name, error) => console.warn(`Admin-Daten ${name} konnten nicht vorgeladen werden:`, error)
+        });
+    } else {
+        warmAssignedOfflineTaskData();
+    }
+}
+
+function warmAssignedOfflineTaskData() {
+    const uid = currentUser?.uid;
+    if (!uid) return;
+    void (async () => {
+        try {
+            const tasks = await getDocs(query(collection(db, 'hutTasks'), where('assignedUserIds', 'array-contains', uid)));
+            for (let index = 0; index < tasks.docs.length; index += 5) {
+                if (auth.currentUser?.uid !== uid) return;
+                await Promise.all(tasks.docs.slice(index, index + 5).map(task =>
+                    getDoc(doc(db, 'hutTasks', task.id, 'completions', uid)).catch(error => {
+                        if (auth.currentUser?.uid === uid) console.warn(`Aufgabenstatus ${task.id} konnte nicht offline vorgeladen werden:`, error);
+                    })
+                ));
+            }
+        } catch (error) {
+            if (auth.currentUser?.uid === uid) console.warn('Eigene Aufgaben konnten nicht offline vorgeladen werden:', error);
+        }
+    })();
+}
+
+function activateAdminSession(user, profile) {
+    currentUser = user;
+    currentUserData = profile;
+    isAdmin = currentUserData.role === 'admin';
+    void getPendingMutationCount(user.uid).then(count => {
+        window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
+    });
+    applyDesignAndTheme();
+    document.documentElement.classList.remove('admin-checking');
+    document.body.classList.add('admin-authorized');
+    initializePage();
+    void syncPendingWrites(db).then(() => refreshCachedReads(db));
+    hideLoadingScreen();
 }
 
 onAuthStateChanged(auth, async user => {
@@ -4244,23 +4294,36 @@ onAuthStateChanged(auth, async user => {
     observedAuthenticatedUid = user.uid;
     currentUser = user;
     try {
-        const userSnapshot = await getDoc(doc(db, 'users', user.uid));
+        const profileRef = doc(db, 'users', user.uid);
+        const cachedProfile = await getDocFromCache(profileRef);
+        if (cachedProfile?.exists()) {
+            activateAdminSession(user, cachedProfile.data());
+            void getDoc(profileRef).then(userSnapshot => {
+                if (auth.currentUser?.uid !== user.uid) return;
+                if (!userSnapshot.exists()) {
+                    window.location.replace('index.html');
+                    return;
+                }
+                const freshProfile = userSnapshot.data();
+                const roleChanged = (currentUserData?.role === 'admin') !== (freshProfile.role === 'admin');
+                currentUserData = freshProfile;
+                if (roleChanged) {
+                    window.location.reload();
+                    return;
+                }
+                byId('admin-user-label').textContent = currentUserName();
+                applyDesignAndTheme();
+            }).catch(error => console.info('Admin-Start verwendet das zuletzt gespeicherte Profil:', error.message));
+            return;
+        }
+
+        const userSnapshot = await getDoc(profileRef);
         if (!userSnapshot.exists()) {
             showAccessDenied('Dein Nutzerkonto konnte nicht gefunden werden.');
             hideLoadingScreen();
             return;
         }
-        currentUserData = userSnapshot.data();
-        void getPendingMutationCount(user.uid).then(count => {
-            window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
-        });
-        isAdmin = currentUserData.role === 'admin';
-        applyDesignAndTheme();
-        document.documentElement.classList.remove('admin-checking');
-        document.body.classList.add('admin-authorized');
-        initializePage();
-        void syncPendingWrites(db).then(() => refreshCachedReads(db));
-        hideLoadingScreen();
+        activateAdminSession(user, userSnapshot.data());
     } catch (error) {
         console.error('Verwaltung konnte nicht geladen werden:', error);
         showAccessDenied(`Deine Berechtigung konnte nicht überprüft werden: ${error.message}`);

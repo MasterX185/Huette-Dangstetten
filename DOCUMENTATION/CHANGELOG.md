@@ -8,6 +8,11 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ### Hinzugefügt
 
+- Native Android-Registrierung über Capacitor FCM mit Konto-gebundener Tokenpflege, Berechtigungsabfrage, Hintergrund-/Vordergrund-Empfang und sicheren Links zu Einladungen und Kalenderterminen.
+- Admin-Daten werden beim Start des angemeldeten Admin-Portals zusätzlich in den UID-getrennten Offline-Cache vorgeladen; der Einstellungsbereich nennt Capacitor in den Credits.
+- Optionale Endzeit und Ort für Einladungen und allgemeine Kalendertermine, inklusive Google-Calendar-Sync und iCalendar-Feed.
+- Kalender-Erstellen, -Ändern und -Löschen werden offline vorgemerkt und in der Android-App zusätzlich über die vorhandene WorkManager-Queue wiederholt; native Kopieraktionen verwenden das Capacitor-Clipboard-Plugin.
+- Gespeicherte Profile können den Portal- und Admin-Start sofort anzeigen, während Profil und Rolle im Hintergrund aktualisiert werden; gefilterte Ansichten werden aus dem UID-getrennten vollständigen Collection-Cache aufgebaut.
 - Offline vorgemerkte Datenbankänderungen erscheinen sofort in Chat- und Listenansichten; Chatnachrichten zeigen bis zur Synchronisierung eine Uhr. Cache-Abfragen werden beim App-Start aktualisiert, und Listener bleiben bei kurzfristigen Netzwerkfehlern aktiv.
 - Android-APK-Download und manuelle Updateprüfung unter den Profileinstellungen ergänzt; lokale Entwickler-Builds und der geplante Release `v6.2.0` dokumentiert.
 - Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
@@ -37,6 +42,8 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ### Behoben
 
+- Ungültige FCM-Tokens werden aus dem Nutzerprofil entfernt, ohne erfolgreich zugestellte Pushes durch einen HTTP-Fehler unnötig erneut zu versenden.
+- Das Löschen von Einladungen und allgemeinen Terminen entfernt auch den vorhandenen Eintrag im gemeinsamen Google Kalender.
 - Liquid Glass überschreibt nicht länger die Positionierung von Menü und App-Leiste: Das Menü bleibt viewport-hoch fixiert, die App-Leiste sticky.
 
 ### Geplant
