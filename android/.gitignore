@@ -2,6 +2,7 @@
 
 # Built application files
 *.apk
+!releases/HüttenPortal.apk
 *.aar
 *.ap_
 *.aab

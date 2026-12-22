@@ -42,6 +42,7 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ### Behoben
 
+- Die gespeicherte Reihenfolge der unteren Navigation wird nun auch auf die sichtbaren Schaltflächen und das Überlaufmenü angewendet.
 - Ungültige FCM-Tokens werden aus dem Nutzerprofil entfernt, ohne erfolgreich zugestellte Pushes durch einen HTTP-Fehler unnötig erneut zu versenden.
 - Das Löschen von Einladungen und allgemeinen Terminen entfernt auch den vorhandenen Eintrag im gemeinsamen Google Kalender.
 - Liquid Glass überschreibt nicht länger die Positionierung von Menü und App-Leiste: Das Menü bleibt viewport-hoch fixiert, die App-Leiste sticky.

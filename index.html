@@ -36,7 +36,6 @@
     <link rel="manifest" href="manifest.json">
 
     <link rel="stylesheet" href="style.css">
-    <script src="https://www.google.com/recaptcha/api.js?render=6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r" async defer></script>
 </head>
 <body>
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
@@ -244,55 +243,14 @@
                 <svg class="icon" viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
                 <span>Zur Landingpage</span>
             </a>
-            <div class="menu-divider"></div>
-            <div class="menu-section-label">Erscheinungsbild</div>
-            <div class="menu-design-setting">
-                <label for="design-select">Design</label>
-                <select id="design-select">
-                    <option value="forest">Wald &amp; Hütte (Standard)</option>
-                    <option value="slate">Klar &amp; Sachlich</option>
-                    <option value="terracotta">Warm &amp; Editorial</option>
-                    <option value="dashboard">Dashboard</option>
-                    <option value="pixel">8-Bit Arcade</option>
-                    <option value="nordic">Nordisch</option>
-                    <option value="terminal">Terminal</option>
-                    <option value="newspaper">Zeitung</option>
-                    <option value="blueprint">Bauplan</option>
-                    <option value="botanical">Botanisch</option>
-                    <option value="sunset">Abendrot</option>
-                    <option value="monochrome">Monochrom</option>
-                    <option value="postcard">Postkarte</option>
-                    <option value="copper">Kupferwerkstatt</option>
-                    <option value="minimal">Minimal</option>
-                    <option value="frosted">Frosted Glass</option>
-                    <option value="material3">Material 3 Expressive</option>
-                    <option value="brutalist">Neo-Brutalismus</option>
-                    <option value="bauhaus">Bauhaus</option>
-                    <option value="aurora">Aurora</option>
-                    <option value="zen">Zen</option>
-                    <option value="retro">Retro Print</option>
-                    <option value="highcontrast">High Contrast</option>
-                    <option value="compact">Compact</option>
-                    <option value="cyberpunk">Cyberpunk</option>
-                    <option value="clay">Claymorphism</option>
-                    <option value="swiss">Swiss Grid</option>
-                    <option value="sketchbook">Sketchbook</option>
-                    <option value="gallery">Gallery</option>
-                </select>
-                <span id="design-save-status" aria-live="polite"></span>
-            </div>
-            <button id="theme-toggle-btn" class="menu-item theme-toggle" type="button" aria-pressed="false">
-                <span class="theme-toggle-label">
-                    <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
-                    <span>Darstellung</span>
-                </span>
-                <span id="theme-toggle-state" class="theme-toggle-state">Hell</span>
-            </button>
         </aside>
 
         <header class="app-bar">
             <button id="open-app-menu-btn" class="app-bar-menu" type="button" aria-label="Menü öffnen" aria-controls="app-menu" aria-expanded="false">
                 <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+            </button>
+            <button id="open-settings-recovery-btn" class="app-bar-menu app-bar-settings hidden" type="button" aria-label="Darstellung und Navigation öffnen">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
             </button>
             <div class="app-bar-title">
                 <strong id="app-bar-title">Startseite</strong>
@@ -459,6 +417,10 @@
                 <section class="card home-next-event-card" aria-labelledby="home-upcoming-heading">
                     <h3 id="home-upcoming-heading">Nächstes Event <span id="home-upcoming-count" class="badge-user">0</span></h3>
                     <div id="home-upcoming-list" class="home-overview-list"><span class="home-overview-empty">Termine werden geladen …</span></div>
+                    <button id="home-festival-countdown" class="home-festival-countdown hidden" type="button" aria-label="Countdown zum nächsten eingeladenen Hüttenfest">
+                        <span class="home-festival-countdown-label">Nächstes Hüttenfest</span>
+                        <strong id="home-festival-countdown-value"></strong>
+                    </button>
                 </section>
                 <section class="home-important-section" aria-labelledby="home-important-heading">
                     <h3 id="home-important-heading">Wichtiges</h3>
@@ -502,6 +464,7 @@
                         <div class="home-calendar-controls" aria-label="Kalendermonat auswählen">
                             <button type="button" class="small-btn btn-secondary" id="home-calendar-prev" aria-label="Vorheriger Monat">‹</button>
                             <strong id="home-calendar-month" aria-live="polite"></strong>
+                            <button type="button" class="small-btn btn-secondary" id="home-calendar-today" aria-label="Zum aktuellen Monat wechseln">Heute</button>
                             <button type="button" class="small-btn btn-secondary" id="home-calendar-next" aria-label="Nächster Monat">›</button>
                         </div>
                     </div>
@@ -1050,7 +1013,7 @@
                 <div id="settings-detail" class="settings-detail hidden">
                     <div class="settings-detail-header">
                         <button id="settings-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zu den Einstellungen">
-                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
                         </button>
                         <div><h4 id="settings-detail-title"></h4><p id="settings-detail-description"></p></div>
                     </div>
@@ -1097,7 +1060,7 @@
                 <div id="profile-avatar-submenu" class="profile-avatar-submenu hidden" aria-labelledby="profile-avatar-submenu-title">
                     <div class="settings-detail-header profile-avatar-submenu-header">
                         <button id="profile-avatar-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zu den Profileinstellungen">
-                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
                         </button>
                         <div><h4 id="profile-avatar-submenu-title">Avatar gestalten</h4><p>Wähle ein Merkmal aus und sieh dir die Vorschau direkt an.</p></div>
                     </div>
@@ -1222,6 +1185,52 @@
                 </section>
                 <section id="settings-panel-display" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="display">
                 <div class="settings-section">
+                    <h4 class="settings-title">Erscheinungsbild</h4>
+                    <p class="settings-hint">Wähle eines der verfügbaren Designs und lege die helle oder dunkle Darstellung fest.</p>
+                    <div class="menu-design-setting settings-design-setting">
+                        <label for="design-select">Design</label>
+                        <select id="design-select">
+                            <option value="forest">Wald &amp; Hütte (Standard)</option>
+                            <option value="slate">Klar &amp; Sachlich</option>
+                            <option value="terracotta">Warm &amp; Editorial</option>
+                            <option value="dashboard">Dashboard</option>
+                            <option value="pixel">8-Bit Arcade</option>
+                            <option value="nordic">Nordisch</option>
+                            <option value="terminal">Terminal</option>
+                            <option value="newspaper">Zeitung</option>
+                            <option value="blueprint">Bauplan</option>
+                            <option value="botanical">Botanisch</option>
+                            <option value="sunset">Abendrot</option>
+                            <option value="monochrome">Monochrom</option>
+                            <option value="postcard">Postkarte</option>
+                            <option value="copper">Kupferwerkstatt</option>
+                            <option value="minimal">Minimal</option>
+                            <option value="frosted">Frosted Glass</option>
+                            <option value="material3">Material 3 Expressive</option>
+                            <option value="brutalist">Neo-Brutalismus</option>
+                            <option value="bauhaus">Bauhaus</option>
+                            <option value="aurora">Aurora</option>
+                            <option value="zen">Zen</option>
+                            <option value="retro">Retro Print</option>
+                            <option value="highcontrast">High Contrast</option>
+                            <option value="compact">Compact</option>
+                            <option value="cyberpunk">Cyberpunk</option>
+                            <option value="clay">Claymorphism</option>
+                            <option value="swiss">Swiss Grid</option>
+                            <option value="sketchbook">Sketchbook</option>
+                            <option value="gallery">Gallery</option>
+                        </select>
+                        <span id="design-save-status" aria-live="polite"></span>
+                    </div>
+                    <button id="theme-toggle-btn" class="btn-secondary theme-toggle settings-theme-toggle" type="button" aria-pressed="false">
+                        <span class="theme-toggle-label">
+                            <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
+                            <span>Helles oder dunkles Design</span>
+                        </span>
+                        <span id="theme-toggle-state" class="theme-toggle-state">Hell</span>
+                    </button>
+                </div>
+                <div class="settings-section">
                     <h4 class="settings-title">Navigation</h4>
                     <p class="settings-hint">Zeige die Hauptnavigation kompakt am unteren Bildschirmrand statt im Seitenmenü.</p>
                     <label class="notification-option">
@@ -1252,6 +1261,9 @@
                             <label class="notification-option" data-bottom-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="admin-panel"><span>Admin-Panel</span></label>
                             <label class="notification-option" data-bottom-navigation-option="help"><input type="checkbox" data-bottom-navigation-item="help"><span>Hilfe &amp; Support</span></label>
                         </div>
+                        <h5 class="navigation-placement-heading">Reihenfolge der unteren Leiste</h5>
+                        <ol id="bottom-navigation-order" class="navigation-order-list" aria-label="Reihenfolge der Bereiche in der unteren Navigationsleiste"></ol>
+                        <p class="settings-hint">Verschiebe ausgewählte Bereiche mit den Pfeiltasten nach oben oder unten.</p>
                         <h5 class="navigation-placement-heading">Im Seitenmenü</h5>
                         <div id="sidebar-navigation-item-options" class="navigation-option-list">
                             <label class="notification-option" data-sidebar-navigation-option="home"><input type="checkbox" data-sidebar-navigation-item="home"><span>Startseite</span></label>
@@ -1470,7 +1482,7 @@
                         <div id="admin-settings-detail" class="admin-settings-detail hidden">
                             <div class="settings-detail-header">
                                 <button id="admin-settings-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zur Admin-Verwaltung">
-                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
                                 </button>
                                 <div><h4 id="admin-settings-detail-title"></h4><p id="admin-settings-detail-description"></p></div>
                             </div>
@@ -1731,7 +1743,7 @@
 <dialog id="registration-voucher-dialog" class="admin-dialog registration-voucher-dialog" aria-labelledby="registration-voucher-dialog-title">
     <h2 id="registration-voucher-dialog-title">Dein Registrierungsgeschenk ist da!</h2>
     <div class="registration-voucher-card">
-        <img src="registration-voucher.jpeg" alt="Gutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten">
+        <img data-src="registration-voucher.jpeg" alt="Gutschein: 10 alkoholfreie Getränke kaufen, ein Gratisgetränk erhalten" loading="lazy" decoding="async" fetchpriority="low">
         <div>
             <strong>10 kaufen + 1 gratis</strong>
             <p>Bei einem Hüttenfest zehn alkoholfreie Getränke als Einzelkäufe bezahlen und danach einmalig ein alkoholfreies Getränk gratis erhalten. Flatrates zählen nicht; der Fortschritt gilt nur für dieses Fest und verfällt mit dessen Ende.</p>

@@ -37,19 +37,11 @@ import {
     initializePrivateImageLoader
 } from "./private-images.js";
 import { isValidProfileAvatarConfig, renderProfileAvatar } from './profile-avatar.mjs';
+import { DEFAULT_DESIGN, applyDesign as applyDesignToRoot } from './src/core/design-system.js';
 
 initializeOfflineStatus();
 
 const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
-const availableDesigns = [
-    'forest', 'slate', 'terracotta', 'dashboard', 'pixel', 'nordic',
-    'terminal', 'newspaper', 'blueprint', 'botanical', 'sunset',
-    'monochrome', 'postcard', 'copper', 'minimal', 'frosted',
-    'material3', 'brutalist', 'bauhaus', 'aurora', 'zen', 'retro',
-    'highcontrast', 'compact', 'cyberpunk', 'clay', 'swiss',
-    'sketchbook', 'gallery'
-];
-
 let currentUser;
 let observedAuthenticatedUid = null;
 let currentUserData;
@@ -295,15 +287,12 @@ function dateKey(date) {
 }
 
 function applyDesignAndTheme() {
-    const design = availableDesigns.includes(currentUserData?.design)
-        ? currentUserData.design
-        : 'forest';
-    document.documentElement.dataset.design = design;
-
+    const root = document.documentElement;
     const savedTheme = localStorage.getItem('huettenportal-theme');
     const isDark = savedTheme === 'dark' ||
         (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    root.dataset.theme = isDark ? 'dark' : 'light';
+    applyDesignToRoot(root, currentUserData?.design || DEFAULT_DESIGN, isDark);
 }
 
 function hideLoadingScreen() {

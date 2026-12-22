@@ -3,7 +3,9 @@ import { test } from "node:test";
 import {
     DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
     getBottomNavigationLayout,
-    normalizeNavigationPreferences
+    moveNavigationItem,
+    normalizeNavigationPreferences,
+    placeNavigationItemsInOrder
 } from "../src/core/navigation-preferences.js";
 
 const navigationItems = [
@@ -35,7 +37,7 @@ test("derives sidebar destinations for legacy profiles without resetting their b
     assert.equal(preferences.bottomNavigationCapacity, DEFAULT_BOTTOM_NAVIGATION_CAPACITY);
 });
 
-test("normalizes malformed placements and ensures every destination remains reachable", () => {
+test("normalizes malformed legacy placements and clamps capacity", () => {
     const preferences = normalizeNavigationPreferences({
         bottomNavigationItems: ["unknown", "home", "home"],
         sidebarNavigationItems: ["chat", "unknown", "chat"],
@@ -129,4 +131,53 @@ test("keeps a destination in both navigation surfaces and supports independent r
     assert.ok(sidebarOnly.sidebarNavigationItems.includes("chat"));
     assert.ok(bottomOnly.bottomNavigationItems.includes("chat"));
     assert.ok(!bottomOnly.sidebarNavigationItems.includes("chat"));
+});
+
+test("preserves intentionally empty placements and order in versioned preferences", () => {
+    const emptyPreferences = normalizeNavigationPreferences({
+        navigationPreferencesVersion: 2,
+        bottomNavigationItems: [],
+        sidebarNavigationItems: [],
+        bottomNavigationCapacity: 2
+    }, navigationItems);
+    const layout = getBottomNavigationLayout(emptyPreferences, navigationItems);
+    const orderedPreferences = normalizeNavigationPreferences({
+        navigationPreferencesVersion: 2,
+        bottomNavigationItems: ["chat", "home", "blog"],
+        sidebarNavigationItems: ["members"]
+    }, navigationItems);
+
+    assert.deepEqual(emptyPreferences.bottomNavigationItems, []);
+    assert.deepEqual(emptyPreferences.sidebarNavigationItems, []);
+    assert.deepEqual(layout.directItems, []);
+    assert.deepEqual(layout.overflowItems, []);
+    assert.equal(layout.showMore, false);
+    assert.deepEqual(orderedPreferences.bottomNavigationItems, ["chat", "home", "blog"]);
+    assert.deepEqual(orderedPreferences.sidebarNavigationItems, ["members"]);
+});
+
+test("moves navigation destinations up or down without changing order at the bounds", () => {
+    const items = ["home", "chat", "blog"];
+
+    assert.deepEqual(moveNavigationItem(items, "blog", "up"), ["home", "blog", "chat"]);
+    assert.deepEqual(moveNavigationItem(items, "home", "up"), items);
+    assert.deepEqual(moveNavigationItem(items, "blog", "down"), items);
+    assert.deepEqual(moveNavigationItem(items, "missing", "up"), items);
+});
+
+test("places bottom navigation elements in their saved order", () => {
+    const children = ["home", "invite", "chat", "blog", "more"];
+    const container = {
+        insertBefore(item, reference) {
+            const currentIndex = children.indexOf(item);
+            if (currentIndex !== -1) children.splice(currentIndex, 1);
+            const referenceIndex = children.indexOf(reference);
+            children.splice(referenceIndex === -1 ? children.length : referenceIndex, 0, item);
+        }
+    };
+    const savedOrder = ["chat", "home", "blog"];
+
+    placeNavigationItemsInOrder(container, savedOrder, "more");
+
+    assert.deepEqual(children.filter(item => savedOrder.includes(item)), savedOrder);
 });

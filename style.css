@@ -115,8 +115,8 @@
         .app-bar-title strong { display: block; font-size: 1.12rem; letter-spacing: -0.02em; }
         .app-bar-title span { display: block; color: var(--text-muted); font-size: 0.74rem; margin-top: 2px; }
         .app-bar-link { color: var(--primary-dark); background: var(--primary-light); border: 1px solid var(--border); border-radius: 999px; padding: 10px 14px; font-size: 0.76rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
-        .menu-scrim { position: fixed; inset: 0; z-index: 1100; background: rgba(2, 6, 23, 0.62); }
-        .app-menu { position: fixed; top: 0; left: 0; bottom: 0; z-index: 1200; width: min(84vw, 340px); padding: 22px 14px; background: var(--surface); border-right: 1px solid var(--border); border-radius: 0 28px 28px 0; box-shadow: 18px 0 45px rgba(0, 0, 0, 0.28); transform: translateX(-105%); transition: transform 180ms ease; }
+        .menu-scrim { position: fixed; inset: 0; z-index: 1300; background: rgba(2, 6, 23, 0.62); }
+        .app-menu { position: fixed; top: 0; left: 0; bottom: 0; z-index: 1310; width: min(84vw, 340px); max-height: 100dvh; padding: 22px 14px calc(22px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: var(--surface); border-right: 1px solid var(--border); border-radius: 0 28px 28px 0; box-shadow: 18px 0 45px rgba(0, 0, 0, 0.28); transform: translateX(-105%); transition: transform 180ms ease; }
         .app-menu.open { transform: translateX(0); }
         .app-menu-head { display: flex; align-items: center; gap: 12px; padding: 8px 10px 22px; }
         .app-menu-mark { width: 44px; height: 44px; border-radius: 16px; display: grid; place-items: center; background: var(--primary-light); color: var(--primary-dark); }
@@ -3175,6 +3175,10 @@
         .home-next-event-item { align-items: flex-start; min-height: 112px; }
         .home-next-event-item > span:first-child { display: grid; gap: 3px; }
         .home-next-event-item > span:last-child { flex: 0 0 auto; color: var(--primary); font-size: .82rem; font-weight: 700; }
+        .home-festival-countdown { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: color-mix(in srgb, var(--primary) 10%, var(--surface)); color: var(--text); text-align: left; cursor: pointer; }
+        .home-festival-countdown:focus-visible { outline: 3px solid var(--focus-ring, var(--primary)); outline-offset: 3px; }
+        .home-festival-countdown-label { color: var(--text-muted); font-size: .84rem; font-weight: 700; }
+        .home-festival-countdown strong { color: var(--primary-dark); font-size: .92rem; font-variant-numeric: tabular-nums; text-align: right; }
         .home-event-response { width: max-content; padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--success) 14%, var(--surface)); color: var(--text); font-weight: 700; }
         .home-important-section { min-width: 0; padding: 8px 4px; }
         .home-important-item { padding-top: 12px; border-top: 1px solid var(--border); }
@@ -3488,6 +3492,10 @@
             padding: 6px;
             background: var(--surface);
         }
+        .home-calendar-day.is-today {
+            box-shadow: inset 0 0 0 2px var(--primary);
+            background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+        }
         .home-calendar-day.is-empty {
             background: color-mix(in srgb, var(--surface) 72%, var(--background));
         }
@@ -3496,6 +3504,15 @@
             color: var(--text-muted);
             font-size: .78rem;
             font-weight: 700;
+        }
+        .home-calendar-day.is-today .home-calendar-day-number {
+            display: grid;
+            min-width: 26px;
+            min-height: 26px;
+            place-items: center;
+            border-radius: 50%;
+            background: var(--primary);
+            color: var(--on-primary, #ffffff);
         }
         .home-calendar-day.has-events .home-calendar-day-number {
             color: var(--primary-dark);
@@ -3555,6 +3572,7 @@
         @media (max-width: 760px) {
             .home-calendar-heading { align-items: flex-start; }
             .home-calendar-controls { width: 100%; justify-content: space-between; }
+            .home-calendar-controls strong { min-width: 110px; }
             .home-calendar-day { min-height: 84px; padding: 4px; }
             .home-calendar-event { padding: 4px; font-size: .62rem; }
             .home-calendar-weekday { padding: 7px 2px; font-size: .7rem; }
@@ -3715,6 +3733,33 @@
         }
         .navigation-capacity-input:focus { background: transparent; box-shadow: none; }
         .navigation-placement-heading { margin: 14px 0 6px; font-size: .82rem; }
+        .settings-section .settings-design-setting { gap: 8px; padding: 0; color: var(--text); font-size: .88rem; }
+        .settings-section .settings-design-setting select { width: 100%; min-height: 44px; }
+        .settings-theme-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; margin-top: 8px; padding: 10px 12px; text-align: left; }
+        .navigation-order-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+        .navigation-order-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: .86rem; }
+        .navigation-order-controls { display: flex; gap: 6px; }
+        .navigation-order-button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-container); color: var(--primary-dark); font-size: 1.15rem; cursor: pointer; }
+        .navigation-order-button:disabled { opacity: .48; cursor: not-allowed; }
+        .navigation-order-empty { padding: 8px 2px; color: var(--text-muted); font-size: .84rem; }
+        #tab-home-content, #tab-invite-content, #tab-blog-content, #tab-gallery-content,
+        #tab-leaderboard-content, #tab-members-content, #tab-chat-content, #tab-profile-content,
+        #tab-event-requests-content, #tab-help-content {
+            transition: opacity 180ms ease, transform 180ms ease;
+        }
+        #tab-home-content.app-tab-entering, #tab-invite-content.app-tab-entering,
+        #tab-blog-content.app-tab-entering, #tab-gallery-content.app-tab-entering,
+        #tab-leaderboard-content.app-tab-entering, #tab-members-content.app-tab-entering,
+        #tab-chat-content.app-tab-entering, #tab-profile-content.app-tab-entering,
+        #tab-event-requests-content.app-tab-entering, #tab-help-content.app-tab-entering {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #tab-home-content, #tab-invite-content, #tab-blog-content, #tab-gallery-content,
+            #tab-leaderboard-content, #tab-members-content, #tab-chat-content, #tab-profile-content,
+            #tab-event-requests-content, #tab-help-content { transition: none; transform: none; }
+        }
         :root[data-navigation="bottom"] #app-section > .container:not(.hidden) {
             padding-bottom: calc(96px + env(safe-area-inset-bottom));
         }
@@ -3728,11 +3773,14 @@
             right: auto;
             bottom: 0;
             left: 0;
-            z-index: 1200;
+            z-index: 1310;
             display: block;
             width: min(84vw, 350px);
-            padding: 22px 14px;
+            max-height: 100vh;
+            max-height: 100dvh;
+            padding: 22px 14px calc(22px + env(safe-area-inset-bottom));
             overflow-y: auto;
+            overscroll-behavior: contain;
             border-radius: 0 24px 24px 0;
             transform: translateX(-105%);
         }
@@ -7202,9 +7250,9 @@ input[type="file"] {
 input[type="file"]::file-selector-button {
     margin: 0 12px 0 0;
     padding: 9px 14px;
-    border: 1px solid color-mix(in srgb, var(--primary) 24%, white);
+    border: 1px solid var(--border-strong);
     border-radius: 12px;
-    background: linear-gradient(145deg, color-mix(in srgb, var(--primary) 14%, white), var(--surface));
+    background: var(--primary-light);
     color: var(--primary-dark);
     font: inherit;
     font-size: 0.8rem;

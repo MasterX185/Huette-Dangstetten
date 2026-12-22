@@ -17,14 +17,17 @@ import {
     DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
     DEFAULT_BOTTOM_NAVIGATION_ITEMS,
     getBottomNavigationLayout,
+    moveNavigationItem,
     normalizeNavigationCapacity,
-    normalizeNavigationPreferences
+    normalizeNavigationPreferences,
+    placeNavigationItemsInOrder
 } from "./src/core/navigation-preferences.js";
-import flatpickr from "flatpickr";
-import "flatpickr/dist/flatpickr.min.css";
-import { German as germanDateLocale } from "flatpickr/dist/l10n/de.js";
-import * as L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import {
+    findNextInvitedFestival,
+    formatFestivalCountdown,
+    isInvitationRecipient
+} from "./src/core/festival-countdown.js";
+import { createRecaptchaLoader } from './src/core/recaptcha-loader.js';
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import { renderMarkdownBlocks } from './markdown.mjs';
 import { checkForNativeAppUpdate, LATEST_APK_DOWNLOAD_URL } from './app-updates.mjs';
@@ -50,7 +53,13 @@ import {
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from './native-app-features.mjs';
-import { EXTRA_DESIGNS, EXTRA_DESIGN_VARIABLES, getDesignLayout, getDesignPalette } from './design-presets.mjs';
+import { EXTRA_DESIGNS } from './design-presets.mjs';
+import {
+    AVAILABLE_DESIGNS,
+    DEFAULT_DESIGN,
+    applyDesign as applyDesignToRoot,
+    applyDesignPalette as applyDesignPaletteToRoot
+} from './src/core/design-system.js';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
     initializePrivateImageLoader, isPrivateImageUrl, isPrivateMediaUrl, mediaSourceAttribute
@@ -113,6 +122,11 @@ const CALENDAR_FEED_LINK_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-feed-li
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
 const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
 const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
+const loadRegistrationRecaptcha = createRecaptchaLoader({
+    windowRef: window,
+    documentRef: document,
+    scriptUrl: `https://www.google.com/recaptcha/api.js?render=${RECAPTCHA_SITE_KEY}`
+});
 
 async function syncInvitationWithGoogleCalendar(invitation) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
@@ -183,6 +197,8 @@ let selectedFlatRateDrinkIds = new Set();
 let selectedUserEmails = new Set();
 let savedLocations = [];
 let map = null;
+let leafletModulePromise = null;
+let flatpickrModulePromise = null;
 const initialNotificationParams = new URLSearchParams(globalThis.location?.search || '');
 const supportedInitialTabs = new Set(['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help']);
 const initialNotificationTab = initialNotificationParams.get('tab');
@@ -220,6 +236,9 @@ let adminEventRequests = [];
 let activeAdminEventRequest = null;
 let homePendingInvitations = [];
 let homeUpcomingEvents = [];
+let homeInvitedEvents = [];
+let homeFestivalCountdownTimer = null;
+let homeFestivalCountdownKey = '';
 let homeInvitationRequestId = 0;
 let homeInvitationError = '';
 let activeHomeAnnouncement = null;
@@ -324,7 +343,6 @@ let nativePushSigningOutUid = null;
 function getEffectiveVapidKey() {
     return (FCM_VAPID_KEY || loadedPushVapidKey || '').trim();
 }
-const DEFAULT_DESIGN = 'forest';
 const DEFAULT_BOTTOM_NAVIGATION = true;
 const BOTTOM_NAV_ITEMS = [
     { id: 'home', adminOnly: false },
@@ -344,7 +362,6 @@ const APP_HISTORY_TABS = ['home', 'invite', 'blog', 'gallery', 'leaderboard', 'm
 
 function isValidBottomNavigationItems(items) {
     return Array.isArray(items) &&
-        items.length > 0 &&
         items.length <= BOTTOM_NAV_ITEMS.length &&
         new Set(items).size === items.length &&
         items.every(item => BOTTOM_NAV_ITEMS.some(option => option.id === item));
@@ -353,16 +370,6 @@ function isValidBottomNavigationItems(items) {
 function normalizeBottomNavigationItems(items) {
     return normalizeNavigationPreferences({ bottomNavigationItems: items }, BOTTOM_NAV_ITEMS).bottomNavigationItems;
 }
-
-const AVAILABLE_DESIGNS = [
-    'forest', 'slate', 'terracotta', 'dashboard', 'pixel',
-    'nordic', 'terminal', 'newspaper', 'blueprint', 'botanical',
-    'sunset', 'monochrome', 'postcard', 'copper', 'minimal',
-    'frosted', 'material3', 'brutalist', 'bauhaus',
-    'aurora', 'zen', 'retro', 'highcontrast', 'compact',
-    'cyberpunk', 'clay', 'swiss', 'sketchbook', 'gallery',
-    ...EXTRA_DESIGNS.map(design => design.id)
-];
 
 // --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
 function escapeHtml(value) {
@@ -959,7 +966,13 @@ function showRegistrationOnboardingPopup() {
 
 function showRegistrationVoucherPopup() {
     const dialog = document.getElementById('registration-voucher-dialog');
-    if (dialog && !dialog.open) dialog.showModal();
+    if (!dialog || dialog.open) return;
+    const image = dialog.querySelector('img[data-src]');
+    if (image && !image.hasAttribute('src')) {
+        image.src = image.dataset.src;
+        image.loading = 'eager';
+    }
+    dialog.showModal();
 }
 
 async function subscribeFromRegistration() {
@@ -1736,11 +1749,14 @@ window.closeModal = () => {
     document.getElementById('invitation-modal').classList.add('hidden');
 };
 
-window.startEditingInvitation = (invId) => {
+window.startEditingInvitation = async (invId) => {
     if (currentUserData?.role !== 'admin') return;
     const inv = invitationsCache[invId];
     if (!inv) return;
     window.closeModal();
+    const inviteEditor = document.querySelector('.invite-editor-disclosure');
+    if (inviteEditor) inviteEditor.open = true;
+    await initFlatpickr();
 
     const pickerEl = document.getElementById('datetime-picker');
     if (pickerEl._flatpickr) {
@@ -1950,7 +1966,13 @@ function switchTab(activeBtn, activeContent) {
     document.querySelectorAll('.nav-btn').forEach(button => button.classList.remove('active'));
     [tabHomeContent, tabInviteContent, tabBlogContent, tabGalleryContent, tabLeaderboardContent, tabMembersContent, tabChatContent, tabProfileContent, tabEventRequestsContent, tabHelpContent].forEach(c => c && c.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
-    if (activeContent) activeContent.classList.remove('hidden');
+    if (activeContent) {
+        activeContent.classList.remove('hidden', 'app-tab-entering');
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            activeContent.classList.add('app-tab-entering');
+            requestAnimationFrame(() => requestAnimationFrame(() => activeContent.classList.remove('app-tab-entering')));
+        }
+    }
     if (activeContent === tabInviteContent && map) {
         setTimeout(() => map.invalidateSize(), 200);
     }
@@ -1966,6 +1988,7 @@ const appMenu = document.getElementById('app-menu');
 const menuScrim = document.getElementById('menu-scrim');
 const appBarTitle = document.getElementById('app-bar-title');
 const openAppMenuBtn = document.getElementById('open-app-menu-btn');
+const settingsRecoveryBtn = document.getElementById('open-settings-recovery-btn');
 const closeAppMenuBtn = document.getElementById('close-app-menu-btn');
 const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const themeToggleState = document.getElementById('theme-toggle-state');
@@ -1979,6 +2002,7 @@ const sidebarNavigationItemCheckboxes = document.querySelectorAll('[data-sidebar
 const navigationPlacementCheckboxes = [...bottomNavigationItemCheckboxes, ...sidebarNavigationItemCheckboxes];
 const bottomNavigationCapacityInput = document.getElementById('bottom-navigation-capacity');
 const bottomNavigationCapacityValue = document.getElementById('bottom-navigation-capacity-value');
+const bottomNavigationOrder = document.getElementById('bottom-navigation-order');
 const bottomNav = document.getElementById('bottom-nav');
 const bottomNavMoreButton = document.getElementById('bottom-nav-more-button');
 const bottomNavMoreMenu = document.getElementById('bottom-nav-more-menu');
@@ -2024,20 +2048,33 @@ function applyBottomNavigationItems() {
     const directItems = new Set(navigationLayout.directItems);
     const overflowItems = new Set(navigationLayout.overflowItems);
     const sidebarItems = new Set(preferences.sidebarNavigationItems);
+    const hasCurrentPreferences = Number(currentUserData?.navigationPreferencesVersion) >= 2;
 
-    document.querySelectorAll('[data-bottom-nav-item]').forEach(item => {
+    const bottomNavigationElements = new Map(
+        [...document.querySelectorAll('[data-bottom-nav-item]')]
+            .map(item => [item.dataset.bottomNavItem, item])
+    );
+    bottomNavigationElements.forEach(item => {
         const itemId = item.dataset.bottomNavItem;
         const isDirect = useBottomNavigation && directItems.has(itemId);
         const isOverflow = useBottomNavigation && overflowItems.has(itemId);
-        if (isDirect && bottomNav && bottomNavMoreButton) bottomNav.insertBefore(item, bottomNavMoreButton);
-        else if (isOverflow && bottomNavMoreMenu) bottomNavMoreMenu.append(item);
-        else if (bottomNav && bottomNavMoreButton) bottomNav.insertBefore(item, bottomNavMoreButton);
+        if (!isOverflow && bottomNav) bottomNav.insertBefore(item, bottomNavMoreButton);
         item.classList.toggle('hidden', !isDirect && !isOverflow);
     });
+    placeNavigationItemsInOrder(
+        bottomNav,
+        navigationLayout.directItems.map(itemId => bottomNavigationElements.get(itemId)),
+        bottomNavMoreButton
+    );
+    placeNavigationItemsInOrder(
+        bottomNavMoreMenu,
+        navigationLayout.overflowItems.map(itemId => bottomNavigationElements.get(itemId))
+    );
 
     const moreIsVisible = useBottomNavigation && navigationLayout.showMore;
     bottomNavMoreButton?.classList.toggle('hidden', !moreIsVisible);
     if (!moreIsVisible) setBottomNavMoreMenuOpen(false);
+    bottomNav?.classList.toggle('hidden', useBottomNavigation && !directItems.size && !overflowItems.size);
 
     if (bottomNavigationCapacityInput) {
         bottomNavigationCapacityInput.value = String(preferences.bottomNavigationCapacity);
@@ -2048,9 +2085,12 @@ function applyBottomNavigationItems() {
         const itemId = item.dataset.menuNavigationItem || item.dataset.menuTab?.toLowerCase();
         const itemConfig = BOTTOM_NAV_ITEMS.find(option => option.id === itemId);
         const isAvailable = !itemConfig?.adminOnly || isAdmin;
-        const isOnSidebar = !useBottomNavigation || sidebarItems.has(itemId);
+        const isOnSidebar = sidebarItems.has(itemId) || (!hasCurrentPreferences && !useBottomNavigation);
         item.classList.toggle('hidden', !isAvailable || !isOnSidebar);
     });
+    const settingsReachable = sidebarItems.has('profile') ||
+        (useBottomNavigation && (directItems.has('profile') || overflowItems.has('profile')));
+    settingsRecoveryBtn?.classList.toggle('hidden', settingsReachable || !currentUserData);
 
     document.querySelectorAll('[data-bottom-navigation-option], [data-sidebar-navigation-option]').forEach(option => {
         const itemId = option.dataset.bottomNavigationOption;
@@ -2065,7 +2105,53 @@ function applyBottomNavigationItems() {
         }
     });
 
+    renderBottomNavigationOrder();
     updateBottomNavMoreActiveState();
+}
+
+function renderBottomNavigationOrder() {
+    if (!bottomNavigationOrder) return;
+    const selectedItems = getNavigationPreferences().bottomNavigationItems.filter(itemId =>
+        [...bottomNavigationItemCheckboxes].some(checkbox =>
+            checkbox.dataset.bottomNavigationItem === itemId && checkbox.checked
+        )
+    );
+
+    if (!selectedItems.length) {
+        const emptyState = document.createElement('li');
+        emptyState.className = 'navigation-order-empty';
+        emptyState.textContent = 'Keine Bereiche für die untere Leiste ausgewählt.';
+        bottomNavigationOrder.replaceChildren(emptyState);
+        return;
+    }
+
+    bottomNavigationOrder.replaceChildren(...selectedItems.map((itemId, index) => {
+        const checkbox = [...bottomNavigationItemCheckboxes].find(input => input.dataset.bottomNavigationItem === itemId);
+        const label = checkbox?.closest('label')?.querySelector('span')?.textContent.trim() || itemId;
+        const row = document.createElement('li');
+        row.className = 'navigation-order-item';
+
+        const title = document.createElement('span');
+        title.textContent = label;
+        row.append(title);
+
+        const controls = document.createElement('span');
+        controls.className = 'navigation-order-controls';
+        [['up', '↑', 'nach oben verschieben', index === 0], ['down', '↓', 'nach unten verschieben', index === selectedItems.length - 1]]
+            .forEach(([direction, glyph, action, disabled]) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'navigation-order-button';
+                button.dataset.navigationOrderItem = itemId;
+                button.dataset.navigationOrderMove = direction;
+                button.setAttribute('aria-label', `${label} ${action}`);
+                button.disabled = disabled;
+                button.textContent = glyph;
+                controls.append(button);
+            });
+        row.append(controls);
+        return row;
+    }));
 }
 
 function updateBottomNavigationCapacityValue() {
@@ -2076,25 +2162,33 @@ function updateBottomNavigationCapacityValue() {
 
 function handleNavigationPlacementChange(input) {
     const itemId = input.dataset.bottomNavigationItem || input.dataset.sidebarNavigationItem;
-    const isBottomOption = input.hasAttribute('data-bottom-navigation-item');
-    const otherSelector = isBottomOption ? '[data-sidebar-navigation-item]' : '[data-bottom-navigation-item]';
-    const otherInput = [...navigationPlacementCheckboxes].find(checkbox =>
-        checkbox.matches(otherSelector) &&
-        (checkbox.dataset.bottomNavigationItem || checkbox.dataset.sidebarNavigationItem) === itemId
-    );
-
-    if (!input.checked && otherInput && !otherInput.checked) {
-        const selectedBottomCount = [...bottomNavigationItemCheckboxes].filter(checkbox => checkbox.checked).length;
-        if (isBottomOption && bottomNavigationCheckbox?.checked && selectedBottomCount === 0) {
-            input.checked = true;
-            if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.textContent = 'Lass mindestens einen Bereich direkt in der unteren Leiste.';
-            return;
+    renderBottomNavigationOrder();
+    if (bottomNavigationItemsStatus && itemId) {
+        const itemConfig = BOTTOM_NAV_ITEMS.find(item => item.id === itemId);
+        const otherInput = [...navigationPlacementCheckboxes].find(checkbox =>
+            checkbox !== input &&
+            (checkbox.dataset.bottomNavigationItem || checkbox.dataset.sidebarNavigationItem) === itemId
+        );
+        if (!input.checked && !otherInput?.checked) {
+            const label = input.closest('label')?.querySelector('span')?.textContent.trim() || itemConfig?.id || itemId;
+            bottomNavigationItemsStatus.textContent = `${label} wird in keiner Navigation angezeigt.`;
         }
-        otherInput.checked = true;
     }
-
     void saveBottomNavigationItems();
 }
+
+bottomNavigationOrder?.addEventListener('click', event => {
+    const button = event.target instanceof Element
+        ? event.target.closest('[data-navigation-order-move]')
+        : null;
+    if (!button) return;
+    const nextOrder = moveNavigationItem(
+        getNavigationPreferences().bottomNavigationItems,
+        button.dataset.navigationOrderItem,
+        button.dataset.navigationOrderMove
+    );
+    void saveBottomNavigationItems(nextOrder);
+});
 
 document.getElementById('bottom-nav')?.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -2150,7 +2244,7 @@ async function saveNavigationPreference() {
     }
 }
 
-async function saveBottomNavigationItems() {
+async function saveBottomNavigationItems(requestedBottomOrder = null) {
     if (!auth.currentUser || !currentUserData) {
         applyBottomNavigationItems();
         if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Bitte erneut anmelden, um die Navigation zu speichern.';
@@ -2160,9 +2254,16 @@ async function saveBottomNavigationItems() {
     const isAdmin = currentUserData.role === 'admin';
     const previousPreferences = getNavigationPreferences();
     const availableItems = BOTTOM_NAV_ITEMS.filter(item => !item.adminOnly || isAdmin);
-    let selectedItems = [...bottomNavigationItemCheckboxes]
+    const checkedBottomItems = new Set([...bottomNavigationItemCheckboxes]
         .filter(checkbox => checkbox.checked)
-        .map(checkbox => checkbox.dataset.bottomNavigationItem);
+        .map(checkbox => checkbox.dataset.bottomNavigationItem));
+    let selectedItems = Array.isArray(requestedBottomOrder)
+        ? requestedBottomOrder.filter(item => checkedBottomItems.has(item))
+        : previousPreferences.bottomNavigationItems.filter(item => checkedBottomItems.has(item));
+    for (const checkbox of bottomNavigationItemCheckboxes) {
+        const itemId = checkbox.dataset.bottomNavigationItem;
+        if (checkbox.checked && !selectedItems.includes(itemId)) selectedItems.push(itemId);
+    }
     let sidebarItems = [...sidebarNavigationItemCheckboxes]
         .filter(checkbox => checkbox.checked)
         .map(checkbox => checkbox.dataset.sidebarNavigationItem);
@@ -2173,25 +2274,16 @@ async function saveBottomNavigationItems() {
         sidebarItems.push(...previousPreferences.sidebarNavigationItems.filter(item => hiddenAdminItems.includes(item)));
     }
 
-    for (const item of availableItems) {
-        if (!selectedItems.includes(item.id) && !sidebarItems.includes(item.id)) sidebarItems.push(item.id);
-    }
-    if (!selectedItems.some(item => availableItems.some(available => available.id === item))) {
-        const firstReachable = availableItems.find(item => sidebarItems.includes(item.id)) || availableItems[0];
-        if (firstReachable) {
-            selectedItems.push(firstReachable.id);
-            sidebarItems = sidebarItems.filter(item => item !== firstReachable.id);
-        }
-    }
-
     const preferences = normalizeNavigationPreferences({
         ...currentUserData,
         bottomNavigationItems: [...new Set(selectedItems)],
         sidebarNavigationItems: [...new Set(sidebarItems)],
-        bottomNavigationCapacity: bottomNavigationCapacityInput?.value ?? DEFAULT_BOTTOM_NAVIGATION_CAPACITY
+        bottomNavigationCapacity: bottomNavigationCapacityInput?.value ?? DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
+        navigationPreferencesVersion: 2
     }, BOTTOM_NAV_ITEMS);
     const settingsInputs = [...navigationPlacementCheckboxes];
     settingsInputs.push(...(bottomNavigationCapacityInput ? [bottomNavigationCapacityInput] : []));
+    settingsInputs.push(...(bottomNavigationOrder?.querySelectorAll('button') || []));
     settingsInputs.forEach(input => {
         input.disabled = true;
     });
@@ -2200,7 +2292,15 @@ async function saveBottomNavigationItems() {
         Object.assign(currentUserData, preferences);
         updateState({ profile: currentUserData });
         applyBottomNavigationItems();
-        if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Navigationseinstellungen gespeichert.';
+        const hiddenCount = availableItems.filter(item =>
+            !preferences.bottomNavigationItems.includes(item.id) &&
+            !preferences.sidebarNavigationItems.includes(item.id)
+        ).length;
+        if (bottomNavigationItemsStatus) {
+            bottomNavigationItemsStatus.innerText = hiddenCount
+                ? `Navigationseinstellungen gespeichert. ${hiddenCount} ${hiddenCount === 1 ? 'Bereich ist' : 'Bereiche sind'} ausgeblendet.`
+                : 'Navigationseinstellungen gespeichert.';
+        }
     } catch (error) {
         applyBottomNavigationItems();
         if (bottomNavigationItemsStatus) bottomNavigationItemsStatus.innerText = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
@@ -2214,32 +2314,17 @@ function applyTheme(theme) {
     const isDark = theme === 'dark';
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
     localStorage.setItem('huettenportal-theme', isDark ? 'dark' : 'light');
-    applyDesignPalette(document.documentElement.dataset.design, isDark);
+    applyDesignPaletteToRoot(document.documentElement, document.documentElement.dataset.design, isDark);
     themeToggleBtn?.setAttribute('aria-pressed', String(isDark));
     if (themeToggleState) themeToggleState.innerText = isDark ? 'Dunkel' : 'Hell';
 }
 
-function applyDesignPalette(design, isDark) {
-    const root = document.documentElement;
-    EXTRA_DESIGN_VARIABLES.forEach(variable => root.style.removeProperty(variable));
-    const palette = getDesignPalette(design, isDark);
-    if (!palette) return;
-    Object.entries(palette).forEach(([variable, value]) => root.style.setProperty(variable, value));
-}
-
 function applyDesign(design) {
-    const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
-    const root = document.documentElement;
-    root.dataset.design = selectedDesign;
-    const layout = getDesignLayout(selectedDesign);
-    if (layout) {
-        root.dataset.layout = layout.id;
-        root.dataset.layoutFamily = layout.family;
-    } else {
-        delete root.dataset.layout;
-        delete root.dataset.layoutFamily;
-    }
-    applyDesignPalette(selectedDesign, document.documentElement.dataset.theme === 'dark');
+    const selectedDesign = applyDesignToRoot(
+        document.documentElement,
+        design,
+        document.documentElement.dataset.theme === 'dark'
+    );
     if (designSelect) designSelect.value = selectedDesign;
     return selectedDesign;
 }
@@ -3576,6 +3661,7 @@ bottomNavigationCapacityInput?.addEventListener('change', saveBottomNavigationIt
 function setAppMenuOpen(isOpen) {
     appMenu?.classList.toggle('open', isOpen);
     menuScrim?.classList.toggle('hidden', !isOpen);
+    document.body.classList.toggle('app-menu-open', isOpen);
     openAppMenuBtn?.setAttribute('aria-expanded', String(isOpen));
 }
 
@@ -3825,6 +3911,11 @@ registerLegacyTabRenderer((tabName, context = {}) => selectAppMenuTab(
 openAppMenuBtn?.addEventListener('click', openAppMenuWithHistory);
 closeAppMenuBtn?.addEventListener('click', closeAppMenuWithHistory);
 menuScrim?.addEventListener('click', closeAppMenuWithHistory);
+settingsRecoveryBtn?.addEventListener('click', async () => {
+    await openTab('profile');
+    const displaySettingsItem = document.querySelector('[data-settings-open="display"]');
+    if (displaySettingsItem) openSettingsDetail(displaySettingsItem);
+});
 document.querySelectorAll('[data-menu-tab]').forEach(item => {
     item.addEventListener('click', () => { void openTab(item.dataset.menuTab); });
 });
@@ -4274,13 +4365,11 @@ authToggleBtn?.addEventListener('click', () => {
 });
 
 async function verifyRegistrationRecaptcha() {
-    if (!window.grecaptcha) {
-        throw new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.');
-    }
+    const recaptcha = await loadRegistrationRecaptcha();
     const captchaToken = await new Promise((resolve, reject) => {
-        window.grecaptcha.ready(async () => {
+        recaptcha.ready(async () => {
             try {
-                resolve(await window.grecaptcha.execute(RECAPTCHA_SITE_KEY, { action: 'register' }));
+                resolve(await recaptcha.execute(RECAPTCHA_SITE_KEY, { action: 'register' }));
             } catch {
                 reject(new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht gestartet werden. Bitte versuche es erneut.'));
             }
@@ -5118,6 +5207,11 @@ onAuthStateChanged(auth, async (user) => {
             pendingTotpSecret = null;
             homePendingInvitations = [];
             homeUpcomingEvents = [];
+            homeInvitedEvents = [];
+            if (homeFestivalCountdownTimer) clearInterval(homeFestivalCountdownTimer);
+            homeFestivalCountdownTimer = null;
+            homeFestivalCountdownKey = '';
+            document.getElementById('home-festival-countdown')?.classList.add('hidden');
             homeInvitationError = '';
             activeHomeAnnouncement = null;
             renderHomeAnnouncement();
@@ -5811,10 +5905,6 @@ function initApp() {
         if (!auth.currentUser) throw new Error('Du musst angemeldet sein, um private Bilder zu laden.');
         return auth.currentUser.getIdToken();
     });
-    if (currentUserData && currentUserData.role === 'admin') {
-        initMap();
-        initFlatpickr();
-    }
     loadInvitations();
     loadCalendarEvents();
     loadHomeAnnouncement();
@@ -5854,30 +5944,79 @@ function warmOfflineAdminData() {
     });
 }
 
-function initMap() {
-    if (map) return;
+function loadLeafletModule() {
+    if (!leafletModulePromise) {
+        leafletModulePromise = Promise.all([
+            import('leaflet'),
+            import('leaflet/dist/leaflet.css')
+        ]).then(([leafletModule]) => leafletModule.default || leafletModule).catch(error => {
+            leafletModulePromise = null;
+            throw error;
+        });
+    }
+    return leafletModulePromise;
+}
+
+function loadFlatpickrModule() {
+    if (!flatpickrModulePromise) {
+        flatpickrModulePromise = Promise.all([
+            import('flatpickr'),
+            import('flatpickr/dist/l10n/de.js'),
+            import('flatpickr/dist/flatpickr.min.css')
+        ]).then(([flatpickrModule, localeModule]) => ({
+            flatpickr: flatpickrModule.default || flatpickrModule,
+            germanLocale: localeModule.German
+        })).catch(error => {
+            flatpickrModulePromise = null;
+            throw error;
+        });
+    }
+    return flatpickrModulePromise;
+}
+
+async function initMap() {
+    if (map || currentUserData?.role !== 'admin') return;
     const mapContainer = document.getElementById('map');
     if (!mapContainer) return;
 
-    map = L.map('map').setView([47.5750, 8.2860], 14);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
-    document.querySelector('.invite-editor-disclosure')?.addEventListener('toggle', event => {
-        if (event.currentTarget.open) setTimeout(() => map?.invalidateSize(), 200);
-    });
-}
-
-function initFlatpickr() {
-    const pickerEl = document.getElementById('datetime-picker');
-    if (pickerEl && !pickerEl._flatpickr) {
-        flatpickr("#datetime-picker", {
-            enableTime: true,
-            dateFormat: "d.m.Y H:i",
-            time_24hr: true,
-            locale: germanDateLocale,
-            defaultDate: new Date()
-        });
+    try {
+        const L = await loadLeafletModule();
+        const editorDisclosure = document.querySelector('.invite-editor-disclosure');
+        if (map || !mapContainer.isConnected || !editorDisclosure?.open || currentUserData?.role !== 'admin') return;
+        map = L.map('map').setView([47.5750, 8.2860], 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+        setTimeout(() => map?.invalidateSize(), 200);
+    } catch (error) {
+        console.error('Kartenmodul konnte nicht geladen werden:', error);
     }
 }
+
+async function initFlatpickr() {
+    const pickerEl = document.getElementById('datetime-picker');
+    if (!pickerEl || pickerEl._flatpickr || currentUserData?.role !== 'admin') return;
+
+    try {
+        const { flatpickr, germanLocale } = await loadFlatpickrModule();
+        if (pickerEl.isConnected && !pickerEl._flatpickr && currentUserData?.role === 'admin') {
+            flatpickr(pickerEl, {
+                enableTime: true,
+                dateFormat: 'd.m.Y H:i',
+                time_24hr: true,
+                locale: germanLocale,
+                defaultDate: new Date()
+            });
+        }
+    } catch (error) {
+        console.error('Datumsauswahl konnte nicht geladen werden:', error);
+    }
+}
+
+document.querySelector('.invite-editor-disclosure')?.addEventListener('toggle', event => {
+    if (!event.currentTarget.open || currentUserData?.role !== 'admin') return;
+    void initMap();
+    void initFlatpickr();
+    setTimeout(() => map?.invalidateSize(), 200);
+});
 
 let loadingScreenHidden = false;
 
@@ -8966,6 +9105,7 @@ function renderHomeCalendar() {
 
     const year = homeCalendarMonth.getFullYear();
     const month = homeCalendarMonth.getMonth();
+    const today = new Date();
     monthLabel.textContent = homeCalendarMonth.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
     const eventsByDay = new Map();
     Object.entries(invitationsCache).forEach(([invitationId, invitation]) => {
@@ -8994,6 +9134,9 @@ function renderHomeCalendar() {
     const dayMarkup = Array.from({ length: cellCount }, (_, index) => {
         const day = index - firstWeekday + 1;
         if (day < 1 || day > daysInMonth) return '<div class="home-calendar-day is-empty" role="gridcell" aria-hidden="true"></div>';
+        const isToday = year === today.getFullYear() && month === today.getMonth() && day === today.getDate();
+        const todayAttribute = isToday ? 'aria-current="date"' : '';
+        const dayLabel = `${isToday ? 'Heute, ' : ''}${day}. ${monthLabel.textContent}`;
         const events = (eventsByDay.get(day) || []).sort((first, second) => first.date - second.date);
         const eventMarkup = events.slice(0, 3).map(({ invitationId, calendarEventId, invitation, date, isCalendarEvent }) => {
             const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
@@ -9009,7 +9152,7 @@ function renderHomeCalendar() {
         const moreMarkup = events.length > 3
             ? `<span class="home-calendar-more">+${events.length - 3} weitere</span>`
             : '';
-        return `<div class="home-calendar-day${events.length ? ' has-events' : ''}" role="gridcell" aria-label="${day}. ${monthLabel.textContent}">
+        return `<div class="home-calendar-day${events.length ? ' has-events' : ''}${isToday ? ' is-today' : ''}" role="gridcell" ${todayAttribute} aria-label="${escapeHtml(dayLabel)}">
             <span class="home-calendar-day-number">${day}</span>${eventMarkup}${moreMarkup}
         </div>`;
     }).join('');
@@ -9022,6 +9165,11 @@ document.getElementById('home-calendar-prev')?.addEventListener('click', () => {
 });
 document.getElementById('home-calendar-next')?.addEventListener('click', () => {
     homeCalendarMonth = new Date(homeCalendarMonth.getFullYear(), homeCalendarMonth.getMonth() + 1, 1);
+    renderHomeCalendar();
+});
+document.getElementById('home-calendar-today')?.addEventListener('click', () => {
+    const today = new Date();
+    homeCalendarMonth = new Date(today.getFullYear(), today.getMonth(), 1);
     renderHomeCalendar();
 });
 document.getElementById('home-calendar-grid')?.addEventListener('click', event => {
@@ -9436,6 +9584,12 @@ async function refreshHomeInvitationOverview() {
         homePendingInvitations = responses
             .filter(item => !item.response?.status || !['yes', 'no'].includes(item.response.status))
             .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
+        homeInvitedEvents = responses
+            .filter(item => item.response?.status !== 'no' && (
+                isInvitationRecipient(item.invitation, auth.currentUser) ||
+                Boolean(item.response?.status && item.response.status !== 'no')
+            ))
+            .sort((a, b) => (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity));
         homeUpcomingEvents = responses
             .filter(item => item.response?.status === 'yes' && item.date && item.date >= now)
             .sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -9837,9 +9991,41 @@ function loadHomeAnnouncement() {
     activeUnsubscribes.push(unsubscribe);
 }
 
+function renderHomeFestivalCountdown() {
+    const countdown = document.getElementById('home-festival-countdown');
+    const value = document.getElementById('home-festival-countdown-value');
+    if (!countdown || !value) return;
+
+    const user = auth.currentUser;
+    const event = findNextInvitedFestival(homeInvitedEvents, user);
+    if (!event) {
+        if (homeFestivalCountdownTimer) clearInterval(homeFestivalCountdownTimer);
+        homeFestivalCountdownTimer = null;
+        homeFestivalCountdownKey = '';
+        countdown.classList.add('hidden');
+        countdown.removeAttribute('data-home-invitation');
+        return;
+    }
+
+    const eventKey = `${event.invitationId}:${event.date.getTime()}`;
+    const eventTitle = event.invitation.subject || event.invitation.title || 'Hüttenfest';
+    const isTimed = /\d{1,2}:\d{2}/.test(String(event.invitation.datetime || ''));
+    countdown.dataset.homeInvitation = event.invitationId;
+    countdown.classList.remove('hidden');
+    value.textContent = formatFestivalCountdown(event);
+    countdown.setAttribute('aria-label', `${eventTitle}. ${value.textContent}. Einladung öffnen.`);
+
+    if (homeFestivalCountdownKey !== eventKey) {
+        if (homeFestivalCountdownTimer) clearInterval(homeFestivalCountdownTimer);
+        homeFestivalCountdownKey = eventKey;
+        homeFestivalCountdownTimer = setInterval(renderHomeFestivalCountdown, isTimed ? 1000 : 60000);
+    }
+}
+
 function renderHomeOverview() {
     renderHomeAnnouncement();
     renderHomeCalendar();
+    renderHomeFestivalCountdown();
     renderHomeVouchers();
     renderHomeBlogActivity();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
@@ -10374,7 +10560,11 @@ function buildPollCardElement(poll) {
     });
 
     const pollDate = getChatMessageDate(poll);
-    const timeStr = pollDate ? pollDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const timeStr = pollDate
+        ? pollDate.toLocaleString('de-DE', {
+            day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        })
+        : '';
 
     const badges = [];
     if (isAnonymous) badges.push('<span class="chat-poll-badge">Anonym</span>');
@@ -10409,7 +10599,7 @@ function buildPollCardElement(poll) {
     card.innerHTML = `
         <div class="chat-poll-header">
             <span>Umfrage von <strong>${escapeHtml(poll.createdByName || 'Nutzer')}</strong></span>
-            <div class="chat-poll-header-actions"><span>${timeStr}</span></div>
+            <div class="chat-poll-header-actions">${timeStr ? `<time class="msg-time" datetime="${pollDate.toISOString()}">${timeStr}</time>` : ''}</div>
         </div>
         ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
         <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
@@ -10636,7 +10826,9 @@ function renderActiveChatTimeline() {
         msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
         const messageDate = getChatMessageDate(msg);
         const timeStr = messageDate
-            ? messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            ? messageDate.toLocaleString('de-DE', {
+                day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+            })
             : '';
         const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
         const messageDocumentPath = `chats/${currentChatRoom}/messages/${message.id}`;
@@ -10668,7 +10860,7 @@ function renderActiveChatTimeline() {
             ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl, messageDocumentPath)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
             ${mediaMarkup}
             <div class="msg-footer">
-                ${timeStr ? `<span class="msg-time">${timeStr}</span>` : ''}
+                ${timeStr ? `<time class="msg-time" datetime="${messageDate.toISOString()}">${timeStr}</time>` : ''}
                 ${message.hasPendingWrites
                     ? '<span class="msg-pending-status" title="Wartet auf Synchronisierung" aria-label="Wartet auf Synchronisierung">◷</span>'
                     : readStateHtml}

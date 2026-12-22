@@ -24,7 +24,7 @@ Registriere dich mit E-Mail-Adresse und Passwort oder verwende einen angebotenen
 
 ### Navigation und Darstellung
 
-Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
+Im Profil kannst du zwischen Seitenmenü und unterer Navigationsleiste wechseln. Wenn die untere Leiste aktiv ist, wählst du selbst aus, welche Bereiche dort erscheinen; nicht ausgewählte Bereiche bleiben im Seitenmenü erreichbar. Die ausgewählten Bereiche lassen sich in den Einstellungen nach oben oder unten sortieren; die Reihenfolge wird gespeichert und direkt auf die Leiste angewendet. Zur Auswahl stehen Startseite, Einladungen, Chat, Blog, Fotoalbum, Rangliste, Einstellungen, Aufgaben, Event-Anfragen, Admin-Panel und Hilfe. Nur für dein Konto nicht verfügbare Admin-Bereiche werden ausgeblendet. Die Zurück-Funktion des Browsers oder Androids navigiert durch zuvor geöffnete Bereiche und Chat-Ansichten; am Anfang der Web-App gilt wieder die normale Browsernavigation.
 
 Das Standarddesign ist **Wald & Hütte**. Es gibt **229 auswählbare Designs**: 29 fest gestaltete Designs plus 200 zusätzliche Presets. Von den zusätzlichen Presets sind 100 Farb- und Formvarianten und 100 Layoutdesigns aus zehn Layoutfamilien. Hell und Dunkel sind Darstellungsmodi, keine zusätzlichen Designs. Die Layoutprofile verändern unter anderem Inhaltsbreite, Abstände, Karten und Raster und passen sich kleineren Bildschirmen an. Die Designauswahl wird mit deinem Konto gespeichert; den hellen oder dunklen Modus kannst du unabhängig davon wechseln, diese Auswahl wird im jeweiligen Browser gespeichert.
 
@@ -292,6 +292,7 @@ Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eing
 - `admin.html`, `admin.js` – Admin-Panel und Buchungssystem
 - `image-worker/src/portal-policy.js` – Neon-Datenbankberechtigungen
 - `image-worker/src/index.js` – Cloudflare Worker
+- `android/releases/HüttenPortal.apk` – vorhandene Release-APK; Debug-Builds liegen separat unter `android/app/build/outputs/apk/debug/`
 - `DOCUMENTATION/HELP.md` – ausführliche Benutzerhilfe
 - `DOCUMENTATION/CHANGELOG.md` – Änderungsverlauf
 - `image-worker/README.md` – Worker-Einrichtung
