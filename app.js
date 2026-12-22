@@ -18,7 +18,7 @@ import * as L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import { renderMarkdownBlocks } from './markdown.mjs';
-import { checkForNativeAppUpdate, getLatestAndroidApk, LATEST_RELEASE_PAGE } from './app-updates.mjs';
+import { checkForNativeAppUpdate, LATEST_APK_DOWNLOAD_URL } from './app-updates.mjs';
 import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
 import { initializeOfflineStatus } from './offline-status.mjs';
 import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
@@ -74,8 +74,7 @@ document.getElementById('download-app-update-btn')?.addEventListener('click', as
                 status.textContent = `HüttenPortal ${update.version} wurde an den Android-Installer übergeben.`;
             }
         } else {
-            const apk = await getLatestAndroidApk();
-            window.location.assign(apk?.downloadUrl || LATEST_RELEASE_PAGE);
+            window.location.assign(LATEST_APK_DOWNLOAD_URL);
         }
     } catch (error) {
         if (status) status.textContent = `APK konnte nicht geöffnet werden: ${error.message}`;

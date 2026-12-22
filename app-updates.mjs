@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 
 const RELEASE_ENDPOINT = "https://api.github.com/repos/MasterX185/huette-dangstetten/releases/latest";
 export const LATEST_RELEASE_PAGE = "https://github.com/MasterX185/huette-dangstetten/releases/latest";
+export const LATEST_APK_DOWNLOAD_URL = "https://github.com/MasterX185/Huette-Dangstetten/releases/latest/download/HuettenPortal.apk";
 const APP_UPDATE_PLUGIN = registerPlugin("AppUpdater");
 const RELEASE_APK_NAMES = new Set(["huettenportal.apk", "huttenportal.apk"]);
 const RELEASE_ASSETS_PATH = /^\/repos\/masterx185\/huette-dangstetten\/releases\/\d+\/assets$/i;

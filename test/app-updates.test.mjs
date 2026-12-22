@@ -6,6 +6,7 @@ import {
     getAvailableAppUpdate,
     getLatestAndroidApk,
     getReleaseApk,
+    LATEST_APK_DOWNLOAD_URL,
     parseReleaseVersion
 } from '../app-updates.mjs';
 
@@ -37,6 +38,7 @@ test('accepts only a newer release with the expected APK from this repository', 
 });
 
 test('finds the latest Android APK for browser downloads without requiring a newer installed version', async () => {
+    assert.equal(LATEST_APK_DOWNLOAD_URL, 'https://github.com/MasterX185/Huette-Dangstetten/releases/latest/download/HuettenPortal.apk');
     assert.equal(getReleaseApk(latestRelease).version, 'v1.4.0');
     const apk = await getLatestAndroidApk({
         fetchImpl: async () => ({ ok: true, json: async () => latestRelease })
