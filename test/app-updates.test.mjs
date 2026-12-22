@@ -48,6 +48,29 @@ test('finds the latest Android APK for browser downloads without requiring a new
     }] }), null);
 });
 
+test('loads APK assets from the release assets endpoint when latest metadata is stale', async () => {
+    const calls = [];
+    const apk = await getLatestAndroidApk({
+        fetchImpl: async url => {
+            calls.push(url);
+            if (String(url).endsWith('/releases/123/assets')) {
+                return { ok: true, json: async () => latestRelease.assets };
+            }
+            return {
+                ok: true,
+                json: async () => ({
+                    ...latestRelease,
+                    assets: [],
+                    assets_url: 'https://api.github.com/repos/MasterX185/Huette-Dangstetten/releases/123/assets'
+                })
+            };
+        }
+    });
+
+    assert.equal(apk.downloadUrl, latestRelease.assets[0].browser_download_url);
+    assert.equal(calls.length, 2);
+});
+
 test('continues to recognize APKs published with the previous filename', () => {
     for (const name of ['HuttenPortal.apk', 'huettenportal.apk']) {
         const release = {

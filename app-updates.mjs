@@ -4,6 +4,7 @@ const RELEASE_ENDPOINT = "https://api.github.com/repos/MasterX185/huette-dangste
 export const LATEST_RELEASE_PAGE = "https://github.com/MasterX185/huette-dangstetten/releases/latest";
 const APP_UPDATE_PLUGIN = registerPlugin("AppUpdater");
 const RELEASE_APK_NAMES = new Set(["huettenportal.apk", "huttenportal.apk"]);
+const RELEASE_ASSETS_PATH = /^\/repos\/masterx185\/huette-dangstetten\/releases\/\d+\/assets$/i;
 
 export function parseReleaseVersion(value) {
     if (typeof value !== "string") return null;
@@ -24,7 +25,8 @@ export function compareReleaseVersions(left, right) {
 export function getReleaseApk(release) {
     if (release?.draft || release?.prerelease) return null;
     const asset = Array.isArray(release?.assets)
-        ? release.assets.find(item => RELEASE_APK_NAMES.has(String(item?.name || "").toLowerCase()) && item?.state === "uploaded")
+        ? release.assets.find(item => RELEASE_APK_NAMES.has(String(item?.name || "").toLowerCase()) &&
+            (item?.state === undefined || item.state === "uploaded"))
         : null;
     if (!asset?.browser_download_url) return null;
 
@@ -48,11 +50,37 @@ export function getAvailableAppUpdate(release, installedVersion) {
 
 async function fetchLatestRelease(fetchImpl) {
     const response = await fetchImpl(RELEASE_ENDPOINT, {
-        headers: { Accept: "application/vnd.github+json" },
+        headers: {
+            Accept: "application/vnd.github+json",
+            "Cache-Control": "no-cache"
+        },
         cache: "no-store"
     });
     if (!response.ok) throw new Error(`GitHub antwortete mit HTTP ${response.status}.`);
-    return response.json();
+    const release = await response.json();
+    if (getReleaseApk(release) || release?.draft || release?.prerelease) return release;
+
+    let assetsUrl;
+    try {
+        const url = new URL(release?.assets_url);
+        if (url.protocol !== "https:" || url.hostname !== "api.github.com" ||
+            !RELEASE_ASSETS_PATH.test(url.pathname) || url.search || url.hash ||
+            url.username || url.password) return release;
+        assetsUrl = url.href;
+    } catch {
+        return release;
+    }
+
+    const assetsResponse = await fetchImpl(assetsUrl, {
+        headers: {
+            Accept: "application/vnd.github+json",
+            "Cache-Control": "no-cache"
+        },
+        cache: "no-store"
+    });
+    if (!assetsResponse.ok) throw new Error(`GitHub antwortete mit HTTP ${assetsResponse.status} beim Laden der Release-Dateien.`);
+    const assets = await assetsResponse.json();
+    return Array.isArray(assets) ? { ...release, assets } : release;
 }
 
 export async function getLatestAndroidApk({ fetchImpl = globalThis.fetch } = {}) {
