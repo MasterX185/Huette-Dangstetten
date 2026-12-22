@@ -153,8 +153,15 @@ export const DEFAULT_PROFILE_AVATAR = Object.freeze({
     mouthStyle: 'smile'
 });
 
-export function shouldSyncProfileAvatarControls(isDirty, currentProfileId, nextProfileId) {
-    return !isDirty || currentProfileId !== nextProfileId;
+export function shouldSyncProfileAvatarControls(isDirty, currentProfileId, nextProfileId, editorConfig, lastSyncedConfig) {
+    if (currentProfileId !== nextProfileId) return true;
+    if (isDirty) return false;
+    if (editorConfig && lastSyncedConfig) {
+        const editorAvatar = normalizeProfileAvatarConfig(editorConfig);
+        const lastSyncedAvatar = normalizeProfileAvatarConfig(lastSyncedConfig);
+        if (!Object.keys(DEFAULT_PROFILE_AVATAR).every(field => editorAvatar[field] === lastSyncedAvatar[field])) return false;
+    }
+    return true;
 }
 
 function isValidColorValue(field, value) {

@@ -43,6 +43,14 @@ test('preserves unsaved avatar edits during profile refreshes but resets drafts 
     assert.equal(shouldSyncProfileAvatarControls(true, 'member-1', 'member-2'), true);
 });
 
+test('preserves an edited avatar draft even if its dirty flag was cleared', () => {
+    const savedAvatar = { ...DEFAULT_PROFILE_AVATAR };
+    const editedAvatar = { ...DEFAULT_PROFILE_AVATAR, hairstyle: 'curly' };
+
+    assert.equal(shouldSyncProfileAvatarControls(false, 'member-1', 'member-1', editedAvatar, savedAvatar), false);
+    assert.equal(shouldSyncProfileAvatarControls(false, 'member-1', 'member-1', savedAvatar, savedAvatar), true);
+});
+
 test('offers independent colors for every avatar detail', () => {
     for (const field of ['eyebrowColor', 'eyeColor', 'facialHairColor', 'accessoryColor', 'noseColor', 'mouthColor']) {
         assert.equal(PROFILE_AVATAR_COLOR_SWATCHES[field].length, 100, `${field} should have 100 color choices`);

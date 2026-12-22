@@ -421,6 +421,7 @@ const profileAvatarFieldIds = {
 
 let profileAvatarEditorDirty = false;
 let profileAvatarEditorUserId = null;
+let profileAvatarEditorSyncedConfig = null;
 
 function markProfileAvatarEditorDirty() {
     profileAvatarEditorDirty = true;
@@ -515,12 +516,19 @@ function renderProfileAvatarEditorPreview() {
     });
 }
 
-function syncProfileAvatarControls(config) {
+function syncProfileAvatarControls(config, force = false) {
     const userId = auth.currentUser?.uid || null;
-    if (!shouldSyncProfileAvatarControls(profileAvatarEditorDirty, profileAvatarEditorUserId, userId)) return;
+    if (!force && !shouldSyncProfileAvatarControls(
+        profileAvatarEditorDirty,
+        profileAvatarEditorUserId,
+        userId,
+        readProfileAvatarControls(),
+        profileAvatarEditorSyncedConfig
+    )) return;
     profileAvatarEditorUserId = userId;
     profileAvatarEditorDirty = false;
     const avatar = normalizeProfileAvatarConfig(config);
+    profileAvatarEditorSyncedConfig = avatar;
     Object.entries(profileAvatarFieldIds).forEach(([field, id]) => {
         const select = document.getElementById(id);
         if (select) select.value = avatar[field];
@@ -599,6 +607,7 @@ document.getElementById('profile-avatar-save-btn')?.addEventListener('click', as
         currentUserData.avatarConfig = avatarConfig;
         currentUserData.photoURL = null;
         profileAvatarEditorDirty = false;
+        profileAvatarEditorSyncedConfig = normalizeProfileAvatarConfig(avatarConfig);
         usersList = usersList.map(profile => profile.id === user.uid ? { ...profile, avatarConfig, photoURL: null } : profile);
         updateUIForCurrentUser();
         updateChatRoomsList();
@@ -2736,7 +2745,7 @@ async function executeAssistantSetting(action) {
             currentUserData.avatarConfig = avatarConfig;
             currentUserData.photoURL = null;
             profileAvatarEditorDirty = false;
-            syncProfileAvatarControls(avatarConfig);
+            syncProfileAvatarControls(avatarConfig, true);
             usersList = usersList.map(profile => profile.id === auth.currentUser.uid
                 ? { ...profile, avatarConfig, photoURL: null }
                 : profile);
@@ -4939,6 +4948,7 @@ onAuthStateChanged(auth, async (user) => {
             currentUserData = null;
             profileAvatarEditorDirty = false;
             profileAvatarEditorUserId = null;
+            profileAvatarEditorSyncedConfig = null;
             calendarFeedUrl = '';
             if (calendarFeedUrlInput) calendarFeedUrlInput.value = '';
             calendarFeedOpenLink?.removeAttribute('href');
