@@ -1,0 +1,82 @@
+import { enqueuePendingMutation } from "./offline-data-cache.mjs";
+import {
+    enqueueNativeBackgroundRequest
+} from "./native-app-features.mjs";
+
+const NOTIFICATION_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/notify";
+
+function isRetryableNotificationFailure(error) {
+    return globalThis.navigator?.onLine === false || error instanceof TypeError ||
+        error?.code === "auth/network-request-failed" || error?.status === 408 ||
+        error?.status === 429 || error?.status >= 500;
+}
+
+async function postNotification(user, payload) {
+    if (globalThis.navigator?.onLine === false) throw new TypeError("Offline");
+    const token = await user.getIdToken();
+    const response = await fetch(NOTIFICATION_WORKER_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok) {
+        throw Object.assign(new Error(result?.error || "Benachrichtigung konnte nicht verschickt werden."), {
+            status: response.status
+        });
+    }
+    return result;
+}
+
+async function queueNotification(user, payload, error) {
+    const queuedPayload = {
+        action: "notify",
+        requestId: payload.requestId,
+        notification: payload
+    };
+    await enqueuePendingMutation(user.uid, { requestId: payload.requestId, ...queuedPayload });
+
+    try {
+        await enqueueNativeBackgroundRequest({
+            user,
+            auth: user.auth,
+            endpoint: NOTIFICATION_WORKER_URL,
+            body: payload
+        });
+    } catch (nativeError) {
+        console.warn("Native Benachrichtigung konnte nicht für die Hintergrundzustellung vorgemerkt werden:", nativeError);
+    }
+
+    return { queued: true, requestId: payload.requestId, offline: true, reason: error?.message || "Netzwerk nicht verfügbar" };
+}
+
+export async function dispatchNotifications(user, type, recipientUids, title, body, data = {}) {
+    if (!user || !recipientUids?.length) return null;
+    const payload = {
+        type,
+        recipientUids,
+        title,
+        body,
+        data,
+        requestId: globalThis.crypto.randomUUID()
+    };
+
+    try {
+        return await postNotification(user, payload);
+    } catch (error) {
+        if (type !== "test" && isRetryableNotificationFailure(error)) {
+            return queueNotification(user, payload, error);
+        }
+        throw error;
+    }
+}
+
+export async function syncQueuedNotification(user, queuedMutation) {
+    if (!queuedMutation?.notification || !queuedMutation.requestId) {
+        throw new TypeError("Der vorgemerkte Benachrichtigungsauftrag ist ungültig.");
+    }
+    return postNotification(user, {
+        ...queuedMutation.notification,
+        requestId: queuedMutation.requestId
+    });
+}

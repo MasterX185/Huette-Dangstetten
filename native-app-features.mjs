@@ -80,3 +80,44 @@ export async function getNativeSpeechTranscript(plugin) {
     });
     return typeof result?.matches?.[0] === 'string' ? result.matches[0].trim() : '';
 }
+
+let offlineSyncPlugin;
+
+async function getOfflineSyncPlugin() {
+    const { Capacitor, registerPlugin } = await import('@capacitor/core');
+    if (!Capacitor.isNativePlatform()) return null;
+    offlineSyncPlugin ||= registerPlugin('OfflineSync');
+    return offlineSyncPlugin;
+}
+
+export async function enqueueNativeBackgroundRequest({ user, auth, endpoint, body }) {
+    const plugin = await getOfflineSyncPlugin();
+    if (!plugin || !user?.uid || !body?.requestId) return false;
+    const refreshToken = user.refreshToken;
+    const apiKey = auth?.app?.options?.apiKey || user.auth?.app?.options?.apiKey;
+    if (!refreshToken || !apiKey) return false;
+
+    await plugin.enqueueRequest({
+        uid: user.uid,
+        requestId: body.requestId,
+        endpoint,
+        body,
+        refreshToken,
+        apiKey
+    });
+    return true;
+}
+
+export async function consumeNativeCompletedRequests(uid) {
+    const plugin = await getOfflineSyncPlugin();
+    if (!plugin || !uid) return [];
+    const result = await plugin.consumeCompleted({ uid });
+    return Array.isArray(result?.requests) ? result.requests : [];
+}
+
+export async function getNativePendingRequestIds(uid) {
+    const plugin = await getOfflineSyncPlugin();
+    if (!plugin || !uid) return [];
+    const result = await plugin.getPendingRequestIds({ uid });
+    return Array.isArray(result?.requestIds) ? result.requestIds : [];
+}

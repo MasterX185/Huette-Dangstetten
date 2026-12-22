@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 const RELEASE_ENDPOINT = "https://api.github.com/repos/MasterX185/huette-dangstetten/releases/latest";
 export const LATEST_RELEASE_PAGE = "https://github.com/MasterX185/huette-dangstetten/releases/latest";
 const APP_UPDATE_PLUGIN = registerPlugin("AppUpdater");
+const RELEASE_APK_NAMES = new Set(["huettenportal.apk", "huttenportal.apk"]);
 
 export function parseReleaseVersion(value) {
     if (typeof value !== "string") return null;
@@ -23,15 +24,16 @@ export function compareReleaseVersions(left, right) {
 export function getReleaseApk(release) {
     if (release?.draft || release?.prerelease) return null;
     const asset = Array.isArray(release?.assets)
-        ? release.assets.find(item => item?.name === "huettenportal.apk" && item?.state === "uploaded")
+        ? release.assets.find(item => RELEASE_APK_NAMES.has(String(item?.name || "").toLowerCase()) && item?.state === "uploaded")
         : null;
     if (!asset?.browser_download_url) return null;
 
     try {
         const downloadUrl = new URL(asset.browser_download_url);
+        const downloadFileName = decodeURIComponent(downloadUrl.pathname.split("/").at(-1) || "").toLowerCase();
         if (downloadUrl.protocol !== "https:" || downloadUrl.hostname !== "github.com" ||
             !downloadUrl.pathname.toLowerCase().startsWith("/masterx185/huette-dangstetten/releases/download/") ||
-            !downloadUrl.pathname.toLowerCase().endsWith("/huettenportal.apk") || downloadUrl.search || downloadUrl.hash ||
+            downloadFileName !== asset.name.toLowerCase() || downloadUrl.search || downloadUrl.hash ||
             downloadUrl.username || downloadUrl.password) return null;
         return { version: release.tag_name, downloadUrl: downloadUrl.href, releaseUrl: LATEST_RELEASE_PAGE };
     } catch {

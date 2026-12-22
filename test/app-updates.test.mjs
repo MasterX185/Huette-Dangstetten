@@ -13,9 +13,9 @@ const latestRelease = {
     tag_name: 'v1.4.0',
     html_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/tag/v1.4.0',
     assets: [{
-        name: 'huettenportal.apk',
+        name: 'HuettenPortal.apk',
         state: 'uploaded',
-        browser_download_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/download/v1.4.0/huettenportal.apk'
+        browser_download_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/download/v1.4.0/HuettenPortal.apk'
     }]
 };
 
@@ -46,6 +46,20 @@ test('finds the latest Android APK for browser downloads without requiring a new
         ...latestRelease.assets[0],
         browser_download_url: 'https://github.com/MasterX185/Huette-Dangstetten/releases/download/v1.4.0/other.apk'
     }] }), null);
+});
+
+test('continues to recognize APKs published with the previous filename', () => {
+    for (const name of ['HuttenPortal.apk', 'huettenportal.apk']) {
+        const release = {
+            ...latestRelease,
+            assets: [{
+                name,
+                state: 'uploaded',
+                browser_download_url: `https://github.com/MasterX185/Huette-Dangstetten/releases/download/v1.4.0/${name}`
+            }]
+        };
+        assert.equal(getReleaseApk(release).downloadUrl.endsWith(`/${name}`), true);
+    }
 });
 
 test('does not contact GitHub or prompt when running in a browser', async () => {

@@ -9,6 +9,12 @@ import {
     setCachedRead,
     updatePendingMutation
 } from "./offline-data-cache.mjs";
+import { syncQueuedNotification } from "./notification-queue.mjs";
+import {
+    consumeNativeCompletedRequests,
+    enqueueNativeBackgroundRequest,
+    getNativePendingRequestIds
+} from "./native-app-features.mjs";
 
 const DEFAULT_DATABASE_ENDPOINT = "https://huettenportal-image-worker.j-s-schulze.workers.dev/database";
 const POLL_INTERVAL_MS = 5000;
@@ -170,6 +176,19 @@ function isRetryableMutationFailure(error) {
 
 async function queueMutation(uid, payload, error) {
     await enqueuePendingMutation(uid, payload);
+    const firestore = knownFirestoreByUid.get(uid);
+    if (firestore?.auth?.currentUser?.uid === uid) {
+        try {
+            await enqueueNativeBackgroundRequest({
+                user: firestore.auth.currentUser,
+                auth: firestore.auth,
+                endpoint: firestore.endpoint,
+                body: payload
+            });
+        } catch (nativeError) {
+            console.warn("Offlineänderung konnte nicht für die native Hintergrundsynchronisierung vorgemerkt werden:", nativeError);
+        }
+    }
     const count = await getPendingMutationCount(uid);
     const paths = mutationPaths(payload);
     dispatchPortalEvent("portal:pending-write-count", { uid, count, requestId: payload.requestId });
@@ -236,7 +255,20 @@ export async function syncPendingWrites(firestore) {
     knownFirestoreByUid.set(uid, config);
     let synced = 0;
     try {
-        const pending = await getPendingMutations(uid);
+        const completedInBackground = await consumeNativeCompletedRequests(uid).catch(() => []);
+        for (const completed of completedInBackground) {
+            if (!completed?.requestId) continue;
+            const mutation = (await getPendingMutations(uid)).find(item => item.requestId === completed.requestId);
+            await removePendingMutation(uid, completed.requestId);
+            dispatchPortalEvent("portal:write-synced", {
+                uid,
+                requestId: completed.requestId,
+                paths: mutation ? mutationPaths(mutation.payload) : []
+            });
+            synced += 1;
+        }
+        const backgroundRequestIds = new Set(await getNativePendingRequestIds(uid).catch(() => []));
+        const pending = (await getPendingMutations(uid)).filter(mutation => !backgroundRequestIds.has(mutation.requestId));
         for (const mutation of pending) {
             const retryableBlocked = mutation.status === "blocked" && (
                 mutation.lastStatus >= 500 ||
@@ -252,7 +284,11 @@ export async function syncPendingWrites(firestore) {
                 lastStatus: null
             });
             try {
-                await databaseRequest(config, mutation.payload, { allowQueue: false });
+                if (mutation.payload?.action === "notify") {
+                    await syncQueuedNotification(currentUser, mutation.payload);
+                } else {
+                    await databaseRequest(config, mutation.payload, { allowQueue: false });
+                }
                 await removePendingMutation(uid, mutation.requestId);
                 synced += 1;
                 dispatchPortalEvent("portal:write-synced", {

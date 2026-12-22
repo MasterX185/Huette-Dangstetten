@@ -32,3 +32,21 @@ test('stores a chat text message locally when the Neon API is unreachable', asyn
         globalThis.fetch = originalFetch;
     }
 });
+
+test('stores a chat text message locally when an expired token cannot refresh offline', async () => {
+    const user = {
+        uid: 'offline-expired-token-user',
+        getIdToken: async () => { throw new TypeError('Network unavailable while refreshing token'); }
+    };
+    const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+    const message = await addDoc(collection(database, 'chats/global/messages'), {
+        text: 'Nachricht trotz abgelaufenem Token vormerken',
+        senderUid: user.uid
+    });
+
+    assert.equal(message.pendingOffline, true);
+    const pending = await getPendingMutations(user.uid);
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].payload.write.data.text, 'Nachricht trotz abgelaufenem Token vormerken');
+    assert.equal(pending[0].status, 'pending');
+});
