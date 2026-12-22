@@ -162,6 +162,7 @@ let tagsListenerStarted = false;
 let templatesListenerStarted = false;
 let locationsListenerStarted = false;
 let blogsListenerStarted = false;
+let latestBlogSnapshot = null;
 let galleryListenerStarted = false;
 let leaderboardListenersStarted = false;
 let usersDataLoaded = false;
@@ -1081,6 +1082,7 @@ function stopAllListeners() {
     templatesListenerStarted = false;
     locationsListenerStarted = false;
     blogsListenerStarted = false;
+    latestBlogSnapshot = null;
     galleryListenerStarted = false;
     leaderboardListenersStarted = false;
     usersDataLoaded = false;
@@ -1145,6 +1147,7 @@ function stopAllListeners() {
     homeUnreadRefreshAt.clear();
     homeUnreadLoading.clear();
     homeUnreadHasLoaded = false;
+    renderHomeBlogActivity();
 }
 
 function toRealtimeKey(value) {
@@ -2080,9 +2083,7 @@ function handleNavigationPlacementChange(input) {
         (checkbox.dataset.bottomNavigationItem || checkbox.dataset.sidebarNavigationItem) === itemId
     );
 
-    if (input.checked) {
-        if (otherInput) otherInput.checked = false;
-    } else if (otherInput && !otherInput.checked) {
+    if (!input.checked && otherInput && !otherInput.checked) {
         const selectedBottomCount = [...bottomNavigationItemCheckboxes].filter(checkbox => checkbox.checked).length;
         if (isBottomOption && bottomNavigationCheckbox?.checked && selectedBottomCount === 0) {
             input.checked = true;
@@ -3774,7 +3775,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
             loadLocations();
         }
     }
-    if (tabName === 'blog') loadBlogs();
+    if (tabName === 'blog' || tabName === 'home') loadBlogs();
     if (tabName === 'gallery') loadGalleryPhotos();
     if (tabName === 'profile') renderProfileTags();
     if (tabName === 'leaderboard' || tabName === 'members') {
@@ -5190,8 +5191,7 @@ function updateUIForCurrentUser() {
     const adminElements = [
         document.getElementById('admin-section'),
         document.getElementById('admin-invite-creator-card'),
-        document.getElementById('home-calendar-create-event'),
-        document.getElementById('blog-admin-create')
+        document.getElementById('home-calendar-create-event')
     ];
 
     adminElements.forEach(el => {
@@ -5200,6 +5200,8 @@ function updateUIForCurrentUser() {
             else el.classList.add('hidden');
         }
     });
+    document.getElementById('blog-editor-nav-button')?.classList.toggle('hidden', !isAdmin);
+    if (!isAdmin) setBlogView('list');
 
     renderProfileTags();
     renderNotificationSettings();
@@ -5859,6 +5861,9 @@ function initMap() {
 
     map = L.map('map').setView([47.5750, 8.2860], 14);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+    document.querySelector('.invite-editor-disclosure')?.addEventListener('toggle', event => {
+        if (event.currentTarget.open) setTimeout(() => map?.invalidateSize(), 200);
+    });
 }
 
 function initFlatpickr() {
@@ -6215,9 +6220,11 @@ function syncBlogInteractionSubscriptions(blogIds) {
 }
 
 function renderBlogList(snapshot) {
+    latestBlogSnapshot = snapshot;
+    renderHomeBlogActivity();
     const container = document.getElementById('blog-list');
     const status = document.getElementById('blog-list-status');
-    if (!container) return;
+    if (!container || currentAppTab !== 'blog') return;
     if (status) status.innerText = '';
     container.replaceChildren();
     if (snapshot.empty) {
@@ -6357,12 +6364,17 @@ async function refreshSavedBlogList() {
 }
 
 function loadBlogs() {
-    if (blogsListenerStarted) return;
+    if (blogsListenerStarted) {
+        if (currentAppTab === 'blog' && latestBlogSnapshot) renderBlogList(latestBlogSnapshot);
+        return;
+    }
     blogsListenerStarted = true;
     const blogQuery = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
     const unsub = onSnapshot(blogQuery, renderBlogList, error => {
         const status = document.getElementById('blog-list-status');
         if (status) status.innerText = `Blogbeiträge konnten nicht geladen werden: ${error.message}`;
+        const homeList = document.getElementById('home-blog-list');
+        if (homeList) homeList.innerHTML = '<span class="home-overview-empty" role="alert">Blogbeiträge konnten nicht geladen werden.</span>';
         console.error('Blogbeiträge konnten nicht geladen werden:', error);
     });
     activeUnsubscribes.push(unsub);
@@ -6613,7 +6625,7 @@ window.editBlog = async (blogId) => {
 
         titleInput.value = blog.title || '';
         contentInput.value = blog.content || '';
-        document.getElementById('blog-admin-create').classList.remove('hidden');
+        setBlogView('editor');
         formTitle.innerText = 'Blogbeitrag bearbeiten';
         createBtn.innerText = 'Änderungen speichern';
         cancelBtn.classList.remove('hidden');
@@ -6646,6 +6658,18 @@ function resetBlogForm() {
     document.getElementById('cancel-blog-edit-btn').classList.add('hidden');
     document.getElementById('cancel-blog-edit-btn').removeAttribute('data-blog-id');
     updateBlogPreview();
+    setBlogView('list');
+}
+
+function setBlogView(view) {
+    const activeView = view === 'editor' && currentUserData?.role === 'admin' ? 'editor' : 'list';
+    document.getElementById('blog-admin-create')?.classList.toggle('hidden', activeView !== 'editor');
+    document.getElementById('blog-articles-panel')?.classList.toggle('hidden', activeView !== 'list');
+    document.querySelectorAll('[data-blog-view]').forEach(button => {
+        const isActive = button.dataset.blogView === activeView;
+        button.classList.toggle('active', isActive);
+        button.setAttribute('aria-pressed', String(isActive));
+    });
 }
 
 function insertBlogMarkdown(type) {
@@ -6776,6 +6800,13 @@ document.getElementById('gallery-photo-list')?.addEventListener('click', event =
 
 document.getElementById('blog-content-input')?.addEventListener('input', updateBlogPreview);
 document.getElementById('cancel-blog-edit-btn')?.addEventListener('click', resetBlogForm);
+document.querySelectorAll('[data-blog-view]').forEach(button => {
+    button.addEventListener('click', () => {
+        if (button.dataset.blogView === 'editor' && currentUserData?.role !== 'admin') return;
+        setBlogView(button.dataset.blogView);
+        if (button.dataset.blogView === 'editor') document.getElementById('blog-title-input')?.focus();
+    });
+});
 
 document.getElementById('create-blog-btn')?.addEventListener('click', async () => {
     if (!currentUserData || currentUserData.role !== 'admin') return;
@@ -7793,6 +7824,31 @@ function renderHomeVouchers() {
     container.innerHTML = cards.length
         ? cards.join('')
         : '<span class="home-overview-empty">Keine aktiven Gutscheine.</span>';
+}
+
+function renderHomeBlogActivity() {
+    const container = document.getElementById('home-blog-list');
+    if (!container) return;
+    if (!latestBlogSnapshot) {
+        container.innerHTML = '<span class="home-overview-empty">Beiträge werden geladen …</span>';
+        return;
+    }
+    if (latestBlogSnapshot.empty) {
+        container.innerHTML = '<span class="home-overview-empty">Noch keine Blogbeiträge veröffentlicht.</span>';
+        return;
+    }
+    container.innerHTML = latestBlogSnapshot.docs.slice(0, 2).map(blogDoc => {
+        const blog = blogDoc.data();
+        const createdAt = blog.createdAt?.toDate?.();
+        const dateLabel = createdAt instanceof Date && !Number.isNaN(createdAt.getTime())
+            ? createdAt.toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })
+            : '';
+        const meta = [blog.author || 'Mitglied', dateLabel].filter(Boolean).join(' · ');
+        return `<button class="home-overview-item" type="button" data-home-tab="blog">
+            <span>${escapeHtml(blog.title || 'Blogbeitrag')}<small>${escapeHtml(meta)}</small></span>
+            <span aria-hidden="true">›</span>
+        </button>`;
+    }).join('');
 }
 
 function userAvatarMarkup(user, allowVideoPreview = false) {
@@ -9785,6 +9841,7 @@ function renderHomeOverview() {
     renderHomeAnnouncement();
     renderHomeCalendar();
     renderHomeVouchers();
+    renderHomeBlogActivity();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');
@@ -9809,7 +9866,7 @@ function renderHomeOverview() {
         unreadList.innerHTML = !homeUnreadHasLoaded
             ? '<span class="home-overview-empty">Öffne den Chat, um ungelesene Nachrichten zu aktualisieren.</span>'
             : unreadRooms.length
-            ? unreadRooms.slice(0, 5).map(([roomId, count]) => {
+            ? unreadRooms.slice(0, 3).map(([roomId, count]) => {
                 const room = roomsById.get(roomId);
                 if (!room) return '';
                 return `<button class="home-overview-item" type="button" data-home-chat-room="${escapeHtml(roomId)}">
@@ -9834,11 +9891,23 @@ function renderHomeOverview() {
     const upcomingList = document.getElementById('home-upcoming-list');
     if (upcomingList) {
         upcomingList.innerHTML = homeUpcomingEvents.length
-            ? homeUpcomingEvents.slice(0, 3).map(({ invitationId, invitation, date }) => `
-                <button class="home-overview-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
-                    <span>${escapeHtml(invitation.subject || 'Hütten-Termin')}<small>${escapeHtml(formatOverviewDate(date))}</small></span>
-                    <span aria-hidden="true">›</span>
-                </button>`).join('')
+            ? homeUpcomingEvents.slice(0, 1).map(({ invitationId, invitation, date, response }) => {
+                const hasTime = /\d{1,2}:\d{2}/.test(String(invitation.datetime || ''));
+                const endTime = hasTime && invitation.endTime ? `–${invitation.endTime}` : '';
+                const eventDateLabel = hasTime
+                    ? `${formatOverviewDate(date)}${endTime}`
+                    : `${date.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: 'long', year: 'numeric' })} · Ganztägig`;
+                const responseStatus = response?.status;
+                const responseLabel = responseStatus === 'yes' ? 'Zugesagt' : 'Rückmeldung prüfen';
+                return `<button class="home-overview-item home-next-event-item" type="button" data-home-invitation="${escapeHtml(invitationId)}">
+                    <span><strong>${escapeHtml(invitation.subject || 'Hütten-Termin')}</strong>
+                        <small>${escapeHtml(eventDateLabel)}</small>
+                        ${invitation.location ? `<small>Ort: ${escapeHtml(invitation.location)}</small>` : ''}
+                        <small class="home-event-response">${responseLabel}</small>
+                    </span>
+                    <span aria-hidden="true">Details ›</span>
+                </button>`;
+            }).join('')
             : '<span class="home-overview-empty">Keine bestätigten Termine in nächster Zeit.</span>';
     }
 }
@@ -9854,6 +9923,8 @@ document.getElementById('tab-home-content')?.addEventListener('click', event => 
     if (homeScrollButton) {
         const target = document.getElementById(homeScrollButton.dataset.homeScrollTo);
         if (!target) return;
+        const disclosure = target.closest('details');
+        if (disclosure) disclosure.open = true;
         target.scrollIntoView({
             behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
             block: 'start'
@@ -11124,6 +11195,19 @@ function scrollToChatMessage(messageId) {
 
 document.getElementById('chat-image-btn')?.addEventListener('click', () => {
     document.getElementById('chat-image-file-input')?.click();
+});
+
+const chatInputTools = document.querySelector('.chat-input-tools');
+chatInputTools?.querySelector('.chat-input-tools-menu')?.addEventListener('click', event => {
+    if (event.target instanceof Element && event.target.closest('button')) chatInputTools.open = false;
+});
+document.addEventListener('click', event => {
+    if (chatInputTools?.open && !chatInputTools.contains(event.target)) chatInputTools.open = false;
+});
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !chatInputTools?.open) return;
+    chatInputTools.open = false;
+    chatInputTools.querySelector('summary')?.focus();
 });
 
 document.getElementById('chat-image-file-input')?.addEventListener('change', async (event) => {

@@ -101,3 +101,32 @@ test("keeps all selected destinations direct when the configured capacity is suf
     assert.deepEqual(layout.overflowItems, []);
     assert.equal(layout.showMore, false);
 });
+
+test("keeps a destination in both navigation surfaces and supports independent removal", () => {
+    const profile = {
+        bottomNavigationItems: ["home", "chat", "blog"],
+        sidebarNavigationItems: ["home", "chat", "members"],
+        bottomNavigationCapacity: 1
+    };
+    const layout = getBottomNavigationLayout(profile, navigationItems);
+
+    assert.deepEqual(layout.directItems, ["home"]);
+    assert.deepEqual(layout.overflowItems, ["chat", "blog"]);
+    assert.equal(layout.showMore, true);
+    assert.ok(layout.sidebarNavigationItems.includes("home"));
+    assert.ok(layout.sidebarNavigationItems.includes("chat"));
+
+    const sidebarOnly = normalizeNavigationPreferences({
+        ...profile,
+        bottomNavigationItems: profile.bottomNavigationItems.filter(item => item !== "chat")
+    }, navigationItems);
+    const bottomOnly = normalizeNavigationPreferences({
+        ...profile,
+        sidebarNavigationItems: profile.sidebarNavigationItems.filter(item => item !== "chat")
+    }, navigationItems);
+
+    assert.ok(!sidebarOnly.bottomNavigationItems.includes("chat"));
+    assert.ok(sidebarOnly.sidebarNavigationItems.includes("chat"));
+    assert.ok(bottomOnly.bottomNavigationItems.includes("chat"));
+    assert.ok(!bottomOnly.sidebarNavigationItems.includes("chat"));
+});
