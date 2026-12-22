@@ -972,6 +972,11 @@
                             <span class="settings-menu-copy"><strong>App &amp; Infos</strong><span>Android-Updates und Projektinfos</span></span>
                             <svg class="settings-menu-chevron icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
                         </button>
+                        <button class="settings-menu-item hidden" type="button" data-settings-open="admin" data-settings-title="Administration" data-settings-description="Nutzer, Gruppen, Vorlagen und Standorte verwalten" aria-controls="settings-detail" aria-expanded="false">
+                            <span class="settings-menu-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="M12 8v4m0 4h.01"/></svg></span>
+                            <span class="settings-menu-copy"><strong>Administration</strong><span>Nutzer, Gruppen, Vorlagen und Standorte verwalten</span></span>
+                            <svg class="settings-menu-chevron icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </button>
                     </div>
                     <p id="settings-search-status" class="settings-search-status hidden" role="status" aria-live="polite"></p>
                 </div>
@@ -983,6 +988,7 @@
                         <div><h4 id="settings-detail-title"></h4><p id="settings-detail-description"></p></div>
                     </div>
                 <section id="settings-panel-profile" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="profile">
+                <div id="profile-settings-overview">
                 <div class="settings-section">
                     <h4 class="settings-title">KI-Assistent</h4>
                     <p class="settings-hint">Optional und standardmäßig aus: Bei Statistikfragen werden deine eigenen Kennzahlen und anonyme Portal-Gesamtsummen an Gemini gesendet; Admins können zusätzlich eine Mitglieder-Topliste erhalten. Bei Fragen zur App kommen passende Auszüge aus Hilfe und Wiki hinzu. Mit deiner Einwilligung werden außerdem die letzten Textnachrichten des geöffneten Chatraums und deine zugänglichen Einladungen übermittelt. Medien und Profil-E-Mail-Adressen als Datenfelder werden nicht übermittelt.</p>
@@ -1006,10 +1012,90 @@
                 <div class="settings-row" style="margin-top:12px;">
                     <input type="file" id="profile-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,video/x-m4v" style="flex:1; min-width:190px;">
                     <button id="upload-profile-image-btn" class="small-btn" type="button">Profilmedium hochladen</button>
-                </div></div>
+                </div>
+                <button id="profile-avatar-open-btn" class="profile-avatar-open-btn" type="button" aria-controls="profile-avatar-submenu" aria-expanded="false">
+                    <span class="profile-avatar-open-copy"><strong>Eigenen Avatar gestalten</strong><span>Gesicht, Frisur, Kleidung und Accessoires individuell auswählen</span></span>
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+                </div>
                 <p style="margin-top: 10px; font-size: 0.9rem; color: var(--text-muted);">Angemeldet als: <strong id="header-user-badge" style="color: var(--text);"></strong></p>
                 <div class="settings-section" style="font-size: 0.9rem;"><h4 class="settings-title">Deine Gruppen</h4><div id="user-profile-tags" style="margin-top: 6px;"></div></div>
-
+                </div>
+                <div id="profile-avatar-submenu" class="profile-avatar-submenu hidden" aria-labelledby="profile-avatar-submenu-title">
+                    <div class="settings-detail-header profile-avatar-submenu-header">
+                        <button id="profile-avatar-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zu den Profileinstellungen">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                        </button>
+                        <div><h4 id="profile-avatar-submenu-title">Avatar gestalten</h4><p>Wähle ein Merkmal aus und sieh dir die Vorschau direkt an.</p></div>
+                    </div>
+                    <div class="settings-section profile-avatar-submenu-section">
+                        <p class="settings-hint">Kombiniere vier Farbpaletten mit jeweils 100 Tönen und vielen Frisuren, Augen, Bärten, Kleidungsstilen und Accessoires. Die kleinen Avatare zeigen jede Auswahl direkt; die große Vorschau enthält deine komplette Kombination.</p>
+                        <div class="profile-avatar-editor">
+                            <div id="profile-avatar-preview" class="profile-avatar-preview" role="img" aria-label="Live-Vorschau deines Avatars"></div>
+                            <div class="profile-avatar-fields">
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="skinTone">
+                                    <label for="profile-avatar-skin-tone">Hautfarbe</label>
+                                    <input id="profile-avatar-skin-tone" type="color" value="#e2b392" aria-label="Eigene Hautfarbe wählen">
+                                    <details class="profile-avatar-palette">
+                                        <summary>100 Hauttöne <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
+                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="skinTone" role="group" aria-label="100 Hauttöne auswählen"></div>
+                                    </details>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="hairColor">
+                                    <label for="profile-avatar-hair-color">Haarfarbe</label>
+                                    <input id="profile-avatar-hair-color" type="color" value="#59392e" aria-label="Eigene Haarfarbe wählen">
+                                    <details class="profile-avatar-palette">
+                                        <summary>100 Haarfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
+                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="hairColor" role="group" aria-label="100 Haarfarben auswählen"></div>
+                                    </details>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Frisur</span>
+                                    <select id="profile-avatar-hairstyle" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="hairstyle" role="group" aria-label="Frisur auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="outfitColor">
+                                    <label for="profile-avatar-outfit-color">Kleidungsfarbe</label>
+                                    <input id="profile-avatar-outfit-color" type="color" value="#28745f" aria-label="Eigene Kleidungsfarbe wählen">
+                                    <details class="profile-avatar-palette">
+                                        <summary>100 Kleidungsfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
+                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="outfitColor" role="group" aria-label="100 Kleidungsfarben auswählen"></div>
+                                    </details>
+                                </div>
+                                <div class="profile-avatar-color-field" data-profile-avatar-color-picker="backgroundColor">
+                                    <label for="profile-avatar-background-color">Hintergrundfarbe</label>
+                                    <input id="profile-avatar-background-color" type="color" value="#ffb366" aria-label="Eigene Hintergrundfarbe wählen">
+                                    <details class="profile-avatar-palette">
+                                        <summary>100 Hintergrundfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
+                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="backgroundColor" role="group" aria-label="100 Hintergrundfarben auswählen"></div>
+                                    </details>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Augen</span>
+                                    <select id="profile-avatar-eye-style" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="eyeStyle" role="group" aria-label="Augen auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Bart</span>
+                                    <select id="profile-avatar-facial-hair" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="facialHair" role="group" aria-label="Bart auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Kleidung</span>
+                                    <select id="profile-avatar-clothing-style" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="clothingStyle" role="group" aria-label="Kleidungsstil auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field">
+                                    <span class="profile-avatar-field-label">Accessoire</span>
+                                    <select id="profile-avatar-accessory" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
+                                    <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="accessory" role="group" aria-label="Accessoire auswählen"></div>
+                                </div>
+                            </div>
+                        </div>
+                        <button id="profile-avatar-save-btn" class="small-btn profile-avatar-save-btn" type="button">Avatar als Profilbild speichern</button>
+                        <p id="profile-avatar-status" class="profile-avatar-status" role="status" aria-live="polite"></p>
+                    </div>
+                </div>
                 </section>
                 <section id="settings-panel-display" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="display">
                 <div class="settings-section">
@@ -1205,36 +1291,89 @@
                     </ul>
                 </div>
                 </section>
+                <section id="settings-panel-admin" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="admin">
+                    <div id="admin-section" class="admin-settings-panel hidden">
+                        <div id="admin-settings-overview" class="admin-settings-overview">
+                            <label class="settings-search">
+                                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+                                <span class="sr-only">Verwaltung durchsuchen</span>
+                                <input id="admin-settings-search-input" type="search" placeholder="Verwaltung durchsuchen" autocomplete="off" aria-label="Verwaltung durchsuchen">
+                            </label>
+                            <div id="admin-settings-menu-list" class="settings-menu-list" role="group" aria-label="Verwaltungsbereiche">
+                                <button class="settings-menu-item" type="button" data-admin-settings-open="users" data-admin-settings-title="Nutzer &amp; Rollen" data-admin-settings-description="Mitglieder verwalten und Rollen zuweisen" aria-controls="admin-settings-detail" aria-expanded="false">
+                                    <span class="settings-menu-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0m3-14v6m-3-3h6"/></svg></span>
+                                    <span class="settings-menu-copy"><strong>Nutzer &amp; Rollen</strong><span>Mitglieder verwalten und Rollen zuweisen</span></span>
+                                    <svg class="settings-menu-chevron icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                                </button>
+                                <button class="settings-menu-item" type="button" data-admin-settings-open="groups" data-admin-settings-title="Gruppen &amp; Tags" data-admin-settings-description="Mitgliedergruppen erstellen und verwalten" aria-controls="admin-settings-detail" aria-expanded="false">
+                                    <span class="settings-menu-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0m2-13h5m-2.5-2.5v5"/></svg></span>
+                                    <span class="settings-menu-copy"><strong>Gruppen &amp; Tags</strong><span>Mitgliedergruppen erstellen und verwalten</span></span>
+                                    <svg class="settings-menu-chevron icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                                </button>
+                                <button class="settings-menu-item" type="button" data-admin-settings-open="templates" data-admin-settings-title="Nachrichten-Vorlagen" data-admin-settings-description="Wiederverwendbare Nachrichtentexte speichern" aria-controls="admin-settings-detail" aria-expanded="false">
+                                    <span class="settings-menu-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M4 4h16v13H7l-3 3z"/><path d="M8 8h8m-8 4h6"/></svg></span>
+                                    <span class="settings-menu-copy"><strong>Nachrichten-Vorlagen</strong><span>Wiederverwendbare Nachrichtentexte speichern</span></span>
+                                    <svg class="settings-menu-chevron icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                                </button>
+                                <button class="settings-menu-item" type="button" data-admin-settings-open="locations" data-admin-settings-title="Standorte" data-admin-settings-description="Gespeicherte Orte für Karten-Pins pflegen" aria-controls="admin-settings-detail" aria-expanded="false">
+                                    <span class="settings-menu-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg></span>
+                                    <span class="settings-menu-copy"><strong>Standorte</strong><span>Gespeicherte Orte für Karten-Pins pflegen</span></span>
+                                    <svg class="settings-menu-chevron icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                                </button>
+                            </div>
+                            <p id="admin-settings-search-status" class="settings-search-status hidden" role="status" aria-live="polite"></p>
+                        </div>
+                        <div id="admin-settings-detail" class="admin-settings-detail hidden">
+                            <div class="settings-detail-header">
+                                <button id="admin-settings-back-btn" class="settings-back-btn" type="button" aria-label="Zurück zur Admin-Verwaltung">
+                                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/><path d="M9 12h12"/></svg>
+                                </button>
+                                <div><h4 id="admin-settings-detail-title"></h4><p id="admin-settings-detail-description"></p></div>
+                            </div>
+                            <section class="settings-tab-panel hidden" data-admin-settings-panel="users" aria-labelledby="admin-settings-detail-title">
+                                <div class="settings-section">
+                                    <h4 class="settings-title">Nutzer &amp; Rollen</h4>
+                                    <p class="settings-hint">Verwalte Mitgliederkonten und weise die passende Rolle zu.</p>
+                                    <div id="admin-user-list"></div>
+                                </div>
+                            </section>
+                            <section class="settings-tab-panel hidden" data-admin-settings-panel="groups" aria-labelledby="admin-settings-detail-title">
+                                <div class="settings-section">
+                                    <h4 class="settings-title">Gruppen / Tags erstellen</h4>
+                                    <p class="settings-hint">Erstelle Gruppen, um Mitglieder zu organisieren und gezielt anzusprechen.</p>
+                                    <div class="settings-row admin-settings-form-row">
+                                        <input type="text" id="new-tag-name-input" placeholder="Gruppenname (z. B. Orga)">
+                                        <button id="create-tag-btn" class="small-btn" type="button">Erstellen</button>
+                                    </div>
+                                    <div id="admin-tags-list" class="admin-settings-list"></div>
+                                </div>
+                            </section>
+                            <section class="settings-tab-panel hidden" data-admin-settings-panel="templates" aria-labelledby="admin-settings-detail-title">
+                                <div class="settings-section">
+                                    <h4 class="settings-title">Nachrichten-Vorlagen</h4>
+                                    <p class="settings-hint">Speichere den aktuellen Nachrichtentext als Vorlage für die nächste Verwendung.</p>
+                                    <div class="settings-row admin-settings-form-row">
+                                        <input type="text" id="template-name-input" placeholder="Name der Vorlage">
+                                        <button id="save-template-btn" class="small-btn" type="button">Aktuellen Text speichern</button>
+                                    </div>
+                                    <div id="saved-templates-management-list" class="admin-settings-list"></div>
+                                </div>
+                            </section>
+                            <section class="settings-tab-panel hidden" data-admin-settings-panel="locations" aria-labelledby="admin-settings-detail-title">
+                                <div class="settings-section">
+                                    <h4 class="settings-title">Standorte / Orte</h4>
+                                    <p class="settings-hint">Speichere Orte, damit du Karten-Pins schnell wiederverwenden kannst.</p>
+                                    <div class="settings-row admin-settings-form-row">
+                                        <input type="text" id="location-name-input" placeholder="Name für aktuellen Karten-Pin">
+                                        <button id="save-location-btn" class="small-btn" type="button">Ort speichern</button>
+                                    </div>
+                                    <div id="saved-locations-management-list" class="admin-settings-list"></div>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                </section>
                 </div>
-            </div>
-
-            <!-- Admin Einstellungen -->
-            <div id="admin-section" class="card hidden">
-                <h3 style="margin-bottom: 14px;">Admin-Verwaltung</h3>
-
-                <h4 style="font-size: 0.9rem; color: var(--text-muted); margin-bottom: 8px;">Nutzer & Rollen</h4>
-                <div id="admin-user-list"></div>
-
-                <h4 style="font-size: 0.9rem; color: var(--text-muted); margin: 20px 0 8px 0;">Gruppen / Tags erstellen</h4>
-                <div style="display: flex; gap: 8px;">
-                    <input type="text" id="new-tag-name-input" placeholder="Gruppenname (z.B. Orga)">
-                    <button id="create-tag-btn" class="small-btn" style="flex-shrink: 0;">Erstellen</button>
-                </div>
-                <div id="admin-tags-list" style="margin-top: 10px;"></div>
-
-                <h4 style="font-size: 0.9rem; color: var(--text-muted); margin: 20px 0 8px 0;">Nachrichten-Vorlagen</h4>
-                <div style="display: flex; gap: 8px;">
-                    <input type="text" id="template-name-input" placeholder="Name der Vorlage">
-                    <button id="save-template-btn" class="small-btn" style="flex-shrink: 0;">Aktuellen Text speichern</button>
-                </div>
-                <div id="saved-templates-management-list" style="margin-top: 10px;"></div>
-
-                <h4 style="font-size: 0.9rem; color: var(--text-muted); margin: 20px 0 8px 0;">Standorte / Orte</h4>
-                <div style="display: flex; gap: 8px;">
-                    <input type="text" id="location-name-input" placeholder="Name für aktuellen Karten-Pin">
-                    <button id="save-location-btn" class="small-btn" style="flex-shrink: 0;">Ort Speichern</button>
-                </div>
-                <div id="saved-locations-management-list" style="margin-top: 10px;"></div>
             </div>
         </div>
 <!-- Tab: Hilfe & Support -->

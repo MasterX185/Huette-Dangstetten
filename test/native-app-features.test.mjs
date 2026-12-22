@@ -5,6 +5,7 @@ import {
     ensureNativePushPermission,
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
+    isNativePushDisabledForBuild,
     mergePushToken,
     mergePushTokenForUser,
     removePushToken,
@@ -48,6 +49,12 @@ test('keeps native tokens scoped to the current account and removes them on logo
     assert.deepEqual(removePushToken(['native-token', 'web-token', 'native-token'], 'native-token'), ['web-token']);
     assert.equal(shouldRegisterNativePushForUser('user-a', 'user-b'), true);
     assert.equal(shouldRegisterNativePushForUser('user-b', 'user-b'), false);
+});
+
+test('disables native push for an unregistered debug build only', () => {
+    assert.equal(isNativePushDisabledForBuild({}), false);
+    assert.equal(isNativePushDisabledForBuild({ VITE_DISABLE_NATIVE_PUSH: 'false' }), false);
+    assert.equal(isNativePushDisabledForBuild({ VITE_DISABLE_NATIVE_PUSH: 'true' }), true);
 });
 
 test('allows same-origin notification targets and rejects external destinations', () => {

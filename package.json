@@ -7,7 +7,7 @@
     "test": "node --test test/*.test.mjs",
     "build": "vite build",
     "android:sync": "npm run build && npx cap sync android",
-    "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "android:debug": "VITE_DISABLE_NATIVE_PUSH=true npm run android:sync && cd android && ./gradlew assembleDebug",
     "setup:mfa": "node setup-mfa.js"
   },
   "repository": {

@@ -2653,7 +2653,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     const adminCache = new Map();
     const policyReadVersions = new Map();
     const policyCollectionVersions = new Map();
-    const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "tags"]);
+    const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "avatarConfig", "tags"]);
     const visibleDocument = document => {
         if (!document || !document.path.startsWith("users/") || document.path.split("/").length !== 2 ||
             document.path.slice("users/".length) === uid || adminCache.get(uid)?.isAdmin) return document;

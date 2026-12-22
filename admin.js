@@ -37,6 +37,7 @@ import {
     imageSourceAttribute,
     initializePrivateImageLoader
 } from "./private-images.js";
+import { isValidProfileAvatarConfig, renderProfileAvatar } from './profile-avatar.mjs';
 
 initializeOfflineStatus();
 
@@ -226,6 +227,7 @@ function userDisplayName(user) {
 }
 
 function bookingAvatarMarkup(user) {
+    if (isValidProfileAvatarConfig(user?.avatarConfig)) return renderProfileAvatar(user.avatarConfig);
     const initial = escapeHtml(userDisplayName(user).slice(0, 1).toLocaleUpperCase('de'));
     const photoUrl = typeof user?.photoURL === 'string' && /^https:\/\//i.test(user.photoURL)
         ? user.photoURL

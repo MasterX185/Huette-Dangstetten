@@ -130,6 +130,56 @@ test("allows members to change safe fields on their own profiles only", async ()
     }, { data: { name: "other" } }), /Berechtigung/);
 });
 
+test("allows validated customizable avatars on a member's own profile", async () => {
+    const store = createStore({ "users/member-1": { role: "user" } });
+    const avatarConfig = {
+        skinTone: "warm",
+        hairColor: "brown",
+        hairstyle: "curly",
+        outfitColor: "forest",
+        backgroundColor: "sunset",
+        accessory: "glasses"
+    };
+
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", avatarConfig }
+    }, { data: { role: "user" } });
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", avatarConfig: { ...avatarConfig, hairstyle: "<script>" } }
+    }, { data: { role: "user" } }), /Berechtigung/);
+
+    const detailedAvatarConfig = {
+        skinTone: "#f5d6bd",
+        hairColor: "#9b59b6",
+        hairstyle: "braids",
+        outfitColor: "#28745f",
+        backgroundColor: "#ffb366",
+        accessory: "headphones",
+        eyeStyle: "wink",
+        facialHair: "beard",
+        clothingStyle: "jacket"
+    };
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", avatarConfig: detailedAvatarConfig }
+    }, { data: { role: "user" } });
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", avatarConfig: { ...detailedAvatarConfig, skinTone: "<script>" } }
+    }, { data: { role: "user" } }), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", avatarConfig: { ...detailedAvatarConfig, skinTone: { hex: "#f5d6bd" } } }
+    }, { data: { role: "user" } }), /Berechtigung/);
+});
+
 test("only admins can change protected catalog data", async () => {
     const store = createStore({ "users/admin-1": { role: "admin" } });
     await assert.rejects(() => authorizePortalWrite(store, member, {

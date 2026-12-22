@@ -12,6 +12,8 @@ def appVersionCode = project.findProperty("appVersionCode") ?: System.getenv("HU
 def releaseKeystore = System.getenv("ANDROID_KEYSTORE_FILE")
 def releaseSigningConfigured = releaseKeystore && System.getenv("ANDROID_KEYSTORE_PASSWORD") &&
     System.getenv("ANDROID_KEY_ALIAS") && System.getenv("ANDROID_KEY_PASSWORD")
+def requestedTasks = gradle.startParameter.taskNames.collect { it.toLowerCase() }
+def debugOnlyBuild = !requestedTasks.isEmpty() && requestedTasks.every { it.contains("debug") && !it.contains("release") }
 
 android {
     namespace = "de.huette.dangstetten.portal"
@@ -39,6 +41,9 @@ android {
         }
     }
     buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+        }
         release {
             if (releaseSigningConfigured) signingConfig signingConfigs.release
             minifyEnabled true
@@ -62,8 +67,10 @@ dependencies {
 apply from: 'capacitor.build.gradle'
 
 def servicesJSON = file('google-services.json')
-if (servicesJSON.isFile()) {
+if (servicesJSON.isFile() && !debugOnlyBuild) {
     apply plugin: 'com.google.gms.google-services'
+} else if (servicesJSON.isFile()) {
+    logger.warn("Skipping Google Services for this debug-only build; register de.huette.dangstetten.portal.debug in Firebase to enable native Firebase features.")
 } else if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
     throw new GradleException("android/app/google-services.json fehlt; ein Release ohne Android-Firebase-Konfiguration kann keine nativen Push-Nachrichten empfangen.")
 } else {
