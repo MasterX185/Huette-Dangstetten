@@ -1169,7 +1169,7 @@
                     <p class="settings-hint">Wähle eines der verfügbaren Designs und lege die helle oder dunkle Darstellung fest.</p>
                     <div class="menu-design-setting settings-design-setting">
                         <label for="design-select">Design</label>
-                        <select id="design-select">
+                        <select id="design-select" data-custom-select="false">
                             <option value="forest">Wald &amp; Hütte (Standard)</option>
                             <option value="slate">Klar &amp; Sachlich</option>
                             <option value="terracotta">Warm &amp; Editorial</option>
@@ -1199,6 +1199,11 @@
                             <option value="swiss">Swiss Grid</option>
                             <option value="sketchbook">Sketchbook</option>
                             <option value="gallery">Gallery</option>
+                            <optgroup label="Plattformdesigns">
+                                <option value="nothingos">Nothing OS</option>
+                                <option value="oneui">One UI</option>
+                                <option value="ios">iOS</option>
+                            </optgroup>
                         </select>
                         <span id="design-save-status" aria-live="polite"></span>
                     </div>

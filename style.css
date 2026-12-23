@@ -10395,3 +10395,224 @@ select:not([multiple]):focus-visible {
     .avatar-reward-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .portal-select-dialog { border-radius: 20px; }
 }
+
+:root[data-design="nothingos"] {
+    color-scheme: light;
+    --primary: #171717;
+    --primary-dark: #000000;
+    --primary-light: #e7e7e7;
+    --on-primary: #ffffff;
+    --secondary: #5b5b5b;
+    --accent: #e63946;
+    --background: #f4f4f4;
+    --surface: #ffffff;
+    --surface-container: #ededed;
+    --surface-container-high: #dedede;
+    --text: #171717;
+    --text-muted: #686868;
+    --border: #d3d3d3;
+    --border-strong: #8d8d8d;
+    --radius-sm: 2px;
+    --radius-md: 8px;
+    --radius-lg: 14px;
+    --shadow: 3px 3px 0 rgb(23 23 23 / 12%);
+    --focus-ring: rgb(230 57 70 / 28%);
+}
+
+:root[data-design="nothingos"][data-theme="dark"] {
+    color-scheme: dark;
+    --primary: #f1f1f1;
+    --primary-dark: #ffffff;
+    --primary-light: #303030;
+    --on-primary: #101010;
+    --secondary: #b6b6b6;
+    --accent: #ff5360;
+    --background: #090909;
+    --surface: #151515;
+    --surface-container: #202020;
+    --surface-container-high: #2b2b2b;
+    --text: #f2f2f2;
+    --text-muted: #aaaaaa;
+    --border: #353535;
+    --border-strong: #666666;
+    --shadow: 3px 3px 0 rgb(0 0 0 / 35%);
+    --focus-ring: rgb(255 83 96 / 34%);
+}
+
+:root[data-design="nothingos"] body::before {
+    background-image: radial-gradient(color-mix(in srgb, var(--text) 25%, transparent) 1px, transparent 1px);
+    background-size: 18px 18px;
+    opacity: .12;
+}
+
+:root[data-design="nothingos"] .app-bar {
+    border-bottom: 2px solid var(--text);
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+:root[data-design="nothingos"] .app-bar-title strong {
+    font-family: "Courier New", monospace;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+}
+
+:root[data-design="nothingos"] .card {
+    border: 1px solid var(--text);
+    border-radius: var(--radius-sm);
+    box-shadow: 3px 3px 0 color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+:root[data-design="nothingos"] button,
+:root[data-design="nothingos"] .btn {
+    border-radius: var(--radius-sm);
+}
+
+:root[data-design="nothingos"] .btn-primary,
+:root[data-design="nothingos"] button.btn-primary {
+    background: var(--primary);
+    color: var(--on-primary);
+}
+
+:root[data-design="nothingos"] .btn-primary:hover,
+:root[data-design="nothingos"] button.btn-primary:hover {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+}
+
+:root[data-design="oneui"] {
+    color-scheme: light;
+    --primary: #3867d6;
+    --primary-dark: #2852b4;
+    --primary-light: #e4ecff;
+    --on-primary: #ffffff;
+    --secondary: #657899;
+    --accent: #ee7e62;
+    --background: #f4f6fa;
+    --surface: #ffffff;
+    --surface-container: #edf1f8;
+    --surface-container-high: #e3e9f3;
+    --text: #1c2432;
+    --text-muted: #667085;
+    --border: #e2e7ef;
+    --border-strong: #c5cedb;
+    --radius-sm: 12px;
+    --radius-md: 22px;
+    --radius-lg: 30px;
+    --shadow: 0 5px 18px rgb(34 49 75 / 8%);
+    --focus-ring: rgb(56 103 214 / 25%);
+}
+
+:root[data-design="oneui"][data-theme="dark"] {
+    color-scheme: dark;
+    --primary: #91b1ff;
+    --primary-dark: #b5caff;
+    --primary-light: #273958;
+    --on-primary: #101a2d;
+    --secondary: #abb9d3;
+    --accent: #ff9a83;
+    --background: #11141a;
+    --surface: #1b2029;
+    --surface-container: #242a35;
+    --surface-container-high: #303846;
+    --text: #eef1f7;
+    --text-muted: #a4adbd;
+    --border: #303846;
+    --border-strong: #485366;
+    --shadow: 0 8px 22px rgb(0 0 0 / 22%);
+    --focus-ring: rgb(145 177 255 / 32%);
+}
+
+:root[data-design="oneui"] .app-bar-title strong,
+:root[data-design="oneui"] h2,
+:root[data-design="oneui"] h3 {
+    letter-spacing: -.035em;
+}
+
+:root[data-design="oneui"] .card,
+:root[data-design="oneui"] .settings-section,
+:root[data-design="oneui"] .settings-disclosure {
+    border-radius: var(--radius-md);
+}
+
+:root[data-design="oneui"] button,
+:root[data-design="oneui"] .btn {
+    border-radius: 999px;
+}
+
+:root[data-design="oneui"] .app-menu {
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+:root[data-design="ios"] {
+    color-scheme: light;
+    --primary: #007aff;
+    --primary-dark: #005ecb;
+    --primary-light: #dcecff;
+    --on-primary: #ffffff;
+    --secondary: #5856d6;
+    --accent: #ff9500;
+    --background: #f2f2f7;
+    --surface: #ffffff;
+    --surface-container: #e9e9ee;
+    --surface-container-high: #dedee4;
+    --text: #1c1c1e;
+    --text-muted: #6d6d72;
+    --border: #d8d8de;
+    --border-strong: #b8b8bf;
+    --radius-sm: 9px;
+    --radius-md: 16px;
+    --radius-lg: 22px;
+    --shadow: 0 3px 12px rgb(20 20 24 / 7%);
+    --focus-ring: rgb(0 122 255 / 25%);
+}
+
+:root[data-design="ios"][data-theme="dark"] {
+    color-scheme: dark;
+    --primary: #0a84ff;
+    --primary-dark: #409cff;
+    --primary-light: #18395c;
+    --on-primary: #ffffff;
+    --secondary: #9a98ff;
+    --accent: #ffb340;
+    --background: #000000;
+    --surface: #1c1c1e;
+    --surface-container: #2c2c2e;
+    --surface-container-high: #3a3a3c;
+    --text: #f5f5f7;
+    --text-muted: #a1a1a6;
+    --border: #38383a;
+    --border-strong: #545458;
+    --shadow: 0 4px 16px rgb(0 0 0 / 24%);
+    --focus-ring: rgb(10 132 255 / 34%);
+}
+
+:root[data-design="ios"] body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:root[data-design="ios"] .app-bar {
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    background: color-mix(in srgb, var(--background) 84%, transparent);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+}
+
+:root[data-design="ios"] .card {
+    border-color: var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: none;
+}
+
+:root[data-design="ios"] button,
+:root[data-design="ios"] .btn {
+    border-radius: 12px;
+}
+
+:root[data-design="ios"] .design-picker-card,
+:root[data-design="ios"] .profile-avatar-color-dialog-card,
+:root[data-design="ios"] .portal-confirm-card {
+    border-radius: 24px;
+}

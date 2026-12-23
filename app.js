@@ -2263,7 +2263,6 @@ function updateBottomNavMoreActiveState() {
 }
 
 function applyBottomNavigationItems() {
-    setBottomNavMoreMenuOpen(false);
     const preferences = getNavigationPreferences();
     const isAdmin = currentUserData?.role === 'admin';
     const useBottomNavigation = Boolean(currentUserData?.bottomNavigation ?? DEFAULT_BOTTOM_NAVIGATION);
@@ -2432,9 +2431,11 @@ bottomNavMoreMenu?.addEventListener('click', event => {
     }
 });
 
-document.addEventListener('click', event => {
+document.addEventListener('pointerdown', event => {
     if (bottomNavMoreMenu?.classList.contains('hidden')) return;
-    if (bottomNavMoreButton?.contains(event.target) || bottomNavMoreMenu?.contains(event.target)) return;
+    const eventPath = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    if (eventPath.includes(bottomNavMoreButton) || eventPath.includes(bottomNavMoreMenu) ||
+        bottomNavMoreButton?.contains(event.target) || bottomNavMoreMenu?.contains(event.target)) return;
     setBottomNavMoreMenuOpen(false);
 });
 

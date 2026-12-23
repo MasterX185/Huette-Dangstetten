@@ -13,7 +13,8 @@ export const BASE_DESIGNS = Object.freeze([
     "sunset", "monochrome", "postcard", "copper", "minimal",
     "frosted", "material3", "brutalist", "bauhaus",
     "aurora", "zen", "retro", "highcontrast", "compact",
-    "cyberpunk", "clay", "swiss", "sketchbook", "gallery"
+    "cyberpunk", "clay", "swiss", "sketchbook", "gallery",
+    "nothingos", "oneui", "ios"
 ]);
 
 export const AVAILABLE_DESIGNS = Object.freeze([

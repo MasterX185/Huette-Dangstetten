@@ -20,11 +20,20 @@ function createRoot() {
     };
 }
 
-test("shares all 29 base and 200 additional design names", () => {
-    assert.equal(BASE_DESIGNS.length, 29);
+test("shares all 32 base and 200 additional design names", () => {
+    assert.equal(BASE_DESIGNS.length, 32);
     assert.equal(EXTRA_DESIGNS.length, 200);
-    assert.equal(AVAILABLE_DESIGNS.length, 229);
-    assert.equal(new Set(AVAILABLE_DESIGNS).size, 229);
+    assert.equal(AVAILABLE_DESIGNS.length, 232);
+    assert.equal(new Set(AVAILABLE_DESIGNS).size, 232);
+});
+
+test("applies the Nothing OS, One UI, and iOS platform designs", () => {
+    const root = createRoot();
+    for (const design of ["nothingos", "oneui", "ios"]) {
+        assert.ok(AVAILABLE_DESIGNS.includes(design));
+        assert.equal(applyDesign(root, design), design);
+        assert.equal(root.dataset.design, design);
+    }
 });
 
 test("applies additional design palettes and clears them when switching to a base design", () => {
