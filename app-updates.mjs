@@ -103,11 +103,15 @@ export async function checkForNativeAppUpdate({
     onError = error => console.warn("HüttenPortal-Updateprüfung fehlgeschlagen:", error)
 } = {}) {
     if (!isNative) return null;
+    let installedAppVersion = installedVersion;
     try {
         let release;
         try {
             if (getNativeRelease) {
                 const nativeRelease = await getNativeRelease();
+                if (parseReleaseVersion(nativeRelease?.installedVersion)) {
+                    installedAppVersion = nativeRelease.installedVersion;
+                }
                 release = {
                     tag_name: nativeRelease?.version,
                     draft: nativeRelease?.draft,
@@ -137,13 +141,13 @@ export async function checkForNativeAppUpdate({
                 fallbackDownload: true
             };
         }
-        const update = getAvailableAppUpdate(release, installedVersion);
+        const update = getAvailableAppUpdate(release, installedAppVersion);
         if (!update) {
-            const comparison = compareReleaseVersions(release?.tag_name, installedVersion);
+            const comparison = compareReleaseVersions(release?.tag_name, installedAppVersion);
             onNoUpdate({
                 reason: comparison === 1 && !getReleaseApk(release) ? "missing-apk" : "up-to-date",
                 release,
-                installedVersion
+                installedVersion: installedAppVersion
             });
             return null;
         }

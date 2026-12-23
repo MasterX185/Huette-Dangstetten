@@ -373,3 +373,78 @@ test("allows chat reads only in global, joined direct-message, and assigned tag 
     assert.equal(await canReadPortalDocument(store, "chats/tag_volunteers/messages/message-1", document, member), true);
     assert.equal(await canReadPortalDocument(store, "chats/tag_admins/messages/message-1", document, member), false);
 });
+
+test("restricts support tickets and their messages to the owner and admins", async () => {
+    const ticket = {
+        ownerUid: "member-1",
+        subject: "Anmeldung funktioniert nicht",
+        category: "question",
+        initialMessage: "Ich kann mich nicht anmelden.",
+        status: "open"
+    };
+    const store = createStore({
+        "users/member-1": { role: "user", name: "Mitglied" },
+        "users/admin-1": { role: "admin", name: "Admin" },
+        "supportTickets/ticket-1": ticket
+    });
+    const outsider = { uid: "other-member", payload: {} };
+
+    assert.equal(await canReadPortalDocument(store, "supportTickets/ticket-1", { data: ticket }, member), true);
+    assert.equal(await canReadPortalDocument(store, "supportTickets/ticket-1", { data: ticket }, outsider), false);
+    assert.equal(await canReadPortalDocument(store, "supportTickets/ticket-1", { data: ticket }, admin), true);
+    assert.equal(await canReadPortalDocument(store, "supportTickets/ticket-1/messages/message-1", { data: {} }, member), true);
+    assert.equal(await canReadPortalDocument(store, "supportTickets/ticket-1/messages/message-1", { data: {} }, outsider), false);
+});
+
+test("validates support ticket creation, replies, and admin-only status changes", async () => {
+    const commitTime = "2026-01-01T00:00:00.000Z";
+    const ticket = {
+        ownerUid: member.uid,
+        ownerName: "Mitglied",
+        subject: "Anmeldung funktioniert nicht",
+        category: "question",
+        initialMessage: "Ich kann mich nicht anmelden.",
+        status: "open",
+        createdAt: commitTime,
+        updatedAt: commitTime
+    };
+    const store = createStore({
+        "users/member-1": { role: "user", name: "Mitglied" },
+        "users/admin-1": { role: "admin", name: "Admin" },
+        "supportTickets/ticket-1": ticket
+    });
+    const createTicket = { type: "set", path: "supportTickets/ticket-new", commitTime, data: ticket };
+    await authorizePortalWrite(store, member, createTicket, null, [createTicket]);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        ...createTicket,
+        path: "supportTickets/ticket-invalid",
+        data: { ...ticket, ownerUid: "other-member" }
+    }, null), /Berechtigung/);
+
+    const memberMessage = {
+        type: "set",
+        path: "supportTickets/ticket-1/messages/message-1",
+        commitTime,
+        data: { ownerUid: member.uid, authorUid: member.uid, authorName: "Mitglied", text: "Noch eine Information", createdAt: commitTime }
+    };
+    const reopenTicket = {
+        type: "update",
+        path: "supportTickets/ticket-1",
+        commitTime,
+        data: { ...ticket, status: "open", updatedAt: commitTime }
+    };
+    await authorizePortalWrite(store, member, memberMessage, null, [memberMessage, reopenTicket]);
+    await authorizePortalWrite(store, member, reopenTicket, { data: ticket }, [memberMessage, reopenTicket]);
+
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        ...reopenTicket,
+        data: { ...ticket, status: "closed", updatedAt: commitTime }
+    }, { data: ticket }), /Berechtigung/);
+    const closeTicket = {
+        type: "update",
+        path: "supportTickets/ticket-1",
+        commitTime,
+        data: { ...ticket, status: "closed", updatedAt: commitTime }
+    };
+    await authorizePortalWrite(store, admin, closeTicket, { data: ticket }, [closeTicket]);
+});

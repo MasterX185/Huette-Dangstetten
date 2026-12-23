@@ -176,7 +176,7 @@ function observeSelectValue(select, refresh) {
 
 function enhanceSelect(select) {
     if (select.dataset.customSelectReady || select.multiple || select.size > 1 ||
-        select.matches('.profile-avatar-option-select, [data-native-select], [aria-hidden="true"]')) return;
+        select.matches('.profile-avatar-option-select, [data-native-select], [data-custom-select="false"], [aria-hidden="true"]')) return;
 
     const trigger = document.createElement('button');
     trigger.type = 'button';

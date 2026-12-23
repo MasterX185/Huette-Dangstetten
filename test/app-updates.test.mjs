@@ -134,6 +134,27 @@ test('uses the Android native release lookup when available instead of WebView f
     assert.equal(requestedUrl.endsWith('/7.0.0/HuettenPortal.apk'), true);
 });
 
+test('uses the installed Android package version instead of a stale bundled version', async () => {
+    let promptRequested = false;
+    let noUpdate;
+    const result = await checkForNativeAppUpdate({
+        installedVersion: '1.3.9',
+        isNative: true,
+        getNativeRelease: async () => ({
+            version: '1.4.0',
+            installedVersion: '1.4.0',
+            downloadUrl: latestRelease.assets[0].browser_download_url
+        }),
+        confirmUpdate: () => { promptRequested = true; return false; },
+        onNoUpdate: result => { noUpdate = result; }
+    });
+
+    assert.equal(result, null);
+    assert.equal(promptRequested, false);
+    assert.equal(noUpdate.reason, 'up-to-date');
+    assert.equal(noUpdate.installedVersion, '1.4.0');
+});
+
 test('falls back to the stable APK URL in the native app when GitHub release metadata cannot be fetched', async () => {
     let requestedUrl = '';
     let prompt = '';

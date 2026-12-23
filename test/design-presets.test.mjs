@@ -13,7 +13,6 @@ test('provides 200 extra designs, including 100 new layout designs', () => {
     assert.equal(EXTRA_LAYOUT_DESIGNS.length, 100);
     assert.equal(new Set(EXTRA_DESIGNS.map(design => design.id)).size, 200);
     assert.equal(new Set(EXTRA_DESIGNS.map(design => design.name)).size, 200);
-    assert.equal(new Set(EXTRA_DESIGNS.map(design => design.hue)).size, 200);
 });
 
 test('all new layout designs have a unique, complete layout signature', () => {
@@ -29,6 +28,14 @@ test('all new layout designs have a unique, complete layout signature', () => {
     }
     assert.equal(layoutSignatures.size, 100);
     assert.equal(getDesignLayout(EXTRA_DESIGNS[0].id), null);
+});
+
+test('matches generated palettes to their named color families', () => {
+    assert.equal(EXTRA_DESIGNS.find(design => design.id === 'fjord-01').hue, 188);
+    assert.equal(EXTRA_DESIGNS.find(design => design.id === 'fjord-01').saturation, 51);
+    assert.equal(EXTRA_DESIGNS.find(design => design.id === 'cosmos-01').hue, 216);
+    assert.equal(EXTRA_LAYOUT_DESIGNS.find(design => design.id === 'atlas-01').hue, 202);
+    assert.ok(EXTRA_LAYOUT_DESIGNS.every(({ layout }) => Number.parseInt(layout.contentWidth, 10) <= 1240));
 });
 
 test('every design has complete, distinct light and dark palettes', () => {

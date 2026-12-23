@@ -92,10 +92,10 @@
                 <button id="open-event-status-btn" class="small-btn" type="button">Status öffnen</button>
             </div>
 
-            <a href="https://hutte-dangstetten-2.jimdosite.com/" target="_blank" rel="noopener" style="display:flex; align-items:center; justify-content:center; gap:6px; color:var(--secondary); font-size:0.8rem; font-weight:700; text-decoration:none; margin: 2px 0 18px;">
-                Zur Landingpage von HüttenPortal
-                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
-            </a>
+            <button type="button" data-open-landingpage style="display:flex; align-items:center; justify-content:center; gap:6px; color:var(--secondary); font-size:0.8rem; font-weight:700; text-decoration:none; margin: 2px 0 18px; border:0; background:transparent; cursor:pointer;">
+                Landingpage der Hütte Dangstetten
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9 9 0 0 0-9 9Z"/><path d="M3.6 9h16.8M3.6 15h16.8M11 3.2a15 15 0 0 0 0 17.6M13 3.2a15 15 0 0 1 0 17.6"/></svg>
+            </button>
 
             <div style="text-align: center; border-top: 1px solid var(--border); padding-top: 16px;">
             <div id="adblocker-auth-notice" style="margin-top: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-container); font-size: 0.82rem; color: var(--text-muted); line-height: 1.45;">
@@ -232,10 +232,10 @@
             </div>
             <div class="menu-divider"></div>
             <div class="menu-section-label">Extern</div>
-            <a class="menu-item menu-link" href="https://hutte-dangstetten-2.jimdosite.com/" target="_blank" rel="noopener">
+            <button class="menu-item" type="button" data-open-landingpage>
                 <svg class="icon" viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
                 <span>Zur Landingpage</span>
-            </a>
+            </button>
         </aside>
 
         <header class="app-bar">
@@ -250,7 +250,7 @@
                 <strong id="app-bar-title">Startseite</strong>
                 <span>HüttenPortal · Dangstetten</span>
             </div>
-            <a class="app-bar-link" href="https://hutte-dangstetten-2.jimdosite.com/" target="_blank" rel="noopener">Landingpage</a>
+            <button class="app-bar-link" type="button" data-open-landingpage>Landingpage</button>
         </header>
 
         <nav id="bottom-nav" class="bottom-nav" aria-label="Hauptnavigation">
@@ -1169,7 +1169,7 @@
                     <p class="settings-hint">Wähle eines der verfügbaren Designs und lege die helle oder dunkle Darstellung fest.</p>
                     <div class="menu-design-setting settings-design-setting">
                         <label for="design-select">Design</label>
-                        <select id="design-select">
+                        <select id="design-select" data-custom-select="false">
                             <option value="forest">Wald &amp; Hütte (Standard)</option>
                             <option value="slate">Klar &amp; Sachlich</option>
                             <option value="terracotta">Warm &amp; Editorial</option>
@@ -1186,7 +1186,6 @@
                             <option value="copper">Kupferwerkstatt</option>
                             <option value="minimal">Minimal</option>
                             <option value="frosted">Frosted Glass</option>
-                            <option value="material3">Material 3 Expressive</option>
                             <option value="brutalist">Neo-Brutalismus</option>
                             <option value="bauhaus">Bauhaus</option>
                             <option value="aurora">Aurora</option>
@@ -1199,6 +1198,12 @@
                             <option value="swiss">Swiss Grid</option>
                             <option value="sketchbook">Sketchbook</option>
                             <option value="gallery">Gallery</option>
+                            <optgroup label="Plattformdesigns">
+                                <option value="material3">Material 3 Expressive</option>
+                                <option value="nothingos">Nothing OS</option>
+                                <option value="oneui">One UI</option>
+                                <option value="ios">iOS</option>
+                            </optgroup>
                         </select>
                         <span id="design-save-status" aria-live="polite"></span>
                     </div>
@@ -1566,6 +1571,42 @@
         <div id="github-readme-container" class="blog-preview" style="margin-top: 0; border: none; padding: 0; background: transparent;">
             <span style="color: var(--text-muted); font-style: italic;">Anleitung wird geladen...</span>
         </div>
+        <section class="support-ticket-system" aria-labelledby="support-ticket-title">
+            <div class="support-ticket-intro">
+                <div>
+                    <h3 id="support-ticket-title">Support-Tickets</h3>
+                    <p>Erstelle eine Anfrage und verfolge Antworten direkt hier im Help-Bereich.</p>
+                </div>
+                <span class="support-ticket-private-note">Nur du und das Hütten-Team können deine Tickets sehen.</span>
+            </div>
+            <form id="support-ticket-form" class="support-ticket-form">
+                <label>
+                    <span>Betreff</span>
+                    <input name="subject" type="text" required minlength="3" maxlength="120" placeholder="Worum geht es?">
+                </label>
+                <label>
+                    <span>Art der Anfrage</span>
+                    <select name="category" required>
+                        <option value="question">Frage</option>
+                        <option value="bug">Fehler melden</option>
+                        <option value="idea">Idee</option>
+                        <option value="other">Sonstiges</option>
+                    </select>
+                </label>
+                <label class="support-ticket-form-message">
+                    <span>Nachricht</span>
+                    <textarea name="message" required maxlength="3000" rows="4" placeholder="Beschreibe dein Anliegen …"></textarea>
+                </label>
+                <button class="small-btn" type="submit">Ticket erstellen</button>
+            </form>
+            <p id="support-ticket-status" class="support-ticket-status" role="status" aria-live="polite"></p>
+            <div class="support-ticket-layout">
+                <div id="support-ticket-list" class="support-ticket-list" aria-label="Deine Support-Tickets"></div>
+                <section id="support-ticket-detail" class="support-ticket-detail" aria-label="Ticketverlauf" aria-live="polite">
+                    <p class="support-ticket-empty">Wähle ein Ticket aus oder erstelle eine neue Support-Anfrage.</p>
+                </section>
+            </div>
+        </section>
         <section class="support-contact-card" aria-labelledby="support-contact-title">
             <div>
                 <h3 id="support-contact-title">Feedback &amp; Support</h3>

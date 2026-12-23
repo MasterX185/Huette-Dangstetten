@@ -117,6 +117,8 @@ public class AppUpdatePlugin extends Plugin {
                 JSONObject release = new JSONObject(responseBody.toString());
                 JSObject result = new JSObject();
                 result.put("version", release.optString("tag_name", ""));
+                result.put("installedVersion", getContext().getPackageManager()
+                    .getPackageInfo(getContext().getPackageName(), 0).versionName);
                 result.put("draft", release.optBoolean("draft", false));
                 result.put("prerelease", release.optBoolean("prerelease", false));
                 result.put("releaseUrl", "https://github.com/MasterX185/huette-dangstetten/releases/latest");

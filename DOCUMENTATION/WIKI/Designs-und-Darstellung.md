@@ -5,7 +5,7 @@ Diese Seite beschreibt, wie Mitglieder das Portal gestalten können und wie die 
 ## Design auswählen
 
 1. Melde dich im Portal an und öffne das Seitenmenü.
-2. Suche den Abschnitt **Erscheinungsbild** und wähle unter **Design** ein Design aus.
+2. Suche den Abschnitt **Erscheinungsbild** und wähle unter **Design** einen Oberflächenstil aus.
 3. Die Statusmeldung bestätigt, ob die Auswahl gespeichert wurde. Das persönliche Design wird am Nutzerprofil gespeichert und steht nach der Anmeldung auch auf anderen Geräten zur Verfügung.
 4. Mit **Darstellung** wechselst du getrennt zwischen hellem und dunklem Modus. Diese Modusauswahl wird im Browser gespeichert; sie ist unabhängig vom gewählten Design.
 
@@ -13,7 +13,9 @@ Ein Design lässt sich jederzeit wechseln. Dabei bleiben Konto, Nachrichten, Ter
 
 ## Umfang der Bibliothek
 
-Die Auswahl enthält 29 fest gestaltete Designs sowie 200 zusätzliche, aus Presets aufgebaute Designs. Die zusätzlichen Designs sind in zwanzig Gruppen mit je zehn Varianten eingeordnet. Die ersten zehn Gruppen bilden eine eigenständige Farb- und Formensammlung; die weiteren zehn enthalten jeweils ein eigenes Layoutprofil. Insgesamt stehen damit 229 auswählbare Designs bereit.
+Die Auswahl enthält 32 fest gestaltete Designs sowie 200 zusätzliche, aus Presets aufgebaute Designs. Die zusätzlichen Designs sind in zwanzig Gruppen mit je zehn Varianten eingeordnet. Die ersten zehn Gruppen bilden eine eigenständige Farb- und Formensammlung; die weiteren zehn enthalten jeweils ein eigenes Layoutprofil. Insgesamt stehen damit 232 auswählbare Designs bereit.
+
+Zu den festen Designs gehören **Nothing OS** (monochrom mit roten Akzenten), **One UI** (luftige, weich gerundete Flächen) und **iOS** (systemnahe Typografie, blaue Akzente und klare Karten). Alle drei unterstützen den hellen und dunklen Modus. Die App-Logo-Auswahl darunter ändert nur das Hüttenzeichen, nicht den Oberflächenstil.
 
 Bei den 100 Layoutdesigns ändern sich nicht nur Farbton und Rundungen: Jedes Preset hat eine eigene Kombination aus Inhaltsbreite, Seitenabstand, Abschnittsabstand, Karteninnenabstand, Kartenradius, Randstärke, Mindestbreite der Kacheln und Höhe der Kopfzeile. Zusätzlich haben die zehn Familien unterschiedliche Gestaltungsregeln für Startseitenkacheln, Karten, Überschriften oder Raster.
 

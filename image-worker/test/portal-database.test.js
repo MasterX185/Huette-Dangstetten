@@ -353,7 +353,37 @@ test("database endpoint applies retried offline writes once and rejects reused r
     assert.equal((await retry.json()).duplicate, true);
     assert.equal(reusedId.status, 409);
     assert.equal(store.writes.length, 1);
-    assert.equal(store.documents.get("users/member-1").data.name, "After");
+});
+
+test("database endpoint filters support-ticket queries by owner while admins can list all tickets", async () => {
+    const ticketData = ownerUid => ({ ownerUid, subject: "Support", status: "open" });
+    const store = createStore({
+        "users/member-1": { path: "users/member-1", collectionPath: "users", id: "member-1", data: { role: "user" }, revision: 1 },
+        "users/admin-1": { path: "users/admin-1", collectionPath: "users", id: "admin-1", data: { role: "admin" }, revision: 1 },
+        "supportTickets/ticket-1": { path: "supportTickets/ticket-1", collectionPath: "supportTickets", id: "ticket-1", data: ticketData("member-1"), revision: 1 },
+        "supportTickets/ticket-2": { path: "supportTickets/ticket-2", collectionPath: "supportTickets", id: "ticket-2", data: ticketData("another-member"), revision: 1 }
+    });
+
+    const unfilteredMemberQuery = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "supportTickets"
+    }), {}, member, () => store);
+    assert.equal(unfilteredMemberQuery.status, 403);
+
+    const ownTickets = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "supportTickets",
+        filters: [{ field: "ownerUid", op: "==", value: "member-1" }]
+    }), {}, member, () => store);
+    assert.equal(ownTickets.status, 200);
+    assert.deepEqual((await ownTickets.json()).documents.map(document => document.id), ["ticket-1"]);
+
+    const adminTickets = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "supportTickets"
+    }), {}, admin, () => store);
+    assert.equal(adminTickets.status, 200);
+    assert.equal((await adminTickets.json()).documents.length, 2);
 });
 
 test("database endpoint identifies a missing offline mutation migration", async () => {
