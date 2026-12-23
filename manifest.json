@@ -4,13 +4,14 @@
   "description": "Ein Portal für die Hütte Dangstetten",
   "start_url": "https://huette-dangstetten.vercel.app/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#111827",
+  "background_color": "#17382f",
+  "theme_color": "#17382f",
   "icons": [
     {
-      "src": "favicon_io/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
+      "src": "favicon_io/huettenportal-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     },
     {
       "src": "favicon_io/favicon-16x16.png",

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">HüttenPortal Dangstetten – Linienzeichnung</title>
+  <rect width="512" height="512" rx="112" fill="#17382f"/>
+  <path d="M139 249 256 148l117 101" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"/>
+  <path d="M164 235v150h184V235" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="20"/>
+  <path d="M226 385v-91a30 30 0 0 1 60 0v91" fill="none" stroke="#e7c889" stroke-linecap="round" stroke-linejoin="round" stroke-width="18"/>
+</svg>

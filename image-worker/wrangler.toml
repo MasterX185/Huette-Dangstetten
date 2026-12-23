@@ -28,3 +28,4 @@ NEON_STORAGE_BUCKET = "uploads"
 # wrangler secret put B2_REGION
 # wrangler secret put B2_BUCKET_NAME
 # wrangler secret put RECAPTCHA_SECRET_KEY
+# wrangler secret put GEMINI_API_KEY

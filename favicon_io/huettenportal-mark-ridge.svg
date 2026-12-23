@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Gipfelgrat</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <circle cx="361" cy="155" r="45" fill="#e7c889"/>
+  <path d="m78 376 142-190 76 101 54-70 84 159H78Z" fill="#668b70"/>
+  <path d="m220 186 41 54-37-15-28 20Z" fill="#f5e9cf"/>
+</svg>

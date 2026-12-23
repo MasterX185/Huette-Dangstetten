@@ -1,0 +1,6 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_launcher_splash_vector">
+    <target android:name="frame" android:animation="@animator/draw_splash_roof" />
+    <target android:name="ridge" android:animation="@animator/draw_splash_walls" />
+    <target android:name="route" android:animation="@animator/draw_splash_door" />
+</animated-vector>

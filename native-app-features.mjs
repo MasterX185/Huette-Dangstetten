@@ -18,6 +18,27 @@ export function shouldRegisterNativePushForUser(registeredUid, currentUid) {
     return Boolean(currentUid && registeredUid !== currentUid);
 }
 
+export function normalizeNativeBrandDesign(value) {
+    return ['cabin', 'outline', 'mountain', 'alpine', 'lantern', 'pine', 'sunrise', 'badge', 'trail', 'campfire', 'lake', 'starlight', 'wildflower', 'ridge', 'hearth', 'compass', 'fern', 'summit', 'stream', 'moon', 'acorn', 'waypoint', 'sprout'].includes(value)
+        ? value
+        : 'cabin';
+}
+
+export async function setNativeAppIcon(plugin, logoDesign) {
+    if (typeof plugin?.setIcon !== 'function') return false;
+    await plugin.setIcon({ design: normalizeNativeBrandDesign(logoDesign) });
+    return true;
+}
+
+let nativeAppBrandingPlugin;
+
+export async function syncNativeAppIcon(logoDesign) {
+    const { Capacitor, registerPlugin } = await import('@capacitor/core');
+    if (Capacitor.getPlatform() !== 'android') return false;
+    nativeAppBrandingPlugin ||= registerPlugin('AppBranding');
+    return setNativeAppIcon(nativeAppBrandingPlugin, logoDesign);
+}
+
 export function isNativePushDisabledForBuild(environment = {}) {
     return environment.VITE_DISABLE_NATIVE_PUSH === 'true';
 }

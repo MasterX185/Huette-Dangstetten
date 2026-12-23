@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BRAND_DESIGNS } from '../brand-designs.mjs';
 import {
     getAppBackAction,
     ensureNativePushPermission,
@@ -8,8 +9,10 @@ import {
     isNativePushDisabledForBuild,
     mergePushToken,
     mergePushTokenForUser,
+    normalizeNativeBrandDesign,
     removePushToken,
     registerNativePushNotifications,
+    setNativeAppIcon,
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from '../native-app-features.mjs';
@@ -55,6 +58,19 @@ test('disables native push for an unregistered debug build only', () => {
     assert.equal(isNativePushDisabledForBuild({}), false);
     assert.equal(isNativePushDisabledForBuild({ VITE_DISABLE_NATIVE_PUSH: 'false' }), false);
     assert.equal(isNativePushDisabledForBuild({ VITE_DISABLE_NATIVE_PUSH: 'true' }), true);
+});
+
+test('maps selected hut designs to supported native launcher icon choices', async () => {
+    const iconCalls = [];
+    const plugin = { setIcon: async options => iconCalls.push(options) };
+
+    for (const design of BRAND_DESIGNS) {
+        assert.equal(normalizeNativeBrandDesign(design.id), design.id);
+        await setNativeAppIcon(plugin, design.id);
+    }
+    assert.equal(normalizeNativeBrandDesign('unknown'), 'cabin');
+    assert.equal(await setNativeAppIcon({}, 'outline'), false);
+    assert.deepEqual(iconCalls, BRAND_DESIGNS.map(({ id }) => ({ design: id })));
 });
 
 test('allows same-origin notification targets and rejects external destinations', () => {

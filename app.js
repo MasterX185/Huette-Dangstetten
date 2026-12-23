@@ -28,6 +28,7 @@ import {
     isInvitationRecipient
 } from "./src/core/festival-countdown.js";
 import { createRecaptchaLoader } from './src/core/recaptcha-loader.js';
+import { setBrandFavicon } from './src/core/brand-favicon.js';
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import { renderMarkdownBlocks } from './markdown.mjs';
 import { checkForNativeAppUpdate, LATEST_APK_DOWNLOAD_URL } from './app-updates.mjs';
@@ -50,10 +51,13 @@ import {
     mergePushTokenForUser,
     registerNativePushNotifications,
     removePushToken,
+    syncNativeAppIcon,
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from './native-app-features.mjs';
-import { EXTRA_DESIGNS } from './design-presets.mjs';
+import { EXTRA_DESIGNS, getDesignPalette } from './design-presets.mjs';
+import { BRAND_DESIGNS, DEFAULT_BRAND_DESIGN, normalizeBrandDesign } from './brand-designs.mjs';
+import { achievementArtDataUri, AVATAR_ART_CATEGORIES, isValidAchievementRewardAsset } from './image-worker/src/achievement-art.js';
 import {
     AVAILABLE_DESIGNS,
     DEFAULT_DESIGN,
@@ -73,9 +77,65 @@ import {
     renderProfileAvatar,
     shouldSyncProfileAvatarControls
 } from './profile-avatar.mjs';
+import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
+
+initializeCustomSelectMenus();
+
+function showAppConfirmDialog(message) {
+    return new Promise(resolve => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'portal-confirm-dialog';
+        const card = document.createElement('div');
+        card.className = 'portal-confirm-card';
+        const eyebrow = document.createElement('span');
+        eyebrow.className = 'portal-confirm-eyebrow';
+        eyebrow.textContent = 'HÜTTENPORTAL';
+        const title = document.createElement('h2');
+        title.textContent = 'Bitte bestätigen';
+        const copy = document.createElement('p');
+        copy.textContent = message;
+        const actions = document.createElement('div');
+        actions.className = 'portal-confirm-actions';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'portal-confirm-cancel';
+        cancel.textContent = 'Abbrechen';
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.className = 'portal-confirm-accept';
+        confirm.textContent = 'Fortfahren';
+        actions.append(cancel, confirm);
+        card.append(eyebrow, title, copy, actions);
+        dialog.append(card);
+        document.body.append(dialog);
+
+        let settled = false;
+        const finish = result => {
+            if (settled) return;
+            settled = true;
+            resolve(result);
+            if (dialog.open) dialog.close();
+            dialog.remove();
+        };
+        cancel.addEventListener('click', () => finish(false));
+        confirm.addEventListener('click', () => finish(true));
+        dialog.addEventListener('cancel', event => {
+            event.preventDefault();
+            finish(false);
+        });
+        dialog.addEventListener('click', event => {
+            if (event.target === dialog) finish(false);
+        });
+        dialog.showModal();
+        confirm.focus();
+    });
+}
 
 initializeOfflineStatus();
-void checkForNativeAppUpdate({ installedVersion: __HUETTENPORTAL_APP_VERSION__ });
+void checkForNativeAppUpdate({
+    installedVersion: __HUETTENPORTAL_APP_VERSION__,
+    confirmUpdate: showAppConfirmDialog
+});
 
 document.getElementById('download-app-update-btn')?.addEventListener('click', async event => {
     const button = event.currentTarget;
@@ -87,6 +147,7 @@ document.getElementById('download-app-update-btn')?.addEventListener('click', as
             const update = await checkForNativeAppUpdate({
                 installedVersion: __HUETTENPORTAL_APP_VERSION__,
                 fallbackToLatestDownload: true,
+                confirmUpdate: showAppConfirmDialog,
                 onNoUpdate: ({ reason, release, installedVersion }) => {
                     if (!status) return;
                     status.textContent = reason === 'missing-apk'
@@ -381,8 +442,54 @@ function escapeHtml(value) {
         .replace(/'/g, '&#039;');
 }
 
+function getAchievementRewardAsset(achievementId, expectedType, userId = auth.currentUser?.uid) {
+    if (!userId || typeof achievementId !== 'string' || !achievementId) return null;
+    const earned = userAchievementAwardsList.some(award =>
+        award.userId === userId && award.achievementId === achievementId
+    );
+    if (!earned) return null;
+    const asset = achievementDefinitionsList.find(achievement => achievement.id === achievementId)?.rewardAsset;
+    return isValidAchievementRewardAsset(asset) && asset.type === expectedType ? asset : null;
+}
+
+function getEarnedAchievementArtwork(expectedType, userId = auth.currentUser?.uid) {
+    if (!userId) return [];
+    const earnedIds = new Set(userAchievementAwardsList
+        .filter(award => award.userId === userId)
+        .map(award => award.achievementId));
+    return achievementDefinitionsList
+        .filter(achievement => earnedIds.has(achievement.id) &&
+            isValidAchievementRewardAsset(achievement.rewardAsset) && achievement.rewardAsset.type === expectedType)
+        .map(achievement => ({ id: achievement.id, asset: achievement.rewardAsset }));
+}
+
+function getAchievementUnlockInstruction(achievement) {
+    const target = Number(achievement.targetCount) || 1;
+    if (achievement.goalType === 'festivalAttendance') {
+        return `Besuche ${target} vergangene Hüttenfeste mit deiner Zusage.`;
+    }
+    const drinkIds = achievement.drinkIds || (achievement.drinkId ? [achievement.drinkId] : []);
+    const drinkNames = drinkIds
+        .map(id => drinkCatalog.find(drink => drink.id === id)?.name)
+        .filter(Boolean);
+    const issueLabels = {
+        single: 'Einzelkauf',
+        gift: 'Geschenk',
+        flatRate: 'Getränk über Flatrate'
+    };
+    const issueTypes = (achievement.countIssueTypes || []).map(type => issueLabels[type]).filter(Boolean);
+    const drinks = drinkNames.length ? drinkNames.join(', ') : 'Getränke';
+    const issueText = issueTypes.length ? ` als ${issueTypes.join(' oder ')}` : '';
+    return `Erfasse insgesamt ${target} ${drinks}${issueText}.`;
+}
+
 function getAvatarMarkup(user, fallback = 'U') {
-    if (isValidProfileAvatarConfig(user?.avatarConfig)) return renderProfileAvatar(user.avatarConfig);
+    if (isValidProfileAvatarConfig(user?.avatarConfig)) {
+        return renderProfileAvatar(
+            user.avatarConfig,
+            getAchievementRewardAsset(user.avatarConfig.achievementPartId, 'avatarPart', user.id || auth.currentUser?.uid)
+        );
+    }
     const photoUrl = typeof user?.photoURL === 'string' && /^https:\/\//i.test(user.photoURL) ? user.photoURL : '';
     if (photoUrl && isPrivateMediaUrl(photoUrl)) {
         return `<video class="private-media-avatar" ${mediaSourceAttribute(photoUrl)} muted playsinline controls preload="none" aria-label="Profilvideo"></video>`;
@@ -411,7 +518,8 @@ const profileAvatarFieldIds = {
     faceShape: 'profile-avatar-face-shape',
     eyebrowStyle: 'profile-avatar-eyebrow-style',
     noseStyle: 'profile-avatar-nose-style',
-    mouthStyle: 'profile-avatar-mouth-style'
+    mouthStyle: 'profile-avatar-mouth-style',
+    achievementPartId: 'profile-avatar-reward-part'
 };
 
 let profileAvatarEditorDirty = false;
@@ -465,26 +573,129 @@ function renderProfileAvatarOptionPreviews(avatar) {
             button.setAttribute('aria-pressed', String(selected));
             const preview = button.querySelector('.profile-avatar-option-preview');
             if (option && preview) {
-                preview.innerHTML = renderProfileAvatar({ ...avatar, [field]: option.value })
+                preview.innerHTML = renderProfileAvatar(
+                    { ...avatar, [field]: option.value },
+                    getAchievementRewardAsset(avatar.achievementPartId, 'avatarPart')
+                )
                     .replace('<svg ', '<svg aria-hidden="true" ');
             }
         });
     });
 }
 
-Object.entries(PROFILE_AVATAR_COLOR_SWATCHES).forEach(([field, swatches]) => {
-    const container = document.querySelector(`[data-profile-avatar-swatches="${field}"]`);
-    if (!container) return;
-    swatches.forEach(({ value, label }) => {
+const profileAvatarColorDialog = document.createElement('dialog');
+profileAvatarColorDialog.className = 'profile-avatar-color-dialog';
+profileAvatarColorDialog.setAttribute('aria-labelledby', 'profile-avatar-color-dialog-title');
+profileAvatarColorDialog.innerHTML = `
+    <div class="profile-avatar-color-dialog-card">
+        <div class="profile-avatar-color-dialog-header">
+            <div><span class="profile-avatar-color-dialog-eyebrow">AVATAR · FARBE</span><h2 id="profile-avatar-color-dialog-title"></h2></div>
+            <button class="profile-avatar-color-dialog-close" type="button" data-avatar-color-close aria-label="Farbauswahl schließen">×</button>
+        </div>
+        <p class="profile-avatar-color-dialog-hint">Wähle einen Farbton aus der Palette oder gib einen eigenen Hex-Farbcode ein.</p>
+        <div class="profile-avatar-color-custom">
+            <span class="profile-avatar-color-current" aria-hidden="true"></span>
+            <label for="profile-avatar-custom-color">Eigener Farbcode</label>
+            <input id="profile-avatar-custom-color" type="text" inputmode="text" maxlength="7" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="#RRGGBB">
+            <button class="profile-avatar-color-apply" type="button" data-avatar-color-apply>Übernehmen</button>
+        </div>
+        <p class="profile-avatar-color-error" role="alert" hidden>Bitte gib einen gültigen Farbcode wie #3A705B ein.</p>
+        <div class="profile-avatar-color-dialog-swatches" role="group" aria-label="Farbpalette"></div>
+        <button class="profile-avatar-color-cancel" type="button" data-avatar-color-close>Abbrechen</button>
+    </div>`;
+document.body.append(profileAvatarColorDialog);
+
+const profileAvatarColorDialogTitle = profileAvatarColorDialog.querySelector('#profile-avatar-color-dialog-title');
+const profileAvatarColorHexInput = profileAvatarColorDialog.querySelector('#profile-avatar-custom-color');
+const profileAvatarColorDialogSwatches = profileAvatarColorDialog.querySelector('.profile-avatar-color-dialog-swatches');
+const profileAvatarColorCurrentPreview = profileAvatarColorDialog.querySelector('.profile-avatar-color-current');
+const profileAvatarColorError = profileAvatarColorDialog.querySelector('.profile-avatar-color-error');
+let activeProfileAvatarColorField = null;
+let activeProfileAvatarColorTrigger = null;
+
+function renderProfileAvatarColorTrigger(field) {
+    const colorInput = document.getElementById(profileAvatarFieldIds[field]);
+    const trigger = document.querySelector(`[data-profile-avatar-color-picker="${field}"] .profile-avatar-color-trigger`);
+    if (!colorInput || !trigger) return;
+    trigger.querySelector('.profile-avatar-color-trigger-chip')?.style.setProperty('--profile-avatar-swatch-color', colorInput.value);
+    const colorValue = trigger.querySelector('.profile-avatar-color-trigger-value');
+    if (colorValue) colorValue.textContent = colorInput.value.toUpperCase();
+}
+
+function openProfileAvatarColorDialog(field, trigger) {
+    const picker = document.querySelector(`[data-profile-avatar-color-picker="${field}"]`);
+    const colorInput = document.getElementById(profileAvatarFieldIds[field]);
+    const fieldLabel = picker?.querySelector('label')?.textContent.trim();
+    if (!picker || !colorInput || !fieldLabel) return;
+
+    activeProfileAvatarColorField = field;
+    activeProfileAvatarColorTrigger = trigger;
+    profileAvatarColorDialogTitle.textContent = `${fieldLabel} wählen`;
+    profileAvatarColorHexInput.value = colorInput.value.toUpperCase();
+    profileAvatarColorCurrentPreview.style.setProperty('--profile-avatar-swatch-color', colorInput.value);
+    profileAvatarColorError.hidden = true;
+    profileAvatarColorDialogSwatches.replaceChildren(...PROFILE_AVATAR_COLOR_SWATCHES[field].map(({ value, label }) => {
         const swatch = document.createElement('button');
         swatch.type = 'button';
         swatch.className = 'profile-avatar-swatch';
         swatch.dataset.avatarColor = value;
         swatch.style.setProperty('--profile-avatar-swatch-color', value);
         swatch.setAttribute('aria-label', label);
-        swatch.setAttribute('aria-pressed', 'false');
-        container.append(swatch);
-    });
+        swatch.setAttribute('aria-pressed', String(value.toLowerCase() === colorInput.value.toLowerCase()));
+        return swatch;
+    }));
+    profileAvatarColorDialog.showModal();
+}
+
+Object.keys(PROFILE_AVATAR_COLOR_SWATCHES).forEach(field => {
+    const picker = document.querySelector(`[data-profile-avatar-color-picker="${field}"]`);
+    const colorInput = document.getElementById(profileAvatarFieldIds[field]);
+    if (!picker || !colorInput) return;
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'profile-avatar-color-trigger';
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-label', `${picker.querySelector('label')?.textContent.trim() || 'Avatarfarbe'} ändern`);
+    trigger.innerHTML = '<span class="profile-avatar-color-trigger-chip" aria-hidden="true"></span><span>Farbe ändern</span><span class="profile-avatar-color-trigger-value"></span>';
+    colorInput.insertAdjacentElement('afterend', trigger);
+    trigger.addEventListener('click', () => openProfileAvatarColorDialog(field, trigger));
+});
+
+profileAvatarColorDialogSwatches.addEventListener('click', event => {
+    const swatch = event.target.closest('.profile-avatar-swatch');
+    if (!swatch || !activeProfileAvatarColorField) return;
+    const colorInput = document.getElementById(profileAvatarFieldIds[activeProfileAvatarColorField]);
+    if (!colorInput) return;
+    markProfileAvatarEditorDirty();
+    colorInput.value = swatch.dataset.avatarColor;
+    renderProfileAvatarEditorPreview();
+    profileAvatarColorDialog.close();
+});
+
+profileAvatarColorDialog.querySelectorAll('[data-avatar-color-close]').forEach(button => {
+    button.addEventListener('click', () => profileAvatarColorDialog.close());
+});
+profileAvatarColorDialog.querySelector('[data-avatar-color-apply]').addEventListener('click', () => {
+    const color = profileAvatarColorHexInput.value.trim();
+    if (!/^#[\da-f]{6}$/i.test(color)) {
+        profileAvatarColorError.hidden = false;
+        profileAvatarColorHexInput.focus();
+        return;
+    }
+    const colorInput = document.getElementById(profileAvatarFieldIds[activeProfileAvatarColorField]);
+    if (!colorInput) return;
+    markProfileAvatarEditorDirty();
+    colorInput.value = color.toLowerCase();
+    renderProfileAvatarEditorPreview();
+    profileAvatarColorDialog.close();
+});
+profileAvatarColorDialog.addEventListener('close', () => {
+    activeProfileAvatarColorTrigger?.focus();
+    activeProfileAvatarColorTrigger = null;
+    activeProfileAvatarColorField = null;
+});
+profileAvatarColorDialog.addEventListener('click', event => {
+    if (event.target === profileAvatarColorDialog) profileAvatarColorDialog.close();
 });
 
 function readProfileAvatarControls() {
@@ -497,17 +708,16 @@ function readProfileAvatarControls() {
 function renderProfileAvatarEditorPreview() {
     const avatar = readProfileAvatarControls();
     const preview = document.getElementById('profile-avatar-preview');
-    if (preview) preview.innerHTML = renderProfileAvatar(avatar);
+    if (preview) preview.innerHTML = renderProfileAvatar(avatar, getAchievementRewardAsset(avatar.achievementPartId, 'avatarPart'));
     renderProfileAvatarOptionPreviews(avatar);
+    syncProfileAvatarRewardGallerySelection();
     Object.entries(PROFILE_AVATAR_COLOR_SWATCHES).forEach(([field]) => {
         const input = document.getElementById(profileAvatarFieldIds[field]);
         const currentColor = input?.value.toLowerCase();
-        const picker = document.querySelector(`[data-profile-avatar-color-picker="${field}"]`);
-        picker?.querySelectorAll('.profile-avatar-swatch').forEach(swatch => {
+        renderProfileAvatarColorTrigger(field);
+        if (activeProfileAvatarColorField === field) profileAvatarColorDialogSwatches.querySelectorAll('.profile-avatar-swatch').forEach(swatch => {
             swatch.setAttribute('aria-pressed', String(swatch.dataset.avatarColor === currentColor));
         });
-        const currentColorLabel = picker?.querySelector('[data-profile-avatar-current-color]');
-        if (currentColorLabel) currentColorLabel.style.setProperty('--profile-avatar-swatch-color', currentColor || 'transparent');
     });
 }
 
@@ -543,19 +753,6 @@ Object.values(profileAvatarFieldIds).forEach(id => {
     });
 });
 
-document.querySelectorAll('[data-profile-avatar-swatches]').forEach(container => {
-    container.addEventListener('click', event => {
-        const swatch = event.target.closest('.profile-avatar-swatch');
-        if (!swatch) return;
-        const field = container.dataset.profileAvatarSwatches;
-        const colorInput = document.getElementById(profileAvatarFieldIds[field]);
-        if (!colorInput) return;
-        markProfileAvatarEditorDirty();
-        colorInput.value = swatch.dataset.avatarColor;
-        renderProfileAvatarEditorPreview();
-    });
-});
-
 document.querySelectorAll('[data-profile-avatar-option-picker]').forEach(container => {
     container.addEventListener('click', event => {
         const optionButton = event.target.closest('.profile-avatar-option-button');
@@ -584,6 +781,25 @@ function setProfileAvatarSubmenuOpen(isOpen, moveFocus = true) {
 profileAvatarOpenButton?.addEventListener('click', () => setProfileAvatarSubmenuOpen(true));
 profileAvatarBackButton?.addEventListener('click', () => setProfileAvatarSubmenuOpen(false));
 renderProfileAvatarEditorPreview();
+renderProfileAvatarRewardGallery();
+document.getElementById('profile-avatar-reward-gallery')?.addEventListener('click', event => {
+    const choice = event.target.closest('[data-avatar-reward-id], [data-avatar-reward-clear]');
+    if (!choice) return;
+    if (choice.dataset.avatarRewardLocked === 'true') {
+        const details = choice.nextElementSibling;
+        if (!details) return;
+        const expanded = details.hidden;
+        details.hidden = !expanded;
+        choice.setAttribute('aria-expanded', String(expanded));
+        const status = choice.querySelector('.avatar-reward-status');
+        if (status) status.textContent = expanded ? 'Gesperrt · Hinweise verbergen' : 'Gesperrt · Details ansehen';
+        return;
+    }
+    const rewardSelect = document.getElementById(profileAvatarFieldIds.achievementPartId);
+    if (!rewardSelect) return;
+    rewardSelect.value = choice.dataset.avatarRewardId || '';
+    rewardSelect.dispatchEvent(new Event('change', { bubbles: true }));
+});
 
 document.getElementById('profile-avatar-save-btn')?.addEventListener('click', async event => {
     const button = event.currentTarget;
@@ -890,6 +1106,7 @@ async function ensureUserDocument(user, profileDetails = {}) {
                 role: 'user',
                 tags: [],
                 design: DEFAULT_DESIGN,
+                logoDesign: DEFAULT_BRAND_DESIGN,
                 bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
                 bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
                 assistantChatContextEnabled: false,
@@ -942,6 +1159,10 @@ async function ensureUserDocument(user, profileDetails = {}) {
     if (!AVAILABLE_DESIGNS.includes(data.design)) {
         await updateDoc(userRef, { design: DEFAULT_DESIGN });
         data.design = DEFAULT_DESIGN;
+    }
+    if (normalizeBrandDesign(data.logoDesign) !== data.logoDesign) {
+        data.logoDesign = DEFAULT_BRAND_DESIGN;
+        await updateDoc(userRef, { logoDesign: data.logoDesign });
     }
     if (typeof data.bottomNavigation !== 'boolean') {
         await updateDoc(userRef, { bottomNavigation: DEFAULT_BOTTOM_NAVIGATION });
@@ -1994,6 +2215,8 @@ const themeToggleBtn = document.getElementById('theme-toggle-btn');
 const themeToggleState = document.getElementById('theme-toggle-state');
 const designSelect = document.getElementById('design-select');
 const designSaveStatus = document.getElementById('design-save-status');
+const brandDesignOptions = document.getElementById('brand-design-options');
+const brandDesignStatus = document.getElementById('brand-design-status');
 const bottomNavigationCheckbox = document.getElementById('bottom-navigation-enabled');
 const bottomNavigationStatus = document.getElementById('bottom-navigation-status');
 const bottomNavigationItemsStatus = document.getElementById('bottom-navigation-items-status');
@@ -2326,7 +2549,369 @@ function applyDesign(design) {
         document.documentElement.dataset.theme === 'dark'
     );
     if (designSelect) designSelect.value = selectedDesign;
+    updateDesignPicker();
     return selectedDesign;
+}
+
+let designPickerTrigger = null;
+let designPickerDialog = null;
+let designPickerGrid = null;
+let designPickerSearch = null;
+
+function updateDesignPicker() {
+    if (!designSelect || !designPickerTrigger) return;
+    const selectedOption = designSelect.selectedOptions[0];
+    designPickerTrigger.querySelector('.design-picker-current-name').textContent = selectedOption?.textContent || 'Design auswählen';
+    designPickerTrigger.disabled = designSelect.disabled;
+    designPickerGrid?.querySelectorAll('[data-design-choice]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.designChoice === designSelect.value));
+    });
+}
+
+function initializeDesignPicker() {
+    const settings = designSelect?.closest('.menu-design-setting');
+    if (!settings || designPickerDialog) return;
+
+    designPickerTrigger = document.createElement('button');
+    designPickerTrigger.type = 'button';
+    designPickerTrigger.className = 'design-picker-trigger';
+    designPickerTrigger.setAttribute('aria-haspopup', 'dialog');
+    designPickerTrigger.setAttribute('aria-label', 'App-Design auswählen');
+    designPickerTrigger.innerHTML = '<span class="design-picker-trigger-mark" aria-hidden="true">Aa</span><span class="design-picker-current-name"></span><span class="design-picker-trigger-chevron" aria-hidden="true">⌄</span>';
+    designSelect.classList.add('design-select-source');
+    designSelect.setAttribute('aria-hidden', 'true');
+    designSelect.tabIndex = -1;
+    settings.insertBefore(designPickerTrigger, designSelect);
+
+    designPickerDialog = document.createElement('dialog');
+    designPickerDialog.className = 'design-picker-dialog';
+    designPickerDialog.setAttribute('aria-labelledby', 'design-picker-title');
+    designPickerDialog.innerHTML = `
+        <div class="design-picker-card">
+            <div class="design-picker-header">
+                <div><span class="design-picker-eyebrow">HÜTTENPORTAL · ERSCHEINUNGSBILD</span><h2 id="design-picker-title">Dein Design</h2><p>Wähle die Farbwelt, die sich für dich richtig anfühlt.</p></div>
+                <button class="design-picker-close" type="button" aria-label="Designauswahl schließen" data-design-picker-close>×</button>
+            </div>
+            <label class="design-picker-search-label" for="design-picker-search">Design suchen</label>
+            <input id="design-picker-search" class="design-picker-search" type="search" placeholder="Name oder Stil eingeben">
+            <div class="design-picker-grid" role="group" aria-label="Verfügbare App-Designs"></div>
+            <button class="design-picker-done" type="button" data-design-picker-close>Fertig</button>
+        </div>`;
+    document.body.append(designPickerDialog);
+    designPickerGrid = designPickerDialog.querySelector('.design-picker-grid');
+    designPickerSearch = designPickerDialog.querySelector('#design-picker-search');
+
+    Array.from(designSelect.options).forEach((option, index) => {
+        const choice = document.createElement('button');
+        choice.type = 'button';
+        choice.className = 'design-picker-choice';
+        choice.dataset.designChoice = option.value;
+        choice.dataset.searchText = `${option.textContent} ${option.parentElement?.label || ''}`.toLowerCase();
+        choice.setAttribute('aria-pressed', String(option.value === designSelect.value));
+        const palette = document.createElement('span');
+        palette.className = 'design-picker-choice-palette';
+        palette.setAttribute('aria-hidden', 'true');
+        const presetPalette = getDesignPalette(option.value, document.documentElement.dataset.theme === 'dark');
+        const previewColors = [presetPalette?.['--primary'], presetPalette?.['--secondary'], presetPalette?.['--accent']];
+        [0, 1, 2].forEach(offset => {
+            const color = document.createElement('i');
+            color.style.backgroundColor = previewColors[offset] || `hsl(${(index * 37 + offset * 42 + 24) % 360} 48% ${58 - offset * 8}%)`;
+            palette.append(color);
+        });
+        const title = document.createElement('strong');
+        title.textContent = option.textContent;
+        const category = document.createElement('span');
+        category.className = 'design-picker-choice-category';
+        category.textContent = option.parentElement?.label || 'HüttenPortal';
+        choice.append(palette, title, category);
+        designPickerGrid.append(choice);
+    });
+
+    designPickerTrigger.addEventListener('click', () => {
+        designPickerSearch.value = '';
+        designPickerGrid.querySelectorAll('.design-picker-choice').forEach(button => { button.hidden = false; });
+        designPickerDialog.showModal();
+        designPickerSearch.focus();
+    });
+    designPickerSearch.addEventListener('input', () => {
+        const query = designPickerSearch.value.trim().toLowerCase();
+        designPickerGrid.querySelectorAll('.design-picker-choice').forEach(button => {
+            button.hidden = !button.dataset.searchText.includes(query);
+        });
+    });
+    designPickerGrid.addEventListener('click', event => {
+        const choice = event.target.closest('[data-design-choice]');
+        if (!choice || designSelect.disabled) return;
+        designSelect.value = choice.dataset.designChoice;
+        updateDesignPicker();
+        designPickerDialog.close();
+        designSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    designPickerDialog.querySelectorAll('[data-design-picker-close]').forEach(button => {
+        button.addEventListener('click', () => designPickerDialog.close());
+    });
+    designPickerDialog.addEventListener('click', event => {
+        if (event.target === designPickerDialog) designPickerDialog.close();
+    });
+    designPickerDialog.addEventListener('close', () => designPickerTrigger.focus());
+    updateDesignPicker();
+}
+
+function renderBrandDesignOptions(selectedDesign = DEFAULT_BRAND_DESIGN, selectedAchievementId = '') {
+    if (!brandDesignOptions) return;
+    brandDesignOptions.replaceChildren();
+    const selected = normalizeBrandDesign(selectedDesign);
+
+    BRAND_DESIGNS.forEach(design => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'brand-design-choice';
+        button.dataset.logoDesign = design.id;
+        button.setAttribute('aria-pressed', String(!selectedAchievementId && design.id === selected));
+        button.setAttribute('aria-label', `${design.name}: ${design.description}`);
+
+        const image = document.createElement('img');
+        image.src = design.src;
+        image.alt = '';
+        image.setAttribute('aria-hidden', 'true');
+
+        const title = document.createElement('strong');
+        title.textContent = design.name;
+        const description = document.createElement('span');
+        description.textContent = design.description;
+        button.append(image, title, description);
+        brandDesignOptions.append(button);
+    });
+
+    getEarnedAchievementArtwork('appIcon').forEach(({ id, asset }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'brand-design-choice brand-design-achievement-choice';
+        button.dataset.logoAchievementId = id;
+        button.setAttribute('aria-pressed', String(id === selectedAchievementId));
+        button.setAttribute('aria-label', `${asset.title}: freigeschaltetes Hüttenzeichen`);
+
+        const image = document.createElement('img');
+        image.src = achievementArtDataUri(asset);
+        image.alt = '';
+        image.setAttribute('aria-hidden', 'true');
+
+        const title = document.createElement('strong');
+        title.textContent = asset.title;
+        const description = document.createElement('span');
+        description.textContent = 'Freigeschaltetes Hüttenzeichen';
+        button.append(image, title, description);
+        brandDesignOptions.append(button);
+    });
+}
+
+function applyBrandDesign(logoDesign, achievementId = '') {
+    const selected = normalizeBrandDesign(logoDesign);
+    const rewardAsset = getAchievementRewardAsset(achievementId, 'appIcon');
+    const selectedAchievementId = rewardAsset ? achievementId : '';
+    const design = rewardAsset
+        ? { id: `achievement-${achievementId}`, src: achievementArtDataUri(rewardAsset) }
+        : BRAND_DESIGNS.find(option => option.id === selected);
+    document.documentElement.dataset.logoDesign = selected;
+    document.documentElement.dataset.logoAchievement = selectedAchievementId;
+    document.querySelectorAll('.loading-brand, .loading-landscape-brand, .app-menu-brand, #app-brand-mark').forEach(image => {
+        image.src = design.src;
+    });
+    setBrandFavicon(document, design);
+    brandDesignOptions?.querySelectorAll('[data-logo-design], [data-logo-achievement-id]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.logoAchievementId
+            ? button.dataset.logoAchievementId === selectedAchievementId
+            : !selectedAchievementId && button.dataset.logoDesign === selected));
+    });
+    return selected;
+}
+
+async function saveBrandDesignPreference(logoDesign, achievementId = '') {
+    const selected = applyBrandDesign(logoDesign, achievementId);
+    const selectedAchievementId = getAchievementRewardAsset(achievementId, 'appIcon') ? achievementId : '';
+    if (!auth.currentUser || !currentUserData) {
+        applyBrandDesign(currentUserData?.logoDesign || DEFAULT_BRAND_DESIGN, currentUserData?.logoAchievementId || '');
+        if (brandDesignStatus) brandDesignStatus.textContent = 'Bitte erneut anmelden, um das Hüttenmotiv zu speichern.';
+        return;
+    }
+
+    const choices = brandDesignOptions?.querySelectorAll('button[data-logo-design], button[data-logo-achievement-id]') || [];
+    choices.forEach(button => { button.disabled = true; });
+    try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+            logoDesign: selected,
+            logoAchievementId: selectedAchievementId || null
+        });
+        currentUserData.logoDesign = selected;
+        currentUserData.logoAchievementId = selectedAchievementId || null;
+        updateState({ profile: currentUserData });
+        if (brandDesignStatus) brandDesignStatus.textContent = selectedAchievementId
+            ? 'Freigeschaltetes Hüttenzeichen gespeichert.'
+            : 'Hüttenmotiv gespeichert.';
+        if (!selectedAchievementId) {
+            try {
+                const appIconUpdated = await syncNativeAppIcon(selected);
+                if (appIconUpdated && brandDesignStatus) brandDesignStatus.textContent = 'Hüttenmotiv und App-Symbol aktualisiert.';
+            } catch (error) {
+                if (brandDesignStatus) brandDesignStatus.textContent = 'Hüttenmotiv gespeichert; das App-Symbol konnte nicht geändert werden.';
+                console.error('Android-App-Symbol konnte nicht aktualisiert werden:', error);
+            }
+        }
+    } catch (error) {
+        applyBrandDesign(currentUserData.logoDesign || DEFAULT_BRAND_DESIGN, currentUserData.logoAchievementId || '');
+        if (brandDesignStatus) brandDesignStatus.textContent = 'Speichern fehlgeschlagen. Bitte erneut versuchen.';
+        console.error('Hüttenmotiv konnte nicht gespeichert werden:', error);
+    } finally {
+        choices.forEach(button => { button.disabled = false; });
+    }
+}
+
+function updateAchievementArtOptions() {
+    const avatarSelect = document.getElementById(profileAvatarFieldIds.achievementPartId);
+    if (avatarSelect) {
+        const selectedAvatarPart = profileAvatarEditorDirty
+            ? avatarSelect.value
+            : currentUserData?.avatarConfig?.achievementPartId || avatarSelect.value;
+        const avatarOptions = getEarnedAchievementArtwork('avatarPart');
+        avatarSelect.replaceChildren(
+            new Option('Keins', ''),
+            ...avatarOptions.map(({ id, asset }) => new Option(asset.title, id))
+        );
+        avatarSelect.value = avatarOptions.some(({ id }) => id === selectedAvatarPart) ? selectedAvatarPart : '';
+    }
+
+    renderProfileAvatarRewardGallery();
+    const selectedDesign = currentUserData?.logoDesign || DEFAULT_BRAND_DESIGN;
+    const selectedAchievementId = currentUserData?.logoAchievementId || '';
+    renderBrandDesignOptions(selectedDesign, selectedAchievementId);
+    applyBrandDesign(selectedDesign, selectedAchievementId);
+    renderProfileAvatarEditorPreview();
+}
+
+function renderProfileAvatarRewardGallery() {
+    const gallery = document.getElementById('profile-avatar-reward-gallery');
+    if (!gallery) return;
+    const userId = auth.currentUser?.uid;
+    const earnedIds = new Set(userAchievementAwardsList
+        .filter(award => award.userId === userId)
+        .map(award => award.achievementId));
+    const rewards = achievementDefinitionsList.filter(achievement =>
+        isValidAchievementRewardAsset(achievement.rewardAsset) &&
+        achievement.rewardAsset.type === 'avatarPart' &&
+        (earnedIds.has(achievement.id) || achievement.active !== false));
+    if (!rewards.length) {
+        gallery.innerHTML = '<p class="profile-avatar-reward-empty">Noch keine Avatar-Teile aus Auszeichnungen verfügbar.</p>';
+        return;
+    }
+
+    const avatarSelect = document.getElementById(profileAvatarFieldIds.achievementPartId);
+    const selectedId = avatarSelect?.value || '';
+    const clearChoice = document.createElement('button');
+    clearChoice.type = 'button';
+    clearChoice.className = 'avatar-reward-clear-choice';
+    clearChoice.dataset.avatarRewardClear = 'true';
+    clearChoice.setAttribute('aria-pressed', String(!selectedId));
+    clearChoice.textContent = 'Keins tragen';
+    gallery.replaceChildren(clearChoice);
+
+    AVATAR_ART_CATEGORIES.forEach(category => {
+        const categoryRewards = rewards.filter(achievement =>
+            (achievement.rewardAsset.category || 'accessory') === category.id
+        );
+        if (!categoryRewards.length) return;
+
+        const section = document.createElement('section');
+        section.className = 'avatar-reward-category';
+        const heading = document.createElement('h5');
+        heading.textContent = category.label;
+        const grid = document.createElement('div');
+        grid.className = 'avatar-reward-grid';
+
+        categoryRewards.forEach(achievement => {
+            const asset = achievement.rewardAsset;
+            const earned = earnedIds.has(achievement.id);
+            const tile = document.createElement('article');
+            tile.className = `avatar-reward-tile${earned ? '' : ' is-locked'}`;
+
+            const choice = document.createElement('button');
+            choice.type = 'button';
+            choice.className = 'avatar-reward-choice';
+            choice.dataset.avatarRewardId = achievement.id;
+            choice.dataset.avatarRewardLocked = String(!earned);
+            choice.setAttribute('aria-label', `${earned ? 'Freigeschaltet' : 'Gesperrt'}: ${asset.title}${earned ? ', als Avatar-Element auswählen' : ', Freischaltbedingung anzeigen'}`);
+            if (earned) choice.setAttribute('aria-pressed', String(achievement.id === selectedId));
+            else choice.setAttribute('aria-expanded', 'false');
+
+            const preview = document.createElement('span');
+            preview.className = 'avatar-reward-preview';
+            const image = document.createElement('img');
+            image.src = achievementArtDataUri(asset);
+            image.alt = '';
+            image.setAttribute('aria-hidden', 'true');
+            image.draggable = false;
+            preview.append(image);
+
+            const copy = document.createElement('span');
+            copy.className = 'avatar-reward-copy';
+            const title = document.createElement('strong');
+            title.textContent = asset.title;
+            const achievementName = document.createElement('small');
+            achievementName.textContent = achievement.name || 'Auszeichnung';
+            const status = document.createElement('small');
+            status.className = 'avatar-reward-status';
+            status.textContent = earned ? 'Freigeschaltet' : 'Gesperrt · Details ansehen';
+            copy.append(title, achievementName, status);
+            choice.append(preview, copy);
+            tile.append(choice);
+
+            if (!earned) {
+                const details = document.createElement('div');
+                details.className = 'avatar-reward-unlock-details';
+                details.hidden = true;
+                const detailsTitle = document.createElement('strong');
+                detailsTitle.textContent = 'So schaltest du es frei';
+                const requirement = document.createElement('p');
+                requirement.textContent = getAchievementUnlockInstruction(achievement);
+                details.append(detailsTitle, requirement);
+                if (achievement.description) {
+                    const description = document.createElement('small');
+                    description.textContent = achievement.description;
+                    details.append(description);
+                }
+                const count = getAchievementProgressCount(userId, achievement);
+                if (count !== null) {
+                    const target = Number(achievement.targetCount) || 1;
+                    const progress = document.createElement('progress');
+                    progress.max = target;
+                    progress.value = Math.min(count, target);
+                    progress.setAttribute('aria-label', `Fortschritt für ${asset.title}`);
+                    const progressLabel = document.createElement('small');
+                    progressLabel.textContent = `${Math.min(count, target)} von ${target} erreicht`;
+                    details.append(progress, progressLabel);
+                } else {
+                    const progressLabel = document.createElement('small');
+                    progressLabel.textContent = 'Dein Fortschritt wird geladen.';
+                    details.append(progressLabel);
+                }
+                tile.append(details);
+            }
+            grid.append(tile);
+        });
+
+        section.append(heading, grid);
+        gallery.append(section);
+    });
+}
+
+function syncProfileAvatarRewardGallerySelection() {
+    const selectedId = document.getElementById(profileAvatarFieldIds.achievementPartId)?.value || '';
+    const gallery = document.getElementById('profile-avatar-reward-gallery');
+    gallery?.querySelectorAll('[data-avatar-reward-id]').forEach(button => {
+        if (button.dataset.avatarRewardLocked === 'false') {
+            button.setAttribute('aria-pressed', String(button.dataset.avatarRewardId === selectedId));
+        }
+    });
+    gallery?.querySelector('[data-avatar-reward-clear]')?.setAttribute('aria-pressed', String(!selectedId));
 }
 
 function populateExtraDesignOptions() {
@@ -2358,6 +2943,7 @@ async function saveDesignPreference() {
     }
 
     designSelect.disabled = true;
+    updateDesignPicker();
     try {
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { design: selectedDesign });
         currentUserData.design = selectedDesign;
@@ -2368,6 +2954,7 @@ async function saveDesignPreference() {
         console.error('Design konnte nicht gespeichert werden:', error);
     } finally {
         designSelect.disabled = false;
+        updateDesignPicker();
     }
 }
 
@@ -3645,12 +4232,25 @@ assistantConfirmButton?.addEventListener('click', async () => {
 });
 
 populateExtraDesignOptions();
+initializeDesignPicker();
+renderBrandDesignOptions();
 applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
 applyDesign(DEFAULT_DESIGN);
+applyBrandDesign(DEFAULT_BRAND_DESIGN);
 themeToggleBtn?.addEventListener('click', () => {
     applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 });
 designSelect?.addEventListener('change', saveDesignPreference);
+brandDesignOptions?.addEventListener('click', event => {
+    const choice = event.target.closest('button[data-logo-design], button[data-logo-achievement-id]');
+    if (!choice || choice.disabled) return;
+    const fallbackDesign = currentUserData?.logoDesign || DEFAULT_BRAND_DESIGN;
+    if (choice.dataset.logoAchievementId) {
+        void saveBrandDesignPreference(fallbackDesign, choice.dataset.logoAchievementId);
+    } else if (choice.dataset.logoDesign) {
+        void saveBrandDesignPreference(choice.dataset.logoDesign);
+    }
+});
 bottomNavigationCheckbox?.addEventListener('change', saveNavigationPreference);
 navigationPlacementCheckboxes.forEach(checkbox => {
     checkbox.addEventListener('change', () => handleNavigationPlacementChange(checkbox));
@@ -5160,6 +5760,10 @@ onAuthStateChanged(auth, async (user) => {
             renderMfaSettings(user);
             startPresenceTracking(user);
             applyDesign(currentUserData.design || DEFAULT_DESIGN);
+            applyBrandDesign(currentUserData.logoDesign || DEFAULT_BRAND_DESIGN);
+            void syncNativeAppIcon(currentUserData.logoDesign || DEFAULT_BRAND_DESIGN).catch(error => {
+                console.error('Android-App-Symbol konnte nicht synchronisiert werden:', error);
+            });
             authSection.classList.add('hidden');
             appSection.classList.remove('hidden');
             updateUIForCurrentUser();
@@ -5176,6 +5780,7 @@ onAuthStateChanged(auth, async (user) => {
             nativePushSigningOutUid = null;
             if (guestRequestSession) return;
             currentUserData = null;
+            applyBrandDesign(DEFAULT_BRAND_DESIGN);
             profileAvatarEditorDirty = false;
             profileAvatarEditorUserId = null;
             profileAvatarEditorSyncedConfig = null;
@@ -7193,6 +7798,7 @@ function legacyLoadDrinkLeaderboardData() {
     sources.forEach(([collectionName, assign]) => {
         const unsubscribe = onSnapshot(collection(db, collectionName), snapshot => {
             assign(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
+            updateAchievementArtOptions();
             updateLeaderboardControls();
             renderDrinkLeaderboard();
         }, renderLeaderboardError);
@@ -7994,7 +8600,10 @@ function userAvatarMarkup(user, allowVideoPreview = false) {
     const name = user.name || user.displayName || 'Nutzer';
     const initial = escapeHtml(name.slice(0, 1).toLocaleUpperCase('de-DE'));
     if (isValidProfileAvatarConfig(user.avatarConfig)) {
-        return `<span class="user-directory-avatar">${renderProfileAvatar(user.avatarConfig)}</span>`;
+        return `<span class="user-directory-avatar">${renderProfileAvatar(
+            user.avatarConfig,
+            getAchievementRewardAsset(user.avatarConfig.achievementPartId, 'avatarPart', user.id || auth.currentUser?.uid)
+        )}</span>`;
     }
     const photoUrl = typeof user.photoURL === 'string' && /^https:\/\//i.test(user.photoURL)
         ? user.photoURL
@@ -8533,6 +9142,7 @@ function loadDrinkLeaderboardData() {
     sources.forEach(([collectionName, assign]) => {
         const unsubscribe = onSnapshot(collection(db, collectionName), snapshot => {
             assign(snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
+            updateAchievementArtOptions();
             updateLeaderboardControls();
             renderDrinkLeaderboard();
             renderUserDirectory();

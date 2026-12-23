@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Eichel</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M157 220c0-57 44-103 99-103s99 46 99 103H157Z" fill="#e7c889"/>
+  <path d="M168 239h176c0 97-38 169-88 169s-88-72-88-169Z" fill="#f5e9cf"/>
+  <path d="M256 117V88" stroke="#668b70" stroke-linecap="round" stroke-width="18"/>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Bachlauf</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="m94 220 80-112 82 112H94Zm163 0 81-112 81 112H257Z" fill="#668b70"/>
+  <path d="M91 305c42-34 83 34 125 0s83 34 125 0 62 25 86 5M91 370c42-34 83 34 125 0s83 34 125 0 62 25 86 5" fill="none" stroke="#9ac8c0" stroke-linecap="round" stroke-width="16"/>
+</svg>

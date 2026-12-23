@@ -92,6 +92,9 @@ export async function getLatestAndroidApk({ fetchImpl = globalThis.fetch } = {})
 export async function checkForNativeAppUpdate({
     installedVersion = typeof __HUETTENPORTAL_APP_VERSION__ === "string" ? __HUETTENPORTAL_APP_VERSION__ : "1.0.0",
     isNative = Capacitor.isNativePlatform(),
+    getNativeRelease = Capacitor.getPlatform() === "android" && typeof APP_UPDATE_PLUGIN.getLatestRelease === "function"
+        ? () => APP_UPDATE_PLUGIN.getLatestRelease()
+        : null,
     fetchImpl = globalThis.fetch,
     confirmUpdate = message => globalThis.window?.confirm?.(message) === true,
     installUpdate = url => APP_UPDATE_PLUGIN.downloadAndInstall({ url }),
@@ -103,11 +106,25 @@ export async function checkForNativeAppUpdate({
     try {
         let release;
         try {
-            if (typeof fetchImpl !== "function") throw new Error("Der Android-Release kann ohne Netzwerk nicht geprüft werden.");
-            release = await fetchLatestRelease(fetchImpl);
+            if (getNativeRelease) {
+                const nativeRelease = await getNativeRelease();
+                release = {
+                    tag_name: nativeRelease?.version,
+                    draft: nativeRelease?.draft,
+                    prerelease: nativeRelease?.prerelease,
+                    assets: nativeRelease?.downloadUrl ? [{
+                        name: nativeRelease.assetName || "HuettenPortal.apk",
+                        state: "uploaded",
+                        browser_download_url: nativeRelease.downloadUrl
+                    }] : []
+                };
+            } else {
+                if (typeof fetchImpl !== "function") throw new Error("Der Android-Release kann ohne Netzwerk nicht geprüft werden.");
+                release = await fetchLatestRelease(fetchImpl);
+            }
         } catch (error) {
             if (!fallbackToLatestDownload) throw error;
-            if (!confirmUpdate("Die neueste Version konnte nicht geprüft werden. Soll der APK-Download trotzdem direkt gestartet werden?")) {
+            if (!await confirmUpdate("Die neueste Version konnte nicht geprüft werden. Soll der APK-Download trotzdem direkt gestartet werden?")) {
                 onNoUpdate({ reason: "release-check-failed", error, installedVersion });
                 return null;
             }
@@ -130,7 +147,7 @@ export async function checkForNativeAppUpdate({
             });
             return null;
         }
-        if (!confirmUpdate(`HüttenPortal ${update.version} ist verfügbar. Jetzt herunterladen und installieren? Android fragt vor der Installation noch einmal nach.`)) {
+        if (!await confirmUpdate(`HüttenPortal ${update.version} ist verfügbar. Jetzt herunterladen und installieren? Android fragt vor der Installation noch einmal nach.`)) {
             return update;
         }
         await installUpdate(update.downloadUrl);

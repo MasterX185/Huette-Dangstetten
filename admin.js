@@ -33,15 +33,20 @@ import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import { dispatchNotifications } from "./notifications.js";
 import {
     IMAGE_UPLOAD_WORKER_URL,
+    IMAGE_WORKER_BASE_URL,
     imageSourceAttribute,
     initializePrivateImageLoader
 } from "./private-images.js";
+import { achievementArtDataUri, AVATAR_ART_CATEGORIES, isValidAchievementRewardAsset } from './image-worker/src/achievement-art.js';
 import { isValidProfileAvatarConfig, renderProfileAvatar } from './profile-avatar.mjs';
 import { DEFAULT_DESIGN, applyDesign as applyDesignToRoot } from './src/core/design-system.js';
+import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
 
 initializeOfflineStatus();
+initializeCustomSelectMenus();
 
 const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
+const ACHIEVEMENT_ART_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/ai/achievement-art`;
 let currentUser;
 let observedAuthenticatedUid = null;
 let currentUserData;
@@ -86,6 +91,7 @@ let editingFlatRateId = '';
 let editingTaskId = '';
 let editingAchievementId = '';
 let editingAchievementThumbnailUrl = '';
+let editingAchievementRewardAsset = null;
 let selectedRewardVoucherId = '';
 let achievementEvaluationRunning = false;
 let achievementEvaluationPending = false;
@@ -1014,6 +1020,9 @@ function setupEventHandlers() {
     byId('achievement-list').addEventListener('click', handleAchievementAction);
     byId('achievement-thumbnail-upload').addEventListener('click', uploadAchievementThumbnail);
     byId('achievement-thumbnail-remove').addEventListener('click', clearAchievementThumbnail);
+    byId('generate-achievement-art').addEventListener('click', generateAchievementArtwork);
+    byId('remove-achievement-art').addEventListener('click', clearAchievementArtwork);
+    byId('achievement-art-type').addEventListener('change', updateAchievementArtworkType);
     byId('achievement-goal-type').addEventListener('change', updateAchievementGoalFields);
     byId('achievement-reward-type').addEventListener('change', updateAchievementRewardFields);
     byId('achievement-voucher-type').addEventListener('change', updateAchievementRewardFields);
@@ -3252,6 +3261,86 @@ function updateAchievementThumbnailPreview() {
     }
 }
 
+function renderAchievementArtworkPreview() {
+    const preview = byId('achievement-art-preview');
+    const removeButton = byId('remove-achievement-art');
+    if (!preview || !removeButton) return;
+    if (!isValidAchievementRewardAsset(editingAchievementRewardAsset)) {
+        preview.replaceChildren();
+        preview.classList.add('hidden');
+        removeButton.classList.add('hidden');
+        return;
+    }
+    const image = document.createElement('img');
+    image.src = achievementArtDataUri(editingAchievementRewardAsset);
+    image.alt = `Vorschau: ${editingAchievementRewardAsset.title}`;
+    preview.replaceChildren(image);
+    preview.classList.remove('hidden');
+    removeButton.classList.remove('hidden');
+}
+
+function updateAchievementArtworkType() {
+    const selectedType = byId('achievement-art-type').value;
+    if (editingAchievementRewardAsset && editingAchievementRewardAsset.type !== selectedType) {
+        editingAchievementRewardAsset = null;
+        renderAchievementArtworkPreview();
+    }
+    byId('achievement-art-category-field').classList.toggle('hidden', selectedType !== 'avatarPart');
+}
+
+function clearAchievementArtwork() {
+    editingAchievementRewardAsset = null;
+    byId('achievement-art-type').value = '';
+    updateAchievementArtworkType();
+    renderAchievementArtworkPreview();
+    byId('achievement-art-status').textContent = 'Grafik entfernt. Speichere die Auszeichnung, um die Änderung zu übernehmen.';
+}
+
+async function generateAchievementArtwork() {
+    const button = byId('generate-achievement-art');
+    const type = byId('achievement-art-type').value;
+    const prompt = byId('achievement-art-prompt').value.trim();
+    const status = byId('achievement-art-status');
+    if (!isAdmin || !currentUser) {
+        status.textContent = 'Nur angemeldete Administratoren können Belohnungsgrafiken erstellen.';
+        return;
+    }
+    if (!['avatarPart', 'appIcon'].includes(type) || !prompt) {
+        status.textContent = 'Wähle eine Grafikart aus und gib eine kurze Anweisung ein.';
+        return;
+    }
+
+    button.disabled = true;
+    status.textContent = 'Die KI entwirft eine sichere Vektorgrafik …';
+    try {
+        const response = await fetch(ACHIEVEMENT_ART_WORKER_URL, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${await currentUser.getIdToken()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                type,
+                prompt,
+                achievementName: byId('achievement-name-input').value.trim(),
+                achievementDescription: byId('achievement-description-input').value.trim()
+            })
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !isValidAchievementRewardAsset(result?.asset) || result.asset.type !== type) {
+            throw new Error(result?.error || 'Die KI hat keine verwendbare Grafik zurückgegeben.');
+        }
+        editingAchievementRewardAsset = result.asset;
+        renderAchievementArtworkPreview();
+        status.textContent = 'Entwurf erstellt. Speichere die Auszeichnung, um die Grafik als Belohnung freizugeben.';
+    } catch (error) {
+        console.error('KI-Grafik für Auszeichnung konnte nicht erstellt werden:', error);
+        status.textContent = `Grafik konnte nicht erstellt werden: ${error.message}`;
+    } finally {
+        button.disabled = false;
+    }
+}
+
 async function uploadAchievementThumbnail() {
     const button = byId('achievement-thumbnail-upload');
     const fileInput = byId('achievement-thumbnail-file');
@@ -3440,7 +3529,12 @@ function loadAchievementAttendance() {
 function resetAchievementForm() {
     editingAchievementId = '';
     editingAchievementThumbnailUrl = '';
+    editingAchievementRewardAsset = null;
     byId('achievement-form').reset();
+    byId('achievement-art-category').value = 'accessory';
+    updateAchievementArtworkType();
+    byId('achievement-art-status').textContent = '';
+    renderAchievementArtworkPreview();
     byId('achievement-thumbnail-status').textContent =
         'Das Bild erscheint als Vorschaubild bei der Auszeichnung.';
     updateAchievementThumbnailPreview();
@@ -3455,6 +3549,19 @@ function resetAchievementForm() {
 function editAchievement(achievement) {
     editingAchievementId = achievement.id;
     editingAchievementThumbnailUrl = achievement.thumbnailUrl || '';
+    editingAchievementRewardAsset = isValidAchievementRewardAsset(achievement.rewardAsset)
+        ? achievement.rewardAsset
+        : null;
+    byId('achievement-art-type').value = editingAchievementRewardAsset?.type || '';
+    byId('achievement-art-category').value = AVATAR_ART_CATEGORIES.some(category => category.id === editingAchievementRewardAsset?.category)
+        ? editingAchievementRewardAsset.category
+        : 'accessory';
+    updateAchievementArtworkType();
+    byId('achievement-art-prompt').value = '';
+    byId('achievement-art-status').textContent = editingAchievementRewardAsset
+        ? 'Gespeicherte Grafikbelohnung. Du kannst sie ersetzen oder entfernen.'
+        : '';
+    renderAchievementArtworkPreview();
     byId('achievement-thumbnail-file').value = '';
     byId('achievement-thumbnail-status').textContent = editingAchievementThumbnailUrl
         ? 'Aktuelles Auszeichnungsbild. Ein neues Bild ersetzt es beim Speichern.'
@@ -3550,6 +3657,11 @@ async function saveAchievement(event) {
         updatedAt: serverTimestamp()
     };
     if (editingAchievementThumbnailUrl) data.thumbnailUrl = editingAchievementThumbnailUrl;
+    if (editingAchievementRewardAsset) {
+        data.rewardAsset = editingAchievementRewardAsset.type === 'avatarPart'
+            ? { ...editingAchievementRewardAsset, category: byId('achievement-art-category').value }
+            : editingAchievementRewardAsset;
+    }
     if (rewardType === 'voucher') {
         Object.assign(data, {
             voucherType,
@@ -3567,6 +3679,7 @@ async function saveAchievement(event) {
             await updateDoc(achievementRef, {
                 ...data,
                 thumbnailUrl: editingAchievementThumbnailUrl || deleteField(),
+                rewardAsset: editingAchievementRewardAsset || deleteField(),
                 drinkId: deleteField(),
                 drinkName: deleteField(),
                 voucherType: rewardType === 'voucher' ? voucherType : deleteField(),

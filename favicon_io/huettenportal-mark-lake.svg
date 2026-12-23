@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Bergsee</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="m87 259 102-121 71 87 49-64 118 98H87Z" fill="#668b70"/>
+  <path d="m189 138 34 42-29-11-23 16Z" fill="#f5e9cf"/>
+  <path d="m174 277 82-70 82 70" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="17"/>
+  <path d="M195 272v72h122v-72l-61-51Z" fill="#f5e9cf"/>
+  <path d="M244 344v-42a17 17 0 0 1 34 0v42Z" fill="#17382f"/>
+  <path d="M115 381c40-20 72 20 112 0s72 20 112 0 40 20 58 11m-276 32c34-16 65 16 99 0s65 16 99 0 54 13 80 7" fill="none" stroke="#80b6ae" stroke-linecap="round" stroke-width="12"/>
+</svg>

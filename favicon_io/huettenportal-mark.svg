@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">HüttenPortal Dangstetten</title>
+  <rect width="512" height="512" rx="112" fill="#17382f"/>
+  <path d="M256 128 384 237v145H128V237z" fill="#f5e9cf"/>
+  <path d="M224 382V294a32 32 0 0 1 64 0v88z" fill="#17382f"/>
+</svg>

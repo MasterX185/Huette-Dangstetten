@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Mondsichel</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M322 91a151 151 0 1 0 100 252 177 177 0 0 1-100-252Z" fill="#e7c889"/>
+  <circle cx="164" cy="151" r="12" fill="#f5e9cf"/>
+  <circle cx="364" cy="350" r="9" fill="#f5e9cf"/>
+</svg>

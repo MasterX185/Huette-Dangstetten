@@ -26,7 +26,8 @@
         }, 12000);
     </script>
 
-    <!-- Favicons (Relative Pfade für korrekte Auflösung) -->
+    <!-- Favicons -->
+    <link rel="icon" type="image/svg+xml" href="favicon_io/huettenportal-mark.svg">
     <link rel="apple-touch-icon" sizes="180x180" href="favicon_io/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="32x32" href="favicon_io/favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="favicon_io/favicon-16x16.png">
@@ -41,21 +42,13 @@
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
 
     <!-- Ladebildschirm -->
-    <div id="loading-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
-        <div class="loading-card">
-            <div class="loading-spinner-wrap">
-                <div class="loading-ring" aria-hidden="true"></div>
-                <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m3 11 9-8 9 8"/>
-                    <path d="M5 10v10h14V10"/>
-                    <path d="M9 20v-6h6v6"/>
-                </svg>
-            </div>
-            <div>
-                <div class="loading-title">HüttenPortal</div>
-                <div id="loading-status-text" class="loading-subtitle">Session &amp; Daten werden geladen …</div>
-            </div>
-        </div>
+    <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
+        <svg class="app-splash-mark" viewBox="0 0 108 108" aria-hidden="true">
+            <path class="app-splash-ring" pathLength="1" d="M54,12 A42,42 0,1 1,53.9 12" />
+            <path class="app-splash-ridge" pathLength="1" d="M27,62 L43,43 53,54 67,34 83,62" />
+            <path class="app-splash-route" pathLength="1" d="M35,78 C40,72 48,72 49,65 C50,59 44,57 48,52 C52,47 61,50 64,44 L68,35" />
+        </svg>
+        <span id="loading-status-text" class="app-splash-screen-reader-status">Dein HüttenPortal wird vorbereitet …</span>
     </div>
 <!-- Auth Bereich -->
     <div id="auth-section" class="container auth-container">
@@ -155,7 +148,7 @@
         <aside id="app-menu" class="app-menu" aria-label="App-Menü">
             <div class="app-menu-head">
                 <div class="app-menu-mark">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M9 20v-6h6v6"/></svg>
+                    <img class="app-menu-brand" src="/favicon_io/huettenportal-mark.svg" alt="">
                 </div>
                 <div>
                     <strong>HüttenPortal</strong>
@@ -252,6 +245,7 @@
             <button id="open-settings-recovery-btn" class="app-bar-menu app-bar-settings hidden" type="button" aria-label="Darstellung und Navigation öffnen">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h9m4 0h3"/><circle cx="11" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
             </button>
+            <img id="app-brand-mark" class="app-brand-mark" src="/favicon_io/huettenportal-mark.svg" alt="" aria-hidden="true">
             <div class="app-bar-title">
                 <strong id="app-bar-title">Startseite</strong>
                 <span>HüttenPortal · Dangstetten</span>
@@ -1071,34 +1065,23 @@
                             <div class="profile-avatar-fields">
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="skinTone">
                                     <label for="profile-avatar-skin-tone">Hautfarbe</label>
-                                    <input id="profile-avatar-skin-tone" type="color" value="#e2b392" aria-label="Eigene Hautfarbe wählen">
-                                    <details class="profile-avatar-palette">
-                                        <summary>100 Hauttöne <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
-                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="skinTone" role="group" aria-label="100 Hauttöne auswählen"></div>
-                                    </details>
+                                    <input id="profile-avatar-skin-tone" type="hidden" value="#e2b392">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="hairColor">
                                     <label for="profile-avatar-hair-color">Haarfarbe</label>
-                                    <input id="profile-avatar-hair-color" type="color" value="#59392e" aria-label="Eigene Haarfarbe wählen">
-                                    <details class="profile-avatar-palette">
-                                        <summary>100 Haarfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
-                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="hairColor" role="group" aria-label="100 Haarfarben auswählen"></div>
-                                    </details>
+                                    <input id="profile-avatar-hair-color" type="hidden" value="#59392e">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="eyebrowColor">
                                     <label for="profile-avatar-eyebrow-color">Augenbrauenfarbe</label>
-                                    <input id="profile-avatar-eyebrow-color" type="color" value="#40291f" aria-label="Eigene Augenbrauenfarbe wählen">
-                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="eyebrowColor" role="group" aria-label="100 Augenbrauenfarben auswählen"></div></details>
+                                    <input id="profile-avatar-eyebrow-color" type="hidden" value="#40291f">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="eyeColor">
                                     <label for="profile-avatar-eye-color">Augenfarbe</label>
-                                    <input id="profile-avatar-eye-color" type="color" value="#30282a" aria-label="Eigene Augenfarbe wählen">
-                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="eyeColor" role="group" aria-label="100 Augenfarben auswählen"></div></details>
+                                    <input id="profile-avatar-eye-color" type="hidden" value="#30282a">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="facialHairColor">
                                     <label for="profile-avatar-facial-hair-color">Bartfarbe</label>
-                                    <input id="profile-avatar-facial-hair-color" type="color" value="#40291f" aria-label="Eigene Bartfarbe wählen">
-                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="facialHairColor" role="group" aria-label="100 Bartfarben auswählen"></div></details>
+                                    <input id="profile-avatar-facial-hair-color" type="hidden" value="#40291f">
                                 </div>
                                 <div class="profile-avatar-option-field">
                                     <span class="profile-avatar-field-label">Frisur</span>
@@ -1107,34 +1090,23 @@
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="outfitColor">
                                     <label for="profile-avatar-outfit-color">Kleidungsfarbe</label>
-                                    <input id="profile-avatar-outfit-color" type="color" value="#28745f" aria-label="Eigene Kleidungsfarbe wählen">
-                                    <details class="profile-avatar-palette">
-                                        <summary>100 Kleidungsfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
-                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="outfitColor" role="group" aria-label="100 Kleidungsfarben auswählen"></div>
-                                    </details>
+                                    <input id="profile-avatar-outfit-color" type="hidden" value="#28745f">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="accessoryColor">
                                     <label for="profile-avatar-accessory-color">Accessoirefarbe</label>
-                                    <input id="profile-avatar-accessory-color" type="color" value="#e3b744" aria-label="Eigene Accessoirefarbe wählen">
-                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="accessoryColor" role="group" aria-label="100 Accessoirefarben auswählen"></div></details>
+                                    <input id="profile-avatar-accessory-color" type="hidden" value="#e3b744">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="backgroundColor">
                                     <label for="profile-avatar-background-color">Hintergrundfarbe</label>
-                                    <input id="profile-avatar-background-color" type="color" value="#ffb366" aria-label="Eigene Hintergrundfarbe wählen">
-                                    <details class="profile-avatar-palette">
-                                        <summary>100 Hintergrundfarben <span data-profile-avatar-current-color aria-hidden="true"></span></summary>
-                                        <div class="profile-avatar-swatches" data-profile-avatar-swatches="backgroundColor" role="group" aria-label="100 Hintergrundfarben auswählen"></div>
-                                    </details>
+                                    <input id="profile-avatar-background-color" type="hidden" value="#ffb366">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="noseColor">
                                     <label for="profile-avatar-nose-color">Nasenfarbe</label>
-                                    <input id="profile-avatar-nose-color" type="color" value="#a56d56" aria-label="Eigene Nasenfarbe wählen">
-                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="noseColor" role="group" aria-label="100 Nasenfarben auswählen"></div></details>
+                                    <input id="profile-avatar-nose-color" type="hidden" value="#a56d56">
                                 </div>
                                 <div class="profile-avatar-color-field" data-profile-avatar-color-picker="mouthColor">
                                     <label for="profile-avatar-mouth-color">Mundfarbe</label>
-                                    <input id="profile-avatar-mouth-color" type="color" value="#9b4e50" aria-label="Eigene Mundfarbe wählen">
-                                    <details class="profile-avatar-palette"><summary>100 Farben <span data-profile-avatar-current-color aria-hidden="true"></span></summary><div class="profile-avatar-swatches" data-profile-avatar-swatches="mouthColor" role="group" aria-label="100 Mundfarben auswählen"></div></details>
+                                    <input id="profile-avatar-mouth-color" type="hidden" value="#9b4e50">
                                 </div>
                                 <div class="profile-avatar-option-field">
                                     <span class="profile-avatar-field-label">Augen</span>
@@ -1175,6 +1147,14 @@
                                     <span class="profile-avatar-field-label">Mund &amp; Ausdruck</span>
                                     <select id="profile-avatar-mouth-style" class="profile-avatar-option-select" tabindex="-1" aria-hidden="true"></select>
                                     <div class="profile-avatar-option-grid" data-profile-avatar-option-picker="mouthStyle" role="group" aria-label="Mund und Ausdruck auswählen"></div>
+                                </div>
+                                <div class="profile-avatar-option-field profile-avatar-reward-field">
+                                    <span class="profile-avatar-field-label">Errungenschafts-Elemente</span>
+                                    <select id="profile-avatar-reward-part" class="profile-avatar-reward-select" data-native-select hidden>
+                                        <option value="">Keins</option>
+                                    </select>
+                                    <small>Freigeschaltete Teile kannst du direkt tragen. Gesperrte Motive zeigen dir mit einem Tipp, wie du sie bekommst.</small>
+                                    <div id="profile-avatar-reward-gallery" class="profile-avatar-reward-gallery" role="group" aria-label="Avatar-Elemente aus Errungenschaften"></div>
                                 </div>
                             </div>
                         </div>
@@ -1230,7 +1210,15 @@
                         <span id="theme-toggle-state" class="theme-toggle-state">Hell</span>
                     </button>
                 </div>
-                <div class="settings-section">
+                <div class="settings-section logo-design-setting">
+                    <h4 class="settings-title">Hüttenzeichen</h4>
+                    <p class="settings-hint">Wähle dein persönliches Hüttenmotiv. Es erscheint in der App und auf dem Ladebildschirm.</p>
+                    <div id="brand-design-options" class="brand-design-options" role="group" aria-label="Hüttenmotiv auswählen"></div>
+                    <p id="brand-design-status" class="brand-design-status" role="status" aria-live="polite"></p>
+                </div>
+                <details class="settings-disclosure">
+                    <summary><span>Navigation anpassen</span><small>Leiste, Reihenfolge und Seitenmenü</small></summary>
+                    <div class="settings-section settings-disclosure-content">
                     <h4 class="settings-title">Navigation</h4>
                     <p class="settings-hint">Zeige die Hauptnavigation kompakt am unteren Bildschirmrand statt im Seitenmenü.</p>
                     <label class="notification-option">
@@ -1238,52 +1226,58 @@
                         <span>Untere Navigationsleiste verwenden</span>
                     </label>
                     <span id="bottom-navigation-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
-                    <div class="settings-section" style="margin-top:12px;">
-                        <h4 class="settings-title">Untere Leiste und Seitenmenü</h4>
-                        <label class="navigation-capacity-label" for="bottom-navigation-capacity">
-                            <span>Direkt sichtbare Bereiche</span>
-                            <output id="bottom-navigation-capacity-value" for="bottom-navigation-capacity">4 Bereiche</output>
-                        </label>
-                        <input id="bottom-navigation-capacity" class="navigation-capacity-input" type="range" min="1" max="12" step="1" value="4" aria-label="Anzahl direkt sichtbarer Navigationsbereiche">
-                        <p class="settings-hint">Wenn mehr Bereiche für die untere Leiste ausgewählt sind, erscheinen die übrigen unter „Mehr“.</p>
-                        <h5 class="navigation-placement-heading">Direkt in der unteren Leiste</h5>
-                        <div id="bottom-navigation-item-options" class="navigation-option-list">
-                            <label class="notification-option" data-bottom-navigation-option="home"><input type="checkbox" data-bottom-navigation-item="home"><span>Startseite</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="invite"><input type="checkbox" data-bottom-navigation-item="invite"><span>Einladungen</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="chat"><input type="checkbox" data-bottom-navigation-item="chat"><span>Chat</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="blog"><input type="checkbox" data-bottom-navigation-item="blog"><span>Blog</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="gallery"><input type="checkbox" data-bottom-navigation-item="gallery"><span>Fotoalbum</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="leaderboard"><input type="checkbox" data-bottom-navigation-item="leaderboard"><span>Rangliste</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="members"><input type="checkbox" data-bottom-navigation-item="members"><span>Nutzer</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="profile"><input type="checkbox" data-bottom-navigation-item="profile"><span>Einstellungen</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="hut-tasks"><input type="checkbox" data-bottom-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="admin-panel"><span>Admin-Panel</span></label>
-                            <label class="notification-option" data-bottom-navigation-option="help"><input type="checkbox" data-bottom-navigation-item="help"><span>Hilfe &amp; Support</span></label>
+                    <div class="navigation-settings-grid">
+                        <div class="navigation-settings-column">
+                            <h4 class="settings-title">Untere Leiste</h4>
+                            <label class="navigation-capacity-label" for="bottom-navigation-capacity">
+                                <span>Direkt sichtbare Bereiche</span>
+                                <output id="bottom-navigation-capacity-value" for="bottom-navigation-capacity">4 Bereiche</output>
+                            </label>
+                            <input id="bottom-navigation-capacity" class="navigation-capacity-input" type="range" min="1" max="12" step="1" value="4" aria-label="Anzahl direkt sichtbarer Navigationsbereiche">
+                            <p class="settings-hint">Wenn mehr Bereiche für die untere Leiste ausgewählt sind, erscheinen die übrigen unter „Mehr“.</p>
+                            <h5 class="navigation-placement-heading">Direkt in der unteren Leiste</h5>
+                            <div id="bottom-navigation-item-options" class="navigation-option-list">
+                                <label class="notification-option" data-bottom-navigation-option="home"><input type="checkbox" data-bottom-navigation-item="home"><span>Startseite</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="invite"><input type="checkbox" data-bottom-navigation-item="invite"><span>Einladungen</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="chat"><input type="checkbox" data-bottom-navigation-item="chat"><span>Chat</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="blog"><input type="checkbox" data-bottom-navigation-item="blog"><span>Blog</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="gallery"><input type="checkbox" data-bottom-navigation-item="gallery"><span>Fotoalbum</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="leaderboard"><input type="checkbox" data-bottom-navigation-item="leaderboard"><span>Rangliste</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="members"><input type="checkbox" data-bottom-navigation-item="members"><span>Nutzer</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="profile"><input type="checkbox" data-bottom-navigation-item="profile"><span>Einstellungen</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="hut-tasks"><input type="checkbox" data-bottom-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-bottom-navigation-item="admin-panel"><span>Admin-Panel</span></label>
+                                <label class="notification-option" data-bottom-navigation-option="help"><input type="checkbox" data-bottom-navigation-item="help"><span>Hilfe &amp; Support</span></label>
+                            </div>
+                            <h5 class="navigation-placement-heading">Reihenfolge der unteren Leiste</h5>
+                            <ol id="bottom-navigation-order" class="navigation-order-list" aria-label="Reihenfolge der Bereiche in der unteren Navigationsleiste"></ol>
+                            <p class="settings-hint">Verschiebe ausgewählte Bereiche mit den Pfeiltasten nach oben oder unten.</p>
                         </div>
-                        <h5 class="navigation-placement-heading">Reihenfolge der unteren Leiste</h5>
-                        <ol id="bottom-navigation-order" class="navigation-order-list" aria-label="Reihenfolge der Bereiche in der unteren Navigationsleiste"></ol>
-                        <p class="settings-hint">Verschiebe ausgewählte Bereiche mit den Pfeiltasten nach oben oder unten.</p>
-                        <h5 class="navigation-placement-heading">Im Seitenmenü</h5>
-                        <div id="sidebar-navigation-item-options" class="navigation-option-list">
-                            <label class="notification-option" data-sidebar-navigation-option="home"><input type="checkbox" data-sidebar-navigation-item="home"><span>Startseite</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="invite"><input type="checkbox" data-sidebar-navigation-item="invite"><span>Einladungen</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="chat"><input type="checkbox" data-sidebar-navigation-item="chat"><span>Chat</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="blog"><input type="checkbox" data-sidebar-navigation-item="blog"><span>Blog</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="gallery"><input type="checkbox" data-sidebar-navigation-item="gallery"><span>Fotoalbum</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="leaderboard"><input type="checkbox" data-sidebar-navigation-item="leaderboard"><span>Rangliste</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="members"><input type="checkbox" data-sidebar-navigation-item="members"><span>Nutzer</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="profile"><input type="checkbox" data-sidebar-navigation-item="profile"><span>Einstellungen</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="hut-tasks"><input type="checkbox" data-sidebar-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-sidebar-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-sidebar-navigation-item="admin-panel"><span>Admin-Panel</span></label>
-                            <label class="notification-option" data-sidebar-navigation-option="help"><input type="checkbox" data-sidebar-navigation-item="help"><span>Hilfe &amp; Support</span></label>
+                        <div class="navigation-settings-column">
+                            <h4 class="settings-title">Seitenmenü</h4>
+                            <h5 class="navigation-placement-heading">Im Seitenmenü</h5>
+                            <div id="sidebar-navigation-item-options" class="navigation-option-list">
+                                <label class="notification-option" data-sidebar-navigation-option="home"><input type="checkbox" data-sidebar-navigation-item="home"><span>Startseite</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="invite"><input type="checkbox" data-sidebar-navigation-item="invite"><span>Einladungen</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="chat"><input type="checkbox" data-sidebar-navigation-item="chat"><span>Chat</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="blog"><input type="checkbox" data-sidebar-navigation-item="blog"><span>Blog</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="gallery"><input type="checkbox" data-sidebar-navigation-item="gallery"><span>Fotoalbum</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="leaderboard"><input type="checkbox" data-sidebar-navigation-item="leaderboard"><span>Rangliste</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="members"><input type="checkbox" data-sidebar-navigation-item="members"><span>Nutzer</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="profile"><input type="checkbox" data-sidebar-navigation-item="profile"><span>Einstellungen</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="hut-tasks"><input type="checkbox" data-sidebar-navigation-item="hut-tasks"><span>Hütten-Aufgaben</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="event-requests" data-admin-only="true"><input type="checkbox" data-sidebar-navigation-item="event-requests"><span>Event-Anfragen (Admin)</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="admin-panel" data-admin-only="true"><input type="checkbox" data-sidebar-navigation-item="admin-panel"><span>Admin-Panel</span></label>
+                                <label class="notification-option" data-sidebar-navigation-option="help"><input type="checkbox" data-sidebar-navigation-item="help"><span>Hilfe &amp; Support</span></label>
+                            </div>
+                            <span id="bottom-navigation-items-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                         </div>
-                        <span id="bottom-navigation-items-status" role="status" style="display:block; margin-top:10px; font-size:.78rem; color:var(--text-muted);"></span>
                     </div>
-                </div>
+                    </details>
                 </section>
                 <section id="settings-panel-notifications" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="notifications">
+                <div class="notification-channel-grid">
                 <div class="settings-section notification-settings">
                     <h4 class="settings-title">Push-Benachrichtigungen (Web-App)</h4>
                     <p class="settings-hint">Erhalte direkte Browser- und App-Benachrichtigungen und lege fest, wofür sie ausgelöst werden.</p>
@@ -1295,7 +1289,9 @@
                     <div class="notification-settings-grid">
                         <label class="notification-option"><input type="checkbox" id="notify-push-enabled"><span>Push-Benachrichtigungen</span></label>
                     </div>
-                    <div id="push-notification-options" class="notification-settings-grid" style="margin-top:8px;">
+                    <details class="settings-disclosure notification-disclosure">
+                        <summary><span>Push-Themen auswählen</span><small>Welche Inhalte Push-Nachrichten auslösen</small></summary>
+                    <div id="push-notification-options" class="notification-settings-grid notification-topic-grid" style="margin-top:8px;">
                         <label class="notification-option"><input type="checkbox" id="notify-push-calendar-events"><span>Neue allgemeine Kalendertermine</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-chat"><span>Neue Chatnachrichten</span></label>
@@ -1305,6 +1301,7 @@
                         <label class="notification-option"><input type="checkbox" id="notify-push-achievement-awards"><span>Neue Auszeichnungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
                     </div>
+                    </details>
                     <span id="push-notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
                 </div>
 
@@ -1314,7 +1311,9 @@
                     <div class="notification-settings-grid">
                         <label class="notification-option"><input type="checkbox" id="notify-email-enabled"><span>E-Mail-Benachrichtigungen</span></label>
                     </div>
-                    <div id="email-notification-options" class="notification-settings-grid" style="margin-top:8px;">
+                    <details class="settings-disclosure notification-disclosure">
+                        <summary><span>E-Mail-Themen auswählen</span><small>Newsletter und weitere Mitteilungen</small></summary>
+                    <div id="email-notification-options" class="notification-settings-grid notification-topic-grid" style="margin-top:8px;">
                         <label class="notification-option"><input type="checkbox" id="notify-newsletter"><span>Newsletter des Hütten-Teams (freiwillig abonnierbar)</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-calendar-events"><span>Neue allgemeine Kalendertermine</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-blog"><span>Neue und geänderte Blogbeiträge</span></label>
@@ -1325,8 +1324,10 @@
                         <label class="notification-option"><input type="checkbox" id="notify-achievement-awards"><span>Neue Auszeichnungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
                     </div>
+                    </details>
                     <p class="settings-hint">Newsletter abonnieren: Schalte oben „E-Mail-Benachrichtigungen“ und hier „Newsletter des Hütten-Teams“ ein. Die Newsletter-Anmeldung ist freiwillig und zunächst ausgeschaltet.</p>
                     <span id="notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
+                </div>
                 </div>
 
                 <div id="admin-email-control" class="settings-section hidden">
