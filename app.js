@@ -55,14 +55,15 @@ import {
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from './native-app-features.mjs';
-import { EXTRA_DESIGNS, getDesignPalette } from './design-presets.mjs';
+import { EXTRA_DESIGNS } from './design-presets.mjs';
 import { BRAND_DESIGNS, DEFAULT_BRAND_DESIGN, normalizeBrandDesign } from './brand-designs.mjs';
 import { achievementArtDataUri, AVATAR_ART_CATEGORIES, isValidAchievementRewardAsset } from './image-worker/src/achievement-art.js';
 import {
     AVAILABLE_DESIGNS,
     DEFAULT_DESIGN,
     applyDesign as applyDesignToRoot,
-    applyDesignPalette as applyDesignPaletteToRoot
+    applyDesignPalette as applyDesignPaletteToRoot,
+    getDesignPreviewPalette
 } from './src/core/design-system.js';
 import {
     IMAGE_UPLOAD_WORKER_URL, IMAGE_WORKER_BASE_URL, imageSourceAttribute,
@@ -78,6 +79,7 @@ import {
     shouldSyncProfileAvatarControls
 } from './profile-avatar.mjs';
 import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
+import { initializeSupportTickets } from './src/tabs/help/support-tickets.mjs';
 
 initializeCustomSelectMenus();
 
@@ -2052,6 +2054,7 @@ const tabProfileContent = document.getElementById('tab-profile-content');
 const tabEventRequestsContent = document.getElementById('tab-event-requests-content');
 const tabHelpContent = document.getElementById('tab-help-content');
 const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
+const refreshSupportTickets = initializeSupportTickets({ db, auth, getProfile: () => currentUserData });
 
 const settingsPanels = [...document.querySelectorAll('[data-settings-panel]')];
 const settingsOverview = document.getElementById('settings-overview');
@@ -2558,6 +2561,39 @@ let designPickerTrigger = null;
 let designPickerDialog = null;
 let designPickerGrid = null;
 let designPickerSearch = null;
+let designPickerFilters = null;
+let designPickerResultCount = null;
+let designPickerEmptyState = null;
+let designPickerActiveFilter = 'all';
+
+const DESIGN_PICKER_PREVIEW_TOKENS = Object.freeze({
+    '--preview-background': '--background',
+    '--preview-surface': '--surface',
+    '--preview-primary': '--primary',
+    '--preview-secondary': '--secondary',
+    '--preview-accent': '--accent',
+    '--preview-text': '--text',
+    '--preview-text-muted': '--text-muted',
+    '--preview-border': '--border'
+});
+
+function updateDesignPickerPreview(preview, design) {
+    preview.dataset.designPreview = design;
+    const palette = getDesignPreviewPalette(
+        document.documentElement,
+        design,
+        document.documentElement.dataset.theme === 'dark'
+    );
+    Object.entries(DESIGN_PICKER_PREVIEW_TOKENS).forEach(([previewToken, designToken]) => {
+        preview.style.setProperty(previewToken, palette[designToken]);
+    });
+}
+
+function refreshDesignPickerPreviews() {
+    designPickerGrid?.querySelectorAll('[data-design-preview]').forEach(preview => {
+        updateDesignPickerPreview(preview, preview.dataset.designPreview);
+    });
+}
 
 function updateDesignPicker() {
     if (!designSelect || !designPickerTrigger) return;
@@ -2567,6 +2603,34 @@ function updateDesignPicker() {
     designPickerGrid?.querySelectorAll('[data-design-choice]').forEach(button => {
         button.setAttribute('aria-pressed', String(button.dataset.designChoice === designSelect.value));
     });
+}
+
+function updateDesignPickerResults() {
+    if (!designPickerGrid || !designPickerSearch) return;
+    const query = designPickerSearch.value.trim().toLocaleLowerCase('de');
+    let visibleCount = 0;
+
+    designPickerGrid.querySelectorAll('.design-picker-group').forEach(group => {
+        let groupCount = 0;
+        group.querySelectorAll('.design-picker-choice').forEach(button => {
+            const isVisible = (designPickerActiveFilter === 'all' || group.dataset.designGroup === designPickerActiveFilter) &&
+                button.dataset.searchText.includes(query);
+            button.hidden = !isVisible;
+            if (isVisible) groupCount += 1;
+        });
+        group.hidden = groupCount === 0;
+        const groupCountLabel = group.querySelector('.design-picker-group-count');
+        if (groupCountLabel) groupCountLabel.textContent = `${groupCount} ${groupCount === 1 ? 'Design' : 'Designs'}`;
+        group.open = query || designPickerActiveFilter !== 'all'
+            ? groupCount > 0
+            : Boolean(group.querySelector('[data-design-choice][aria-pressed="true"]'));
+        visibleCount += groupCount;
+    });
+
+    if (designPickerResultCount) {
+        designPickerResultCount.textContent = `${visibleCount} ${visibleCount === 1 ? 'Design' : 'Designs'}${query ? ' gefunden' : ' verfügbar'}`;
+    }
+    if (designPickerEmptyState) designPickerEmptyState.hidden = visibleCount > 0;
 }
 
 function initializeDesignPicker() {
@@ -2590,55 +2654,143 @@ function initializeDesignPicker() {
     designPickerDialog.innerHTML = `
         <div class="design-picker-card">
             <div class="design-picker-header">
-                <div><span class="design-picker-eyebrow">HÜTTENPORTAL · ERSCHEINUNGSBILD</span><h2 id="design-picker-title">Dein Design</h2><p>Wähle die Farbwelt, die sich für dich richtig anfühlt.</p></div>
+                <div><span class="design-picker-eyebrow">HÜTTENPORTAL · ERSCHEINUNGSBILD</span><h2 id="design-picker-title">Dein Design</h2><p>Finde deinen Stil: von klassischen Designs über Farbwelten bis zu Layouts.</p></div>
                 <button class="design-picker-close" type="button" aria-label="Designauswahl schließen" data-design-picker-close>×</button>
             </div>
-            <label class="design-picker-search-label" for="design-picker-search">Design suchen</label>
-            <input id="design-picker-search" class="design-picker-search" type="search" placeholder="Name oder Stil eingeben">
+            <div class="design-picker-toolbar">
+                <label class="design-picker-search-label" for="design-picker-search">Design suchen</label>
+                <input id="design-picker-search" class="design-picker-search" type="search" placeholder="Zum Beispiel: Wald, Frost oder Layout">
+                <div class="design-picker-filters" role="group" aria-label="Designart filtern"></div>
+                <p class="design-picker-result-count" role="status" aria-live="polite" aria-atomic="true"></p>
+            </div>
             <div class="design-picker-grid" role="group" aria-label="Verfügbare App-Designs"></div>
+            <p class="design-picker-empty" hidden>Keine passenden Designs gefunden. Ändere den Suchbegriff oder wähle eine andere Designart.</p>
             <button class="design-picker-done" type="button" data-design-picker-close>Fertig</button>
         </div>`;
     document.body.append(designPickerDialog);
     designPickerGrid = designPickerDialog.querySelector('.design-picker-grid');
     designPickerSearch = designPickerDialog.querySelector('#design-picker-search');
+    designPickerFilters = designPickerDialog.querySelector('.design-picker-filters');
+    designPickerResultCount = designPickerDialog.querySelector('.design-picker-result-count');
+    designPickerEmptyState = designPickerDialog.querySelector('.design-picker-empty');
 
-    Array.from(designSelect.options).forEach((option, index) => {
+    const options = Array.from(designSelect.options);
+    const extraDesignsById = new Map(EXTRA_DESIGNS.map(design => [design.id, design]));
+    const groups = new Map();
+    const counts = { base: 0, color: 0, layout: 0, platform: 0 };
+    const typeLabels = {
+        base: 'Grunddesigns',
+        color: 'Farbwelten',
+        layout: 'Layoutdesigns',
+        platform: 'Plattformstile'
+    };
+
+    options.forEach(option => {
+        const preset = extraDesignsById.get(option.value);
+        const type = preset
+            ? (preset.layout ? 'layout' : 'color')
+            : option.parentElement?.label === 'Plattformdesigns' ? 'platform' : 'base';
+        const family = preset?.category || (type === 'platform' ? 'Plattformstile' : 'HüttenPortal');
+        const groupKey = `${type}:${family}`;
+        counts[type] += 1;
+
+        let group = groups.get(groupKey);
+        if (!group) {
+            const section = document.createElement('details');
+            section.className = 'design-picker-group';
+            section.dataset.designGroup = type;
+            const header = document.createElement('summary');
+            header.className = 'design-picker-group-header';
+            const heading = document.createElement('h3');
+            heading.textContent = preset?.category || (type === 'platform' ? 'Plattformstile' : 'Klassische Designs');
+            const typeLabel = document.createElement('span');
+            typeLabel.className = 'design-picker-group-type';
+            typeLabel.textContent = typeLabels[type];
+            const count = document.createElement('span');
+            count.className = 'design-picker-group-count';
+            section.open = option.value === designSelect.value;
+            const choices = document.createElement('div');
+            choices.className = 'design-picker-group-choices';
+            header.append(heading, typeLabel, count);
+            section.append(header, choices);
+            designPickerGrid.append(section);
+            group = { section, choices, count };
+            groups.set(groupKey, group);
+        }
+        if (option.value === designSelect.value) group.section.open = true;
+
         const choice = document.createElement('button');
         choice.type = 'button';
         choice.className = 'design-picker-choice';
         choice.dataset.designChoice = option.value;
-        choice.dataset.searchText = `${option.textContent} ${option.parentElement?.label || ''}`.toLowerCase();
+        choice.dataset.searchText = `${option.textContent} ${family} ${typeLabels[type]}`.toLocaleLowerCase('de');
         choice.setAttribute('aria-pressed', String(option.value === designSelect.value));
         const palette = document.createElement('span');
         palette.className = 'design-picker-choice-palette';
         palette.setAttribute('aria-hidden', 'true');
-        const presetPalette = getDesignPalette(option.value, document.documentElement.dataset.theme === 'dark');
-        const previewColors = [presetPalette?.['--primary'], presetPalette?.['--secondary'], presetPalette?.['--accent']];
-        [0, 1, 2].forEach(offset => {
-            const color = document.createElement('i');
-            color.style.backgroundColor = previewColors[offset] || `hsl(${(index * 37 + offset * 42 + 24) % 360} 48% ${58 - offset * 8}%)`;
-            palette.append(color);
-        });
+        updateDesignPickerPreview(palette, option.value);
+        const previewSurface = document.createElement('span');
+        previewSurface.className = 'design-picker-preview-surface';
+        const previewCopy = document.createElement('span');
+        previewCopy.className = 'design-picker-preview-copy';
+        previewCopy.innerHTML = '<i></i><i></i>';
+        const previewAction = document.createElement('i');
+        previewAction.className = 'design-picker-preview-action';
+        previewSurface.append(previewCopy, previewAction);
+        const previewAccent = document.createElement('i');
+        previewAccent.className = 'design-picker-preview-accent';
+        palette.append(previewSurface, previewAccent);
         const title = document.createElement('strong');
         title.textContent = option.textContent;
         const category = document.createElement('span');
         category.className = 'design-picker-choice-category';
-        category.textContent = option.parentElement?.label || 'HüttenPortal';
+        category.textContent = typeLabels[type];
         choice.append(palette, title, category);
-        designPickerGrid.append(choice);
+        group.choices.append(choice);
+    });
+
+    const filterOptions = [
+        { id: 'all', label: 'Alle', count: options.length },
+        { id: 'base', label: 'Grunddesigns', count: counts.base },
+        { id: 'color', label: 'Farbwelten', count: counts.color },
+        { id: 'layout', label: 'Layouts', count: counts.layout },
+        { id: 'platform', label: 'Plattformen', count: counts.platform }
+    ];
+    filterOptions.forEach(({ id, label, count }) => {
+        const filter = document.createElement('button');
+        filter.type = 'button';
+        filter.className = 'design-picker-filter';
+        filter.dataset.designFilter = id;
+        filter.setAttribute('aria-pressed', String(id === 'all'));
+        const filterLabel = document.createElement('span');
+        filterLabel.textContent = label;
+        const filterCount = document.createElement('span');
+        filterCount.className = 'design-picker-filter-count';
+        filterCount.textContent = String(count);
+        filter.append(filterLabel, filterCount);
+        designPickerFilters.append(filter);
     });
 
     designPickerTrigger.addEventListener('click', () => {
+        refreshDesignPickerPreviews();
         designPickerSearch.value = '';
-        designPickerGrid.querySelectorAll('.design-picker-choice').forEach(button => { button.hidden = false; });
+        designPickerActiveFilter = 'all';
+        designPickerFilters.querySelectorAll('[data-design-filter]').forEach(button => {
+            button.setAttribute('aria-pressed', String(button.dataset.designFilter === 'all'));
+        });
+        updateDesignPickerResults();
         designPickerDialog.showModal();
         designPickerSearch.focus();
     });
-    designPickerSearch.addEventListener('input', () => {
-        const query = designPickerSearch.value.trim().toLowerCase();
-        designPickerGrid.querySelectorAll('.design-picker-choice').forEach(button => {
-            button.hidden = !button.dataset.searchText.includes(query);
+    designPickerSearch.addEventListener('input', updateDesignPickerResults);
+    designPickerFilters.addEventListener('click', event => {
+        const filter = event.target.closest('[data-design-filter]');
+        if (!filter) return;
+        designPickerActiveFilter = filter.dataset.designFilter;
+        designPickerFilters.querySelectorAll('[data-design-filter]').forEach(button => {
+            button.setAttribute('aria-pressed', String(button === filter));
         });
+        updateDesignPickerResults();
     });
     designPickerGrid.addEventListener('click', event => {
         const choice = event.target.closest('[data-design-choice]');
@@ -2655,6 +2807,7 @@ function initializeDesignPicker() {
         if (event.target === designPickerDialog) designPickerDialog.close();
     });
     designPickerDialog.addEventListener('close', () => designPickerTrigger.focus());
+    updateDesignPickerResults();
     updateDesignPicker();
 }
 
@@ -4493,6 +4646,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
     }
     if (tabName === 'help') {
         loadGitHubReadme('github-readme-container', activeSupportDocument, activeWikiPage);
+        void refreshSupportTickets();
     }
     if (appBarTitle) appBarTitle.innerText = target[2];
     document.querySelectorAll('[data-menu-tab]').forEach(item => {
@@ -4553,6 +4707,28 @@ document.getElementById('open-help-modal-btn')?.addEventListener('click', () => 
 
 document.getElementById('close-help-modal-btn')?.addEventListener('click', () => {
     document.getElementById('help-modal')?.classList.add('hidden');
+});
+
+const landingpageUrl = 'https://hutte-dangstetten-2.jimdosite.com/';
+async function openLandingpage() {
+    try {
+        if (Capacitor.isNativePlatform()) {
+            const { Browser } = await import('@capacitor/browser');
+            await Browser.open({ url: landingpageUrl, presentationStyle: 'fullscreen' });
+        } else {
+            window.open(landingpageUrl, '_blank', 'noopener,noreferrer');
+        }
+    } catch (error) {
+        console.warn('Landingpage konnte nicht im App-Browser geöffnet werden:', error);
+        if (Capacitor.isNativePlatform()) window.location.assign(landingpageUrl);
+    }
+}
+
+document.querySelectorAll('[data-open-landingpage]').forEach(button => {
+    button.addEventListener('click', () => {
+        if (appMenu?.classList.contains('open')) closeAppMenuWithHistory();
+        void openLandingpage();
+    });
 });
 
 document.getElementById('mobile-back-btn')?.addEventListener('click', () => {

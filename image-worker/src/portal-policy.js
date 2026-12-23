@@ -111,6 +111,26 @@ function validString(value, minLength = 0, maxLength = 10000) {
     return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
 }
 
+function validSupportTicket(data) {
+    return hasOnlyKeys(data, new Set([
+        "ownerUid", "ownerName", "subject", "category", "initialMessage", "status", "createdAt", "updatedAt"
+    ])) && validString(data.ownerUid, 1, 128) && validString(data.ownerName, 1, 120) &&
+        validString(data.subject, 3, 120) && ["bug", "question", "idea", "other"].includes(data.category) &&
+        validString(data.initialMessage, 1, 3000) && ["open", "answered", "closed"].includes(data.status) &&
+        isTimestamp(data.createdAt) && isTimestamp(data.updatedAt);
+}
+
+function validSupportMessage(data) {
+    return hasOnlyKeys(data, new Set(["ownerUid", "authorUid", "authorName", "text", "createdAt"])) &&
+        validString(data.ownerUid, 1, 128) && validString(data.authorUid, 1, 128) &&
+        validString(data.authorName, 1, 120) && validString(data.text, 1, 3000) && isTimestamp(data.createdAt);
+}
+
+function hasSupportReply(writes, ticketId, userId, commitTime) {
+    return writes.some(write => write.path.startsWith(`supportTickets/${ticketId}/messages/`) &&
+        write.type !== "delete" && write.data?.authorUid === userId && write.data?.createdAt === commitTime);
+}
+
 export function isValidProfileAvatarConfig(config) {
     if (!isObject(config)) return false;
     const fields = Object.keys(config);
@@ -543,6 +563,8 @@ export async function canReadPortalDocument(store, path, document, user, admins 
                 return true;
             case "announcements":
                 return parts[1] === "current";
+            case "supportTickets":
+                return admin || document?.data?.ownerUid === user.uid;
             case "cashGuests":
             case "drinkIngredients":
             case "beverageAuditLogs":
@@ -568,6 +590,10 @@ export async function canReadPortalDocument(store, path, document, user, admins 
 
     if (root === "users" && parts.length === 4 && parts[2] === "chatReads") {
         return parts[1] === user.uid;
+    }
+    if (root === "supportTickets" && parts.length === 4 && parts[2] === "messages") {
+        const ticket = await cachedDocument(store, `supportTickets/${parts[1]}`, documents);
+        return Boolean(ticket && (admin || ticket.data?.ownerUid === user.uid));
     }
     if (root === "blogs" && parts.length === 4 && ["comments", "reactions"].includes(parts[2])) {
         return Boolean(await cachedDocument(store, `blogs/${parts[1]}`, documents));
@@ -652,6 +678,29 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
 
     if (root === "users" && parts.length === 4 && parts[2] === "chatReads") {
         return !isDelete && parts[1] === user.uid && hasOnlyKeys(data, new Set(["readAt"])) && isTimestamp(data.readAt) || deny();
+    }
+    if (root === "supportTickets" && parts.length === 2) {
+        if (isDelete || !validSupportTicket(data) || data.ownerUid !== (before?.data?.ownerUid || user.uid) ||
+            data.updatedAt !== write.commitTime) return deny();
+        if (isCreate) {
+            return data.ownerUid === user.uid && data.status === "open" &&
+                data.createdAt === write.commitTime || deny();
+        }
+        if (!before?.data || !sameTimestamp(data.createdAt, before.data.createdAt) ||
+            changedKeys(before.data, data).some(key => !["status", "updatedAt"].includes(key))) return deny();
+        if (admin) {
+            if (data.status === "closed") return true;
+            return data.status === "answered" && hasSupportReply(writes, parts[1], user.uid, write.commitTime) || deny();
+        }
+        return before.data.ownerUid === user.uid && before.data.status !== "closed" && data.status === "open" &&
+            hasSupportReply(writes, parts[1], user.uid, write.commitTime) || deny();
+    }
+    if (root === "supportTickets" && parts.length === 4 && parts[2] === "messages") {
+        const ticket = await store.get(`supportTickets/${parts[1]}`);
+        const ownsTicket = ticket?.data?.ownerUid === user.uid;
+        return !isDelete && isCreate && ticket && ticket.data.status !== "closed" &&
+            (admin || ownsTicket) && data.ownerUid === ticket.data.ownerUid && data.authorUid === user.uid &&
+            validSupportMessage(data) && data.createdAt === write.commitTime || deny();
     }
     if (parts.length === 2 && root === "cashGuests") {
         if (!admin) return deny();

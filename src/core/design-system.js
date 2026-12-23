@@ -29,6 +29,39 @@ export function applyDesignPalette(root, design, isDark) {
     Object.entries(palette).forEach(([variable, value]) => root.style.setProperty(variable, value));
 }
 
+export function getDesignPreviewPalette(root, design, isDark = false, getComputedStyle = globalThis.getComputedStyle) {
+    const palette = getDesignPalette(design, isDark);
+    if (palette) return palette;
+
+    const originalDesign = root.dataset.design;
+    const originalTheme = root.dataset.theme;
+    const originalVariables = Object.fromEntries(
+        EXTRA_DESIGN_VARIABLES.map(variable => [variable, root.style.getPropertyValue(variable)])
+    );
+
+    try {
+        root.dataset.design = design;
+        root.dataset.theme = isDark ? "dark" : "light";
+        EXTRA_DESIGN_VARIABLES.forEach(variable => root.style.removeProperty(variable));
+
+        const computedStyle = getComputedStyle(root);
+        return Object.fromEntries(
+            ["--primary", "--secondary", "--accent", "--background", "--surface", "--text", "--text-muted", "--border"]
+                .map(variable => [variable, computedStyle.getPropertyValue(variable).trim()])
+        );
+    } finally {
+        if (originalDesign === undefined) delete root.dataset.design;
+        else root.dataset.design = originalDesign;
+        if (originalTheme === undefined) delete root.dataset.theme;
+        else root.dataset.theme = originalTheme;
+
+        Object.entries(originalVariables).forEach(([variable, value]) => {
+            if (value) root.style.setProperty(variable, value);
+            else root.style.removeProperty(variable);
+        });
+    }
+}
+
 export function applyDesign(root, design, isDark = false) {
     const selectedDesign = AVAILABLE_DESIGNS.includes(design) ? design : DEFAULT_DESIGN;
     root.dataset.design = selectedDesign;

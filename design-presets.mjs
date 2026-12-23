@@ -98,11 +98,11 @@ const SHAPES = [
 ];
 
 const COLOR_STYLES = [
-    { secondaryOffset: 32, accentOffset: 154, backgroundOffset: 0, surfaceLightness: 100, containerLightness: 95 },
-    { secondaryOffset: 48, accentOffset: 208, backgroundOffset: 28, surfaceLightness: 99, containerLightness: 93 },
-    { secondaryOffset: 142, accentOffset: 32, backgroundOffset: 180, surfaceLightness: 100, containerLightness: 94 },
-    { secondaryOffset: 188, accentOffset: 286, backgroundOffset: 340, surfaceLightness: 98, containerLightness: 92 },
-    { secondaryOffset: 24, accentOffset: 88, backgroundOffset: 205, surfaceLightness: 99, containerLightness: 96 }
+    { secondaryOffset: 28, accentOffset: 154, backgroundOffset: 0, surfaceLightness: 100, containerLightness: 95, containerHighLightness: 91 },
+    { secondaryOffset: 36, accentOffset: 176, backgroundOffset: 8, surfaceLightness: 99, containerLightness: 94, containerHighLightness: 90 },
+    { secondaryOffset: 22, accentOffset: 332, backgroundOffset: 350, surfaceLightness: 100, containerLightness: 95, containerHighLightness: 91 },
+    { secondaryOffset: 42, accentOffset: 148, backgroundOffset: 12, surfaceLightness: 98, containerLightness: 93, containerHighLightness: 89 },
+    { secondaryOffset: 18, accentOffset: 190, backgroundOffset: 20, surfaceLightness: 99, containerLightness: 96, containerHighLightness: 92 }
 ];
 
 const COLOR_DESIGNS = DESIGN_FAMILIES.flatMap((family, familyIndex) =>
@@ -112,8 +112,8 @@ const COLOR_DESIGNS = DESIGN_FAMILIES.flatMap((family, familyIndex) =>
             id: `${family.id}-${String(index + 1).padStart(2, '0')}`,
             name,
             category: family.category,
-            hue: Number(((designIndex * 137.50776405003785 + 11) % 360).toFixed(3)),
-            saturation: 45 + ((designIndex * 19) % 46),
+            hue: Number((family.hueStart + index * family.hueStep).toFixed(3)),
+            saturation: family.saturation,
             shape: (designIndex * 3 + familyIndex) % SHAPES.length,
             colorStyle: designIndex % COLOR_STYLES.length
         });
@@ -127,21 +127,21 @@ export const EXTRA_LAYOUT_DESIGNS = Object.freeze(LAYOUT_DESIGN_FAMILIES.flatMap
         const layout = Object.freeze({
             id: `layout-${String(layoutIndex + 1).padStart(3, '0')}`,
             family: LAYOUT_FAMILIES[familyIndex],
-            contentWidth: `${980 + ((layoutIndex * 137) % 521)}px`,
-            pageGutter: `${14 + ((layoutIndex * 7) % 25)}px`,
-            sectionGap: `${12 + ((layoutIndex * 5) % 21)}px`,
-            cardPadding: `${14 + ((layoutIndex * 3) % 17)}px`,
-            cardRadius: `${8 + ((layoutIndex * 11) % 33)}px`,
-            cardBorderWidth: `${1 + (layoutIndex % 3)}px`,
-            gridMinWidth: `${205 + ((layoutIndex * 13) % 101)}px`,
-            headerHeight: `${62 + ((layoutIndex * 11) % 25)}px`
+            contentWidth: `${1020 + ((layoutIndex * 17) % 211)}px`,
+            pageGutter: `${16 + ((layoutIndex * 7) % 9)}px`,
+            sectionGap: `${16 + ((layoutIndex * 5) % 9)}px`,
+            cardPadding: `${16 + ((layoutIndex * 3) % 9)}px`,
+            cardRadius: SHAPES[(layoutIndex * 3 + familyIndex) % SHAPES.length].large,
+            cardBorderWidth: '1px',
+            gridMinWidth: `${220 + ((layoutIndex * 13) % 41)}px`,
+            headerHeight: `${64 + ((layoutIndex * 11) % 13)}px`
         });
         return Object.freeze({
             id: `${family.id}-${String(index + 1).padStart(2, '0')}`,
             name,
             category: family.category,
-            hue: Number(((designIndex * 137.50776405003785 + 11) % 360).toFixed(3)),
-            saturation: 45 + ((designIndex * 19) % 46),
+            hue: Number((family.hueStart + index * family.hueStep).toFixed(3)),
+            saturation: family.saturation,
             shape: (designIndex * 3 + familyIndex) % SHAPES.length,
             colorStyle: designIndex % COLOR_STYLES.length,
             layout
@@ -234,7 +234,7 @@ export function getDesignPalette(designId, isDark = false) {
         '--background': hsl(backgroundHue, 18 + design.colorStyle * 4, 97 - design.colorStyle),
         '--surface': hsl(backgroundHue, 14 + design.colorStyle * 3, colorStyle.surfaceLightness),
         '--surface-container': hsl(backgroundHue, 17 + design.colorStyle * 4, colorStyle.containerLightness),
-        '--surface-container-high': hsl(backgroundHue, 18 + design.colorStyle * 4, 91 + design.colorStyle),
+        '--surface-container-high': hsl(backgroundHue, 18 + design.colorStyle * 4, colorStyle.containerHighLightness),
         '--text': hsl(hue, 18, 14),
         '--text-muted': hsl(backgroundHue, 10, 37 + design.colorStyle * 2),
         '--border': hsl(backgroundHue, 14 + design.colorStyle * 4, 87 - design.colorStyle),

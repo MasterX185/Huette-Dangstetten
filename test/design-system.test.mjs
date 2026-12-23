@@ -5,7 +5,8 @@ import {
     AVAILABLE_DESIGNS,
     BASE_DESIGNS,
     DEFAULT_DESIGN,
-    applyDesign
+    applyDesign,
+    getDesignPreviewPalette
 } from "../src/core/design-system.js";
 
 function createRoot() {
@@ -53,6 +54,42 @@ test("applies additional design palettes and clears them when switching to a bas
     assert.equal("layout" in root.dataset, false);
     assert.equal("layoutFamily" in root.dataset, false);
     assert.equal(root.style.getPropertyValue("--primary"), "");
+});
+
+test("reads the active CSS palette for base-design previews and restores the current design", () => {
+    const root = createRoot();
+    root.dataset.design = "forest";
+    root.dataset.theme = "dark";
+    root.style.setProperty("--primary", "inline-color");
+    root.style.setProperty("--layout-content-width", "1111px");
+
+    const palette = getDesignPreviewPalette(root, "ios", false, element => {
+        assert.equal(element.dataset.design, "ios");
+        assert.equal(element.dataset.theme, "light");
+        assert.equal(element.style.getPropertyValue("--primary"), "");
+        return { getPropertyValue: variable => ({
+            "--primary": "#007aff",
+            "--secondary": "#5856d6",
+            "--accent": "#ff9500",
+            "--background": "#f2f2f7",
+            "--surface": "#ffffff",
+            "--text": "#1c1c1e",
+            "--text-muted": "#6d6d72",
+            "--border": "#d8d8de"
+        })[variable] || "" };
+    });
+
+    assert.equal(palette["--primary"], "#007aff");
+    assert.equal(palette["--background"], "#f2f2f7");
+    assert.deepEqual(root.dataset, { design: "forest", theme: "dark" });
+    assert.equal(root.style.getPropertyValue("--primary"), "inline-color");
+    assert.equal(root.style.getPropertyValue("--layout-content-width"), "1111px");
+});
+
+test("uses generated palettes directly for additional-design previews", () => {
+    const root = createRoot();
+    const design = EXTRA_DESIGNS[0];
+    assert.deepEqual(getDesignPreviewPalette(root, design.id, true, () => assert.fail("CSS lookup is unnecessary")), getDesignPalette(design.id, true));
 });
 
 test("falls back to the existing default for an unknown design without changing design names", () => {
