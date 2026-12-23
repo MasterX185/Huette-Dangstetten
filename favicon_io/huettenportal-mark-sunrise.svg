@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Morgenrot</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M139 245a117 117 0 0 1 234 0" fill="none" stroke="#e7c889" stroke-linecap="round" stroke-width="22"/>
+  <path d="M121 261h270M147 290h218" stroke="#668b70" stroke-linecap="round" stroke-width="13"/>
+  <path d="m174 336 82-70 82 70" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="18"/>
+  <path d="M195 331v91h122v-91l-61-51Z" fill="#f5e9cf"/>
+  <path d="M244 422v-48a17 17 0 0 1 34 0v48Z" fill="#17382f"/>
+</svg>

@@ -1,6 +1,8 @@
+import { isValidAchievementRewardAsset } from "./achievement-art.js";
+
 const USER_UPDATE_FIELDS = new Set([
     "name", "email", "notificationPreferences", "pushPreferences", "pushTokens",
-    "photoURL", "avatarConfig", "design", "bottomNavigation", "bottomNavigationItems",
+    "photoURL", "avatarConfig", "design", "logoDesign", "logoAchievementId", "bottomNavigation", "bottomNavigationItems",
     "assistantChatContextEnabled", "assistantPortalContextEnabled", "onboardingCompleted"
 ]);
 
@@ -16,6 +18,12 @@ const DESIGNS = new Set([
     "aurora", "zen", "retro", "highcontrast", "compact", "cyberpunk", "clay",
     "swiss", "sketchbook", "gallery"
 ]);
+const BRAND_DESIGNS = new Set([
+    "cabin", "outline", "mountain", "alpine", "lantern", "pine", "sunrise", "badge", "trail", "campfire",
+    "lake", "starlight", "wildflower", "ridge", "hearth", "compass", "fern", "summit", "stream", "moon",
+    "acorn", "waypoint", "sprout"
+]);
+const ACHIEVEMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 const PROFILE_AVATAR_CONFIG_OPTIONS = Object.freeze({
     skinTone: new Set(["fair", "warm", "olive", "deep", "dark"]),
@@ -44,6 +52,7 @@ const PROFILE_AVATAR_CONFIG_OPTIONS = Object.freeze({
 });
 
 const PROFILE_AVATAR_CONFIG_FIELDS = Object.keys(PROFILE_AVATAR_CONFIG_OPTIONS);
+const PROFILE_AVATAR_OPTIONAL_FIELDS = new Set(["achievementPartId"]);
 const PROFILE_AVATAR_REQUIRED_FIELDS = new Set([
     "skinTone", "hairColor", "hairstyle", "outfitColor", "backgroundColor", "accessory"
 ]);
@@ -105,13 +114,15 @@ function validString(value, minLength = 0, maxLength = 10000) {
 export function isValidProfileAvatarConfig(config) {
     if (!isObject(config)) return false;
     const fields = Object.keys(config);
-    if (fields.length < PROFILE_AVATAR_REQUIRED_FIELDS.size || fields.length > PROFILE_AVATAR_CONFIG_FIELDS.length ||
+    if (fields.length < PROFILE_AVATAR_REQUIRED_FIELDS.size || fields.length > PROFILE_AVATAR_CONFIG_FIELDS.length + PROFILE_AVATAR_OPTIONAL_FIELDS.size ||
         [...PROFILE_AVATAR_REQUIRED_FIELDS].some(field => !Object.hasOwn(config, field)) ||
-        fields.some(field => !PROFILE_AVATAR_CONFIG_FIELDS.includes(field))) return false;
-    return fields.every(field => PROFILE_AVATAR_COLOR_FIELDS.has(field)
-        ? (PROFILE_AVATAR_CONFIG_OPTIONS[field].has(config[field]) ||
-            (typeof config[field] === "string" && /^#[0-9a-f]{6}$/i.test(config[field])))
-        : PROFILE_AVATAR_CONFIG_OPTIONS[field].has(config[field]));
+        fields.some(field => !PROFILE_AVATAR_CONFIG_FIELDS.includes(field) && !PROFILE_AVATAR_OPTIONAL_FIELDS.has(field))) return false;
+    return fields.every(field => field === "achievementPartId"
+        ? config[field] === "" || (typeof config[field] === "string" && ACHIEVEMENT_ID_PATTERN.test(config[field]))
+        : PROFILE_AVATAR_COLOR_FIELDS.has(field)
+            ? (PROFILE_AVATAR_CONFIG_OPTIONS[field].has(config[field]) ||
+                (typeof config[field] === "string" && /^#[0-9a-f]{6}$/i.test(config[field])))
+            : PROFILE_AVATAR_CONFIG_OPTIONS[field].has(config[field]));
 }
 
 function isCashGuestId(value) {
@@ -216,9 +227,10 @@ function validAchievement(data) {
     const allowed = new Set([
         "name", "description", "drinkId", "drinkName", "goalType", "drinkIds", "targetCount", "countIssueTypes",
         "rewardType", "voucherType", "rewardDrinkId", "rewardDrinkName", "discountType", "discountValue",
-        "discountValueCents", "active", "createdAt", "updatedAt", "thumbnailUrl"
+        "discountValueCents", "active", "createdAt", "updatedAt", "thumbnailUrl", "rewardAsset"
     ]);
-    if (!hasOnlyKeys(data, allowed) || !validOptionalAchievementThumbnail(data) || !validString(data.name, 1, 100) ||
+    if (!hasOnlyKeys(data, allowed) || !validOptionalAchievementThumbnail(data) ||
+        (Object.hasOwn(data, "rewardAsset") && !isValidAchievementRewardAsset(data.rewardAsset)) || !validString(data.name, 1, 100) ||
         !validString(data.description, 0, 240) || !Number.isInteger(data.targetCount) || data.targetCount < 1 || data.targetCount > 100_000 ||
         !Array.isArray(data.countIssueTypes) || !["message", "voucher"].includes(data.rewardType) || typeof data.active !== "boolean") return false;
 
@@ -591,9 +603,26 @@ function validProfileUpdate(userId, before, after, user, admin) {
     if (changed.includes("bottomNavigation") && typeof after.bottomNavigation !== "boolean") return false;
     if (changed.includes("bottomNavigationItems") && (!validBottomNavigationItems(after.bottomNavigationItems) || after.bottomNavigationItems.some(item => ["event-requests", "admin-panel"].includes(item)))) return false;
     if (changed.includes("design") && !DESIGNS.has(after.design)) return false;
+    if (changed.includes("logoDesign") && !BRAND_DESIGNS.has(after.logoDesign)) return false;
+    if (changed.includes("logoAchievementId") && after.logoAchievementId !== null &&
+        (typeof after.logoAchievementId !== "string" || !ACHIEVEMENT_ID_PATTERN.test(after.logoAchievementId))) return false;
     if (changed.includes("photoURL") && !validProfileImageUrl(after.photoURL)) return false;
     if (changed.includes("avatarConfig") && after.avatarConfig !== null && !isValidProfileAvatarConfig(after.avatarConfig)) return false;
     return true;
+}
+
+async function userHasAchievementAsset(store, userId, achievementId, type) {
+    if (typeof achievementId !== "string" || !ACHIEVEMENT_ID_PATTERN.test(achievementId)) return false;
+    const awards = await store.query("userAchievements", {
+        filters: [
+            { field: "userId", op: "==", value: userId },
+            { field: "achievementId", op: "==", value: achievementId }
+        ],
+        limit: 1
+    });
+    if (!awards.documents.length) return false;
+    const achievement = await store.get(`achievements/${achievementId}`);
+    return Boolean(isValidAchievementRewardAsset(achievement?.data?.rewardAsset) && achievement.data.rewardAsset.type === type);
 }
 
 export async function authorizePortalWrite(store, user, write, before, writes = [], admins = new Map()) {
@@ -612,7 +641,13 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
             return parts[1] === user.uid && validProfileCreate(data) && voucherWrite?.data?.status === "available" &&
                 validRegistrationVoucher(voucherWrite.data, user.uid) || deny();
         }
-        return validProfileUpdate(parts[1], before.data, data, user, admin) || deny();
+        if (!validProfileUpdate(parts[1], before.data, data, user, admin)) return deny();
+        if (!admin) {
+            const avatarPartId = data.avatarConfig?.achievementPartId;
+            if (avatarPartId && !(await userHasAchievementAsset(store, user.uid, avatarPartId, "avatarPart"))) return deny();
+            if (data.logoAchievementId && !(await userHasAchievementAsset(store, user.uid, data.logoAchievementId, "appIcon"))) return deny();
+        }
+        return true;
     }
 
     if (root === "users" && parts.length === 4 && parts[2] === "chatReads") {

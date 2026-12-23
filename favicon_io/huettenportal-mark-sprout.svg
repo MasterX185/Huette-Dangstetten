@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Keimling</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M256 402V224m0 72c-77 0-125-42-125-105 77 0 125 42 125 105Zm0-43c0-75 46-122 126-122 0 75-46 122-126 122Z" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="19"/>
+  <path d="M178 410h156" stroke="#e7c889" stroke-linecap="round" stroke-width="16"/>
+</svg>

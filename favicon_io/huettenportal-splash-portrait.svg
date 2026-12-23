@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1620" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <pattern id="contours" width="240" height="180" patternUnits="userSpaceOnUse">
+      <path d="M-30 118c46-60 105 53 160-5s96-42 145-8M-30 144c48-55 103 50 158-3s99-37 147-6" fill="none" stroke="#17382f" stroke-opacity=".055" stroke-width="2"/>
+    </pattern>
+    <linearGradient id="map" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#245344"/>
+      <stop offset="1" stop-color="#132e27"/>
+    </linearGradient>
+  </defs>
+  <path fill="#f2ebdd" d="M0 0h1080v1620H0z"/>
+  <path fill="url(#contours)" d="M0 0h1080v1620H0z"/>
+  <path d="M92 126h18m-9-9v18" stroke="#b77b35" stroke-linecap="round" stroke-width="4"/>
+  <text x="142" y="135" fill="#17382f" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="700" letter-spacing="5">HÜTTENPORTAL</text>
+  <text x="142" y="173" fill="#b77b35" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" letter-spacing="6">DANGSTETTEN</text>
+  <rect x="82" y="280" width="916" height="700" rx="48" fill="url(#map)"/>
+  <g fill="none" stroke="#f5e9cf" stroke-opacity=".13" stroke-width="3">
+    <path d="M116 436c137-128 259 87 416-25s261-100 404 16"/>
+    <path d="M111 475c140-119 258 82 415-24s264-91 411 21"/>
+    <path d="M115 782c127-112 246 82 394-11s278-85 426 15"/>
+    <path d="M112 824c128-104 245 75 391-11s278-76 424 14"/>
+  </g>
+  <path d="M256 846c56-68 146-24 150-111 2-46-73-54-43-103 29-48 114-24 153-71 22-26 13-65-5-91" fill="none" stroke="#e7c889" stroke-linecap="round" stroke-width="11" stroke-dasharray="1 24"/>
+  <path d="m389 558 127-148 77 91 61-70 118 127H389Z" fill="#668b70"/>
+  <path d="m516 410 42 51-38-13-28 19Z" fill="#f5e9cf"/>
+  <circle cx="511" cy="471" r="18" fill="#e7c889" stroke="#f5e9cf" stroke-width="7"/>
+  <circle cx="256" cy="846" r="13" fill="#f5e9cf" stroke="#e7c889" stroke-width="6"/>
+  <text x="540" y="1125" fill="#b77b35" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" letter-spacing="6" text-anchor="middle">DEIN PLATZ IM GRÜNEN</text>
+  <text x="540" y="1200" fill="#17382f" font-family="Arial, Helvetica, sans-serif" font-size="55" font-weight="700" letter-spacing="1" text-anchor="middle">HüttenPortal</text>
+  <path d="M450 1250h180" stroke="#b77b35" stroke-width="3"/>
+  <text x="540" y="1310" fill="#426655" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="600" letter-spacing="4" text-anchor="middle">ZUSAMMEN. AUF DER HÜTTE.</text>
+  <text x="540" y="1500" fill="#17382f" fill-opacity=".55" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" letter-spacing="5" text-anchor="middle">WEGWEISER · GEMEINSCHAFT · NATUR</text>
+</svg>

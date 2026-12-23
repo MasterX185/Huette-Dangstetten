@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Wegpunkt</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M256 82c-84 0-143 63-143 141 0 102 143 207 143 207s143-105 143-207c0-78-59-141-143-141Z" fill="#e7c889"/>
+  <circle cx="256" cy="223" r="50" fill="#17382f"/>
+</svg>

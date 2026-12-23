@@ -18,5 +18,9 @@
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">#F2EBDD</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash_animation</item>
+        <item name="windowSplashScreenAnimationDuration">1900</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

@@ -1,3 +1,5 @@
+import { renderAchievementArtPaths } from './image-worker/src/achievement-art.js';
+
 const LEGACY_COLORS = Object.freeze({
     skinTone: Object.freeze({ fair: '#f5d6bd', warm: '#e2b392', olive: '#bf8967', deep: '#8a5a43', dark: '#59382f' }),
     hairColor: Object.freeze({ black: '#29242a', brown: '#59392e', blonde: '#d9ad47', auburn: '#a94e37', silver: '#aeb8c6' }),
@@ -17,7 +19,7 @@ const REQUIRED_AVATAR_FIELDS = Object.freeze([
 ]);
 const AVATAR_FIELDS = Object.freeze([
     ...REQUIRED_AVATAR_FIELDS, ...COLOR_FIELDS, 'eyeStyle', 'facialHair', 'clothingStyle', 'faceShape',
-    'eyebrowStyle', 'noseStyle', 'mouthStyle'
+    'eyebrowStyle', 'noseStyle', 'mouthStyle', 'achievementPartId'
 ]);
 
 function parseHexColor(color) {
@@ -150,7 +152,8 @@ export const DEFAULT_PROFILE_AVATAR = Object.freeze({
     faceShape: 'oval',
     eyebrowStyle: 'natural',
     noseStyle: 'soft',
-    mouthStyle: 'smile'
+    mouthStyle: 'smile',
+    achievementPartId: ''
 });
 
 export function shouldSyncProfileAvatarControls(isDirty, currentProfileId, nextProfileId, editorConfig, lastSyncedConfig) {
@@ -174,9 +177,11 @@ export function isValidProfileAvatarConfig(config) {
     if (keys.length < REQUIRED_AVATAR_FIELDS.length || keys.length > AVATAR_FIELDS.length ||
         REQUIRED_AVATAR_FIELDS.some(field => !Object.hasOwn(config, field)) ||
         keys.some(field => !AVATAR_FIELDS.includes(field))) return false;
-    return keys.every(field => COLOR_FIELDS.includes(field)
-        ? isValidColorValue(field, config[field])
-        : AVATAR_OPTION_VALUES[field]?.has(config[field]));
+    return keys.every(field => field === 'achievementPartId'
+        ? config[field] === '' || (typeof config[field] === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(config[field]))
+        : COLOR_FIELDS.includes(field)
+            ? isValidColorValue(field, config[field])
+            : AVATAR_OPTION_VALUES[field]?.has(config[field]));
 }
 
 export function normalizeProfileAvatarConfig(config) {
@@ -333,7 +338,7 @@ function renderAccessory(style, color) {
     return accessories[style] || '';
 }
 
-export function renderProfileAvatar(config) {
+export function renderProfileAvatar(config, achievementPart = null) {
     const avatar = normalizeProfileAvatarConfig(config);
     const skin = avatar.skinTone;
     const hair = avatar.hairColor;
@@ -350,6 +355,7 @@ export function renderProfileAvatar(config) {
     const clothingMarkup = renderClothing(avatar.clothingStyle, outfit);
     const facialHairMarkup = renderFacialHair(avatar.facialHair, facialHair);
     const accessoryMarkup = renderAccessory(avatar.accessory, accessory);
+    const achievementPartMarkup = renderAchievementArtPaths(achievementPart);
     const noseMarkup = {
         soft: `<path d="M60 58l-2 8h4" fill="none" stroke="${nose}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
         button: `<path d="M57 64q3 3 6 0" fill="none" stroke="${nose}" stroke-width="2.2" stroke-linecap="round"/>`,
@@ -367,5 +373,5 @@ export function renderProfileAvatar(config) {
         pout: `<path d="M55 72q5-4 10 0-5 5-10 0z" fill="${mouth}"/>`
     }[avatar.mouthStyle];
 
-    return `<svg class="profile-avatar-art" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Personalisierter Avatar" focusable="false"><circle cx="60" cy="60" r="60" fill="${background}"/>${clothingMarkup}<path d="M50 76h20v19H50z" fill="${skin}"/>${hairBehind}<ellipse cx="34" cy="57" rx="6" ry="9" fill="${skin}"/><ellipse cx="86" cy="57" rx="6" ry="9" fill="${skin}"/>${renderFace(avatar.faceShape, skin)}${hairstyleMarkup}${renderEyebrows(avatar.eyebrowStyle, eyebrows)}${renderEyes(avatar.eyeStyle, eyes)}${noseMarkup}${facialHairMarkup}${mouthMarkup}${accessoryMarkup}</svg>`;
+    return `<svg class="profile-avatar-art" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Personalisierter Avatar" focusable="false"><circle cx="60" cy="60" r="60" fill="${background}"/>${clothingMarkup}<path d="M50 76h20v19H50z" fill="${skin}"/>${hairBehind}<ellipse cx="34" cy="57" rx="6" ry="9" fill="${skin}"/><ellipse cx="86" cy="57" rx="6" ry="9" fill="${skin}"/>${renderFace(avatar.faceShape, skin)}${hairstyleMarkup}${renderEyebrows(avatar.eyebrowStyle, eyebrows)}${renderEyes(avatar.eyeStyle, eyes)}${noseMarkup}${facialHairMarkup}${mouthMarkup}${accessoryMarkup}${achievementPartMarkup}</svg>`;
 }

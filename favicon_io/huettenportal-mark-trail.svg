@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Wanderpfad</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M104 415c77-63 7-102 75-151 45-33 113-19 118-81 2-29-9-48-28-67" fill="none" stroke="#e7c889" stroke-dasharray="1 29" stroke-linecap="round" stroke-width="19"/>
+  <path d="m174 286 82-70 82 70" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="18"/>
+  <path d="M195 281v99h122v-99l-61-51Z" fill="#f5e9cf"/>
+  <path d="M244 380v-46a17 17 0 0 1 34 0v46Z" fill="#17382f"/>
+  <circle cx="104" cy="415" r="17" fill="#e7c889"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">HüttenPortal Dangstetten – Bergblick</title>
+  <rect width="512" height="512" rx="112" fill="#17382f"/>
+  <circle cx="370" cy="134" r="34" fill="#e7c889"/>
+  <path d="m63 326 113-153 84 108 59-77 130 175H63z" fill="#668b70"/>
+  <path d="m176 173 43 55-32-12-24 19zM319 204l39 52-28-12-27 21z" fill="#f5e9cf"/>
+  <path d="m160 328 96-81 96 81" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="22"/>
+  <path d="M184 309v78h144v-78" fill="#f5e9cf"/>
+  <path d="M235 387v-48a21 21 0 0 1 42 0v48" fill="#17382f"/>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Gipfelflagge</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="m95 370 159-222 164 222H95Z" fill="#668b70"/>
+  <path d="m254 148 45 61-42-17-31 22Z" fill="#f5e9cf"/>
+  <path d="M256 145v-59l65 22-65 22" fill="none" stroke="#e7c889" stroke-linecap="round" stroke-linejoin="round" stroke-width="17"/>
+</svg>

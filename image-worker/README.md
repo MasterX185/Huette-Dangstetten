@@ -1,5 +1,9 @@
 # HüttenPortal Worker
 
+## KI-Grafikbelohnungen
+
+Admins können über den Firebase-authentifizierten Endpunkt `/ai/achievement-art` ein App-Zeichen oder ein Avatar-Element für eine Auszeichnung entwerfen lassen. Der Worker validiert die Antwort als begrenzte SVG-Pfadgrafik, bevor sie als Auszeichnungsbelohnung gespeichert wird; Mitglieder können das Motiv erst nach dem Erhalt der Auszeichnung im Avatar beziehungsweise in ihrer Hüttenmotiv-Auswahl verwenden. Die Erstellung verwendet das bereits serverseitig konfigurierte `GEMINI_API_KEY` und ist ausschließlich für Admins freigegeben.
+
 Der Worker verwendet Neon Object Storage für Profilbilder und -avatare, Blog-, Gutschein- und Auszeichnungsbilder sowie statische Grafiken. Backblaze B2 über die S3-kompatible API speichert Chatmedien, Galerie- und Hüttenfestbilder, Eventdateien und Videos. Videos gehen unabhängig von der Upload-Kategorie immer zu B2. Die vollständige Zuordnung steht unter [Medienablage](MEDIA-STORAGE.md#speicherzuordnung). Die aktuelle `wrangler.toml` setzt `MEDIA_STORAGE_ENABLED = "true"`; dies bestätigt nicht den Zustand eines bereits deployten Workers oder dessen Secrets. Fehlende Medienmetadaten können vorübergehend auf GitHub zurückfallen. Der private GitHub-Fotospeicher wird erst nach abgeschlossener Inventur und Verifikation entbehrlich; alte ImgBB-Referenzen werden nicht automatisch migriert. E-Mail-Aufträge werden getrennt im privaten Repository `MasterX185/huette-dangstetten-email` archiviert. GitHub Actions versendet sie dort per SMTP. Einladungstermine werden über die Google Calendar API in den gemeinsamen Hüttenfest-Kalender geschrieben. Zugangsdaten bleiben serverseitig im Worker bzw. in GitHub Actions.
 
 ## Einrichtung

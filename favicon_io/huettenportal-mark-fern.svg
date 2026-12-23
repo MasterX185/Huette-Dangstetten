@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Farn</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M167 391c77-64 132-151 178-274" fill="none" stroke="#e7c889" stroke-linecap="round" stroke-width="18"/>
+  <path d="m220 342-75-3 37 50m79-106-78-11 45 52m76-108-79-11 47 50m71-103-72-9 43 48" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="17"/>
+</svg>

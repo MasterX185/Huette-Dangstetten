@@ -113,6 +113,27 @@ test('prompts native installs and starts download only after user confirmation',
     assert.equal(requestedUrl, latestRelease.assets[0].browser_download_url);
 });
 
+test('uses the Android native release lookup when available instead of WebView fetch', async () => {
+    let fetched = false;
+    let requestedUrl = '';
+    const result = await checkForNativeAppUpdate({
+        installedVersion: '6.2.1',
+        isNative: true,
+        getNativeRelease: async () => ({
+            version: '7.0.0',
+            downloadUrl: 'https://github.com/MasterX185/Huette-Dangstetten/releases/download/7.0.0/HuettenPortal.apk'
+        }),
+        fetchImpl: async () => { fetched = true; throw new Error('WebView-Netzwerk sollte hier nicht verwendet werden.'); },
+        confirmUpdate: async () => true,
+        installUpdate: async url => { requestedUrl = url; }
+    });
+
+    assert.equal(fetched, false);
+    assert.equal(result.version, '7.0.0');
+    assert.equal(result.downloadStarted, true);
+    assert.equal(requestedUrl.endsWith('/7.0.0/HuettenPortal.apk'), true);
+});
+
 test('falls back to the stable APK URL in the native app when GitHub release metadata cannot be fetched', async () => {
     let requestedUrl = '';
     let prompt = '';

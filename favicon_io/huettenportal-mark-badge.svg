@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Hüttenabzeichen</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <circle cx="256" cy="256" r="174" fill="none" stroke="#e7c889" stroke-width="12"/>
+  <circle cx="256" cy="256" r="151" fill="#668b70"/>
+  <path d="m152 269 104-89 104 89" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="20"/>
+  <path d="M178 262v105h156V262l-78-66Z" fill="#f5e9cf"/>
+  <path d="M238 367v-56a18 18 0 0 1 36 0v56Z" fill="#17382f"/>
+  <circle cx="256" cy="130" r="8" fill="#e7c889"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Alpenhütte</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="m74 326 113-151 63 81 48-61 140 131H74Z" fill="#668b70"/>
+  <path d="m187 175 34 43-27-10-22 15Zm111 20 29 36-25-9-21 14Z" fill="#f5e9cf"/>
+  <path d="m174 312 82-70 82 70" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-linejoin="round" stroke-width="18"/>
+  <path d="M195 307v89h122v-89l-61-51Z" fill="#f5e9cf"/>
+  <path d="M244 396v-51a17 17 0 0 1 34 0v51Z" fill="#17382f"/>
+</svg>

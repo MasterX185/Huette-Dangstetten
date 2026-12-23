@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Feuerstelle</title>
+  <rect width="512" height="512" fill="#17382f"/>
+  <path d="M257 111c12 71-52 90-36 161 8 34 36 53 73 49 69-7 96-85 45-150 3 55-32 64-37 86-9-56-56-84-45-146Z" fill="#e7c889"/>
+  <path d="M188 380h136m-112 36h88" fill="none" stroke="#f5e9cf" stroke-linecap="round" stroke-width="18"/>
+</svg>

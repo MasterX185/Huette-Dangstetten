@@ -17,21 +17,13 @@
 </head>
 <body>
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
-    <div id="loading-screen" role="status" aria-live="polite">
-        <div class="loading-card">
-            <div class="loading-spinner-wrap">
-                <div class="loading-ring" aria-hidden="true"></div>
-                <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="m3 11 9-8 9 8"/>
-                    <path d="M5 10v10h14V10"/>
-                    <path d="M9 20v-6h6v6"/>
-                </svg>
-            </div>
-            <div>
-                <div class="loading-title">HüttenPortal</div>
-                <div class="loading-subtitle">Verwaltung wird geladen …</div>
-            </div>
-        </div>
+    <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
+        <svg class="app-splash-mark" viewBox="0 0 108 108" aria-hidden="true">
+            <path class="app-splash-ring" pathLength="1" d="M54,12 A42,42 0,1 1,53.9 12" />
+            <path class="app-splash-ridge" pathLength="1" d="M27,62 L43,43 53,54 67,34 83,62" />
+            <path class="app-splash-route" pathLength="1" d="M35,78 C40,72 48,72 49,65 C50,59 44,57 48,52 C52,47 61,50 64,44 L68,35" />
+        </svg>
+        <span class="app-splash-screen-reader-status">Dein HüttenPortal wird vorbereitet …</span>
     </div>
 
     <div class="admin-app-shell">
@@ -396,6 +388,38 @@
                             </div>
                             <small id="achievement-thumbnail-status" class="settings-hint" role="status" aria-live="polite">Das Bild erscheint als Vorschaubild bei der Auszeichnung.</small>
                         </div>
+                        <fieldset class="admin-fieldset achievement-artwork-fieldset">
+                            <legend>KI-Belohnung (optional)</legend>
+                            <p class="settings-hint">Wer diese Auszeichnung erhält, kann das Motiv als Avatar-Element oder Hüttenzeichen verwenden.</p>
+                            <label class="admin-field" for="achievement-art-type">
+                                <span>Grafikart</span>
+                                <select id="achievement-art-type">
+                                    <option value="">Keine Grafikbelohnung</option>
+                                    <option value="avatarPart">Avatar-Element</option>
+                                    <option value="appIcon">App- und Hüttenzeichen</option>
+                                </select>
+                            </label>
+                            <label id="achievement-art-category-field" class="admin-field hidden" for="achievement-art-category">
+                                <span>Art des Avatar-Elements</span>
+                                <select id="achievement-art-category">
+                                    <option value="clothing">Kleidungsstück</option>
+                                    <option value="accessory" selected>Accessoire</option>
+                                    <option value="headwear">Kopfbedeckung</option>
+                                    <option value="badge">Abzeichen</option>
+                                    <option value="other">Sonstiges</option>
+                                </select>
+                            </label>
+                            <label class="admin-field" for="achievement-art-prompt">
+                                <span>Anweisung an die KI</span>
+                                <textarea id="achievement-art-prompt" rows="3" maxlength="500" placeholder="z. B. Ein kleines goldenes Blatt als Wanderabzeichen"></textarea>
+                            </label>
+                            <div class="admin-form-actions">
+                                <button id="generate-achievement-art" type="button" class="admin-secondary-button">Grafik mit KI erstellen</button>
+                                <button id="remove-achievement-art" type="button" class="admin-secondary-button hidden">Grafik entfernen</button>
+                            </div>
+                            <div id="achievement-art-preview" class="achievement-art-preview hidden" aria-live="polite"></div>
+                            <small id="achievement-art-status" class="settings-hint" role="status" aria-live="polite"></small>
+                        </fieldset>
                         <label class="admin-field">
                             <span>Art der Auszeichnung</span>
                             <select id="achievement-goal-type">
