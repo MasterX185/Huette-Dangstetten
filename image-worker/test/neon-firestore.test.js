@@ -15,6 +15,7 @@ import {
     getDoc,
     getDocs,
     getFirestore,
+    getRateLimitRetryDelayMs,
     getSnapshotPollDelayMs,
     increment,
     orderBy,
@@ -35,10 +36,18 @@ const endpoint = "https://worker.example/database";
 
 test("scales snapshot polling with active listeners and honors Retry-After", () => {
     assert.equal(getSnapshotPollDelayMs(1), 5000);
-    assert.equal(getSnapshotPollDelayMs(10), 5000);
-    assert.equal(getSnapshotPollDelayMs(15), 7500);
-    assert.equal(getSnapshotPollDelayMs(50), 25000);
+    assert.equal(getSnapshotPollDelayMs(10), 10000);
+    assert.equal(getSnapshotPollDelayMs(15), 15000);
+    assert.equal(getSnapshotPollDelayMs(50), 50000);
     assert.equal(getSnapshotPollDelayMs(50, 60000), 60000);
+});
+
+test("backs off database reads when a rate-limit response has no Retry-After", () => {
+    assert.equal(getRateLimitRetryDelayMs(17000, 0), 17000);
+    assert.equal(getRateLimitRetryDelayMs(0, 0), 30000);
+    assert.equal(getRateLimitRetryDelayMs(0, 1), 60000);
+    assert.equal(getRateLimitRetryDelayMs(0, 2), 120000);
+    assert.equal(getRateLimitRetryDelayMs(0, 99), 300000);
 });
 
 test("preserves Retry-After on rate-limited database reads", async () => {
@@ -586,6 +595,42 @@ test("keeps queued writes retryable after a server error", async () => {
     }
 });
 
+test("automatically retries queued writes after the server's Retry-After delay", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const scheduledRetries = [];
+    let serverAvailable = false;
+    const restoreFetch = replaceFetch(async () => serverAvailable
+        ? new Response(JSON.stringify({ committed: true }), { status: 200 })
+        : new Response(JSON.stringify({ error: "Zu viele Anfragen" }), {
+            status: 429,
+            headers: { "Retry-After": "17" }
+        }));
+    globalThis.setTimeout = (callback, delay, ...args) => {
+        if (delay === 17000) {
+            scheduledRetries.push(() => callback(...args));
+            return scheduledRetries.length;
+        }
+        return originalSetTimeout(callback, delay, ...args);
+    };
+
+    try {
+        const uid = "retry-rate-limited-user";
+        const db = makeFirestore(uid);
+        await setDoc(doc(db, "users", "retry-me"), { name: "Retry" });
+
+        assert.equal(await syncPendingWrites(db), 0);
+        assert.equal(await getPendingMutationCount(uid), 1);
+        assert.equal(scheduledRetries.length, 1);
+
+        serverAvailable = true;
+        await scheduledRetries[0]();
+        assert.equal(await getPendingMutationCount(uid), 0);
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        restoreFetch();
+    }
+});
+
 test("retries legacy blocked queue entries created by a server error", async () => {
     const restoreFetch = replaceFetch(async () => new Response(JSON.stringify({ committed: true }), { status: 200 }));
 
@@ -615,6 +660,36 @@ test("retries legacy blocked queue entries created by a server error", async () 
         });
 
         assert.equal(await syncPendingWrites(db), 2);
+        assert.equal(await getPendingMutationCount(uid), 0);
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("retries queued writes previously blocked by HTTP 429", async () => {
+    let attempts = 0;
+    const restoreFetch = replaceFetch(async () => {
+        attempts += 1;
+        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+    });
+
+    try {
+        const uid = "retry-legacy-rate-limit-user";
+        const payload = {
+            requestId: "legacy-rate-limit-retry",
+            action: "write",
+            write: { type: "set", path: "users/retry-rate-limit", data: { name: "Retry" } }
+        };
+        await enqueuePendingMutation(uid, payload);
+        await updatePendingMutation(uid, payload.requestId, {
+            status: "blocked",
+            lastStatus: 429,
+            lastError: "Zu viele Anfragen"
+        });
+
+        await syncPendingWrites(makeFirestore(uid));
+
+        assert.equal(attempts, 1);
         assert.equal(await getPendingMutationCount(uid), 0);
     } finally {
         restoreFetch();

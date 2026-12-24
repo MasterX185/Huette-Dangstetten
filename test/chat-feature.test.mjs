@@ -41,12 +41,14 @@ test('accessible rooms preserve global, member-tag, admin-tag and direct-message
 
 test('chat profile links resolve only to known member identities', () => {
     const users = [
-        { id: 'member-1', email: 'member@example.test' },
-        { id: 'member-2', email: 'other@example.test' }
+        { id: 'member-1', email: 'member@example.test', name: 'Alex' },
+        { id: 'member-2', email: 'other@example.test', name: 'Bea' }
     ];
     assert.equal(getChatProfileUid({ senderUid: 'member-1' }, users), 'member-1');
     assert.equal(getChatProfileUid({ senderEmail: 'MEMBER@example.test' }, users), 'member-1');
+    assert.equal(getChatProfileUid({ senderName: 'Alex' }, users), 'member-1');
     assert.equal(getChatProfileUid({ senderUid: 'unknown', senderEmail: 'stranger@example.test' }, users), '');
+    assert.equal(getChatProfileUid({ senderName: 'Alex' }, [...users, { id: 'member-3', name: 'Alex' }]), '');
 });
 
 test('message repository retains current realtime query and pagination contracts', async () => {

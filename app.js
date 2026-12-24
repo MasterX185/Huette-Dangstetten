@@ -866,7 +866,7 @@ let rsvpToastTimeout = null;
 function showRsvpToast(message, variant = 'info') {
     const toast = document.getElementById('rsvp-toast');
     if (!toast) {
-        console.log(`[RSVP ${variant}]:`, message);
+        console.log('RSVP:', { variant, message });
         return;
     }
     clearTimeout(rsvpToastTimeout);
@@ -1498,11 +1498,11 @@ window.openInvitationModal = async (invId) => {
 
     ${isAdmin ? `
     <div class="inv-admin-actions">
-        <button class="inv-admin-btn inv-admin-btn-delete" onclick="window.deleteInvitation('${invId}')">
+        <button class="inv-admin-btn inv-admin-btn-delete" type="button">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
             Löschen
         </button>
-        <button class="inv-admin-btn inv-admin-btn-edit" onclick="window.startEditingInvitation('${invId}')">
+        <button class="inv-admin-btn inv-admin-btn-edit" type="button">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             Bearbeiten &amp; Neu senden
         </button>
@@ -1510,6 +1510,8 @@ window.openInvitationModal = async (invId) => {
 
     document.getElementById('rsvp-yes-btn').onclick = () => window.submitRSVP(invId, 'yes');
     document.getElementById('rsvp-no-btn').onclick = () => window.submitRSVP(invId, 'no');
+    contentBox.querySelector('.inv-admin-btn-delete')?.addEventListener('click', () => window.deleteInvitation(invId));
+    contentBox.querySelector('.inv-admin-btn-edit')?.addEventListener('click', () => window.startEditingInvitation(invId));
 
     modal.classList.remove('hidden');
 
@@ -6556,20 +6558,31 @@ function renderAdminTemplates() {
     const container = document.getElementById('saved-templates-management-list');
     if (!container) return;
     if (!templatesList.length) {
-        container.innerHTML = '<span style="font-size:0.8rem; color:var(--text-muted); font-style:italic;">Keine gespeicherten Vorlagen vorhanden.</span>';
+        const emptyState = document.createElement('span');
+        emptyState.style.cssText = 'font-size:0.8rem; color:var(--text-muted); font-style:italic;';
+        emptyState.textContent = 'Keine gespeicherten Vorlagen vorhanden.';
+        container.replaceChildren(emptyState);
         return;
     }
-    container.innerHTML = '';
+    container.replaceChildren();
     templatesList.forEach(tpl => {
         const item = document.createElement('div');
         item.style.cssText = 'display:flex; justify-content:space-between; align-items:center; padding:10px 14px; background:var(--surface-container); border:1px solid var(--border); border-radius:12px; margin-bottom:6px; gap:12px;';
-        item.innerHTML = `
-            <div style="min-width:0; flex:1;">
-                <strong style="font-size:0.9rem; color:var(--text); display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${escapeHtml(tpl.name)}</strong>
-                <div style="font-size:0.78rem; color:var(--text-muted); text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-top:2px;">${escapeHtml(tpl.subject || 'Kein Betreff')}</div>
-            </div>
-            <button class="small-btn delete-btn" onclick="window.deleteTemplate('${tpl.id}')" style="padding:6px 12px; font-size:0.78rem; flex-shrink:0;">Löschen</button>
-        `;
+        const details = document.createElement('div');
+        details.style.cssText = 'min-width:0; flex:1;';
+        const name = document.createElement('strong');
+        name.style.cssText = 'font-size:0.9rem; color:var(--text); display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;';
+        name.textContent = tpl.name || '';
+        const subject = document.createElement('div');
+        subject.style.cssText = 'font-size:0.78rem; color:var(--text-muted); text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-top:2px;';
+        subject.textContent = tpl.subject || 'Kein Betreff';
+        details.append(name, subject);
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'small-btn delete-btn';
+        deleteButton.style.cssText = 'padding:6px 12px; font-size:0.78rem; flex-shrink:0;';
+        deleteButton.textContent = 'Löschen';
+        deleteButton.addEventListener('click', () => window.deleteTemplate(tpl.id));
+        item.append(details, deleteButton);
         container.appendChild(item);
     });
 }
@@ -8455,7 +8468,12 @@ if (createTagBtn) {
 function renderAdminTags() {
     const container = document.getElementById('admin-tags-list');
     if (!container) return;
-    container.innerHTML = tagsList.length === 0 ? '<em>Keine Gruppen erstellt.</em>' : '';
+    container.replaceChildren();
+    if (tagsList.length === 0) {
+        const emptyState = document.createElement('em');
+        emptyState.textContent = 'Keine Gruppen erstellt.';
+        container.appendChild(emptyState);
+    }
     tagsList.forEach(t => {
         const div = document.createElement('div');
         div.className = 'card';
@@ -8464,10 +8482,14 @@ function renderAdminTags() {
         div.style.display = 'flex';
         div.style.justifyContent = 'space-between';
         div.style.alignItems = 'center';
-        div.innerHTML = `
-        <span class="tag-badge">${escapeHtml(t.name)}</span>
-        <button class="small-btn delete-btn" onclick="window.deleteTag('${t.id}', '${t.name}')">Gruppe löschen</button>
-        `;
+        const badge = document.createElement('span');
+        badge.className = 'tag-badge';
+        badge.textContent = t.name || '';
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'small-btn delete-btn';
+        deleteButton.textContent = 'Gruppe löschen';
+        deleteButton.addEventListener('click', () => window.deleteTag(t.id, t.name));
+        div.append(badge, deleteButton);
         container.appendChild(div);
     });
 }
@@ -8514,7 +8536,12 @@ function loadLocations() {
 
         const managementContainer = document.getElementById('saved-locations-management-list');
         if (managementContainer) {
-            managementContainer.innerHTML = savedLocations.length === 0 ? '<em>Keine gespeicherten Orte.</em>' : '';
+            managementContainer.replaceChildren();
+            if (savedLocations.length === 0) {
+                const emptyState = document.createElement('em');
+                emptyState.textContent = 'Keine gespeicherten Orte.';
+                managementContainer.appendChild(emptyState);
+            }
             savedLocations.forEach(loc => {
                 const itemDiv = document.createElement('div');
                 itemDiv.className = 'card';
@@ -8523,13 +8550,26 @@ function loadLocations() {
                 itemDiv.style.alignItems = 'center';
                 itemDiv.style.padding = '10px 14px';
                 itemDiv.style.marginBottom = '6px';
-                itemDiv.innerHTML = `
-                <div style="font-size:0.9rem; display:flex; align-items:center; gap:6px;">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                <strong>${escapeHtml(loc.name)}</strong>
-                </div>
-                <button class="small-btn delete-btn" onclick="window.deleteLocation('${loc.id}')">Löschen</button>
-                `;
+                const details = document.createElement('div');
+                details.style.cssText = 'font-size:0.9rem; display:flex; align-items:center; gap:6px;';
+                const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                icon.setAttribute('class', 'icon');
+                icon.setAttribute('viewBox', '0 0 24 24');
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                path.setAttribute('d', 'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z');
+                const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+                circle.setAttribute('cx', '12');
+                circle.setAttribute('cy', '10');
+                circle.setAttribute('r', '3');
+                icon.append(path, circle);
+                const name = document.createElement('strong');
+                name.textContent = loc.name || '';
+                details.append(icon, name);
+                const deleteButton = document.createElement('button');
+                deleteButton.className = 'small-btn delete-btn';
+                deleteButton.textContent = 'Löschen';
+                deleteButton.addEventListener('click', () => window.deleteLocation(loc.id));
+                itemDiv.append(details, deleteButton);
                 managementContainer.appendChild(itemDiv);
             });
         }
@@ -9674,7 +9714,7 @@ function renderHomeOverview() {
                     <span>${escapeHtml(invitation.subject || 'Einladung')}<small>${date ? escapeHtml(formatOverviewDate(date)) : 'Termin ohne Datum'}</small></span>
                     <span aria-hidden="true">›</span>
                 </button>`).join('')
-            : `<span class="home-overview-empty">${homeInvitationError || 'Keine unbeantworteten Einladungen.'}</span>`;
+            : `<span class="home-overview-empty">${escapeHtml(homeInvitationError || 'Keine unbeantworteten Einladungen.')}</span>`;
     }
 
     const upcomingList = document.getElementById('home-upcoming-list');
@@ -9740,30 +9780,55 @@ function renderAdminUsers() {
     if (!currentUserData || currentUserData.role !== 'admin') return;
     const container = document.getElementById('admin-user-list');
     if (!container) return;
-    container.innerHTML = '';
+    container.replaceChildren();
     usersList.forEach(u => {
-        let tagsCheckboxes = '<div class="admin-tag-assignment" style="margin: 6px 0; font-size:0.8rem;"><strong>Gruppen zuweisen:</strong><div class="admin-tag-options">';
-        tagsList.forEach(t => {
-            const hasTag = u.tags && u.tags.includes(t.name);
-            tagsCheckboxes += `<label class="admin-tag-option">
-            <input type="checkbox" ${hasTag ? 'checked' : ''} onchange="window.toggleUserTag('${u.id}', '${t.name}', this.checked)"> ${escapeHtml(t.name)}
-            </label>`;
-        });
-        tagsCheckboxes += '</div></div>';
-
         const div = document.createElement('div');
         div.className = 'card';
         div.style.padding = '12px';
         div.style.marginBottom = '8px';
-        div.innerHTML = `
-        ${renderUserProfileBadge(u, { maxTags: 4, showEmail: true })}
-        <div style="font-size:0.8rem; margin-top:4px; color:var(--text-muted);">Rolle: ${escapeHtml(u.role)}</div>
-        ${tagsCheckboxes}
-        <div style="margin-top:6px; display:flex; gap:6px;">
-        <button class="small-btn btn-secondary" onclick="window.toggleUserRole('${u.id}', '${u.role}')">Rolle ändern</button>
-        <button class="small-btn delete-btn" onclick="window.deleteUserDoc('${u.id}')">Nutzer löschen</button>
-        </div>
-        `;
+
+        const badge = document.createElement('div');
+        badge.innerHTML = renderUserProfileBadge(u, { maxTags: 4, showEmail: true });
+        div.appendChild(badge);
+
+        const role = document.createElement('div');
+        role.style.cssText = 'font-size:0.8rem; margin-top:4px; color:var(--text-muted);';
+        role.textContent = `Rolle: ${u.role || ''}`;
+        div.appendChild(role);
+
+        const tagAssignment = document.createElement('div');
+        tagAssignment.className = 'admin-tag-assignment';
+        tagAssignment.style.cssText = 'margin: 6px 0; font-size:0.8rem;';
+        const tagHeading = document.createElement('strong');
+        tagHeading.textContent = 'Gruppen zuweisen:';
+        const tagOptions = document.createElement('div');
+        tagOptions.className = 'admin-tag-options';
+        tagAssignment.append(tagHeading, tagOptions);
+        tagsList.forEach(t => {
+            const hasTag = u.tags && u.tags.includes(t.name);
+            const label = document.createElement('label');
+            label.className = 'admin-tag-option';
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = Boolean(hasTag);
+            checkbox.addEventListener('change', () => window.toggleUserTag(u.id, t.name, checkbox.checked));
+            label.append(checkbox, document.createTextNode(` ${t.name || ''}`));
+            tagOptions.appendChild(label);
+        });
+        div.appendChild(tagAssignment);
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'margin-top:6px; display:flex; gap:6px;';
+        const roleButton = document.createElement('button');
+        roleButton.className = 'small-btn btn-secondary';
+        roleButton.textContent = 'Rolle ändern';
+        roleButton.addEventListener('click', () => window.toggleUserRole(u.id, u.role));
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'small-btn delete-btn';
+        deleteButton.textContent = 'Nutzer löschen';
+        deleteButton.addEventListener('click', () => window.deleteUserDoc(u.id));
+        actions.append(roleButton, deleteButton);
+        div.appendChild(actions);
         container.appendChild(div);
     });
 }

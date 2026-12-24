@@ -20,8 +20,12 @@ import {
 
 const DEFAULT_DATABASE_ENDPOINT = "https://huettenportal-image-worker.j-s-schulze.workers.dev/database";
 const POLL_INTERVAL_MS = 5000;
-const SNAPSHOT_REQUESTS_PER_MINUTE = 120;
+const SNAPSHOT_REQUESTS_PER_MINUTE = 60;
+const DEFAULT_RATE_LIMIT_RETRY_MS = 30_000;
+const MAX_RATE_LIMIT_RETRY_MS = 300_000;
 const pendingSyncUids = new Set();
+const pendingWriteRetryTimers = new Map();
+const pendingWriteRetryCounts = new Map();
 const knownFirestoreByUid = new Map();
 const activeSnapshotCacheKeys = new Map();
 const portalWriteEvents = new EventTarget();
@@ -33,6 +37,13 @@ export function getSnapshotPollDelayMs(activeSubscriptions, retryAfterMs = 0) {
     const retryDelay = Number.isFinite(retryAfterMs) ? Math.max(0, retryAfterMs) : 0;
     const budgetDelay = Math.ceil(subscriptionCount * 60_000 / SNAPSHOT_REQUESTS_PER_MINUTE);
     return Math.max(POLL_INTERVAL_MS, budgetDelay, retryDelay);
+}
+
+export function getRateLimitRetryDelayMs(retryAfterMs, retryCount = 0) {
+    const retryDelay = Number.isFinite(retryAfterMs) ? Math.max(0, retryAfterMs) : 0;
+    if (retryDelay > 0) return retryDelay;
+    const attempts = Number.isSafeInteger(retryCount) ? Math.min(Math.max(0, retryCount), 4) : 0;
+    return Math.min(MAX_RATE_LIMIT_RETRY_MS, DEFAULT_RATE_LIMIT_RETRY_MS * 2 ** attempts);
 }
 
 class NeonTimestamp {
@@ -279,7 +290,14 @@ export async function syncPendingWrites(firestore) {
     if (!uid || pendingSyncUids.has(uid)) return 0;
     pendingSyncUids.add(uid);
     knownFirestoreByUid.set(uid, config);
+    const retryTimer = pendingWriteRetryTimers.get(uid);
+    if (retryTimer) {
+        clearTimeout(retryTimer);
+        pendingWriteRetryTimers.delete(uid);
+    }
     let synced = 0;
+    let shouldRetry = false;
+    let retryAfterMs = 0;
     try {
         const completedInBackground = await getNativeCompletedRequests(uid).catch(() => []);
         const acknowledgedRequestIds = [];
@@ -302,6 +320,7 @@ export async function syncPendingWrites(firestore) {
         for (const mutation of pending) {
             const retryableBlocked = mutation.status === "blocked" && (
                 mutation.lastStatus >= 500 ||
+                [408, 429].includes(mutation.lastStatus) ||
                 mutation.lastError === "Datenbankanfrage fehlgeschlagen" ||
                 /\(HTTP 5\d\d\)/.test(mutation.lastError || "") ||
                 mutation.lastError?.includes("0007_offline_mutation_receipts.sql")
@@ -336,15 +355,34 @@ export async function syncPendingWrites(firestore) {
                     lastStatus: Number.isInteger(error?.status) ? error.status : null
                 });
                 if (blocked) dispatchPortalEvent("portal:write-blocked", { uid, requestId: mutation.requestId, error: error.message });
+                else {
+                    shouldRetry = true;
+                    retryAfterMs = Number(error?.retryAfterMs) || 0;
+                }
                 break;
             }
         }
     } finally {
         pendingSyncUids.delete(uid);
+        const pendingCount = await getPendingMutationCount(uid);
         dispatchPortalEvent("portal:pending-write-count", {
             uid,
-            count: await getPendingMutationCount(uid)
+            count: pendingCount
         });
+        if (pendingCount === 0) {
+            pendingWriteRetryCounts.delete(uid);
+        } else if (shouldRetry && globalThis.navigator?.onLine !== false) {
+            const retryCount = pendingWriteRetryCounts.get(uid) || 0;
+            const delay = getRateLimitRetryDelayMs(retryAfterMs, retryCount);
+            pendingWriteRetryCounts.set(uid, retryCount + 1);
+            const timer = setTimeout(() => {
+                pendingWriteRetryTimers.delete(uid);
+                return syncPendingWrites(config).catch(error => {
+                    console.warn("Erneuter Synchronisierungsversuch fehlgeschlagen:", error);
+                });
+            }, delay);
+            pendingWriteRetryTimers.set(uid, timer);
+        }
     }
     if (synced) dispatchReadStatus("portal:server-data");
     return synced;
@@ -784,6 +822,8 @@ export function onSnapshot(referenceValue, next, error) {
     let readAgain = false;
     let pollTimer = null;
     let retryAfterMs = 0;
+    let rateLimitRetryCount = 0;
+    let rateLimitRetryAt = 0;
     const cacheKey = snapshotCacheKey(referenceValue);
     activeSnapshotCacheKeys.set(cacheKey, (activeSnapshotCacheKeys.get(cacheKey) || 0) + 1);
 
@@ -793,8 +833,27 @@ export function onSnapshot(referenceValue, next, error) {
         else activeSnapshotCacheKeys.delete(cacheKey);
     };
 
+    const activeSubscriptionCount = () =>
+        [...activeSnapshotCacheKeys.values()].reduce((total, count) => total + count, 0);
+
+    const scheduleRead = delayMs => {
+        if (!active) return;
+        if (pollTimer !== null) clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => {
+            pollTimer = null;
+            void read();
+        }, Math.max(0, delayMs));
+    };
+
     const onLocalWrite = event => {
         if (!active || !writeAffectsSnapshot(referenceValue, event.detail?.paths)) return;
+        const cooldownRemaining = rateLimitRetryAt - Date.now();
+        if (cooldownRemaining > 0) {
+            if (pollTimer === null) {
+                scheduleRead(getSnapshotPollDelayMs(activeSubscriptionCount(), cooldownRemaining));
+            }
+            return;
+        }
         if (pollTimer !== null) clearTimeout(pollTimer);
         pollTimer = null;
         void read();
@@ -816,6 +875,8 @@ export function onSnapshot(referenceValue, next, error) {
                 ? await getDoc(referenceValue)
                 : await getDocs(referenceValue.__neonKind === "collection" ? query(referenceValue) : referenceValue);
             retryAfterMs = 0;
+            rateLimitRetryCount = 0;
+            rateLimitRetryAt = 0;
             const fingerprint = JSON.stringify(snapshot instanceof DocumentSnapshot
                 ? { exists: snapshot.exists(), data: snapshot.data(), revision: snapshot.revision, fromCache: snapshot.metadata.fromCache }
                 : {
@@ -834,7 +895,15 @@ export function onSnapshot(referenceValue, next, error) {
                 next(snapshot);
             }
         } catch (caught) {
-            retryAfterMs = caught?.status === 429 ? Number(caught.retryAfterMs) || 0 : 0;
+            if (caught?.status === 429) {
+                retryAfterMs = getRateLimitRetryDelayMs(caught.retryAfterMs, rateLimitRetryCount);
+                rateLimitRetryCount += 1;
+                rateLimitRetryAt = Date.now() + retryAfterMs;
+            } else {
+                retryAfterMs = 0;
+                rateLimitRetryCount = 0;
+                rateLimitRetryAt = 0;
+            }
             if (active) {
                 const signature = `${caught?.status || ""}:${caught?.code || ""}:${caught?.message || ""}`;
                 if (signature !== lastErrorSignature) {
@@ -854,13 +923,15 @@ export function onSnapshot(referenceValue, next, error) {
         }
         if (active && readAgain) {
             readAgain = false;
-            void read();
-        } else if (active) {
-            const activeSubscriptions = [...activeSnapshotCacheKeys.values()].reduce((total, count) => total + count, 0);
-            pollTimer = setTimeout(() => {
-                pollTimer = null;
+            const cooldownRemaining = rateLimitRetryAt - Date.now();
+            if (cooldownRemaining > 0) {
+                scheduleRead(getSnapshotPollDelayMs(activeSubscriptionCount(), cooldownRemaining));
+            } else {
                 void read();
-            }, getSnapshotPollDelayMs(activeSubscriptions, retryAfterMs));
+            }
+        } else if (active) {
+            const cooldownRemaining = Math.max(retryAfterMs, rateLimitRetryAt - Date.now());
+            scheduleRead(getSnapshotPollDelayMs(activeSubscriptionCount(), cooldownRemaining));
         }
     };
     void read();

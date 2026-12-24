@@ -3,10 +3,17 @@ import { forEachLaterMessageReader, indexReadReceiptsByMessageIndex } from '../r
 export function getChatProfileUid(message, users = []) {
     const senderUid = typeof message?.senderUid === 'string' ? message.senderUid : '';
     const senderEmail = typeof message?.senderEmail === 'string' ? message.senderEmail.toLowerCase() : '';
-    const sender = users.find(user =>
+    let sender = users.find(user =>
         (senderUid && user.id === senderUid) ||
         (senderEmail && typeof user.email === 'string' && user.email.toLowerCase() === senderEmail)
     );
+    if (!sender && typeof message?.senderName === 'string') {
+        const normalizeName = value => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('de-DE');
+        const senderName = normalizeName(message.senderName);
+        const matches = users.filter(user => [user.name, user.displayName]
+            .some(name => typeof name === 'string' && normalizeName(name) === senderName));
+        if (matches.length === 1) sender = matches[0];
+    }
     return typeof sender?.id === 'string' && sender.id ? sender.id : '';
 }
 
