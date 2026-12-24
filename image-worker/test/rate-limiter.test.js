@@ -50,6 +50,46 @@ test("authenticated requests are allowed within limits and return retry time aft
     assert.equal((await limiter.consume(options)).allowed, true);
 });
 
+test("other categories continue to enforce the general limit", async () => {
+    const limiter = createWorkerRateLimiter({ store: createMemoryStore(), now: () => 180_000 });
+    const options = {
+        principal: "uid:database-user",
+        category: "mediaPreviews",
+        env: {
+            RATE_LIMIT_GENERAL_PER_MINUTE: "300",
+            RATE_LIMIT_MEDIA_PREVIEWS_PER_MINUTE: "600",
+            RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET
+        }
+    };
+
+    for (let request = 0; request < 300; request += 1) {
+        assert.equal((await limiter.consume(options)).allowed, true);
+    }
+    const blocked = await limiter.consume(options);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.retryAfter, 60);
+});
+
+test("database requests use their dedicated limit instead of the general cap", async () => {
+    const limiter = createWorkerRateLimiter({ store: createMemoryStore(), now: () => 180_000 });
+    const options = {
+        principal: "uid:database-user",
+        category: "database",
+        env: {
+            RATE_LIMIT_GENERAL_PER_MINUTE: "300",
+            RATE_LIMIT_DATABASE_PER_MINUTE: "600",
+            RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET
+        }
+    };
+
+    for (let request = 0; request < 600; request += 1) {
+        assert.equal((await limiter.consume(options)).allowed, true);
+    }
+    const blocked = await limiter.consume(options);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.retryAfter, 60);
+});
+
 test("parallel requests increment persistent-window counters atomically and enforce the cap", async () => {
     const store = createMemoryStore();
     const limiter = createWorkerRateLimiter({ store, now: () => 180_000 });

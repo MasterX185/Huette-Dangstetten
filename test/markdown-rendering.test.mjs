@@ -1,16 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderMarkdownBlocks } from '../markdown.mjs';
-
-function escapeHtml(value) {
-    return String(value).replace(/[&<>"']/g, character => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;'
-    })[character]);
-}
+import { escapeHtml } from '../src/shared/utilities/markdown-renderer.js';
 
 function formatInline(value) {
     return escapeHtml(value).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
@@ -29,4 +20,9 @@ test('escapes raw HTML in Markdown text and fenced code blocks', () => {
     });
 
     assert.equal(html, '<p>Text &lt;script&gt;alert(1)&lt;/script&gt;</p><pre><code>&lt;img src=x&gt;\n</code></pre>');
+});
+
+test('escapes every HTML metacharacter in one pass', () => {
+    assert.equal(escapeHtml(`&<>"'`), '&amp;&lt;&gt;&quot;&#39;');
+    assert.equal(escapeHtml('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
 });

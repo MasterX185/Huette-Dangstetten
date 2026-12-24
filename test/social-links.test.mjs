@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSocialLinksRepository } from "../src/shared/repositories/social-links-repository.js";
+import { mountHomeHutSocialLinks } from "../src/tabs/home/hut-social-links.js";
 import { isValidSocialLink, normalizeSocialLinks, renderSocialLinksMarkup } from "../src/shared/social-links.js";
 
 test("validates platform domains and requires safe HTTPS URLs", () => {
@@ -47,4 +48,32 @@ test("repository stores hut links separately from member profile links", async (
     assert.equal(calls[0][1].collection, "appConfig");
     assert.equal(calls[1][1].collection, "users");
     await assert.rejects(() => repository.saveMemberLinks("../other", {}), /Ungültige Mitglieder-ID/);
+});
+
+test("home renders the configured hut social links", async () => {
+    const container = {
+        innerHTML: "",
+        textContent: "",
+        replaceChildren() { this.innerHTML = ""; }
+    };
+    const dependencies = {
+        db: {},
+        firestore: {
+            doc: (_db, collection, id) => ({ collection, id }),
+            getDoc: async () => ({
+                exists: () => true,
+                data: () => ({ links: { instagram: "https://instagram.com/huette" } })
+            }),
+            setDoc: async () => {},
+            updateDoc: async () => {}
+        }
+    };
+
+    const unmount = mountHomeHutSocialLinks(container, dependencies);
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.match(container.innerHTML, /Instagram/);
+    assert.match(container.innerHTML, /https:\/\/instagram\.com\/huette/);
+    unmount();
+    assert.equal(container.innerHTML, "");
 });

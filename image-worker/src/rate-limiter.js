@@ -1,7 +1,7 @@
 const RATE_LIMIT_POLICIES = Object.freeze({
     general: { limit: 300, windowSeconds: 60, env: "RATE_LIMIT_GENERAL_PER_MINUTE" },
     authFailures: { limit: 60, windowSeconds: 60, env: "RATE_LIMIT_AUTH_FAILURES_PER_MINUTE" },
-    database: { limit: 180, windowSeconds: 60, env: "RATE_LIMIT_DATABASE_PER_MINUTE" },
+    database: { limit: 600, windowSeconds: 60, env: "RATE_LIMIT_DATABASE_PER_MINUTE" },
     admin: { limit: 90, windowSeconds: 60, env: "RATE_LIMIT_ADMIN_PER_MINUTE" },
     reports: { limit: 20, windowSeconds: 60, env: "RATE_LIMIT_REPORTS_PER_MINUTE" },
     uploads: { limit: 12, windowSeconds: 60, env: "RATE_LIMIT_UPLOADS_PER_MINUTE" },
@@ -85,7 +85,9 @@ export function createWorkerRateLimiter({ store, now = () => Date.now() }) {
             }
             const policies = category === "general"
                 ? [configuredPolicy("general", env)]
-                : [configuredPolicy("general", env), configuredPolicy(category, env)];
+                : category === "database"
+                    ? [configuredPolicy("database", env)]
+                    : [configuredPolicy("general", env), configuredPolicy(category, env)];
             const hashKey = await createHashKey(env?.RATE_LIMIT_HASH_SECRET);
             const currentTime = now();
             const buckets = await Promise.all(policies.map(async policy => {

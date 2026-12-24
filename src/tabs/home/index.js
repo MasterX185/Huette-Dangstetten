@@ -9,4 +9,12 @@ export async function render(container, context = {}) {
         dependencies,
         context
     );
+
+    const { mountHomeHutSocialLinks } = await import('./hut-social-links.js');
+    if (context.signal?.aborted) return;
+    const cleanupSocialLinks = mountHomeHutSocialLinks(
+        document.getElementById('home-hut-social-links'),
+        dependencies
+    );
+    context.registerCleanup?.(cleanupSocialLinks);
 }

@@ -2,7 +2,6 @@ import './media-management.css';
 import { createMediaCacheManager } from '../shared/media/media-cache-manager.js';
 
 const PAGE_SIZE = 25;
-let lastBackblazeInventorySyncAt = 0;
 
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -80,6 +79,7 @@ export function mountAdminMediaManagement({ container, getCurrentUser, workerBas
     let requestId = 0;
     let selectedMediaId = '';
     let b2ContinuationToken = null;
+    let mediaListIsEmpty = false;
 
     function setStatus(message = '', type = '') {
         status.textContent = message;
@@ -119,7 +119,7 @@ export function mountAdminMediaManagement({ container, getCurrentUser, workerBas
 
     function renderList(items) {
         if (!items.length) {
-            list.innerHTML = '<section class="admin-card admin-empty-state">Keine registrierten Dateien passen zu diesen Filtern.</section>';
+            list.innerHTML = '<section class="admin-card admin-empty-state">Keine registrierten Dateien passen zu diesen Filtern. Wenn du Backblaze-Dateien erwartest, nutze oben „Backblaze-Bestand prüfen“.</section>';
             return;
         }
         list.innerHTML = items.map(media => `
@@ -167,7 +167,9 @@ export function mountAdminMediaManagement({ container, getCurrentUser, workerBas
         try {
             const result = await api(`/admin/media?${params}`);
             if (!active || thisRequest !== requestId) return false;
-            renderList(Array.isArray(result.items) ? result.items : []);
+            const items = Array.isArray(result.items) ? result.items : [];
+            mediaListIsEmpty = items.length === 0;
+            renderList(items);
             nextCursor = result.nextCursor || null;
             container.querySelector('#media-management-next').disabled = !nextCursor;
             container.querySelector('#media-management-previous').disabled = pageIndex === 0;
@@ -193,7 +195,6 @@ export function mountAdminMediaManagement({ container, getCurrentUser, workerBas
             });
             if (!active) return;
             b2ContinuationToken = result.nextContinuationToken || null;
-            lastBackblazeInventorySyncAt = Date.now();
             b2SyncButton.textContent = b2ContinuationToken ? 'Weitere B2-Dateien einlesen' : 'Backblaze-Bestand prüfen';
             const scanned = Number(result.scannedCount) || 0;
             const discovered = Number(result.discoveredCount) || 0;
@@ -386,8 +387,9 @@ export function mountAdminMediaManagement({ container, getCurrentUser, workerBas
     details.addEventListener('click', handleAction, { signal: lifetime.signal });
     previewDialog.addEventListener('close', () => previewContent.replaceChildren(), { signal: lifetime.signal });
 
-    void Promise.all([loadStats(), loadPage(null)]);
-    if (Date.now() - lastBackblazeInventorySyncAt > 60_000) void syncBackblazeInventory();
+    void Promise.all([loadStats(), loadPage(null)]).then(([, pageLoaded]) => {
+        if (active && pageLoaded && mediaListIsEmpty) void syncBackblazeInventory();
+    });
     return {
         destroy() {
             if (!active) return;
