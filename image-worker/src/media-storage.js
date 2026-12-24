@@ -2,16 +2,15 @@ import {
     DeleteObjectCommand,
     GetObjectCommand,
     HeadObjectCommand,
+    ListObjectsV2Command,
     PutObjectCommand,
     S3Client
 } from "@aws-sdk/client-s3";
 import { neon } from "@neondatabase/serverless";
 import { DOMParser as WorkerDOMParser } from "@xmldom/xmldom";
 
-const NEON_CATEGORIES = new Set(["profile", "blog", "achievement", "voucher", "static"]);
-const B2_CATEGORIES = new Set(["chat", "album", "event", "video"]);
 const STORAGE_PROVIDERS = new Set(["neon", "b2"]);
-const CATEGORIES = new Set([...NEON_CATEGORIES, ...B2_CATEGORIES]);
+const CATEGORIES = new Set(["profile", "blog", "achievement", "voucher", "static", "chat", "album", "event", "video"]);
 const METADATA_COLUMNS = `id::text, storage_provider, object_key, original_filename, mime_type,
     file_size::bigint, checksum_sha256, owner_uid, category, legacy_path, created_at, updated_at, deleted_at`;
 
@@ -43,6 +42,13 @@ function metadataStore(env) {
             const rows = await sql.query(
                 `SELECT ${METADATA_COLUMNS} FROM media_files WHERE legacy_path = $1`,
                 [legacyPath]
+            );
+            return mapMetadata(rows[0]);
+        },
+        async getFileMetadataById(id) {
+            const rows = await sql.query(
+                `SELECT ${METADATA_COLUMNS} FROM media_files WHERE id = $1::uuid`,
+                [id]
             );
             return mapMetadata(rows[0]);
         },
@@ -178,8 +184,7 @@ function isNotFound(error) {
 
 export function getStorageProvider(category, mimeType = "application/octet-stream") {
     if (!CATEGORIES.has(category)) throw new TypeError("Unbekannte Medienkategorie");
-    if (String(mimeType).toLowerCase().startsWith("video/")) return "b2";
-    return B2_CATEGORIES.has(category) ? "b2" : "neon";
+    return "b2";
 }
 
 export function createObjectKey(category, id, checksumSha256, extension = "") {
@@ -264,9 +269,41 @@ export async function fileExists(env, { provider, key }) {
     }
 }
 
+export async function listBackblazeFiles(env, { continuationToken = null, limit = 1000 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000 ||
+        (continuationToken !== null && (typeof continuationToken !== "string" || continuationToken.length > 2048))) {
+        throw new TypeError("Ungültige Backblaze-Inventarabfrage");
+    }
+    const injected = injectedBackend(env, "b2");
+    if (injected) {
+        if (typeof injected.listFiles !== "function") throw new Error("Der Backblaze-Speicher unterstützt keine Inventarliste");
+        return injected.listFiles({ continuationToken, limit });
+    }
+    const result = await s3Client(env, "b2").send(new ListObjectsV2Command({
+        Bucket: bucketName(env, "b2"),
+        MaxKeys: limit,
+        ...(continuationToken ? { ContinuationToken: continuationToken } : {})
+    }));
+    return {
+        items: (result.Contents || []).map(item => ({
+            key: item.Key,
+            size: item.Size,
+            lastModified: item.LastModified
+        })),
+        nextContinuationToken: result.IsTruncated ? result.NextContinuationToken || null : null
+    };
+}
+
 export async function getFileMetadata(env, legacyPath) {
     assertLegacyPath(legacyPath);
     return metadataStore(env).getFileMetadata(legacyPath);
+}
+
+export async function getFileMetadataById(env, id) {
+    if (typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+        throw new TypeError("Ungültige Medien-ID");
+    }
+    return metadataStore(env).getFileMetadataById(id);
 }
 
 export async function saveFileMetadata(env, metadata) {
@@ -289,6 +326,76 @@ export async function saveFileMetadata(env, metadata) {
 export async function removeFileMetadata(env, legacyPath) {
     assertLegacyPath(legacyPath);
     return metadataStore(env).deleteFileMetadata(legacyPath);
+}
+
+function mediaLifecycleStore(env) {
+    if (env.__MEDIA_LIFECYCLE_STORE) return env.__MEDIA_LIFECYCLE_STORE;
+    if (!env.DATABASE_URL) throw new Error("DATABASE_URL ist im Worker nicht konfiguriert");
+    const sql = neon(env.DATABASE_URL);
+    const mapJob = row => row ? {
+        canonicalPath: row.canonical_path,
+        requestedBy: row.requested_by,
+        scope: row.deletion_scope,
+        status: row.status,
+        attempts: Number(row.attempts),
+        lastError: row.last_error,
+        updatedAt: row.updated_at
+    } : null;
+    return {
+        async getDeletionJob(canonicalPath) {
+            const rows = await sql.query(
+                "SELECT canonical_path, requested_by, deletion_scope, status, attempts, last_error, updated_at FROM media_deletion_jobs WHERE canonical_path = $1",
+                [canonicalPath]
+            );
+            return mapJob(rows[0]);
+        },
+        async beginDeletion(canonicalPath, requestedBy, scope) {
+            const rows = await sql.query(
+                "SELECT canonical_path, requested_by, deletion_scope, status, attempts, last_error, updated_at FROM begin_portal_media_deletion($1, $2, $3)",
+                [canonicalPath, requestedBy, scope]
+            );
+            return mapJob(rows[0]);
+        },
+        async completeDeletion(canonicalPath) {
+            await sql.query(
+                "UPDATE media_deletion_jobs SET status = 'completed', completed_at = COALESCE(completed_at, now()), updated_at = now(), last_error = NULL WHERE canonical_path = $1",
+                [canonicalPath]
+            );
+        },
+        async recordDeletionFailure(canonicalPath, error) {
+            await sql.query(
+                "UPDATE media_deletion_jobs SET attempts = attempts + 1, last_error = $2, updated_at = now() WHERE canonical_path = $1 AND status = 'pending'",
+                [canonicalPath, String(error?.message || error || "Media deletion failed").slice(0, 1000)]
+            );
+        },
+        async listPendingDeletions(limit = 25) {
+            const rows = await sql.query(
+                "SELECT canonical_path, requested_by, deletion_scope, status, attempts, last_error, updated_at FROM media_deletion_jobs WHERE status = 'pending' ORDER BY updated_at ASC LIMIT $1",
+                [limit]
+            );
+            return rows.map(mapJob);
+        }
+    };
+}
+
+export async function getMediaDeletionJob(env, canonicalPath) {
+    return mediaLifecycleStore(env).getDeletionJob(canonicalPath);
+}
+
+export async function beginMediaDeletion(env, canonicalPath, requestedBy, scope) {
+    return mediaLifecycleStore(env).beginDeletion(canonicalPath, requestedBy, scope);
+}
+
+export async function completeMediaDeletion(env, canonicalPath) {
+    return mediaLifecycleStore(env).completeDeletion(canonicalPath);
+}
+
+export async function recordMediaDeletionFailure(env, canonicalPath, error) {
+    return mediaLifecycleStore(env).recordDeletionFailure(canonicalPath, error);
+}
+
+export async function listPendingMediaDeletions(env, limit = 25) {
+    return mediaLifecycleStore(env).listPendingDeletions(limit);
 }
 
 export async function sha256(bytes) {

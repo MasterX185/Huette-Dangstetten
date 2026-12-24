@@ -1,21 +1,22 @@
-# Hybride Medienablage: Neon Object Storage und Backblaze B2
+# Medienablage: Backblaze B2 für neue Uploads
 
 ## Bestand und Rollout-Schutz
 
 - `neon.ts` deklariert den privaten Neon Object Storage Bucket `uploads`; Neon und Backblaze B2 werden über ihre getrennten S3-kompatiblen APIs angesprochen.
 - Backblaze B2 verwendet kein Worker-Binding; alle Speicherzugriffe laufen serverseitig über den AWS-S3-Client. Cloudflare R2 wird nicht verwendet.
-- Die aktuelle `image-worker/wrangler.toml` setzt `MEDIA_STORAGE_ENABLED = "true"`. Das beschreibt nur die Konfiguration in diesem Checkout und bestätigt weder den Zustand der produktiven Worker-Version noch, dass alle Secrets und Migrationen dort vorhanden sind. Fehlende Medienmetadaten können weiterhin auf GitHub zurückfallen.
+- Die aktuelle `image-worker/wrangler.toml` setzt `MEDIA_STORAGE_ENABLED = "true"`. Das beschreibt nur die Konfiguration in diesem Checkout und bestätigt weder den Zustand der produktiven Worker-Version noch, dass alle Secrets und Migrationen dort vorhanden sind. Neue Uploads werden ausschließlich in Backblaze B2 gespeichert; bei deaktivierter oder fehlender Medienablage lehnt der Worker Uploads ab und schreibt nicht nach GitHub.
+- Bereits vorhandene Neon- und historische GitHub-Medien werden über ihre registrierten Metadaten beziehungsweise den Legacy-Lesepfad weiter unterstützt. Diese Kompatibilität erzeugt keine neuen GitHub-Uploads.
 - Firebase-ID-Tokens werden weiterhin serverseitig mit Firebase-JWKS validiert. Private Dateien werden nicht direkt aus den Buckets öffentlich ausgeliefert.
 
 ## Speicherzuordnung
 
 | Kategorie / Inhalt | Speicher |
 | --- | --- |
-| Profil-, Blog-, Gutschein-, Auszeichnungs- und statische Bilder | Neon Object Storage |
-| Chat-Anhänge, Album-/Hüttenfestfotos und Eventdateien | Backblaze B2 |
-| Videos (unabhängig von der Upload-Kategorie, z. B. auch Profilvideos) | Backblaze B2 |
+| Alle neuen Uploads (Profil, Blog, Chat, Galerie, Events, Gutscheine, Auszeichnungen und statische Medien) | Backblaze B2 |
+| Bereits registrierte Altmedien | Tatsächlicher Provider laut `media_files` (Neon oder B2) |
+| Historische, noch nicht migrierte Dateien | Vorhandener GitHub-Lesepfad, sofern ein vertrauenswürdiger Legacy-Eintrag existiert |
 
-Der Worker schreibt unveränderliche Objektpfade mit zufälliger Versions-ID und SHA-256. Der Browser kennt weder Provider noch Bucket-Schlüssel. Metadaten und stabile Legacy-URLs verbleiben in `media_files` beziehungsweise den bestehenden Portal-Dokumenten; Dateiinhalte werden nicht als Base64 in PostgreSQL gespeichert. Private Antworten verwenden `Cache-Control: private, max-age=300`; der bestehende Frontend-Loader lädt Bilder und Medien verzögert.
+Der Worker schreibt neue Dateien in unveränderliche B2-Objektpfade mit Versions-ID und SHA-256. Der Browser kennt weder Provider noch Bucket-Schlüssel. Metadaten und stabile Legacy-URLs verbleiben in `media_files` beziehungsweise den bestehenden Portal-Dokumenten; Dateiinhalte werden nicht als Base64 in PostgreSQL gespeichert. Private Antworten verwenden `Cache-Control: private, max-age=300`; der bestehende Frontend-Loader lädt Bilder und Medien verzögert.
 
 Chatnachrichten und ihre Medienverweise liegen im Neon-Portal-Store. Für Chatmedien prüft der Worker vor dem Freigeben eines Links den Medienverweis im jeweiligen Neon-Nachrichts-/Umfragedokument und die Raum-Berechtigung. Der Browser lädt anschließend eine kurzlebige signierte Worker-URL; erst der Worker spricht mit Neon Object Storage oder B2. Deshalb sind keine Browser-CORS-Regeln am privaten B2-Bucket erforderlich. Die Website-Origin muss stattdessen in `ALLOWED_ORIGIN` des Workers erlaubt sein.
 
@@ -60,10 +61,10 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0006_dual_sto
 
 ## Endpunkte und Migration
 
-- `POST /upload` und `POST /media-upload`: bestehende Authentifizierung und URL-Formate; der Worker wählt Neon oder B2 anhand der Medienkategorie und des MIME-Typs und speichert nur Metadaten/Objektreferenzen in PostgreSQL.
-- `GET /photo/{category}/{filename}` und signiertes `GET /media/{category}/{uuid}`: lesen den Provider aus den Metadaten und laden kontrolliert über den Worker; bei noch nicht migrierten Dateien bleibt der GitHub-Fallback aktiv.
+- `POST /upload` und `POST /media-upload`: bestehende Authentifizierung und URL-Formate; neue Bilder, Videos und Dateien werden in B2 gespeichert und in `media_files` registriert. Ist `MEDIA_STORAGE_ENABLED` nicht aktiviert, liefern beide Uploadpfade `503` statt eines GitHub-Fallbacks.
+- `GET /photo/{category}/{filename}` und signiertes `GET /media/{category}/{uuid}`: lesen den Provider aus den Metadaten und laden kontrolliert über den Worker; historische, noch nicht migrierte Dateien können weiterhin über ihren vorhandenen GitHub-Legacy-Eintrag gelesen werden.
 - `POST /media-url`: gibt nur nach Firebase-Authentifizierung einen kurzlebigen signierten Worker-Link zurück; Albumdateien erfordern einen freigegebenen Albumeintrag, Chatbilder/-dateien zusätzlich den Pfad zur Nachricht/Umfrage, die den URL-Verweis enthält, und eine erfolgreiche Chat-Mitgliedschaftsprüfung.
-- `POST /media-migrate`: nur Admins. Nutzt den Worker-Token für das private GitHub-Foto-Repository; die Inventur erfasst unterstützte `photos/...`-Bilder und paginierte Assets des privaten Release-Tags `huettenportal-private-media`.
+- `POST /media-migrate`: nur Admins. Liest vorhandene Dateien aus dem privaten GitHub-Foto-Repository beziehungsweise den paginierten Assets des privaten Release-Tags und schreibt geprüfte Kopien nach B2. Der Endpunkt lädt keine neuen Nutzermedien nach GitHub hoch und löscht die GitHub-Quelle bei der Migration nicht.
 
 Vor einem produktiven Rollout prüfe, ob die Zielumgebung über Neon-/B2-Secrets und beide SQL-Migrationen verfügt. Die aktuelle Repository-Konfiguration ist bereits aktiviert; ein Deployment dieser Konfiguration veröffentlicht neue Uploads auf Object Storage und ist kein Verbindungstest. Führe den folgenden Befehl nur aus, wenn Credentials, Schema und Zielumgebung geprüft sind; bei Unsicherheit zuerst eine getrennte Testumgebung verwenden und nicht mit fehlenden Secrets oder Schema deployen:
 
@@ -72,7 +73,7 @@ cd image-worker
 npx wrangler deploy
 ```
 
-Neue Uploads gehen bei aktiviertem Storage entsprechend ihrer Kategorie zu Neon oder B2; noch nicht migrierte Dateien bleiben über GitHub erreichbar. Zuerst nur inventarisieren; Antworten können mit `offset` seitenweise abgefragt werden:
+Neue Uploads gehen bei aktiviertem Storage zu B2; noch nicht migrierte historische Dateien bleiben über GitHub erreichbar. Zuerst nur inventarisieren; Antworten können mit `offset` seitenweise abgefragt werden:
 
 ```bash
 curl -sS -X POST "$WORKER_URL/media-migrate" \
@@ -95,7 +96,7 @@ curl -sS -X POST "$WORKER_URL/media-migrate" \
   -d '{"action":"migrate","dryRun":false,"offset":0,"limit":5}'
 ```
 
-`limit` ist auf fünf Dateien pro Aufruf begrenzt; Dateien über 50 MiB werden mit Fehler ausgewiesen. Für jede migrierte Datei prüft der Worker zuerst die GitHub-Quellgröße, lädt zum anhand der Kategorie bestimmten Neon- oder B2-Ziel, vergleicht den Zielstream bytegenau mit der Quelle und aktualisiert erst danach die Metadatenreferenz in Neon PostgreSQL. Bei Fehlern bleibt die GitHub-Quelle bestehen. Der Migrationsendpunkt löscht keine GitHub-Dateien und ändert keine bestehenden URLs; dadurch müssen bestehende App-/Datenbankverweise beim Umzug nicht umgeschrieben werden. App-seitige Löschungen setzen einen `deleted_at`-Tombstone, damit der GitHub-Fallback gelöschte Dateien nicht erneut sichtbar macht.
+`limit` ist auf fünf Dateien pro Aufruf begrenzt; Dateien über 50 MiB werden mit Fehler ausgewiesen. Für jede migrierte Datei prüft der Worker zuerst die GitHub-Quellgröße, lädt nach B2, vergleicht den Zielstream bytegenau mit der Quelle und aktualisiert erst danach die Metadatenreferenz in Neon PostgreSQL. Bei Fehlern bleibt die GitHub-Quelle bestehen. Der Migrationsendpunkt löscht keine GitHub-Dateien und ändert keine bestehenden URLs; dadurch müssen bestehende App-/Datenbankverweise beim Umzug nicht umgeschrieben werden. App-seitige Löschungen setzen einen `deleted_at`-Tombstone, damit gelöschte Dateien nicht erneut über den historischen GitHub-Lesepfad sichtbar werden.
 
 Die lokale statische Gutschein-Datei muss separat über den authentifizierten Admin-Upload eingespielt werden; anschließend die zurückgegebene URL in `app.js` und `index.html` eintragen:
 

@@ -21,11 +21,11 @@ function createRoot() {
     };
 }
 
-test("shares all 32 base and 200 additional design names", () => {
-    assert.equal(BASE_DESIGNS.length, 32);
+test("shares all 34 base and 200 additional design names", () => {
+    assert.equal(BASE_DESIGNS.length, 34);
     assert.equal(EXTRA_DESIGNS.length, 200);
-    assert.equal(AVAILABLE_DESIGNS.length, 232);
-    assert.equal(new Set(AVAILABLE_DESIGNS).size, 232);
+    assert.equal(AVAILABLE_DESIGNS.length, 234);
+    assert.equal(new Set(AVAILABLE_DESIGNS).size, 234);
 });
 
 test("applies the Nothing OS, One UI, and iOS platform designs", () => {
@@ -35,6 +35,20 @@ test("applies the Nothing OS, One UI, and iOS platform designs", () => {
         assert.equal(applyDesign(root, design), design);
         assert.equal(root.dataset.design, design);
     }
+});
+
+test("makes Liquid Glass available as a selectable design", () => {
+    const root = createRoot();
+    assert.ok(AVAILABLE_DESIGNS.includes("liquidglass"));
+    assert.equal(applyDesign(root, "liquidglass"), "liquidglass");
+    assert.equal(root.dataset.design, "liquidglass");
+});
+
+test("makes Glass available as a selectable design", () => {
+    const root = createRoot();
+    assert.ok(AVAILABLE_DESIGNS.includes("glass"));
+    assert.equal(applyDesign(root, "glass"), "glass");
+    assert.equal(root.dataset.design, "glass");
 });
 
 test("applies additional design palettes and clears them when switching to a base design", () => {

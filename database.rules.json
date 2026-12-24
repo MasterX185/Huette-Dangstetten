@@ -11,7 +11,7 @@
             ".validate": "newData.isString()"
           },
           "lastChanged": {
-            ".validate": "newData.isNumber()"
+            ".validate": "newData.isNumber() && newData.val() >= now - 120000 && newData.val() <= now"
           },
           "$other": {
             ".validate": false

@@ -53,7 +53,9 @@ export default defineConfig({
         rollupOptions: {
             input: {
                 main: resolve(projectRoot, "index.html"),
-                admin: resolve(projectRoot, "admin.html")
+                admin: resolve(projectRoot, "admin.html"),
+                impressum: resolve(projectRoot, "impressum.html"),
+                datenschutz: resolve(projectRoot, "datenschutz.html")
             }
         }
     }

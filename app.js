@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import {
-    signInWithEmailAndPassword, createUserWithEmailAndPassword,
+    signInWithEmailAndPassword,
+    createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
     signInWithPopup, signInWithRedirect, getRedirectResult,
     linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
@@ -12,7 +13,8 @@ import { ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realt
 import { getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
 import { auth, db, firebaseApp as app, getPortalMessaging, realtimeDb } from "./src/core/firebase.js";
 import { clearState, updateState } from "./src/core/app-state.js";
-import { openTab, registerLegacyTabRenderer } from "./src/core/router.js";
+import { destroyActiveTab, openTab, registerLegacyTabRenderer } from "./src/core/router.js";
+import { getAccessibleChatRooms as getChatRooms } from './src/tabs/chat/chat-rooms.js';
 import {
     DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
     DEFAULT_BOTTOM_NAVIGATION_ITEMS,
@@ -27,10 +29,10 @@ import {
     formatFestivalCountdown,
     isInvitationRecipient
 } from "./src/core/festival-countdown.js";
-import { createRecaptchaLoader } from './src/core/recaptcha-loader.js';
 import { setBrandFavicon } from './src/core/brand-favicon.js';
+import { getRestoredChatRoomId } from './src/tabs/chat/chat-history.js';
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
-import { renderMarkdownBlocks } from './markdown.mjs';
+import { escapeHtml, renderMarkdownToHtml } from './src/shared/utilities/markdown-renderer.js';
 import { checkForNativeAppUpdate, LATEST_APK_DOWNLOAD_URL } from './app-updates.mjs';
 import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
 import { initializeOfflineStatus } from './offline-status.mjs';
@@ -38,7 +40,7 @@ import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
-    runTransaction, syncPendingWrites, refreshCachedReads, getDocFromCache
+    runTransaction, syncPendingWrites, refreshCachedReads
 } from "./neon-firestore.mjs";
 import { dispatchNotifications } from "./notifications.js";
 import { syncCalendarEventRequest } from "./calendar-sync-queue.mjs";
@@ -79,9 +81,60 @@ import {
     shouldSyncProfileAvatarControls
 } from './profile-avatar.mjs';
 import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
-import { initializeSupportTickets } from './src/tabs/help/support-tickets.mjs';
+import { createPortalPresenceService } from './src/core/presence-service.js';
+import { createMemberAccessService } from './src/admin/member-access.js';
+import { registerEmailAuthAccount } from './src/core/email-registration.js';
 
 initializeCustomSelectMenus();
+const portalPresence = createPortalPresenceService({
+    auth,
+    realtimeDb,
+    realtime: {
+        onDisconnect,
+        onValue,
+        ref,
+        remove,
+        serverTimestamp: realtimeServerTimestamp,
+        set
+    }
+});
+let portalMemberAccessFormBound = false;
+
+function initializePortalMemberAccess() {
+    const form = document.getElementById('portal-member-access-form');
+    if (!form || portalMemberAccessFormBound) return;
+    portalMemberAccessFormBound = true;
+    const service = createMemberAccessService({
+        db,
+        firestore: { doc, runTransaction },
+        getProfile: () => currentUserData
+    });
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const status = document.getElementById('portal-member-access-status');
+        const submit = form.querySelector('button[type="submit"]');
+        const fields = new FormData(form);
+        if (currentUserData?.role !== 'admin') {
+            if (status) status.textContent = 'Nur Administratoren können Portalzugänge freischalten.';
+            return;
+        }
+        if (submit) submit.disabled = true;
+        if (status) status.textContent = 'Portalzugang wird geprüft …';
+        try {
+            const member = await service.approveMember({
+                uid: fields.get('uid'),
+                name: fields.get('name'),
+                email: fields.get('email')
+            });
+            form.reset();
+            if (status) status.textContent = `${member.name} wurde als Mitglied freigeschaltet. Das Firebase-Konto kann sich jetzt anmelden.`;
+        } catch (error) {
+            if (status) status.textContent = error.message || 'Portalzugang konnte nicht freigeschaltet werden.';
+        } finally {
+            if (submit) submit.disabled = false;
+        }
+    });
+}
 
 function showAppConfirmDialog(message) {
     return new Promise(resolve => {
@@ -183,14 +236,6 @@ const EMAIL_SETTINGS_WORKER_URL = "https://huettenportal-image-worker.j-s-schulz
 const EVENT_REQUEST_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/event-request";
 const CALENDAR_FEED_LINK_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/calendar-feed-link`;
 const AI_ASSISTANT_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/ai/chat";
-const RECAPTCHA_VERIFY_WORKER_URL = "https://huettenportal-image-worker.j-s-schulze.workers.dev/recaptcha/verify-registration";
-const RECAPTCHA_SITE_KEY = "6Ld6K0UuAAAAAMemZHYLnl-g1hNbPf0zvk3WYs0r";
-const loadRegistrationRecaptcha = createRecaptchaLoader({
-    windowRef: window,
-    documentRef: document,
-    scriptUrl: `https://www.google.com/recaptcha/api.js?render=${RECAPTCHA_SITE_KEY}`
-});
-
 async function syncInvitationWithGoogleCalendar(invitation) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
     return syncCalendarEventRequest(auth.currentUser, {
@@ -227,7 +272,6 @@ async function deleteCalendarEventFromGoogleCalendar(eventId) {
     return syncCalendarEventRequest(auth.currentUser, { action: 'delete', eventType: 'calendarEvent', eventId });
 }
 
-let isRegistering = false;
 let currentUserData = null;
 let observedAuthenticatedUid = null;
 let currentUserProfileUid = null;
@@ -238,9 +282,6 @@ let usersListenerStarted = false;
 let tagsListenerStarted = false;
 let templatesListenerStarted = false;
 let locationsListenerStarted = false;
-let blogsListenerStarted = false;
-let latestBlogSnapshot = null;
-let galleryListenerStarted = false;
 let leaderboardListenersStarted = false;
 let usersDataLoaded = false;
 let tagsDataLoaded = false;
@@ -254,6 +295,7 @@ let userAchievementAwardsList = [];
 let ownAchievementVouchers = [];
 let ownRegistrationVoucher = null;
 let selectedUserProfileId = '';
+let memberDirectoryRenderVersion = 0;
 let editingDrinkId = null;
 let editingFlatRateId = null;
 let selectedFlatRateDrinkIds = new Set();
@@ -266,28 +308,11 @@ const initialNotificationParams = new URLSearchParams(globalThis.location?.searc
 const supportedInitialTabs = new Set(['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help']);
 const initialNotificationTab = initialNotificationParams.get('tab');
 const initialNotificationRoomId = initialNotificationParams.get('roomId') || '';
-let currentChatRoom = initialNotificationRoomId && !/[\/\u0000-\u001f]/.test(initialNotificationRoomId)
-    ? initialNotificationRoomId
-    : 'global';
-let latestChatMessageTimestamp = null;
-let activeChatUnsubscribe = null;
-let activeReadReceiptsUnsubscribe = null;
-let activeChatPollUnsubscribe = null;
-let activeTypingUnsubscribe = null;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let calendarEventsCache = {};
 let calendarEventsUnsubscribers = [];
 let invitationSnapshotSources = new Map();
-const blogReactionOptions = [
-    { id: 'like', label: 'Gefällt mir', emoji: '👍' },
-    { id: 'love', label: 'Herz', emoji: '❤️' },
-    { id: 'laugh', label: 'Lustig', emoji: '😂' },
-    { id: 'wow', label: 'Wow', emoji: '🎉' }
-];
-const blogInteractionUnsubscribes = new Map();
-const blogReactionStates = new Map();
-const blogCommentStates = new Map();
 let homeCalendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let appInitialized = false;
 let appBackNavigationInitialized = false;
@@ -306,8 +331,6 @@ let homeInvitationRequestId = 0;
 let homeInvitationError = '';
 let activeHomeAnnouncement = null;
 let homeAttendedFestivalCount = null;
-let activeSupportDocument = 'help';
-let activeWikiPage = 'Home';
 let assistantThreads = [];
 let assistantActiveThreadId = '';
 let assistantActiveRequestController = null;
@@ -316,64 +339,19 @@ let portalTourStarted = false;
 let portalTourIndex = 0;
 let portalTourRenderSequence = 0;
 let portalTourHighlightedElement = null;
-let galleryPhotos = [];
-let galleryOlderPhotos = [];
-let galleryPageCursor = null;
-let hasMoreGalleryPhotos = false;
-let isLoadingOlderGalleryPhotos = false;
-let galleryHasLoadedOlderPages = false;
-let activeChatMessages = [];
-let activeChatPolls = [];
-let replyingToChatMessage = null;
-let activeChatOldestCursor = null;
-let activeChatLatestMessageIds = new Set();
-let activeChatSnapshotSequence = 0;
-let hasOlderChatMessages = false;
-let isLoadingOlderChatMessages = false;
-let roomReadReceiptsByUid = new Map();
-let messageReadByReaders = new Map();
-let activeMessageReadByUnsubscribes = new Map();
-let messageReactionsByMessageId = new Map();
-let activeMessageReactionsUnsubscribes = new Map();
-let openReactionPickerMessageId = null;
-let pollVotesById = new Map();
-let presenceByUid = new Map();
-let typingUserIds = new Set();
-let activePollVoteUnsubscribes = new Map();
-let lastAcknowledgedReadKeyByRoom = new Map();
-let acknowledgedLegacyReadByKeys = new Set();
-let pendingLegacyReadByKeys = new Set();
-let readReceiptsPermissionDenied = false;
-let presenceUnsubscribes = [];
-let presenceRef = null;
-let currentTypingRef = null;
-let typingTimeout = null;
-let lastRawStatusSnapshot = null;
-let realtimeServerOffsetMs = 0;
-let presenceHeartbeatInterval = null;
-let presenceRefreshInterval = null;
-let activePresenceUserUid = null;
-let isRealtimeConnected = false;
-let hasLoadedActiveChatMessages = false;
-
-const PRESENCE_HEARTBEAT_MS = 30000;
-const PRESENCE_STALE_MS = 90000;
-const HOME_UNREAD_REFRESH_INTERVAL_MS = 60000;
-const HOME_UNREAD_READ_AT_CACHE_MS = 300000;
 const HOME_INVITATION_RESPONSE_CACHE_MS = 60000;
 const homeUnreadCounts = new Map();
 const homeUnreadErrors = new Map();
-const homeUnreadReadAt = new Map();
-const homeUnreadReadAtFetchedAt = new Map();
-const homeUnreadRefreshAt = new Map();
-const homeUnreadLoading = new Set();
 let homeUnreadHasLoaded = false;
+let chatUnreadServicePromise = null;
+let chatWarmupServicePromise = null;
 const homeInvitationResponsesCache = new Map();
 const homeInvitationResponseRequests = new Map();
 
 const DEFAULT_NOTIFICATION_PREFERENCES = {
     emailEnabled: true,
     newsletter: false,
+    supportTickets: true,
     calendarEvents: true,
     blog: true,
     chat: true,
@@ -381,10 +359,12 @@ const DEFAULT_NOTIFICATION_PREFERENCES = {
     taskAssignments: true,
     eventSummary: true,
     achievementAwards: true,
-    eventRequests: true
+    eventRequests: true,
+    contentReports: true
 };
 const DEFAULT_PUSH_PREFERENCES = {
     pushEnabled: false,
+    supportTickets: true,
     calendarEvents: true,
     blog: true,
     chat: true,
@@ -432,16 +412,6 @@ function isValidBottomNavigationItems(items) {
 
 function normalizeBottomNavigationItems(items) {
     return normalizeNavigationPreferences({ bottomNavigationItems: items }, BOTTOM_NAV_ITEMS).bottomNavigationItems;
-}
-
-// --- Hilfsfunktionen für Profilanzeige & HTML-Escaping ---
-function escapeHtml(value) {
-    return String(value || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
 }
 
 function getAchievementRewardAsset(achievementId, expectedType, userId = auth.currentUser?.uid) {
@@ -815,8 +785,11 @@ document.getElementById('profile-avatar-save-btn')?.addEventListener('click', as
 
     button.disabled = true;
     if (status) status.textContent = 'Avatar wird gespeichert …';
+    const previousPhotoUrl = currentUserData?.photoURL || '';
     try {
-        await updateDoc(doc(db, 'users', user.uid), { avatarConfig, photoURL: null });
+        const replacement = await sharedMediaLifecycle.replaceReference(previousPhotoUrl, '', () =>
+            updateDoc(doc(db, 'users', user.uid), { avatarConfig, photoURL: null })
+        );
         currentUserData.avatarConfig = avatarConfig;
         currentUserData.photoURL = null;
         profileAvatarEditorDirty = false;
@@ -825,7 +798,10 @@ document.getElementById('profile-avatar-save-btn')?.addEventListener('click', as
         updateUIForCurrentUser();
         updateChatRoomsList();
         renderUserDirectory();
-        if (status) status.textContent = 'Dein Avatar wurde gespeichert und wird jetzt als Profilbild verwendet.';
+        const cleanupError = replacement.cleanupError;
+        if (status) status.textContent = cleanupError
+            ? `Dein Avatar wurde gespeichert; die alte Profilbilddatei ist zur erneuten Bereinigung vorgemerkt: ${cleanupError.message}`
+            : 'Dein Avatar wurde gespeichert und wird jetzt als Profilbild verwendet.';
     } catch (error) {
         if (status) status.textContent = `Avatar konnte nicht gespeichert werden: ${error.message}`;
     } finally {
@@ -1086,57 +1062,28 @@ if (ok) {
     }
 }
 
-async function ensureUserDocument(user, profileDetails = {}) {
+async function ensureUserDocument(user) {
     if (!user) return null;
     const userRef = doc(db, "users", user.uid);
-    const { data, created } = await runTransaction(db, async transaction => {
-        const userSnapshot = await transaction.get(userRef);
+    let data;
+    try {
+        const userSnapshot = await getDoc(userRef);
         if (!userSnapshot.exists()) {
-            const voucherRef = doc(db, 'registrationVouchers', user.uid);
-            const voucherSnapshot = await transaction.get(voucherRef);
-            if (voucherSnapshot.exists()) {
-                const voucher = voucherSnapshot.data();
-                if (voucher.userId !== user.uid ||
-                    voucher.promoType !== 'signupBuyTenGetOne' ||
-                    voucher.status !== 'available') {
-                    throw new Error('Das Nutzerprofil fehlt und das Registrierungsgeschenk kann nicht sicher wiederhergestellt werden.');
-                }
-            }
-            const newUserData = {
-                name: profileDetails.name?.trim() || user.displayName || user.email?.split('@')[0] || 'Neuer Nutzer',
-                email: user.email || '',
-                role: 'user',
-                tags: [],
-                design: DEFAULT_DESIGN,
-                logoDesign: DEFAULT_BRAND_DESIGN,
-                bottomNavigation: DEFAULT_BOTTOM_NAVIGATION,
-                bottomNavigationItems: [...DEFAULT_BOTTOM_NAVIGATION_ITEMS],
-                assistantChatContextEnabled: false,
-                assistantPortalContextEnabled: false,
-                notificationPreferences: { ...DEFAULT_NOTIFICATION_PREFERENCES },
-                pushPreferences: { ...DEFAULT_PUSH_PREFERENCES },
-                onboardingCompleted: false
-            };
-            transaction.set(userRef, newUserData);
-            if (!voucherSnapshot.exists()) {
-                transaction.set(voucherRef, {
-                    userId: user.uid,
-                    promoType: 'signupBuyTenGetOne',
-                    status: 'available',
-                    createdAt: serverTimestamp()
-                });
-            }
-            return { data: newUserData, created: true };
+            throw Object.assign(new Error('Dieses Konto ist nicht für das HüttenPortal freigeschaltet.'), {
+                code: 'portal/not-member',
+                workerCode: 'PORTAL_MEMBERSHIP_REQUIRED'
+            });
         }
-
-        const existingData = userSnapshot.data();
-        const requestedName = profileDetails.name?.trim();
-        if (requestedName && requestedName !== existingData.name) {
-            transaction.update(userRef, { name: requestedName });
-            existingData.name = requestedName;
+        data = userSnapshot.data();
+    } catch (error) {
+        if (error?.workerCode === 'PORTAL_MEMBERSHIP_REQUIRED' || error?.status === 403) {
+            throw Object.assign(new Error('Dieses Konto ist nicht für das HüttenPortal freigeschaltet.'), {
+                code: 'portal/not-member',
+                workerCode: 'PORTAL_MEMBERSHIP_REQUIRED'
+            });
         }
-        return { data: existingData, created: false };
-    });
+        throw error;
+    }
 
     // Synchronisiert geänderte/bestätigte E-Mail-Adresse mit Firestore
     if (user.email && data.email !== user.email) {
@@ -1174,8 +1121,11 @@ async function ensureUserDocument(user, profileDetails = {}) {
         data.bottomNavigationItems = normalizeBottomNavigationItems(data.bottomNavigationItems);
         await updateDoc(userRef, { bottomNavigationItems: data.bottomNavigationItems });
     }
-    if (created) showRegistrationOnboardingPopup();
     return data;
+}
+
+function isPortalMembershipError(error) {
+    return error?.workerCode === 'PORTAL_MEMBERSHIP_REQUIRED' || error?.code === 'portal/not-member';
 }
 
 function showRegistrationOnboardingPopup() {
@@ -1308,7 +1258,7 @@ getRedirectResult(auth).then(async (result) => {
     if (authMessage) authMessage.innerText = 'Anmeldung mit Anbieter fehlgeschlagen: ' + error.message;
 });
 
-function stopAllListeners() {
+async function stopAllListeners() {
     activeUnsubscribes.forEach(unsub => {
         if (typeof unsub === 'function') unsub();
     });
@@ -1317,399 +1267,21 @@ function stopAllListeners() {
     tagsListenerStarted = false;
     templatesListenerStarted = false;
     locationsListenerStarted = false;
-    blogsListenerStarted = false;
-    latestBlogSnapshot = null;
-    galleryListenerStarted = false;
     leaderboardListenersStarted = false;
     usersDataLoaded = false;
     tagsDataLoaded = false;
     homeInvitationResponsesCache.clear();
     homeInvitationResponseRequests.clear();
-    blogInteractionUnsubscribes.forEach(unsubscribes => unsubscribes.forEach(unsubscribe => unsubscribe()));
-    blogInteractionUnsubscribes.clear();
-    blogReactionStates.clear();
-    blogCommentStates.clear();
-    if (activeChatUnsubscribe) {
-        activeChatUnsubscribe();
-        activeChatUnsubscribe = null;
-    }
-    if (activeReadReceiptsUnsubscribe) {
-        activeReadReceiptsUnsubscribe();
-        activeReadReceiptsUnsubscribe = null;
-    }
-    if (activeChatPollUnsubscribe) {
-        activeChatPollUnsubscribe();
-        activeChatPollUnsubscribe = null;
-    }
-    if (activeTypingUnsubscribe) {
-        activeTypingUnsubscribe();
-        activeTypingUnsubscribe = null;
-    }
-    if (currentTypingRef) {
-        remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
-        currentTypingRef = null;
-    }
-    clearTimeout(typingTimeout);
-    activePollVoteUnsubscribes.forEach(unsubscribe => unsubscribe());
-    activePollVoteUnsubscribes.clear();
-    activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
-    activeMessageReadByUnsubscribes.clear();
-    activeMessageReactionsUnsubscribes.forEach(unsubscribe => unsubscribe());
-    activeMessageReactionsUnsubscribes.clear();
-    stopPresenceTracking();
-    currentChatRoom = 'global';
-    latestChatMessageTimestamp = null;
-    activeChatMessages = [];
-    activeChatPolls = [];
-    activeChatOldestCursor = null;
-    hasOlderChatMessages = false;
-    isLoadingOlderChatMessages = false;
-    replyingToChatMessage = null;
-    renderChatReplyPreview();
-    roomReadReceiptsByUid.clear();
-    messageReadByReaders.clear();
-    messageReactionsByMessageId.clear();
-    openReactionPickerMessageId = null;
-    pollVotesById.clear();
-    lastAcknowledgedReadKeyByRoom.clear();
-    acknowledgedLegacyReadByKeys.clear();
-    pendingLegacyReadByKeys.clear();
-    typingUserIds.clear();
-    hasLoadedActiveChatMessages = false;
     homeUnreadCounts.clear();
     homeUnreadErrors.clear();
-    homeUnreadReadAt.clear();
-    homeUnreadReadAtFetchedAt.clear();
-    homeUnreadRefreshAt.clear();
-    homeUnreadLoading.clear();
     homeUnreadHasLoaded = false;
-    renderHomeBlogActivity();
-}
-
-function toRealtimeKey(value) {
-    return encodeURIComponent(String(value || '')).replace(/[.#$\[\]]/g, ch =>
-        `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
-    );
-}
-
-let fallbackPresenceConnId = null;
-function getTabPresenceConnectionId() {
-    try {
-        let connId = sessionStorage.getItem('huettenportal-presence-conn-id');
-        if (!connId) {
-            connId = `conn_${typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`}`;
-            sessionStorage.setItem('huettenportal-presence-conn-id', connId);
-        }
-        return connId;
-    } catch {
-        if (!fallbackPresenceConnId) {
-            fallbackPresenceConnId = `conn_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-        }
-        return fallbackPresenceConnId;
+    if (chatUnreadServicePromise) {
+        void chatUnreadServicePromise.then(service => service.clear({ notifyChange: false }));
     }
-}
-
-function getRealtimeServerNow() {
-    return Date.now() + realtimeServerOffsetMs;
-}
-
-function recomputePresenceMap(statusTree) {
-    presenceByUid.clear();
-    const serverNow = getRealtimeServerNow();
-    if (statusTree && typeof statusTree === 'object') {
-        Object.entries(statusTree).forEach(([uid, connections]) => {
-            if (!connections || typeof connections !== 'object') return;
-            let latestSeen = 0;
-            let isOnline = false;
-            Object.values(connections).forEach(connection => {
-                if (!connection || typeof connection !== 'object') return;
-                const lastChanged = typeof connection.lastChanged === 'number' ? connection.lastChanged : 0;
-                if (lastChanged > 0) {
-                    latestSeen = Math.max(latestSeen, lastChanged);
-                }
-                if (connection.state === 'online' && lastChanged > 0 && (serverNow - lastChanged) <= PRESENCE_STALE_MS) {
-                    isOnline = true;
-                }
-            });
-            presenceByUid.set(uid, { isOnline, lastSeen: latestSeen });
-        });
+    if (chatWarmupServicePromise) {
+        void chatWarmupServicePromise.then(service => service.reset());
     }
-    updateChatRoomsPresenceUI();
-    renderChatPresence();
-}
-
-function cleanupStaleOwnConnections(uid, ownConnections) {
-    if (!uid || !ownConnections || typeof ownConnections !== 'object' || auth.currentUser?.uid !== uid) return;
-    const myConnId = getTabPresenceConnectionId();
-    const serverNow = getRealtimeServerNow();
-    const entries = Object.entries(ownConnections);
-    let newestOtherOfflineKey = null;
-    let newestOtherOfflineTime = -1;
-
-    entries.forEach(([connId, connection]) => {
-        if (connId === myConnId) return;
-        const lastChanged = typeof connection?.lastChanged === 'number' ? connection.lastChanged : 0;
-        if (connection?.state === 'offline' && lastChanged > newestOtherOfflineTime) {
-            newestOtherOfflineTime = lastChanged;
-            newestOtherOfflineKey = connId;
-        }
-    });
-
-    entries.forEach(([connId, connection]) => {
-        if (connId === myConnId) return;
-        const lastChanged = typeof connection?.lastChanged === 'number' ? connection.lastChanged : 0;
-        const isStaleOnline = connection?.state === 'online' && (!lastChanged || (serverNow - lastChanged) > PRESENCE_STALE_MS);
-        const isOldOffline = connection?.state === 'offline' && connId !== newestOtherOfflineKey;
-        if (isStaleOnline || isOldOffline) {
-            remove(ref(realtimeDb, `status/${uid}/${connId}`)).catch(() => {});
-        }
-    });
-}
-
-async function setOwnPresenceOnline(userUid) {
-    if (!userUid || auth.currentUser?.uid !== userUid || activePresenceUserUid !== userUid || !isRealtimeConnected) return;
-    const connId = getTabPresenceConnectionId();
-    const nextPresenceRef = ref(realtimeDb, `status/${userUid}/${connId}`);
-    try {
-        await onDisconnect(nextPresenceRef).set({
-            state: 'offline',
-            lastChanged: realtimeServerTimestamp()
-        });
-        if (auth.currentUser?.uid !== userUid || activePresenceUserUid !== userUid) return;
-        await set(nextPresenceRef, {
-            state: 'online',
-            lastChanged: realtimeServerTimestamp()
-        });
-        if (auth.currentUser?.uid !== userUid || activePresenceUserUid !== userUid) {
-            await set(nextPresenceRef, {
-                state: 'offline',
-                lastChanged: realtimeServerTimestamp()
-            }).catch(() => {});
-            return;
-        }
-        presenceRef = nextPresenceRef;
-    } catch (error) {
-        console.error('Online-Status konnte nicht gespeichert werden:', error);
-        setChatInputStatus(`Online-Status konnte nicht gespeichert werden: ${error.message}`);
-    }
-}
-
-async function clearPresenceAndTypingBeforeSignOut() {
-    clearTimeout(typingTimeout);
-    const operations = [];
-    if (currentTypingRef && auth.currentUser) {
-        const refToClear = currentTypingRef;
-        currentTypingRef = null;
-        operations.push(remove(refToClear).catch(() => {}));
-    }
-    if (presenceRef && auth.currentUser?.uid === presenceRef.parent?.key) {
-        const refToOffline = presenceRef;
-        presenceRef = null;
-        operations.push(
-            set(refToOffline, { state: 'offline', lastChanged: realtimeServerTimestamp() })
-                .then(() => onDisconnect(refToOffline).cancel().catch(() => {}))
-                .catch(() => {})
-        );
-    }
-    if (!operations.length) return;
-    await Promise.race([
-        Promise.all(operations),
-        new Promise(resolve => setTimeout(resolve, 1200))
-    ]);
-}
-
-function stopPresenceTracking() {
-    activePresenceUserUid = null;
-    isRealtimeConnected = false;
-    clearInterval(presenceHeartbeatInterval);
-    presenceHeartbeatInterval = null;
-    clearInterval(presenceRefreshInterval);
-    presenceRefreshInterval = null;
-    presenceUnsubscribes.forEach(unsubscribe => unsubscribe());
-    presenceUnsubscribes = [];
-    if (presenceRef && auth.currentUser?.uid === presenceRef.parent?.key) {
-        set(presenceRef, { state: 'offline', lastChanged: realtimeServerTimestamp() })
-            .catch(error => console.error('Offline-Status konnte nicht gespeichert werden:', error));
-    }
-    presenceRef = null;
-    lastRawStatusSnapshot = null;
-    presenceByUid.clear();
-}
-
-function startPresenceTracking(user) {
-    stopPresenceTracking();
-    activePresenceUserUid = user.uid;
-
-    const offsetListener = onValue(ref(realtimeDb, '.info/serverTimeOffset'), snapshot => {
-        const offset = snapshot.val();
-        realtimeServerOffsetMs = typeof offset === 'number' ? offset : 0;
-        if (lastRawStatusSnapshot) recomputePresenceMap(lastRawStatusSnapshot);
-    });
-    presenceUnsubscribes.push(offsetListener);
-
-    const statusListener = onValue(ref(realtimeDb, 'status'), snapshot => {
-        lastRawStatusSnapshot = snapshot.val();
-        recomputePresenceMap(lastRawStatusSnapshot);
-        cleanupStaleOwnConnections(user.uid, lastRawStatusSnapshot?.[user.uid]);
-    }, error => {
-        console.error('Online-Status konnte nicht geladen werden:', error);
-        setChatInputStatus(`Online-Status konnte nicht geladen werden: ${error.message}`);
-    });
-    presenceUnsubscribes.push(statusListener);
-
-    const connectionListener = onValue(ref(realtimeDb, '.info/connected'), async snapshot => {
-        isRealtimeConnected = Boolean(snapshot.val());
-        if (!isRealtimeConnected || auth.currentUser?.uid !== user.uid || activePresenceUserUid !== user.uid) return;
-        await setOwnPresenceOnline(user.uid);
-    }, error => {
-        console.error('Realtime-Database-Verbindung konnte nicht geladen werden:', error);
-    });
-    presenceUnsubscribes.push(connectionListener);
-
-    presenceHeartbeatInterval = setInterval(() => {
-        if (auth.currentUser?.uid === user.uid && activePresenceUserUid === user.uid && isRealtimeConnected && presenceRef) {
-            set(presenceRef, {
-                state: 'online',
-                lastChanged: realtimeServerTimestamp()
-            }).catch(() => {});
-        }
-    }, PRESENCE_HEARTBEAT_MS);
-
-    presenceRefreshInterval = setInterval(() => {
-        if (lastRawStatusSnapshot) recomputePresenceMap(lastRawStatusSnapshot);
-    }, PRESENCE_HEARTBEAT_MS);
-}
-
-window.addEventListener('pagehide', () => {
-    if (currentTypingRef && auth.currentUser) {
-        remove(currentTypingRef).catch(() => {});
-    }
-    if (presenceRef && auth.currentUser?.uid === presenceRef.parent?.key) {
-        set(presenceRef, { state: 'offline', lastChanged: realtimeServerTimestamp() }).catch(() => {});
-    }
-});
-
-window.addEventListener('pageshow', () => {
-    if (activePresenceUserUid && auth.currentUser?.uid === activePresenceUserUid && isRealtimeConnected) {
-        setOwnPresenceOnline(activePresenceUserUid);
-    }
-});
-
-document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && activePresenceUserUid && auth.currentUser?.uid === activePresenceUserUid && isRealtimeConnected) {
-        setOwnPresenceOnline(activePresenceUserUid);
-    }
-});
-
-function getPresenceLabel(userId) {
-    const presence = presenceByUid.get(userId);
-    if (presence?.isOnline) return 'Online';
-    if (!presence?.lastSeen) return 'Offline';
-    return `Zuletzt online ${new Date(presence.lastSeen).toLocaleString('de-DE', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit'
-    })}`;
-}
-
-function getActiveChatParticipants() {
-    if (!auth.currentUser) return [];
-    if (currentChatRoom === 'global') return usersList;
-    if (currentChatRoom.startsWith('tag_')) {
-        const tagName = currentChatRoom.slice(4);
-        return usersList.filter(user => user.role === 'admin' || (user.tags || []).includes(tagName));
-    }
-    return usersList.filter(user =>
-        user.id === auth.currentUser.uid ||
-        `dm_${getDMId(auth.currentUser.email, user.email)}` === currentChatRoom
-    );
-}
-
-function renderChatPresence() {
-    const statusElement = document.getElementById('chat-presence-status');
-    const typingElement = document.getElementById('chat-typing-status');
-    const typingBanner = document.getElementById('chat-typing-banner');
-    const participants = getActiveChatParticipants();
-    const onlineCount = participants.filter(user => presenceByUid.get(user.id)?.isOnline).length;
-    if (statusElement) {
-        const otherParticipant = currentChatRoom.startsWith('dm_')
-            ? participants.find(user => user.id !== auth.currentUser?.uid)
-            : null;
-        statusElement.innerText = otherParticipant
-            ? getPresenceLabel(otherParticipant.id)
-            : `${onlineCount} ${onlineCount === 1 ? 'Person online' : 'Personen online'}`;
-    }
-    const typingNames = Array.from(typingUserIds)
-        .map(uid => {
-            const user = usersList.find(u => u.id === uid);
-            return user?.name || user?.email || 'Jemand';
-        });
-    const typingText = typingNames.length
-        ? `${typingNames.join(', ')} ${typingNames.length === 1 ? 'tippt' : 'tippen'} gerade …`
-        : '';
-    if (typingElement) {
-        typingElement.innerText = typingText;
-    }
-    if (typingBanner) {
-        if (typingText) {
-            typingBanner.innerHTML = `<span class="typing-dots" aria-hidden="true"><span></span><span></span><span></span></span><span>${escapeHtml(typingText)}</span>`;
-            typingBanner.classList.remove('hidden');
-        } else {
-            typingBanner.innerHTML = '';
-            typingBanner.classList.add('hidden');
-        }
-    }
-}
-
-function subscribeToChatTyping(roomId) {
-    activeTypingUnsubscribe?.();
-    activeTypingUnsubscribe = null;
-    typingUserIds.clear();
-    if (currentTypingRef) {
-        remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
-        currentTypingRef = null;
-    }
-    renderChatPresence();
-    const uid = auth.currentUser?.uid;
-    if (!uid || !roomId) return;
-
-    try {
-        const safeRoomKey = toRealtimeKey(roomId);
-        const roomTypingRef = ref(realtimeDb, `typing/${safeRoomKey}`);
-        activeTypingUnsubscribe = onValue(roomTypingRef, snapshot => {
-            if (currentChatRoom !== roomId) return;
-            typingUserIds = new Set();
-            snapshot.forEach(userSnapshot => {
-                if (userSnapshot.key !== uid && userSnapshot.val() === true) typingUserIds.add(userSnapshot.key);
-            });
-            renderChatPresence();
-        }, error => {
-            console.error('Schreibstatus konnte nicht geladen werden:', error);
-        });
-        currentTypingRef = ref(realtimeDb, `typing/${safeRoomKey}/${uid}`);
-        onDisconnect(currentTypingRef).remove().catch(error => {
-            console.error('Schreibstatus konnte nicht automatisch beendet werden:', error);
-        });
-    } catch (error) {
-        console.error('Schreibstatus-Listener konnte nicht gestartet werden:', error);
-    }
-}
-
-function updateTypingState() {
-    if (!currentTypingRef) return;
-    const hasText = Boolean(document.getElementById('chat-input')?.value.trim());
-    clearTimeout(typingTimeout);
-    if (!hasText) {
-        remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
-        return;
-    }
-    set(currentTypingRef, true).catch(error => console.error('Schreibstatus konnte nicht gespeichert werden:', error));
-    typingTimeout = setTimeout(() => {
-        if (currentTypingRef) {
-            remove(currentTypingRef).catch(error => console.error('Schreibstatus konnte nicht beendet werden:', error));
-        }
-    }, 3000);
+    await destroyActiveTab();
 }
 
 window.toggleUserTag = async (uid, tagName, add) => {
@@ -1724,7 +1296,9 @@ window.toggleUserTag = async (uid, tagName, add) => {
     }
     try {
         await updateDoc(doc(db, "users", uid), { tags });
-        if (currentChatRoom === "tag_" + tagName) setupTagSettingsPanel(tagName);
+        if (window.portalChat?.getCurrentRoom() === `tag_${tagName}`) {
+            window.portalChat.renderGroupSettings(tagName);
+        }
     } catch (err) {
         alert('Fehler beim Zuweisen des Tags: ' + err.message);
     }
@@ -1735,8 +1309,8 @@ window.deleteTag = async (tagId, tagName) => {
     if (!confirm(`Gruppe / Tag "${tagName}" wirklich löschen?`)) return;
     try {
         await deleteDoc(doc(db, "tags", tagId));
-        if (currentChatRoom === "tag_" + tagName) {
-            window.switchChatRoom('global', 'Hütten-Hauptchat', 'Öffentlicher Raum für alle', '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>');
+        if (window.portalChat?.getCurrentRoom() === `tag_${tagName}`) {
+            window.portalChat.switchRoom('global', 'Hütten-Hauptchat', 'Öffentlicher Raum für alle');
         }
     } catch (err) {
         alert('Fehler beim Löschen: ' + err.message);
@@ -2021,19 +1595,20 @@ function resetSendButtonToCreate() {
 
 const authSection = document.getElementById('auth-section');
 const appSection = document.getElementById('app-section');
+const authForm = document.getElementById('auth-form');
 const authTitle = document.getElementById('auth-title');
-const nameGroup = document.getElementById('name-group');
-const authName = document.getElementById('auth-name');
 const authEmail = document.getElementById('auth-email');
 const authPassword = document.getElementById('auth-password');
+const authPasswordConfirm = document.getElementById('auth-password-confirm');
+const authPasswordConfirmGroup = document.getElementById('auth-password-confirm-group');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
+const authRegisterBtn = document.getElementById('auth-register-btn');
+let emailRegistrationInProgress = false;
+let emailAuthMode = 'login';
 const googleLoginBtn = document.getElementById('google-login-btn');
 const githubLoginBtn = document.getElementById('github-login-btn');
-const authToggleBtn = document.getElementById('auth-toggle-btn');
-const authToggleText = document.getElementById('auth-toggle-text');
 const authMessage = document.getElementById('auth-message');
 const forgotPasswordBtn = document.getElementById('forgot-password-btn');
-const forgotPasswordContainer = document.getElementById('forgot-password-container');
 
 const navHomeBtn = document.querySelector('#app-menu [data-menu-tab="home"]');
 const navInviteBtn = document.getElementById('nav-invite-btn');
@@ -2054,7 +1629,6 @@ const tabProfileContent = document.getElementById('tab-profile-content');
 const tabEventRequestsContent = document.getElementById('tab-event-requests-content');
 const tabHelpContent = document.getElementById('tab-help-content');
 const menuEventRequestsBtn = document.getElementById('menu-event-requests-btn');
-const refreshSupportTickets = initializeSupportTickets({ db, auth, getProfile: () => currentUserData });
 
 const settingsPanels = [...document.querySelectorAll('[data-settings-panel]')];
 const settingsOverview = document.getElementById('settings-overview');
@@ -3333,8 +2907,9 @@ function renderAssistantMessages() {
         meta.append(speaker, timestamp);
         const content = document.createElement('div');
         content.className = 'ai-assistant-message-content';
-        if (message.role === 'assistant') content.innerHTML = renderMarkdownToHtml(message.text);
-        else content.textContent = message.text;
+        if (message.role === 'assistant') {
+            content.innerHTML = renderMarkdownToHtml(message.text, { imageSourceAttribute, isPrivateMediaUrl });
+        } else content.textContent = message.text;
         bubble.append(meta, content);
         if (message.failed) {
             const failed = document.createElement('span');
@@ -3430,14 +3005,7 @@ function showAssistantAction(action) {
 }
 
 function getAssistantChatContext() {
-    if (currentUserData?.assistantChatContextEnabled !== true) return [];
-    return activeChatMessages
-        .filter(message => !message.hasPendingWrites && typeof message.data?.text === 'string')
-        .slice(-12)
-        .map(message => ({
-            sender: String(message.data.senderName || 'Nutzer').slice(0, 80),
-            text: message.data.text.slice(0, 300)
-        }));
+    return window.portalChat?.getAssistantChatContext() || [];
 }
 
 function getAssistantSettingsContext() {
@@ -3619,7 +3187,7 @@ async function askAssistant(message, currentMessageId) {
             settings: getAssistantSettingsContext(),
             ...(statisticsContext ? { statistics: statisticsContext } : {}),
             ...(adminContext ? { inventory: adminContext.inventory, bookings: adminContext.bookings } : {}),
-            ...(contextEnabled ? { chatRoomId: currentChatRoom, chatContext, invitationContext } : {})
+            ...(contextEnabled ? { chatRoomId: window.portalChat?.getCurrentRoom() || 'global', chatContext, invitationContext } : {})
         };
         const token = await auth.currentUser.getIdToken();
         const response = await fetch(AI_ASSISTANT_WORKER_URL, {
@@ -3687,7 +3255,10 @@ async function executeAssistantSetting(action) {
         case 'avatarConfig': {
             if (!isValidProfileAvatarConfig(value)) throw new Error('Das vorgeschlagene Avatarprofil ist ungültig.');
             const avatarConfig = normalizeProfileAvatarConfig(value);
-            await updateDoc(userRef, { avatarConfig, photoURL: null });
+            const previousPhotoUrl = currentUserData?.photoURL || '';
+            const replacement = await sharedMediaLifecycle.replaceReference(previousPhotoUrl, '', () =>
+                updateDoc(userRef, { avatarConfig, photoURL: null })
+            );
             currentUserData.avatarConfig = avatarConfig;
             currentUserData.photoURL = null;
             profileAvatarEditorDirty = false;
@@ -3697,6 +3268,8 @@ async function executeAssistantSetting(action) {
                 : profile);
             updateUIForCurrentUser();
             updateChatRoomsList();
+            const cleanupError = replacement.cleanupError;
+            if (cleanupError) console.warn('Altes Profilbild bleibt zur Bereinigung vorgemerkt:', cleanupError);
             return 'Dein Avatar wurde gespeichert und als Profilbild aktiviert.';
         }
         case 'design':
@@ -4454,7 +4027,11 @@ function initializeAppHistoryNavigation() {
             const tabName = APP_HISTORY_TABS.includes(state.tab)
                 ? state.tab
                 : 'home';
-            void openTab(tabName, { markCurrentChatAsRead: false, historyMode: 'restore' });
+            void openTab(tabName, {
+                markCurrentChatAsRead: false,
+                historyMode: 'restore',
+                initialRoomId: tabName === 'chat' ? getRestoredChatRoomId(state) : ''
+            });
             setAppMenuOpen(state.overlay === 'menu');
             setMobileChatOpen(tabName === 'chat' && state.overlay === 'chat-room');
         });
@@ -4517,7 +4094,8 @@ function initializeAppHistoryNavigation() {
             }
             if (action === 'close-chat') {
                 event.preventDefault();
-                setMobileChatOpen(false);
+                if (typeof window.portalChat?.showOverview === 'function') window.portalChat.showOverview();
+                else setMobileChatOpen(false);
                 return;
             }
         });
@@ -4528,49 +4106,6 @@ function initializeAppHistoryNavigation() {
         ? savedState.tab
         : 'home';
     history.replaceState({ ...(history.state || {}), huettenPortal: true, tab: currentAppTab, overlay: null }, '', location.href);
-}
-
-const chatImageViewer = document.getElementById('chat-image-viewer');
-const chatImageViewerImage = document.getElementById('chat-image-viewer-image');
-
-document.addEventListener('click', event => {
-    if (!(event.target instanceof Element)) return;
-    const image = event.target.closest('img.chat-image, img.chat-poll-image');
-    const source = image?.currentSrc || image?.src;
-    if (!image || !source || !chatImageViewer || !chatImageViewerImage || chatImageViewer.open) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    chatImageViewerImage.src = source;
-    chatImageViewerImage.alt = image.alt || 'Chatbild';
-    history.pushState({
-        ...(history.state || {}),
-        huettenPortal: true,
-        tab: APP_HISTORY_TABS.includes(currentAppTab) ? currentAppTab : 'chat',
-        overlay: 'chat-image'
-    }, '', location.href);
-    chatImageViewer.showModal();
-}, true);
-
-document.getElementById('chat-image-viewer-close')?.addEventListener('click', () => {
-    if (history.state?.huettenPortal && history.state.overlay === 'chat-image') history.back();
-    else chatImageViewer?.close();
-});
-
-chatImageViewer?.addEventListener('close', () => {
-    chatImageViewerImage?.removeAttribute('src');
-    if (history.state?.huettenPortal && history.state.overlay === 'chat-image') history.back();
-});
-
-function isChatRoomVisible() {
-    const chatMain = document.getElementById('chat-main');
-    return Boolean(
-        document.visibilityState === 'visible' &&
-        tabChatContent &&
-        !tabChatContent.classList.contains('hidden') &&
-        chatMain &&
-        getComputedStyle(chatMain).display !== 'none'
-    );
 }
 
 function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = 'push') {
@@ -4592,6 +4127,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
     if (historyMode === 'push') {
         const previousState = history.state;
         const nextState = { ...(previousState || {}), huettenPortal: true, tab: tabName, overlay: null };
+        delete nextState.chatRoomId;
         if (previousState?.huettenPortal && previousState.overlay === 'menu') {
             history.replaceState(nextState, '', location.href);
         } else if (previousState?.huettenPortal && previousState.overlay === 'chat-room' && tabName === 'chat') {
@@ -4615,8 +4151,6 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
             loadLocations();
         }
     }
-    if (tabName === 'blog' || tabName === 'home') loadBlogs();
-    if (tabName === 'gallery') loadGalleryPhotos();
     if (tabName === 'profile') renderProfileTags();
     if (tabName === 'leaderboard' || tabName === 'members') {
         loadDrinkLeaderboardData();
@@ -4629,24 +4163,6 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
         if (window.innerWidth < 768 && markCurrentChatAsRead) {
             setMobileChatOpen(false);
         }
-        const rooms = getAccessibleChatRooms();
-        const room = rooms.find(item => item.id === currentChatRoom) || rooms[0];
-        if (room && !activeChatUnsubscribe && window.innerWidth >= 768) {
-            const isGlobal = room.id === 'global';
-            window.switchChatRoom(
-                room.id,
-                room.title,
-                isGlobal ? 'Öffentlicher Raum für alle' : 'Chat',
-                isGlobal ? '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>' : ''
-            );
-        } else if (markCurrentChatAsRead && isChatRoomVisible()) {
-            markVisibleChatRoomRead();
-            markActiveMessagesAsRead(currentChatRoom);
-        }
-    }
-    if (tabName === 'help') {
-        loadGitHubReadme('github-readme-container', activeSupportDocument, activeWikiPage);
-        void refreshSupportTickets();
     }
     if (appBarTitle) appBarTitle.innerText = target[2];
     document.querySelectorAll('[data-menu-tab]').forEach(item => {
@@ -4657,11 +4173,174 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
     setAppMenuOpen(false);
 }
 
-registerLegacyTabRenderer((tabName, context = {}) => selectAppMenuTab(
-    tabName,
-    context.markCurrentChatAsRead ?? true,
-    context.historyMode || 'push'
-));
+function getBlogFeatureDependencies() {
+    return {
+        db,
+        firestore: {
+            addDoc,
+            collection,
+            deleteDoc,
+            doc,
+            getDoc,
+            getDocs,
+            limit,
+            onSnapshot,
+            orderBy,
+            query,
+            serverTimestamp,
+            setDoc,
+            updateDoc
+        },
+        getCurrentUser: () => auth.currentUser,
+        getProfile: () => currentUserData,
+        getUsers: () => usersList,
+        mediaLifecycle: sharedMediaLifecycle,
+        mediaHelpers: { imageSourceAttribute, isPrivateMediaUrl },
+        workerBaseUrl: IMAGE_WORKER_BASE_URL,
+        dispatchNotifications,
+        uploadBlogMedia: async (file, { signal } = {}) => {
+            const isImage = isSupportedImageFile(file);
+            const result = isImage
+                ? await uploadImageToWorker(file, 'blog', '', signal)
+                : await uploadPrivateMedia(file, 'blog', '', { signal });
+            return { ...result, isImage };
+        }
+    };
+}
+
+function getGalleryFeatureDependencies() {
+    return {
+        db,
+        firestore: {
+            collection,
+            deleteDoc,
+            doc,
+            getDocs,
+            limit,
+            onSnapshot,
+            orderBy,
+            query,
+            serverTimestamp,
+            setDoc,
+            startAfter,
+            updateDoc
+        },
+        getCurrentUser: () => auth.currentUser,
+        getProfile: () => currentUserData,
+        mediaLifecycle: sharedMediaLifecycle,
+        mediaHelpers: {
+            imageSourceAttribute,
+            isPrivateImageUrl,
+            isPrivateMediaUrl,
+            mediaSourceAttribute,
+            renderPrivateMediaAttachment
+        },
+        workerBaseUrl: IMAGE_WORKER_BASE_URL,
+        isSupportedImageFile,
+        isSupportedVideoFile,
+        uploadImage: (file, purpose, assetId, options) => uploadImageToWorker(file, purpose, assetId, options?.signal),
+        uploadMedia: (file, purpose, assetId, options) => uploadPrivateMedia(file, purpose, assetId, options)
+    };
+}
+
+function getChatFeatureDependencies(context = {}) {
+    return {
+        auth,
+        db,
+        realtimeDb,
+        presenceService: portalPresence,
+        firestore: {
+            addDoc,
+            collection,
+            deleteDoc,
+            doc,
+            getDoc,
+            getDocs,
+            limit,
+            onSnapshot,
+            orderBy,
+            query,
+            serverTimestamp,
+            setDoc,
+            startAfter,
+            writeBatch
+        },
+        realtime: {
+            onDisconnect,
+            onValue,
+            ref,
+            remove,
+            serverTimestamp: realtimeServerTimestamp,
+            set
+        },
+        getProfile: () => currentUserData,
+        mediaLifecycle: sharedMediaLifecycle,
+        getUsers: () => usersList,
+        getTags: () => tagsList,
+        getCurrentAppTab: () => currentAppTab,
+        homeUnreadCounts,
+        openMemberProfile: openMemberProfileFromChat,
+        initialRoomId: typeof context.initialRoomId === 'string' && !/[\/\u0000-\u001f]/.test(context.initialRoomId)
+            ? context.initialRoomId
+            : initialNotificationRoomId && !/[\/\u0000-\u001f]/.test(initialNotificationRoomId)
+                ? initialNotificationRoomId
+            : '',
+        workerBaseUrl: IMAGE_WORKER_BASE_URL,
+        mediaHelpers: {
+            imageSourceAttribute,
+            isPrivateImageUrl,
+            isPrivateMediaUrl,
+            renderPrivateMediaAttachment
+        },
+        escapeHtml,
+        getAvatarMarkup,
+        renderTagsHtml,
+        renderUserProfileBadge,
+        dispatchNotifications,
+        isSupportedImageFile,
+        isSupportedVideoFile,
+        uploadImage: (file, purpose, options) => uploadImageToWorker(file, purpose, '', options?.signal),
+        uploadMedia: (file, purpose, options) => uploadPrivateMedia(file, purpose, '', options),
+        Capacitor,
+        getNativeSpeechTranscript,
+        setMobileChatOpen,
+        markChatRoomRead,
+        toggleUserTag: (...args) => window.toggleUserTag(...args),
+        deleteTag: (...args) => window.deleteTag(...args)
+    };
+}
+
+async function openMemberProfileFromChat(userId) {
+    if (typeof userId !== 'string' || !usersList.some(user => user.id === userId)) return false;
+    selectedUserProfileId = userId;
+    const opened = await openTab('members');
+    if (!opened) {
+        selectedUserProfileId = '';
+        return false;
+    }
+    renderUserDirectory();
+    document.getElementById('user-profile-back')?.focus();
+    return true;
+}
+
+registerLegacyTabRenderer((tabName, context = {}) => {
+    selectAppMenuTab(
+        tabName,
+        context.markCurrentChatAsRead ?? true,
+        context.historyMode || 'push'
+    );
+    if (tabName === 'blog' || tabName === 'home') return getBlogFeatureDependencies();
+    if (tabName === 'gallery') return getGalleryFeatureDependencies();
+    if (tabName === 'chat') return getChatFeatureDependencies(context);
+    if (tabName === 'help') {
+        return {
+            db,
+            auth,
+            getProfile: () => currentUserData,
+            mediaHelpers: { imageSourceAttribute, isPrivateMediaUrl }
+        };
+    }
+});
 
 openAppMenuBtn?.addEventListener('click', openAppMenuWithHistory);
 closeAppMenuBtn?.addEventListener('click', closeAppMenuWithHistory);
@@ -4684,29 +4363,12 @@ document.querySelectorAll('[data-navigation-href]').forEach(item => {
     });
 });
 
-function markVisibleChatRoomRead() {
-    if (!isChatRoomVisible() || !latestChatMessageTimestamp) return;
-    markChatRoomRead(currentChatRoom, latestChatMessageTimestamp);
-}
-
-function handleChatVisibilityOrFocus() {
-    if (isChatRoomVisible()) {
-        markVisibleChatRoomRead();
-        markActiveMessagesAsRead(currentChatRoom);
-    }
-}
-
-document.addEventListener('visibilitychange', handleChatVisibilityOrFocus);
-window.addEventListener('focus', handleChatVisibilityOrFocus);
-
-// Hilfeseite-Modal auf dem Login-Bildschirm steuern
 document.getElementById('open-help-modal-btn')?.addEventListener('click', () => {
-    document.getElementById('help-modal')?.classList.remove('hidden');
-    loadGitHubReadme('modal-github-readme-container');
-});
-
-document.getElementById('close-help-modal-btn')?.addEventListener('click', () => {
-    document.getElementById('help-modal')?.classList.add('hidden');
+    void import('./src/tabs/help/ui/help-documents.js')
+        .then(({ openLoginHelpModal }) => openLoginHelpModal({
+            mediaHelpers: { imageSourceAttribute, isPrivateMediaUrl }
+        }))
+        .catch(error => console.error('Login-Hilfe konnte nicht geöffnet werden:', error));
 });
 
 const landingpageUrl = 'https://hutte-dangstetten-2.jimdosite.com/';
@@ -4732,106 +4394,10 @@ document.querySelectorAll('[data-open-landingpage]').forEach(button => {
 });
 
 document.getElementById('mobile-back-btn')?.addEventListener('click', () => {
-    setMobileChatOpen(false);
+    if (typeof window.portalChat?.showOverview === 'function') window.portalChat.showOverview();
+    else setMobileChatOpen(false);
 });
 
-
-const SUPPORT_DOCUMENTS = {
-    help: {
-        path: 'DOCUMENTATION/HELP.md',
-        label: 'Benutzerhilfe'
-    },
-    readme: {
-        path: 'README.md',
-        label: 'Projekt-README'
-    },
-    wiki: {
-        label: 'GitHub-Wiki',
-        wiki: true
-    }
-};
-
-const WIKI_PAGES = {
-    Home: { label: 'Startseite', file: 'Home.md' },
-    'Anmeldung-und-Sicherheit': { label: 'Anmeldung und Sicherheit', file: 'Anmeldung-und-Sicherheit.md' },
-    'App-und-Mitglieder': { label: 'App und Mitglieder', file: 'App-und-Mitglieder.md' },
-    'Kasse-Finanzen-und-Lager': { label: 'Kasse, Finanzen und Lager', file: 'Kasse-Finanzen-und-Lager.md' },
-    'Getraenke-und-Auszeichnungen': { label: 'Getränke und Auszeichnungen', file: 'Getraenke-und-Auszeichnungen.md' },
-    'Administration-und-Aufgaben': { label: 'Administration und Aufgaben', file: 'Administration-und-Aufgaben.md' },
-    'Technik-Datenschutz-und-Support': { label: 'Technik, Datenschutz und Support', file: 'Technik-Datenschutz-und-Support.md' }
-};
-
-const supportDocumentRequests = new Map();
-let supportDocumentRequestSequence = 0;
-
-async function loadGitHubReadme(containerId = 'github-readme-container', documentKey = 'help', wikiPage = 'Home') {
-    const container = document.getElementById(containerId);
-    if (!container) return;
-    const requestId = ++supportDocumentRequestSequence;
-    supportDocumentRequests.set(containerId, requestId);
-    const documentInfo = SUPPORT_DOCUMENTS[documentKey] || SUPPORT_DOCUMENTS.help;
-    const wikiPageInfo = WIKI_PAGES[wikiPage] || WIKI_PAGES.Home;
-    const rawUrl = documentInfo.wiki
-        ? `https://raw.githubusercontent.com/wiki/MasterX185/Huette-Dangstetten/${wikiPageInfo.file}`
-        : `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/${documentInfo.path}`;
-    const githubUrl = documentInfo.wiki
-        ? `https://github.com/MasterX185/Huette-Dangstetten/wiki/${wikiPage}`
-        : `https://github.com/MasterX185/Huette-Dangstetten/blob/main/${documentInfo.path}`;
-
-    const documentLabel = documentInfo.wiki ? wikiPageInfo.label : documentInfo.label;
-    container.innerHTML = `<span style="color: var(--text-muted); font-style: italic;">${escapeHtml(documentLabel)} wird geladen...</span>`;
-
-    try {
-        let response = null;
-        try {
-            response = await fetch(rawUrl);
-        } catch (error) {
-            if (!documentInfo.wiki) throw error;
-        }
-        if ((!response || !response.ok) && documentInfo.wiki) {
-            response = await fetch(
-                `https://raw.githubusercontent.com/MasterX185/Huette-Dangstetten/main/DOCUMENTATION/WIKI/${wikiPageInfo.file}`
-            );
-        }
-        if (!response.ok) throw new Error(`${documentLabel} konnte nicht geladen werden.`);
-        const markdownText = await response.text();
-        if (supportDocumentRequests.get(containerId) !== requestId) return;
-        container.innerHTML = renderMarkdownToHtml(markdownText);
-    } catch (err) {
-        if (supportDocumentRequests.get(containerId) !== requestId) return;
-        container.innerHTML = `
-            <p style="color: var(--danger);">Fehler beim Laden von ${escapeHtml(documentLabel)}: ${escapeHtml(err.message)}</p>
-            <p><a href="${githubUrl}" target="_blank" rel="noopener" style="color: var(--primary); font-weight: 600;">Direkt auf GitHub lesen</a></p>
-        `;
-    }
-}
-
-function selectSupportDocument(documentKey, wikiPage = activeWikiPage) {
-    activeSupportDocument = SUPPORT_DOCUMENTS[documentKey] ? documentKey : 'help';
-    activeWikiPage = WIKI_PAGES[wikiPage] ? wikiPage : 'Home';
-    document.querySelectorAll('[data-support-document]').forEach(button => {
-        const isSelected = button.dataset.supportDocument === activeSupportDocument;
-        button.classList.toggle('active', isSelected);
-        button.setAttribute('aria-pressed', String(isSelected));
-    });
-    const pagePicker = document.getElementById('help-wiki-page-picker');
-    pagePicker?.classList.toggle('hidden', activeSupportDocument !== 'wiki');
-    const pageSelect = document.getElementById('help-wiki-page-select');
-    if (pageSelect) pageSelect.value = activeWikiPage;
-    loadGitHubReadme('github-readme-container', activeSupportDocument, activeWikiPage);
-}
-
-document.querySelectorAll('[data-support-document]').forEach(button => {
-    button.addEventListener('click', () => {
-        selectSupportDocument(button.dataset.supportDocument);
-    });
-});
-
-document.getElementById('help-wiki-page-select')?.addEventListener('change', event => {
-    if (activeSupportDocument === 'wiki') {
-        selectSupportDocument('wiki', event.target.value);
-    }
-});
 
 const PORTAL_TOUR_STEPS = [
     {
@@ -4945,8 +4511,17 @@ async function renderPortalTourStep() {
     tour.style.top = '';
     portalTourHighlightedElement?.classList.remove('portal-tour-highlight');
     portalTourHighlightedElement = null;
-    if (step.tab) void openTab(step.tab, { markCurrentChatAsRead: false, historyMode: 'restore' });
-    if (step.document) selectSupportDocument(step.document);
+    if (step.tab) {
+        const navigation = openTab(step.tab, { markCurrentChatAsRead: false, historyMode: 'restore' });
+        if (step.document) {
+            void navigation.then(opened => {
+                if (!opened) return;
+                [...document.querySelectorAll('[data-support-document]')]
+                    .find(button => button.dataset.supportDocument === step.document)
+                    ?.click();
+            });
+        }
+    }
     setAppMenuOpen(step.menu === true);
     document.getElementById('portal-tour-progress').textContent =
         `${String(portalTourIndex + 1).padStart(2, '0')} / ${String(PORTAL_TOUR_STEPS.length).padStart(2, '0')}`;
@@ -5128,89 +4703,124 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-authToggleBtn?.addEventListener('click', () => {
-    isRegistering = !isRegistering;
-    authTitle.innerText = isRegistering ? 'Registrieren' : 'Anmelden';
-    authSubmitBtn.innerText = isRegistering ? 'Account erstellen' : 'Anmelden';
-    nameGroup.style.display = isRegistering ? 'block' : 'none';
-    if (forgotPasswordContainer) {
-        forgotPasswordContainer.style.display = isRegistering ? 'none' : 'block';
-    }
-    authToggleText.innerText = isRegistering ? 'Bereits einen Account?' : 'Noch keinen Account?';
-    authToggleBtn.innerText = isRegistering ? 'Anmelden' : 'Registrieren';
-    authMessage.innerText = '';
-});
-
-async function verifyRegistrationRecaptcha() {
-    const recaptcha = await loadRegistrationRecaptcha();
-    const captchaToken = await new Promise((resolve, reject) => {
-        recaptcha.ready(async () => {
-            try {
-                resolve(await recaptcha.execute(RECAPTCHA_SITE_KEY, { action: 'register' }));
-            } catch {
-                reject(new Error('Die CAPTCHA-Sicherheitsprüfung konnte nicht gestartet werden. Bitte versuche es erneut.'));
-            }
-        });
-    });
-    const response = await fetch(RECAPTCHA_VERIFY_WORKER_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: captchaToken })
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || result.success !== true) {
-        throw new Error(result.error || 'Die Sicherheitsprüfung war nicht erfolgreich. Bitte versuche es erneut.');
+function setEmailAuthMode(mode, { preserveMessage = false } = {}) {
+    emailAuthMode = mode === 'register' ? 'register' : 'login';
+    const registering = emailAuthMode === 'register';
+    authTitle.textContent = registering ? 'Konto erstellen' : 'Anmelden';
+    authSubmitBtn.textContent = registering ? 'Konto erstellen' : 'Anmelden';
+    authRegisterBtn.textContent = registering ? 'Zur Anmeldung zurück' : 'Noch kein Konto? E-Mail registrieren';
+    authPasswordConfirmGroup.classList.toggle('hidden', !registering);
+    authPasswordConfirm.required = registering;
+    authPasswordConfirm.value = '';
+    authPassword.autocomplete = registering ? 'new-password' : 'current-password';
+    if (!preserveMessage) {
+        authMessage.textContent = '';
+        authMessage.style.color = 'var(--danger)';
     }
 }
 
-authSubmitBtn?.addEventListener('click', async () => {
-    const email = authEmail.value.trim();
+authRegisterBtn?.addEventListener('click', () => {
+    setEmailAuthMode(emailAuthMode === 'register' ? 'login' : 'register');
+    if (emailAuthMode === 'register') authPasswordConfirm.focus();
+});
+
+authForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const email = authEmail.value.trim().toLowerCase();
     const password = authPassword.value;
-    const name = authName.value.trim();
-    authMessage.innerText = '';
+    authMessage.textContent = '';
     authMessage.style.color = 'var(--danger)';
 
     if (!email || !password) {
-        authMessage.innerText = 'Bitte E-Mail und Passwort eingeben.';
+        authMessage.textContent = 'Bitte E-Mail-Adresse und Passwort eingeben.';
+        return;
+    }
+
+    if (emailAuthMode === 'register') {
+        if (!authEmail.checkValidity()) {
+            authMessage.textContent = 'Bitte gib eine gültige E-Mail-Adresse ein.';
+            authEmail.focus();
+            return;
+        }
+        if (password.length < 6) {
+            authMessage.textContent = 'Das Passwort muss mindestens 6 Zeichen enthalten.';
+            authPassword.focus();
+            return;
+        }
+        if (password !== authPasswordConfirm.value) {
+            authMessage.textContent = 'Die Passwörter stimmen nicht überein.';
+            authPasswordConfirm.focus();
+            return;
+        }
+
+        authSubmitBtn.disabled = true;
+        authRegisterBtn.disabled = true;
+        emailRegistrationInProgress = true;
+        try {
+            const result = await registerEmailAuthAccount({
+                auth,
+                email,
+                password,
+                createUser: createUserWithEmailAndPassword,
+                sendVerification: sendEmailVerification,
+                signOut
+            });
+            let signOutError = result.signOutError;
+            if (signOutError) {
+                try {
+                    await signOut(auth);
+                    signOutError = null;
+                } catch (error) {
+                    signOutError = error;
+                }
+            }
+            authMessage.style.color = signOutError ? 'var(--danger)' : 'var(--success)';
+            authMessage.textContent = signOutError
+                ? 'Das Firebase-Konto wurde angelegt, aber die Sitzung konnte nicht beendet werden. Bitte lade die Seite neu; Portalzugriff besteht weiterhin erst nach Adminfreigabe.'
+                : `Firebase-Konto erstellt.${result.verificationSent ? ' Eine Bestätigungsmail wurde versendet.' : ' Die Bestätigungsmail konnte nicht versendet werden; bitte wende dich an den Support.'} Der Portalzugang wird erst nach Adminfreigabe aktiviert.`;
+            authPassword.value = '';
+            authPasswordConfirm.value = '';
+            setEmailAuthMode('login', { preserveMessage: true });
+            if (result.verificationError) console.warn('E-Mail-Bestätigung konnte nicht versendet werden:', result.verificationError);
+            if (signOutError) console.error('Sitzung nach E-Mail-Registrierung konnte nicht beendet werden:', signOutError);
+        } catch (error) {
+            const registrationErrors = {
+                'auth/email-already-in-use': 'Für diese E-Mail-Adresse existiert bereits ein Firebase-Konto. Melde dich an oder setze dein Passwort zurück.',
+                'auth/invalid-email': 'Bitte gib eine gültige E-Mail-Adresse ein.',
+                'auth/operation-not-allowed': 'E-Mail/Passwort ist in Firebase Authentication nicht aktiviert. Aktiviere den Anbieter „E-Mail/Passwort“ in den Firebase-Authentifizierungseinstellungen.',
+                'auth/weak-password': 'Das Passwort ist zu schwach. Verwende mindestens 6 Zeichen.',
+                'auth/too-many-requests': 'Zu viele Versuche. Bitte warte einige Minuten und versuche es erneut.',
+                'auth/network-request-failed': 'Verbindung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.'
+            };
+            authMessage.textContent = registrationErrors[error.code] || `Registrierung fehlgeschlagen: ${error.message || 'Unbekannter Fehler'}`;
+        } finally {
+            emailRegistrationInProgress = false;
+            authSubmitBtn.disabled = false;
+            authRegisterBtn.disabled = false;
+        }
         return;
     }
 
     authSubmitBtn.disabled = true;
     try {
-        if (isRegistering) {
-            if (!name) { 
-                authMessage.innerText = 'Bitte Namen eingeben.'; 
-                return; 
-            }
-            authMessage.style.color = 'var(--text-muted)';
-            authMessage.innerText = 'Sicherheitsprüfung läuft …';
-            await verifyRegistrationRecaptcha();
-            authMessage.style.color = 'var(--danger)';
-            authMessage.innerText = '';
-            const cred = await createUserWithEmailAndPassword(auth, email, password);
-            await ensureUserDocument(cred.user, { name });
-            await sendEmailVerification(cred.user);
-            authMessage.style.color = 'var(--success)';
-            authMessage.innerText = 'Account erstellt und du bist jetzt angemeldet. Bitte bestätige zusätzlich deine E-Mail-Adresse über den Link in deinem Posteingang.';
-        } else {
-            await signInWithEmailAndPassword(auth, email, password);
-            await consumePendingGithubCredential(auth.currentUser);
-        }
+        await signInWithEmailAndPassword(auth, email, password);
+        await consumePendingGithubCredential(auth.currentUser);
     } catch (error) {
         if (handleMfaSignInRequired(error)) return;
-        authMessage.style.color = 'var(--danger)';
+        if (isPortalMembershipError(error)) {
+            authMessage.innerText = 'Dieses Konto ist nicht für das HüttenPortal freigeschaltet. Bitte wende dich an einen Administrator.';
+            return;
+        }
         const authErrors = {
             'auth/too-many-requests': 'Zu viele Anfragen in kurzer Zeit. Bitte warte einige Minuten.',
-            'auth/email-already-in-use': 'Diese E-Mail-Adresse wird bereits verwendet. Melde dich bitte an oder setze dein Passwort zurück.',
             'auth/invalid-email': 'Bitte gib eine gültige E-Mail-Adresse ein.',
-            'auth/weak-password': 'Das Passwort ist zu schwach. Verwende mindestens 6 Zeichen.',
-            'auth/operation-not-allowed': 'Die Registrierung mit E-Mail und Passwort ist derzeit nicht aktiviert. Bitte wende dich an den Support.',
+            'auth/operation-not-allowed': 'Diese Anmeldemethode ist derzeit nicht aktiviert. Bitte wende dich an den Support.',
             'auth/network-request-failed': 'Verbindung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.',
-            'auth/user-not-found': 'Für diese E-Mail-Adresse wurde kein Konto gefunden. Registriere dich zuerst.',
+            'auth/user-not-found': 'Für diese E-Mail-Adresse wurde kein freigeschaltetes Konto gefunden. Bitte wende dich an einen Administrator.',
             'auth/wrong-password': 'E-Mail-Adresse oder Passwort ist nicht korrekt.',
             'auth/invalid-credential': 'E-Mail-Adresse oder Passwort ist nicht korrekt.'
         };
-        authMessage.innerText = authErrors[error.code] || 'Fehler: ' + error.message;
+        authMessage.innerText = authErrors[error.code] || 'Anmeldung fehlgeschlagen. Bitte prüfe deine Zugangsdaten und versuche es erneut.';
     } finally {
         authSubmitBtn.disabled = false;
     }
@@ -5583,17 +5193,15 @@ async function linkGithubToCurrentUser() {
 async function signInWithProvider(provider, providerName) {
     if (authMessage) authMessage.innerText = '';
     try {
-        await verifyRegistrationRecaptcha();
-    } catch (error) {
-        setAuthStatusText(error.message);
-        return;
-    }
-    try {
         const result = await signInWithPopup(auth, provider);
         await ensureUserDocument(result.user);
         await consumePendingGithubCredential(result.user);
     } catch (error) {
         if (handleMfaSignInRequired(error)) return;
+        if (isPortalMembershipError(error)) {
+            setAuthStatusText('Dieses Konto ist nicht für das HüttenPortal freigeschaltet. Bitte wende dich an einen Administrator.');
+            return;
+        }
         if (error.code === 'auth/account-exists-with-different-credential') {
             const email = error.customData?.email;
             pendingGithubCredential = provider instanceof GithubAuthProvider
@@ -5875,7 +5483,7 @@ messages.scrollTop = messages.scrollHeight;
 }
 
 function resumeOfflinePortalSync() {
-    if (!auth.currentUser || navigator.onLine === false) return;
+    if (!auth.currentUser) return;
     void syncPendingWrites(db)
         .then(() => refreshCachedReads(db))
         .catch(error => console.warn('Offline-Daten konnten beim Fortsetzen nicht synchronisiert werden:', error));
@@ -5890,52 +5498,51 @@ document.addEventListener('visibilitychange', () => {
 onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
+            if (emailRegistrationInProgress || auth.currentUser?.uid !== user.uid) return;
             updateState({ user });
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
-            const cachedProfile = await getDocFromCache(doc(db, 'users', user.uid));
-            if (auth.currentUser?.uid !== user.uid) return;
-            if (cachedProfile?.exists()) {
-                currentUserData = cachedProfile.data();
+            try {
+                currentUserData = await ensureUserDocument(user);
+                if (auth.currentUser?.uid !== user.uid) return;
                 currentUserProfileUid = user.uid;
-                updateState({ profile: currentUserData });
-                void ensureUserDocument(user).then(profile => {
-                    if (auth.currentUser?.uid !== user.uid) return;
-                    currentUserData = profile;
-                    currentUserProfileUid = user.uid;
-                    updateState({ profile });
-                    updateUIForCurrentUser();
-                }).catch(error => console.warn('Gespeichertes Portalprofil wird offline verwendet:', error.message));
-            } else {
+            } catch (error) {
+                if (auth.currentUser?.uid !== user.uid) return;
+                if (isPortalMembershipError(error)) {
+                    currentUserData = null;
+                    currentUserProfileUid = null;
+                    portalPresence.stop();
+                    authMessage.style.color = 'var(--danger)';
+                    authMessage.textContent = 'Dieses Konto ist noch nicht freigeschaltet. Bitte gib einem Administrator die E-Mail-Adresse dieses Anmeldekontos; er findet die Firebase-UID unter Authentication → Users und legt dein Portalprofil unter Einstellungen → Verwaltung → Nutzer & Rollen an.';
+                    authSection.classList.remove('hidden');
+                    appSection.classList.add('hidden');
+                    await clearOfflineUserCache(user.uid).catch(() => {});
+                    await signOut(auth).catch(() => {});
+                    return;
+                }
+
                 try {
-                    currentUserData = await ensureUserDocument(user);
+                    const cachedProfile = await getDoc(doc(db, 'users', user.uid));
                     if (auth.currentUser?.uid !== user.uid) return;
+                    if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
+                    currentUserData = cachedProfile.data();
                     currentUserProfileUid = user.uid;
-                } catch (error) {
-                    console.error('Nutzerprofil konnte nach der Anmeldung nicht geladen werden:', error);
-                    try {
-                        const cachedProfile = await getDoc(doc(db, 'users', user.uid));
-                        if (auth.currentUser?.uid !== user.uid) return;
-                        if (!cachedProfile.exists() || !cachedProfile.metadata.fromCache) throw error;
-                        currentUserData = cachedProfile.data();
-                        currentUserProfileUid = user.uid;
-                    } catch {
-                        authMessage.style.color = 'var(--danger)';
-                        authMessage.innerText = 'Du bist angemeldet, aber dein gespeichertes Portalprofil ist auf diesem Gerät nicht verfügbar. Öffne das Portal einmal mit Internetverbindung, damit der Offlinezugriff eingerichtet wird.';
-                        authSection.classList.remove('hidden');
-                        appSection.classList.add('hidden');
-                        return;
-                    }
+                } catch {
+                    authMessage.style.color = 'var(--danger)';
+                    authMessage.innerText = 'Du bist angemeldet, aber dein gespeichertes Portalprofil ist auf diesem Gerät nicht verfügbar. Öffne das Portal einmal mit Internetverbindung, damit der Offlinezugriff eingerichtet wird.';
+                    authSection.classList.remove('hidden');
+                    appSection.classList.add('hidden');
+                    return;
                 }
             }
             if (auth.currentUser?.uid !== user.uid) return;
+            portalPresence.start(user);
             updateState({ profile: currentUserData });
             void getPendingMutationCount(user.uid).then(count => {
                 window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
             });
             await consumePendingGithubCredential(user);
             renderMfaSettings(user);
-            startPresenceTracking(user);
             applyDesign(currentUserData.design || DEFAULT_DESIGN);
             applyBrandDesign(currentUserData.logoDesign || DEFAULT_BRAND_DESIGN);
             void syncNativeAppIcon(currentUserData.logoDesign || DEFAULT_BRAND_DESIGN).catch(error => {
@@ -5949,6 +5556,7 @@ onAuthStateChanged(auth, async (user) => {
             await handleRSVPFromURL();
             maybeStartPortalTour();
         } else {
+            portalPresence.stop();
             clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
             observedAuthenticatedUid = null;
@@ -6010,7 +5618,7 @@ onAuthStateChanged(auth, async (user) => {
             ownRegistrationVoucher = null;
             beverageAuditLogs = [];
             appInitialized = false;
-            stopAllListeners();
+            await stopAllListeners();
             authSection.classList.remove('hidden');
             appSection.classList.add('hidden');
         }
@@ -6077,7 +5685,7 @@ function updateUIForCurrentUser() {
         }
     });
     document.getElementById('blog-editor-nav-button')?.classList.toggle('hidden', !isAdmin);
-    if (!isAdmin) setBlogView('list');
+    window.dispatchEvent(new CustomEvent('portal:profile-updated', { detail: { profile: currentUserData } }));
 
     renderProfileTags();
     renderNotificationSettings();
@@ -6095,6 +5703,7 @@ function updateUIForCurrentUser() {
 const notificationPreferenceFields = {
     emailEnabled: 'notify-email-enabled',
     newsletter: 'notify-newsletter',
+    supportTickets: 'notify-support-tickets',
     calendarEvents: 'notify-calendar-events',
     blog: 'notify-blog',
     chat: 'notify-chat',
@@ -6102,11 +5711,15 @@ const notificationPreferenceFields = {
     taskAssignments: 'notify-task-assignments',
     eventSummary: 'notify-event-summary',
     achievementAwards: 'notify-achievement-awards',
-    eventRequests: 'notify-event-requests'
+    eventRequests: 'notify-event-requests',
+    contentReports: 'notify-content-reports'
 };
+
+const adminOnlyNotificationPreferences = new Set(['contentReports']);
 
 const pushPreferenceFields = {
     pushEnabled: 'notify-push-enabled',
+    supportTickets: 'notify-push-support-tickets',
     calendarEvents: 'notify-push-calendar-events',
     blog: 'notify-push-blog',
     chat: 'notify-push-chat',
@@ -6148,9 +5761,15 @@ function updatePushPermissionUI() {
 
 function renderNotificationSettings() {
     const preferences = { ...DEFAULT_NOTIFICATION_PREFERENCES, ...(currentUserData?.notificationPreferences || {}) };
+    const isAdmin = currentUserData?.role === 'admin';
+    document.querySelectorAll('[data-admin-notification]').forEach(option => {
+        option.classList.toggle('hidden', !isAdmin);
+    });
     Object.entries(notificationPreferenceFields).forEach(([key, id]) => {
         const checkbox = document.getElementById(id);
-        if (checkbox) checkbox.checked = Boolean(preferences[key]);
+        if (checkbox) checkbox.checked = isAdmin || !adminOnlyNotificationPreferences.has(key)
+            ? Boolean(preferences[key])
+            : false;
     });
     setEmailNotificationOptionsEnabled(preferences.emailEnabled);
 
@@ -6169,7 +5788,7 @@ function setEmailNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-newsletter', 'notify-calendar-events', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests'].forEach(id => {
+    ['notify-newsletter', 'notify-support-tickets', 'notify-calendar-events', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-task-assignments', 'notify-event-summary', 'notify-achievement-awards', 'notify-event-requests', 'notify-content-reports'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -6181,7 +5800,7 @@ function setPushNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests'].forEach(id => {
+    ['notify-push-support-tickets', 'notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -6191,12 +5810,17 @@ async function saveNotificationPreferences() {
     if (!auth.currentUser) return;
     const notificationPreferences = {};
     Object.entries(notificationPreferenceFields).forEach(([key, id]) => {
-        notificationPreferences[key] = Boolean(document.getElementById(id)?.checked);
+        if (adminOnlyNotificationPreferences.has(key) && currentUserData?.role !== 'admin') return;
+        const checkbox = document.getElementById(id);
+        if (checkbox) notificationPreferences[key] = Boolean(checkbox.checked);
     });
     const status = document.getElementById('notification-status');
     try {
         await updateDoc(doc(db, 'users', auth.currentUser.uid), { notificationPreferences });
-        currentUserData.notificationPreferences = notificationPreferences;
+        currentUserData.notificationPreferences = {
+            ...(currentUserData.notificationPreferences || {}),
+            ...notificationPreferences
+        };
         if (status) status.innerText = 'E-Mail-Einstellungen gespeichert.';
     } catch (error) {
         if (status) status.innerText = `Einstellungen konnten nicht gespeichert werden: ${error.message}`;
@@ -6227,7 +5851,7 @@ async function registerPushServiceWorker() {
     }
     if (pushServiceWorkerRegistration) return pushServiceWorkerRegistration;
     const serviceWorkerUrl = new URL('firebase-messaging-sw.js', document.baseURI);
-    pushServiceWorkerRegistration = await navigator.serviceWorker.register(serviceWorkerUrl.href);
+    pushServiceWorkerRegistration = await navigator.serviceWorker.register(serviceWorkerUrl.href, { updateViaCache: 'none' });
     return pushServiceWorkerRegistration;
 }
 
@@ -6511,7 +6135,7 @@ async function loadAdminEmailSetting() {
     }
 }
 
-['notify-newsletter', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
+['notify-newsletter', 'notify-support-tickets', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
     document.getElementById(id)?.addEventListener('change', saveNotificationPreferences);
 });
 document.getElementById('notify-email-enabled')?.addEventListener('change', (event) => {
@@ -6519,7 +6143,7 @@ document.getElementById('notify-email-enabled')?.addEventListener('change', (eve
     saveNotificationPreferences();
 });
 
-['notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-event-requests'].forEach(id => {
+['notify-push-support-tickets', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-event-requests'].forEach(id => {
     document.getElementById(id)?.addEventListener('change', savePushPreferences);
 });
 document.getElementById('notify-push-enabled')?.addEventListener('change', async (event) => {
@@ -6619,6 +6243,11 @@ document.getElementById('change-email-btn')?.addEventListener('click', async () 
     }
 });
 
+async function clearPresenceAndTypingBeforeSignOut() {
+    portalPresence.stop();
+    await destroyActiveTab();
+}
+
 document.getElementById('logout-btn')?.addEventListener('click', async () => {
     const uid = auth.currentUser?.uid;
     nativePushSigningOutUid = uid;
@@ -6659,12 +6288,17 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
         return;
     }
 
+    const previousPhotoUrl = currentUserData?.photoURL || '';
+    let uploadedMediaUrl = '';
     try {
         const result = isSupportedImageFile(file)
             ? await uploadImageToWorker(file, 'profile')
             : await uploadPrivateMedia(file, 'profile');
+        uploadedMediaUrl = result.url;
         const user = auth.currentUser;
-        await updateDoc(doc(db, 'users', user.uid), { photoURL: result.url, avatarConfig: null });
+        const replacement = await sharedMediaLifecycle.replaceReference(previousPhotoUrl, result.url, () =>
+            updateDoc(doc(db, 'users', user.uid), { photoURL: result.url, avatarConfig: null })
+        );
         currentUserData.photoURL = result.url;
         currentUserData.avatarConfig = null;
         profileAvatarEditorDirty = false;
@@ -6673,8 +6307,18 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
         updateChatRoomsList();
         renderUserDirectory();
         fileInput.value = '';
-        alert('Profilbild erfolgreich gespeichert.');
+        const cleanupError = replacement.cleanupError;
+        alert(cleanupError
+            ? `Profilbild gespeichert. Die alte Datei ist zur erneuten Bereinigung vorgemerkt: ${cleanupError.message}`
+            : 'Profilbild erfolgreich gespeichert.');
     } catch (err) {
+        if (uploadedMediaUrl && currentUserData?.photoURL !== uploadedMediaUrl) {
+            try {
+                await (await getMediaLifecycleService()).deleteAsset(uploadedMediaUrl);
+            } catch (cleanupError) {
+                err.message += ` Die neue, nicht zugewiesene Datei ist zur Bereinigung vorgemerkt: ${cleanupError.message}`;
+            }
+        }
         alert('Fehler beim Speichern des Profilbilds: ' + err.message);
     }
 });
@@ -6682,11 +6326,13 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
 function initApp() {
     if (appInitialized) return;
     appInitialized = true;
+    initializePortalMemberAccess();
     initializeAppHistoryNavigation();
     initializePrivateImageLoader(() => {
         if (!auth.currentUser) throw new Error('Du musst angemeldet sein, um private Bilder zu laden.');
         return auth.currentUser.getIdToken();
     });
+    void getMediaLifecycleService().then(service => service.flushPendingDeletions());
     loadInvitations();
     loadCalendarEvents();
     loadHomeAnnouncement();
@@ -6700,11 +6346,16 @@ function initApp() {
     warmOfflinePortalData();
 }
 
+function warmBlogOfflineData() {
+    void import('./src/tabs/blog/repositories/blog-repository.js')
+        .then(({ createBlogRepository }) => createBlogRepository(getBlogFeatureDependencies()).getPosts())
+        .catch(error => console.warn('Blogbeiträge konnten nicht offline vorgeladen werden:', error));
+}
+
 function warmOfflinePortalData() {
     loadUsers();
     loadTags();
-    loadBlogs();
-    loadGalleryPhotos();
+    if (!['home', 'blog'].includes(currentAppTab)) warmBlogOfflineData();
     loadDrinkLeaderboardData();
     if (currentUserData?.role === 'admin') {
         loadTemplates();
@@ -6993,680 +6644,55 @@ document.getElementById('save-template-btn')?.addEventListener('click', async ()
     }
 });
 
-function formatBlogDateTime(type) {
-    const now = new Date();
-    const date = now.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const time = now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    if (type === 'date') return date;
-    if (type === 'time') return time;
-    return `${date}${time}`;
-}
+let mediaLifecycleServicePromise;
 
-function replaceBlogTokens(value) {
-    return String(value || '').replace(/\{\{\s*(date|time|datetime)\s*\}\}/gi, (_, token) => formatBlogDateTime(token.toLowerCase()));
-}
-
-function formatBlogInline(value) {
-    const privateImageMarkup = [];
-    const privateMediaMarkup = [];
-    const withImagePlaceholders = String(value || '').replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi, (match, alt, url) => {
-        const placeholder = `%%HUETTEPRIVIMG${privateImageMarkup.length}TOKEN%%`;
-        privateImageMarkup.push(`<img ${imageSourceAttribute(url)} alt="${escapeHtml(alt)}" loading="lazy">`);
-        return placeholder;
-    });
-    const withMediaPlaceholders = withImagePlaceholders.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, (match, label, url) => {
-        if (!isPrivateMediaUrl(url)) return match;
-        const placeholder = `%%HUETTEPRIVMEDIA${privateMediaMarkup.length}TOKEN%%`;
-        privateMediaMarkup.push(`<a data-private-media-link="${escapeHtml(url)}" href="#" aria-disabled="true" rel="noopener">${escapeHtml(label)}</a>`);
-        return placeholder;
-    });
-    return escapeHtml(withMediaPlaceholders)
-        .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-        .replace(/__(.+?)__/g, '<strong>$1</strong>')
-        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
-        .replace(/_([^_\n]+)_/g, '<em>$1</em>')
-        .replace(/~~(.+?)~~/g, '<del>$1</del>')
-        .replace(/`([^`]+)`/g, '<code>$1</code>')
-        .replace(/\n/g, '<br>')
-        .replace(/%%HUETTEPRIVIMG(\d+)TOKEN%%/g, (match, index) => privateImageMarkup[Number(index)] || '')
-        .replace(/%%HUETTEPRIVMEDIA(\d+)TOKEN%%/g, (match, index) => privateMediaMarkup[Number(index)] || '');
-}
-
-function renderMarkdownToHtml(markdownText) {
-    return renderMarkdownBlocks(markdownText, {
-        formatInline: formatBlogInline,
-        replaceTokens: replaceBlogTokens,
-        escapeHtml
-    });
-}
-
-function renderBlogContent(content) {
-    const normalized = String(content || '');
-    if (!normalized.trim()) return '<p>Kein Inhalt vorhanden.</p>';
-
-    const hasHtml = /<\s*(p|div|h[1-6]|ul|ol|li|strong|em|a|blockquote|img|code|pre|br)\b/i.test(normalized);
-
-    if (hasHtml) {
-        const safeHtml = normalized
-            .replace(/<script[\s\S]*?<\/script>/gi, '')
-            .replace(/on\w+="[^"]*"/gi, '')
-            .replace(/on\w+='[^']*'/gi, '')
-            .replace(/href="javascript:[^"]*"/gi, 'href="#"');
-        return replaceBlogTokens(safeHtml);
-    }
-
-    return renderMarkdownToHtml(normalized);
-}
-
-function renderBlogInteractions(blogId) {
-    const article = Array.from(document.querySelectorAll('#blog-list [data-blog-id]'))
-        .find(item => item.dataset.blogId === blogId);
-    const container = article?.querySelector('[data-blog-interactions]');
-    if (!container) return;
-
-    const draft = container.querySelector('textarea')?.value || '';
-    const reactions = blogReactionStates.get(blogId) || [];
-    const ownReaction = reactions.find(reaction => reaction.userId === auth.currentUser?.uid);
-    const comments = blogCommentStates.get(blogId);
-    const reactionButtons = blogReactionOptions.map(option => {
-        const count = reactions.filter(reaction => reaction.reaction === option.id).length;
-        const selected = ownReaction?.reaction === option.id;
-        return `<button type="button" class="blog-reaction-button ${selected ? 'selected' : ''}" data-blog-reaction="${option.id}" aria-pressed="${selected}" aria-label="${option.label}: ${count}"><span aria-hidden="true">${option.emoji}</span><span>${count}</span></button>`;
-    }).join('');
-    const commentMarkup = comments === undefined
-        ? '<p class="blog-comments-empty" role="status">Kommentare werden geladen …</p>'
-        : comments.length
-            ? comments.map(comment => {
-                const author = usersList.find(user => user.id === comment.userId);
-                const name = author?.name || author?.displayName || 'Mitglied';
-                const date = activityDate(comment.createdAt);
-                const canDelete = comment.userId === auth.currentUser?.uid || currentUserData?.role === 'admin';
-                return `<article class="blog-comment">
-                    <div class="blog-comment-heading"><strong>${escapeHtml(name)}</strong><time>${escapeHtml(date?.toLocaleString('de-DE', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) || 'gerade eben')}</time>
-                        ${canDelete ? `<button type="button" class="blog-comment-delete" data-blog-comment-delete="${escapeHtml(comment.id)}" aria-label="Kommentar von ${escapeHtml(name)} löschen">Löschen</button>` : ''}
-                    </div>
-                    <p>${escapeHtml(comment.text || '')}</p>
-                </article>`;
-            }).join('')
-            : '<p class="blog-comments-empty" role="status">Noch keine Kommentare. Starte die Unterhaltung.</p>';
-
-    container.innerHTML = `
-        <div class="blog-reactions" aria-label="Reaktionen">${reactionButtons}</div>
-        <div class="blog-comments">
-            <h5>Kommentare${comments ? ` <span>(${comments.length})</span>` : ''}</h5>
-            <div class="blog-comment-list">${commentMarkup}</div>
-            <form class="blog-comment-form" data-blog-comment-form="${escapeHtml(blogId)}">
-                <label class="sr-only" for="blog-comment-input-${escapeHtml(blogId)}">Kommentar</label>
-                <textarea id="blog-comment-input-${escapeHtml(blogId)}" maxlength="1000" rows="2" placeholder="Schreibe einen Kommentar …" required>${escapeHtml(draft)}</textarea>
-                <div class="blog-comment-form-footer"><small>Maximal 1.000 Zeichen</small><button type="submit" class="small-btn btn-secondary">Kommentieren</button></div>
-                <span class="blog-comment-status" data-blog-comment-status role="status" aria-live="polite"></span>
-            </form>
-        </div>`;
-}
-
-function syncBlogInteractionSubscriptions(blogIds) {
-    const visibleIds = new Set(blogIds);
-    blogInteractionUnsubscribes.forEach((unsubscribes, blogId) => {
-        if (visibleIds.has(blogId)) return;
-        unsubscribes.forEach(unsubscribe => unsubscribe());
-        blogInteractionUnsubscribes.delete(blogId);
-        blogReactionStates.delete(blogId);
-        blogCommentStates.delete(blogId);
-    });
-    visibleIds.forEach(blogId => {
-        if (blogInteractionUnsubscribes.has(blogId)) return;
-        const reactionsUnsubscribe = onSnapshot(
-            collection(db, 'blogs', blogId, 'reactions'),
-            snapshot => {
-                blogReactionStates.set(blogId, snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
-                renderBlogInteractions(blogId);
-            },
-            error => console.error(`Blog-Reaktionen für ${blogId} konnten nicht geladen werden:`, error)
-        );
-        const commentsUnsubscribe = onSnapshot(
-            query(collection(db, 'blogs', blogId, 'comments'), orderBy('createdAt', 'desc'), limit(25)),
-            snapshot => {
-                blogCommentStates.set(blogId, snapshot.docs.map(docSnap => ({ id: docSnap.id, ...docSnap.data() })));
-                renderBlogInteractions(blogId);
-            },
-            error => {
-                console.error(`Blog-Kommentare für ${blogId} konnten nicht geladen werden:`, error);
-                const status = document.querySelector(`#blog-list [data-blog-id="${CSS.escape(blogId)}"] [data-blog-comment-status]`);
-                if (status) status.textContent = 'Kommentare konnten nicht geladen werden. Prüfe die aktualisierten Firestore-Regeln.';
-            }
-        );
-        blogInteractionUnsubscribes.set(blogId, [reactionsUnsubscribe, commentsUnsubscribe]);
-    });
-}
-
-function renderBlogList(snapshot) {
-    latestBlogSnapshot = snapshot;
-    renderHomeBlogActivity();
-    const container = document.getElementById('blog-list');
-    const status = document.getElementById('blog-list-status');
-    if (!container || currentAppTab !== 'blog') return;
-    if (status) status.innerText = '';
-    container.replaceChildren();
-    if (snapshot.empty) {
-        container.innerHTML = '<p class="blog-empty-state" role="status">Es wurden noch keine Blogbeiträge veröffentlicht.</p>';
-        syncBlogInteractionSubscriptions([]);
-        return;
-    }
-
-    snapshot.forEach(docSnap => {
-        const blog = docSnap.data();
-        const createdAtDate = blog.createdAt?.toDate?.();
-        const hasValidCreatedAt = createdAtDate instanceof Date && !Number.isNaN(createdAtDate.getTime());
-        const createdAtText = hasValidCreatedAt
-            ? createdAtDate.toLocaleDateString('de-DE', { day: '2-digit', month: 'long', year: 'numeric' })
-            : 'Datum unbekannt';
-        const article = document.createElement('article');
-        article.className = 'card blog-article';
-        article.dataset.blogId = docSnap.id;
-        article.innerHTML = `
-            <header class="blog-article-header">
-                <div class="blog-article-heading">
-                    <h3 class="blog-article-title">${escapeHtml(blog.title || 'Ohne Titel')}</h3>
-                    <p class="blog-article-meta">Von ${escapeHtml(blog.author || 'Unbekannt')} <span aria-hidden="true">·</span> <time${hasValidCreatedAt ? ` datetime="${createdAtDate.toISOString()}"` : ''}>${escapeHtml(createdAtText)}</time></p>
-                </div>
-                ${currentUserData && currentUserData.role === 'admin' ? `
-                    <div class="blog-admin-actions" role="group" aria-label="Beitragsverwaltung">
-                        <button type="button" class="small-btn btn-secondary" onclick="window.editBlog('${docSnap.id}')">Bearbeiten</button>
-                        <button type="button" class="small-btn delete-btn" onclick="window.deleteBlog('${docSnap.id}')">Löschen</button>
-                    </div>
-                ` : ''}
-            </header>
-            <div class="blog-preview blog-article-preview">
-                <div class="blog-content">${renderBlogContent(blog.content)}</div>
-            </div>
-            <section class="blog-interactions" data-blog-interactions aria-label="Reaktionen und Kommentare"></section>
-        `;
-        container.appendChild(article);
-    });
-    syncBlogInteractionSubscriptions(snapshot.docs.map(docSnap => docSnap.id));
-}
-
-document.getElementById('blog-list')?.addEventListener('click', async event => {
-    const reactionButton = event.target.closest('[data-blog-reaction]');
-    const deleteButton = event.target.closest('[data-blog-comment-delete]');
-    const article = event.target.closest('[data-blog-id]');
-    if (!article || !auth.currentUser) return;
-
-    if (reactionButton) {
-        const reaction = reactionButton.dataset.blogReaction;
-        if (!blogReactionOptions.some(option => option.id === reaction)) return;
-        const reactionRef = doc(db, 'blogs', article.dataset.blogId, 'reactions', auth.currentUser.uid);
-        const ownReaction = (blogReactionStates.get(article.dataset.blogId) || [])
-            .find(item => item.userId === auth.currentUser.uid);
-        try {
-            if (ownReaction?.reaction === reaction) {
-                await deleteDoc(reactionRef);
-            } else {
-                await setDoc(reactionRef, {
-                    userId: auth.currentUser.uid,
-                    reaction,
-                    updatedAt: serverTimestamp()
-                });
-            }
-        } catch (error) {
-            const status = article.querySelector('[data-blog-comment-status]');
-            if (status) status.textContent = `Reaktion konnte nicht gespeichert werden: ${error.message}`;
-        }
-        return;
-    }
-
-    if (deleteButton) {
-        const comment = (blogCommentStates.get(article.dataset.blogId) || [])
-            .find(item => item.id === deleteButton.dataset.blogCommentDelete);
-        if (!comment || (comment.userId !== auth.currentUser.uid && currentUserData?.role !== 'admin')) return;
-        try {
-            await deleteDoc(doc(db, 'blogs', article.dataset.blogId, 'comments', comment.id));
-        } catch (error) {
-            const status = article.querySelector('[data-blog-comment-status]');
-            if (status) status.textContent = `Kommentar konnte nicht gelöscht werden: ${error.message}`;
-        }
-    }
-});
-
-document.getElementById('blog-list')?.addEventListener('submit', async event => {
-    const form = event.target.closest('[data-blog-comment-form]');
-    if (!form) return;
-    event.preventDefault();
-    const blogId = form.dataset.blogCommentForm;
-    const textarea = form.querySelector('textarea');
-    const text = textarea?.value.trim() || '';
-    const status = form.querySelector('[data-blog-comment-status]');
-    const submitButton = form.querySelector('button[type="submit"]');
-    if (!auth.currentUser || !currentUserData) {
-        if (status) status.textContent = 'Bitte melde dich erneut an, um zu kommentieren.';
-        return;
-    }
-    if (!text || text.length > 1000) {
-        if (status) status.textContent = 'Kommentare müssen zwischen 1 und 1.000 Zeichen enthalten.';
-        return;
-    }
-    if (submitButton) submitButton.disabled = true;
-    if (status) status.textContent = 'Kommentar wird gespeichert …';
-    try {
-        await addDoc(collection(db, 'blogs', blogId, 'comments'), {
-            userId: auth.currentUser.uid,
-            text,
-            createdAt: serverTimestamp()
-        });
-        const currentForm = Array.from(document.querySelectorAll('[data-blog-comment-form]'))
-            .find(item => item.dataset.blogCommentForm === blogId);
-        if (currentForm) {
-            currentForm.querySelector('textarea').value = '';
-            currentForm.querySelector('[data-blog-comment-status]').textContent = 'Kommentar veröffentlicht.';
-        }
-    } catch (error) {
-        if (status) status.textContent = `Kommentar konnte nicht gespeichert werden: ${error.message}`;
-    } finally {
-        const currentForm = Array.from(document.querySelectorAll('[data-blog-comment-form]'))
-            .find(item => item.dataset.blogCommentForm === blogId);
-        if (currentForm) currentForm.querySelector('button[type="submit"]').disabled = false;
-    }
-});
-
-async function refreshBlogList() {
-    const blogQuery = query(collection(db, 'blogs'), orderBy('createdAt', 'desc'));
-    renderBlogList(await getDocs(blogQuery));
-}
-
-async function refreshSavedBlogList() {
-    try {
-        await refreshBlogList();
-    } catch (error) {
-        const status = document.getElementById('blog-list-status');
-        if (status) status.innerText = `Beitrag gespeichert, die Liste konnte aber nicht aktualisiert werden: ${error.message}`;
-        console.error('Blogliste konnte nach dem Speichern nicht aktualisiert werden:', error);
-    }
-}
-
-function loadBlogs() {
-    if (blogsListenerStarted) {
-        if (currentAppTab === 'blog' && latestBlogSnapshot) renderBlogList(latestBlogSnapshot);
-        return;
-    }
-    blogsListenerStarted = true;
-    const blogQuery = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
-    const unsub = onSnapshot(blogQuery, renderBlogList, error => {
-        const status = document.getElementById('blog-list-status');
-        if (status) status.innerText = `Blogbeiträge konnten nicht geladen werden: ${error.message}`;
-        const homeList = document.getElementById('home-blog-list');
-        if (homeList) homeList.innerHTML = '<span class="home-overview-empty" role="alert">Blogbeiträge konnten nicht geladen werden.</span>';
-        console.error('Blogbeiträge konnten nicht geladen werden:', error);
-    });
-    activeUnsubscribes.push(unsub);
-}
-
-function setGalleryStatus(message, type = 'info') {
-    const status = document.getElementById('gallery-upload-status');
-    if (!status) return;
-    status.textContent = message;
-    status.dataset.type = type;
-}
-
-function renderGalleryPhotos() {
-    const container = document.getElementById('gallery-photo-list');
-    if (!container) return;
-    const visiblePhotos = galleryPhotos.filter(photo => photo.uploadStatus === 'ready');
-    const loadMoreButton = hasMoreGalleryPhotos || isLoadingOlderGalleryPhotos
-        ? `<button type="button" class="btn-secondary gallery-load-more-button" data-gallery-load-more ${isLoadingOlderGalleryPhotos ? 'disabled' : ''}>${isLoadingOlderGalleryPhotos ? 'Ältere Medien werden geladen …' : 'Ältere Medien laden'}</button>`
-        : '';
-    if (!visiblePhotos.length) {
-        container.innerHTML = `<p class="gallery-empty-state" role="status">Noch keine Medien. Teile das erste Fest-Highlight!</p>${loadMoreButton}`;
-        container.querySelector('[data-gallery-load-more]')?.addEventListener('click', loadOlderGalleryPhotos);
-        return;
-    }
-
-    container.innerHTML = `${visiblePhotos.map(photo => {
-        const uploadedAt = photo.createdAt?.toDate?.();
-        const canDelete = currentUserData?.role === 'admin' || photo.uploadedBy === auth.currentUser?.uid;
-        const imageMarkup = isPrivateImageUrl(photo.imageUrl)
-            ? `<img class="gallery-photo-image" ${imageSourceAttribute(photo.imageUrl)} alt="${escapeHtml(photo.caption || 'Foto aus dem HüttenPortal')}" loading="lazy">`
-            : '';
-        const mediaMarkup = renderPrivateMediaAttachment(
-            photo.mediaUrl,
-            photo.mediaName,
-            photo.mediaType,
-            String(photo.mediaType || '').startsWith('video/') ? 'gallery-photo-video' : 'gallery-file-link'
-        );
-        const contentMarkup = imageMarkup || mediaMarkup || '<p class="gallery-file-link">Medium nicht verfügbar.</p>';
-        return `
-            <article class="gallery-photo-card">
-                ${contentMarkup}
-                <div class="gallery-photo-details">
-                    <strong>${escapeHtml(photo.caption || 'Ohne Bildunterschrift')}</strong>
-                    <small>${escapeHtml(photo.eventName || 'Highlight')} · ${escapeHtml(photo.uploadedByName || 'Mitglied')}${uploadedAt ? ` · ${uploadedAt.toLocaleDateString('de-DE')}` : ''}</small>
-                    ${canDelete ? `<button type="button" class="btn-secondary gallery-delete-button" data-gallery-delete="${escapeHtml(photo.id)}">Medium löschen</button>` : ''}
-                </div>
-            </article>
-        `;
-    }).join('')}${loadMoreButton}`;
-    container.querySelector('[data-gallery-load-more]')?.addEventListener('click', loadOlderGalleryPhotos);
-}
-
-function loadGalleryPhotos() {
-    if (galleryListenerStarted) return;
-    galleryListenerStarted = true;
-    galleryPhotos = [];
-    galleryOlderPhotos = [];
-    galleryPageCursor = null;
-    hasMoreGalleryPhotos = false;
-    galleryHasLoadedOlderPages = false;
-    const photosQuery = query(
-        collection(db, 'galleryPhotos'),
-        orderBy('createdAt', 'desc'),
-        limit(30)
-    );
-    const unsubscribe = onSnapshot(photosQuery, snapshot => {
-        const latestPhotos = snapshot.docs
-            .map(photoDoc => ({ id: photoDoc.id, ...photoDoc.data() }))
-            .filter(photo => photo.uploadStatus === 'ready');
-        const uniquePhotos = new Map([...galleryOlderPhotos, ...latestPhotos].map(photo => [photo.id, photo]));
-        galleryPhotos = [...uniquePhotos.values()]
-            .sort((first, second) =>
-                (second.createdAt?.toDate?.().getTime() || 0) - (first.createdAt?.toDate?.().getTime() || 0)
-            );
-        if (!galleryHasLoadedOlderPages) {
-            galleryPageCursor = snapshot.docs.at(-1) || null;
-            hasMoreGalleryPhotos = snapshot.size === 30;
-        }
-        renderGalleryPhotos();
-    }, error => {
-        const container = document.getElementById('gallery-photo-list');
-        if (container) {
-            const errorState = document.createElement('p');
-            errorState.className = 'gallery-empty-state';
-            errorState.setAttribute('role', 'alert');
-            errorState.textContent = `Fotoalbum konnte nicht geladen werden: ${error.message}`;
-            container.replaceChildren(errorState);
-        }
-        setGalleryStatus(`Fotoalbum konnte nicht geladen werden: ${error.message}`, 'error');
-        console.error('Fotoalbum konnte nicht geladen werden:', error);
-    });
-    activeUnsubscribes.push(unsubscribe);
-}
-
-async function loadOlderGalleryPhotos() {
-    if (!galleryPageCursor || !hasMoreGalleryPhotos || isLoadingOlderGalleryPhotos) return;
-    isLoadingOlderGalleryPhotos = true;
-    renderGalleryPhotos();
-    try {
-        const olderPhotosQuery = query(
-            collection(db, 'galleryPhotos'),
-            orderBy('createdAt', 'desc'),
-            startAfter(galleryPageCursor),
-            limit(30)
-        );
-        const snapshot = await getDocs(olderPhotosQuery);
-        const existingIds = new Set(galleryOlderPhotos.map(photo => photo.id));
-        const loadedPhotos = snapshot.docs
-            .map(photoDoc => ({ id: photoDoc.id, ...photoDoc.data() }))
-            .filter(photo => photo.uploadStatus === 'ready' && !existingIds.has(photo.id));
-        galleryOlderPhotos = [...galleryOlderPhotos, ...loadedPhotos];
-        galleryPageCursor = snapshot.docs.at(-1) || galleryPageCursor;
-        hasMoreGalleryPhotos = snapshot.size === 30;
-        galleryHasLoadedOlderPages = true;
-    } catch (error) {
-        setGalleryStatus(`Ältere Medien konnten nicht geladen werden: ${error.message}`, 'error');
-        console.error('Ältere Medien konnten nicht geladen werden:', error);
-    } finally {
-        isLoadingOlderGalleryPhotos = false;
-        const uniquePhotos = new Map([...galleryOlderPhotos, ...galleryPhotos].map(photo => [photo.id, photo]));
-        galleryPhotos = [...uniquePhotos.values()]
-            .sort((first, second) =>
-                (second.createdAt?.toDate?.().getTime() || 0) - (first.createdAt?.toDate?.().getTime() || 0)
-            );
-        renderGalleryPhotos();
-    }
-}
-
-async function uploadGalleryPhoto(event) {
-    event.preventDefault();
-    const fileInput = document.getElementById('gallery-image-input');
-    const uploadButton = document.getElementById('gallery-upload-button');
-    const file = fileInput?.files?.[0];
-    if (!file || !auth.currentUser) {
-        setGalleryStatus('Melde dich an und wähle ein Bild, Video oder eine Datei aus.', 'error');
-        return;
-    }
-    const maxSize = isSupportedImageFile(file) ? 10 : isSupportedVideoFile(file) ? 50 : 25;
-    if (file.size > maxSize * 1024 * 1024) {
-        setGalleryStatus(`Dieses Medium darf höchstens ${maxSize} MB groß sein.`, 'error');
-        return;
-    }
-
-    const photoId = crypto.randomUUID();
-    const photoRef = doc(db, 'galleryPhotos', photoId);
-    const eventName = document.getElementById('gallery-event-input').value.trim().slice(0, 120);
-    const caption = document.getElementById('gallery-caption-input').value.trim().slice(0, 300);
-    const uploadedByName = currentUserData?.name || auth.currentUser.displayName || auth.currentUser.email || 'Mitglied';
-    let pendingCreated = false;
-    let uploadedMediaUrl = '';
-    uploadButton.disabled = true;
-    setGalleryStatus('Medium wird privat hochgeladen …');
-    try {
-        await setDoc(photoRef, {
-            caption,
-            eventName,
-            uploadedBy: auth.currentUser.uid,
-            uploadedByName,
-            uploadStatus: 'pending',
-            createdAt: serverTimestamp()
-        });
-        pendingCreated = true;
-        const result = isSupportedImageFile(file)
-            ? await uploadImageToWorker(file, 'album', photoId)
-            : await uploadPrivateMedia(file, 'album', photoId);
-        uploadedMediaUrl = result.url;
-        if (isSupportedImageFile(file)) {
-            await updateDoc(photoRef, { imageUrl: result.url, uploadStatus: 'ready' });
-        } else {
-            await updateDoc(photoRef, {
-                mediaUrl: result.url,
-                mediaName: result.name,
-                mediaType: result.mediaType,
-                uploadStatus: 'ready'
+function getMediaLifecycleService() {
+    if (!mediaLifecycleServicePromise) {
+        mediaLifecycleServicePromise = import('./src/shared/media/media-lifecycle-service.js')
+            .then(({ createMediaLifecycleService }) => createMediaLifecycleService({
+                getCurrentUser: () => auth.currentUser
+            }))
+            .catch(error => {
+                mediaLifecycleServicePromise = null;
+                throw error;
             });
-        }
-        document.getElementById('gallery-upload-form').reset();
-        setGalleryStatus('Medium wurde für alle angemeldeten Mitglieder veröffentlicht.', 'success');
-    } catch (error) {
-        console.error('Medium konnte nicht hochgeladen werden:', error);
-        if (uploadedMediaUrl) {
-            try {
-                await deletePrivateMediaAsset(uploadedMediaUrl);
-            } catch (cleanupError) {
-                console.error('Unvollständiger Medienupload konnte nicht bereinigt werden:', cleanupError);
-                setGalleryStatus(`Albumeintrag konnte nicht abgeschlossen werden. Die private Datei muss noch bereinigt werden: ${cleanupError.message}`, 'error');
-                return;
-            }
-        }
-        if (pendingCreated) {
-            try {
-                await deleteDoc(photoRef);
-            } catch (cleanupError) {
-                console.error('Unvollständiger Albumeintrag konnte nicht entfernt werden:', cleanupError);
-            }
-        }
-        setGalleryStatus(`Upload fehlgeschlagen: ${error.message}`, 'error');
-    } finally {
-        uploadButton.disabled = false;
     }
+    return mediaLifecycleServicePromise;
 }
 
-async function deletePrivateMediaAsset(mediaUrl) {
-    if ((!isPrivateImageUrl(mediaUrl) && !isPrivateMediaUrl(mediaUrl)) || !auth.currentUser) {
-        throw new Error('Das private Medium oder die Anmeldung ist ungültig.');
-    }
-    const token = await auth.currentUser.getIdToken();
-    const mediaPath = new URL(mediaUrl).pathname;
-    const response = await fetch(`${IMAGE_WORKER_BASE_URL}${mediaPath}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` }
-    });
-    const result = await response.json();
-    if (!response.ok || result?.deleted !== true) {
-        throw new Error(result?.error || 'Private Datei konnte nicht gelöscht werden.');
-    }
-}
-
-async function deleteGalleryPhoto(photoId) {
-    const photo = galleryPhotos.find(item => item.id === photoId);
-    if (!photo || (!isPrivateImageUrl(photo.imageUrl) && !isPrivateMediaUrl(photo.mediaUrl))) return;
-    if (!window.confirm(`„${photo.caption || photo.eventName || photo.mediaName || 'Highlight'}“ wirklich löschen?`)) return;
-    try {
-        await deletePrivateMediaAsset(photo.imageUrl || photo.mediaUrl);
-        await deleteDoc(doc(db, 'galleryPhotos', photo.id));
-        galleryPhotos = galleryPhotos.filter(item => item.id !== photo.id);
-        galleryOlderPhotos = galleryOlderPhotos.filter(item => item.id !== photo.id);
-        renderGalleryPhotos();
-    } catch (error) {
-        setGalleryStatus(`Medium konnte nicht gelöscht werden: ${error.message}`, 'error');
-        console.error('Albummedien konnten nicht gelöscht werden:', error);
-    }
-}
-
-window.editBlog = async (blogId) => {
-    if (!currentUserData || currentUserData.role !== 'admin') return;
-
-    try {
-        const docSnap = await getDoc(doc(db, 'blogs', blogId));
-        if (!docSnap.exists()) return;
-
-        const blog = docSnap.data();
-        const titleInput = document.getElementById('blog-title-input');
-        const contentInput = document.getElementById('blog-content-input');
-        const formTitle = document.getElementById('blog-form-title');
-        const cancelBtn = document.getElementById('cancel-blog-edit-btn');
-        const createBtn = document.getElementById('create-blog-btn');
-
-        titleInput.value = blog.title || '';
-        contentInput.value = blog.content || '';
-        setBlogView('editor');
-        formTitle.innerText = 'Blogbeitrag bearbeiten';
-        createBtn.innerText = 'Änderungen speichern';
-        cancelBtn.classList.remove('hidden');
-        cancelBtn.dataset.blogId = blogId;
-        createBtn.dataset.blogId = blogId;
-        updateBlogPreview();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (err) {
-        alert('Fehler beim Laden des Blogbeitrags: ' + err.message);
-    }
+const sharedMediaLifecycle = {
+    deleteAsset: (...args) => getMediaLifecycleService().then(service => service.deleteAsset(...args)),
+    deleteIfUnreferenced: (...args) => getMediaLifecycleService().then(service => service.deleteIfUnreferenced(...args)),
+    replaceReference: (...args) => getMediaLifecycleService().then(service => service.replaceReference(...args)),
+    registerUploadedMedia: (...args) => getMediaLifecycleService().then(service => service.registerUploadedMedia(...args))
 };
 
-window.deleteBlog = async (blogId) => {
-    if (!currentUserData || currentUserData.role !== 'admin') return;
-    if (!confirm('Diesen Blogbeitrag wirklich löschen?')) return;
-
-    try {
-        await deleteDoc(doc(db, 'blogs', blogId));
-    } catch (err) {
-        alert('Fehler beim Löschen des Blogbeitrags: ' + err.message);
-    }
-};
-
-function resetBlogForm() {
-    document.getElementById('blog-title-input').value = '';
-    document.getElementById('blog-content-input').value = '';
-    document.getElementById('blog-form-title').innerText = 'Neuen Blogbeitrag erstellen';
-    document.getElementById('create-blog-btn').innerText = 'Beitrag veröffentlichen';
-    document.getElementById('create-blog-btn').removeAttribute('data-blog-id');
-    document.getElementById('cancel-blog-edit-btn').classList.add('hidden');
-    document.getElementById('cancel-blog-edit-btn').removeAttribute('data-blog-id');
-    updateBlogPreview();
-    setBlogView('list');
-}
-
-function setBlogView(view) {
-    const activeView = view === 'editor' && currentUserData?.role === 'admin' ? 'editor' : 'list';
-    document.getElementById('blog-admin-create')?.classList.toggle('hidden', activeView !== 'editor');
-    document.getElementById('blog-articles-panel')?.classList.toggle('hidden', activeView !== 'list');
-    document.querySelectorAll('[data-blog-view]').forEach(button => {
-        const isActive = button.dataset.blogView === activeView;
-        button.classList.toggle('active', isActive);
-        button.setAttribute('aria-pressed', String(isActive));
-    });
-}
-
-function insertBlogMarkdown(type) {
-    const input = document.getElementById('blog-content-input');
-    if (!input) return;
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
-    const selected = input.value.substring(start, end) || 'Text';
-    const formats = {
-        bold: `**${selected}**`, italic: `*${selected}*`, heading: `\n## ${selected}`,
-        heading2: `\n### ${selected}`, quote: `\n> ${selected}`, list: `\n- ${selected}`,
-        'ordered-list': `\n1. ${selected}`, link: `[${selected}](https://example.com)`,
-        code: `\`${selected}\``, codeblock: `\n\n\`\`\`\n${selected}\n\`\`\``,
-        image: `\n![Bild](${selected})\n`, separator: '\n\n---\n\n',
-        date: '{{date}}', time: '{{time}}', datetime: '{{datetime}}'
-    };
-    input.setRangeText(formats[type] || selected, start, end, 'end');
-    input.focus();
-    updateBlogPreview();
-}
-
-window.insertBlogImageUrl = () => {
-    const urlInput = document.getElementById('blog-image-url-input');
-    const contentInput = document.getElementById('blog-content-input');
-    const url = urlInput?.value.trim();
-    if (!url || !contentInput) return alert('Bitte gib eine Bild-URL ein.');
-    const markdown = `\n![Bild](${url})\n`;
-    contentInput.setRangeText(markdown, contentInput.selectionStart, contentInput.selectionEnd, 'end');
-    contentInput.focus();
-    urlInput.value = '';
-    updateBlogPreview();
-};
-
-window.uploadBlogImageToExternalApi = async () => {
-    const fileInput = document.getElementById('blog-image-file-input');
-    const contentInput = document.getElementById('blog-content-input');
-    const file = fileInput?.files?.[0];
-    if (!file || !contentInput) return alert('Bitte ein Bild, Video oder eine Datei auswählen.');
-    try {
-        const result = isSupportedImageFile(file)
-            ? await uploadImageToWorker(file, 'blog')
-            : await uploadPrivateMedia(file, 'blog');
-        const markdown = isSupportedImageFile(file)
-            ? `\n![Bild](${result.url})\n`
-            : `\n[${result.name}](${result.url})\n`;
-        contentInput.setRangeText(markdown, contentInput.selectionStart, contentInput.selectionEnd, 'end');
-        contentInput.focus();
-        fileInput.value = '';
-        updateBlogPreview();
-    } catch (err) {
-        alert('Fehler beim Upload: ' + err.message);
-    }
-};
-
-async function uploadImageToWorker(file, purpose, assetId = '') {
+async function uploadImageToWorker(file, purpose, assetId = '', signal) {
     if (IMAGE_UPLOAD_WORKER_URL.includes('YOUR_ACCOUNT')) {
         throw new Error('IMAGE_UPLOAD_WORKER_URL wurde in app.js noch nicht konfiguriert.');
     }
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
 
+    const { optimizeImageForUpload } = await import('./src/shared/media/image-optimization.js');
+    const optimization = await optimizeImageForUpload(file, { signal });
+    const uploadFile = optimization.file;
     const formData = new FormData();
-    formData.append('image', file);
+    formData.append('image', uploadFile, uploadFile.name || file.name);
     formData.append('purpose', purpose);
     if (assetId) formData.append('assetId', assetId);
     const token = await auth.currentUser.getIdToken();
     const response = await fetch(IMAGE_UPLOAD_WORKER_URL, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
-        body: formData
+        body: formData,
+        ...(signal ? { signal } : {})
     });
     const result = await response.json();
     if (!response.ok || !result?.url) throw new Error(result?.error || 'Bild-Upload fehlgeschlagen.');
-    return result;
+    return sharedMediaLifecycle.registerUploadedMedia(result);
 }
 
-async function uploadPrivateMedia(file, purpose, assetId = '') {
+async function uploadPrivateMedia(file, purpose, assetId = '', { signal } = {}) {
     if (!auth.currentUser) throw new Error('Du musst angemeldet sein.');
     const token = await auth.currentUser.getIdToken();
     let response;
@@ -7681,7 +6707,8 @@ async function uploadPrivateMedia(file, purpose, assetId = '') {
                 'X-Media-Length': String(file.size),
                 ...(assetId ? { 'X-Media-Id': assetId } : {})
             },
-            body: file
+            body: file,
+            ...(signal ? { signal } : {})
         });
     } catch (error) {
         if (error instanceof TypeError) {
@@ -7693,103 +6720,8 @@ async function uploadPrivateMedia(file, purpose, assetId = '') {
     if (!response.ok || !isPrivateMediaUrl(result?.url)) {
         throw new Error(result?.error || 'Datei-Upload fehlgeschlagen.');
     }
-    return result;
+    return sharedMediaLifecycle.registerUploadedMedia(result);
 }
-
-function applyBlogFormat(type) {
-    insertBlogMarkdown(type);
-}
-
-function updateBlogPreview() {
-    const preview = document.getElementById('blog-preview-content');
-    const input = document.getElementById('blog-content-input');
-    if (!preview || !input) return;
-    preview.innerHTML = renderBlogContent(input.value);
-}
-
-document.querySelectorAll('.blog-toolbar-btn').forEach(button => {
-    button.addEventListener('click', () => applyBlogFormat(button.dataset.format));
-});
-
-document.getElementById('blog-add-image-btn')?.addEventListener('click', window.insertBlogImageUrl);
-document.getElementById('blog-upload-image-btn')?.addEventListener('click', window.uploadBlogImageToExternalApi);
-document.getElementById('gallery-upload-form')?.addEventListener('submit', uploadGalleryPhoto);
-document.getElementById('gallery-photo-list')?.addEventListener('click', event => {
-    const button = event.target.closest('[data-gallery-delete]');
-    if (button) deleteGalleryPhoto(button.dataset.galleryDelete);
-});
-
-document.getElementById('blog-content-input')?.addEventListener('input', updateBlogPreview);
-document.getElementById('cancel-blog-edit-btn')?.addEventListener('click', resetBlogForm);
-document.querySelectorAll('[data-blog-view]').forEach(button => {
-    button.addEventListener('click', () => {
-        if (button.dataset.blogView === 'editor' && currentUserData?.role !== 'admin') return;
-        setBlogView(button.dataset.blogView);
-        if (button.dataset.blogView === 'editor') document.getElementById('blog-title-input')?.focus();
-    });
-});
-
-document.getElementById('create-blog-btn')?.addEventListener('click', async () => {
-    if (!currentUserData || currentUserData.role !== 'admin') return;
-
-    const titleInput = document.getElementById('blog-title-input');
-    const contentInput = document.getElementById('blog-content-input');
-    const title = titleInput.value.trim();
-    const content = replaceBlogTokens(contentInput.value.trim());
-
-    if (!title || !content) {
-        alert('Bitte Titel und Inhalt für den Blogbeitrag eingeben.');
-        return;
-    }
-
-    const blogId = document.getElementById('create-blog-btn').dataset.blogId;
-    const emailBody = content
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/[#*_`>]/g, '')
-        .replace(/\s+/g, ' ')
-        .slice(0, 400) || title;
-
-    let blogSaved = false;
-    try {
-        if (blogId) {
-            await updateDoc(doc(db, 'blogs', blogId), {
-                title,
-                content,
-                author: currentUserData.name || auth.currentUser.email,
-                updatedAt: serverTimestamp()
-            });
-            blogSaved = true;
-            await refreshSavedBlogList();
-            const result = await dispatchNotifications(auth.currentUser, 'blog', usersList.map(user => user.id), `Blogbeitrag aktualisiert: ${title}`, emailBody, { blogId });
-            alert(result?.emailEnabled === false
-                ? 'Blogbeitrag aktualisiert. Der globale E-Mail-Versand ist pausiert.'
-                : result?.email
-                    ? `Blogbeitrag aktualisiert; E-Mail-Aufträge für ${result.email} Empfänger wurden vorgemerkt.`
-                    : 'Blogbeitrag aktualisiert; es gibt keine passenden E-Mail-Empfänger.');
-        } else {
-            const blogRef = await addDoc(collection(db, 'blogs'), {
-                title,
-                content,
-                author: currentUserData.name || auth.currentUser.email,
-                createdAt: serverTimestamp()
-            });
-            blogSaved = true;
-            await refreshSavedBlogList();
-            const result = await dispatchNotifications(auth.currentUser, 'blog', usersList.map(user => user.id), `Neuer Blogbeitrag: ${title}`, emailBody, { blogId: blogRef.id });
-            alert(result?.emailEnabled === false
-                ? 'Blogbeitrag veröffentlicht. Der globale E-Mail-Versand ist pausiert.'
-                : result?.email
-                    ? `Blogbeitrag veröffentlicht; E-Mail-Aufträge für ${result.email} Empfänger wurden vorgemerkt.`
-                    : 'Blogbeitrag veröffentlicht; es gibt keine passenden E-Mail-Empfänger.');
-        }
-
-        resetBlogForm();
-    } catch (err) {
-        alert(blogSaved
-            ? 'Blogbeitrag gespeichert, aber der E-Mail-Auftrag ist fehlgeschlagen: ' + err.message
-            : 'Fehler beim Speichern des Blogbeitrags: ' + err.message);
-    }
-});
 
 function formatEuro(cents) {
     return (Number(cents || 0) / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -8748,31 +7680,6 @@ function renderHomeVouchers() {
         : '<span class="home-overview-empty">Keine aktiven Gutscheine.</span>';
 }
 
-function renderHomeBlogActivity() {
-    const container = document.getElementById('home-blog-list');
-    if (!container) return;
-    if (!latestBlogSnapshot) {
-        container.innerHTML = '<span class="home-overview-empty">Beiträge werden geladen …</span>';
-        return;
-    }
-    if (latestBlogSnapshot.empty) {
-        container.innerHTML = '<span class="home-overview-empty">Noch keine Blogbeiträge veröffentlicht.</span>';
-        return;
-    }
-    container.innerHTML = latestBlogSnapshot.docs.slice(0, 2).map(blogDoc => {
-        const blog = blogDoc.data();
-        const createdAt = blog.createdAt?.toDate?.();
-        const dateLabel = createdAt instanceof Date && !Number.isNaN(createdAt.getTime())
-            ? createdAt.toLocaleDateString('de-DE', { day: '2-digit', month: 'short' })
-            : '';
-        const meta = [blog.author || 'Mitglied', dateLabel].filter(Boolean).join(' · ');
-        return `<button class="home-overview-item" type="button" data-home-tab="blog">
-            <span>${escapeHtml(blog.title || 'Blogbeitrag')}<small>${escapeHtml(meta)}</small></span>
-            <span aria-hidden="true">›</span>
-        </button>`;
-    }).join('');
-}
-
 function userAvatarMarkup(user, allowVideoPreview = false) {
     const name = user.name || user.displayName || 'Nutzer';
     const initial = escapeHtml(name.slice(0, 1).toLocaleUpperCase('de-DE'));
@@ -8930,6 +7837,7 @@ function renderUserProfileEventChart(events) {
 function renderUserDirectory() {
     renderHomeVouchers();
     renderMembersOverview();
+    const renderVersion = ++memberDirectoryRenderVersion;
     const directory = document.getElementById('user-directory-list');
     const detail = document.getElementById('user-profile-panel');
     const directoryPanel = document.getElementById('user-directory-panel');
@@ -8947,32 +7855,22 @@ function renderUserDirectory() {
     detail.classList.add('hidden');
     directoryPanel.classList.remove('hidden');
     const searchTerm = document.getElementById('user-directory-search')?.value.trim().toLocaleLowerCase('de-DE') || '';
-    const matchingUsers = usersList
-        .filter(user => {
-            const tagNames = (user.tags || []).map(tagId =>
-                tagsList.find(tag => tag.id === tagId)?.name || tagId
-            ).join(' ');
-            const searchable = `${user.name || user.displayName || 'Nutzer'} ${tagNames}`.toLocaleLowerCase('de-DE');
-            return searchable.includes(searchTerm);
-        })
-        .slice()
-        .sort((first, second) =>
-            (first.name || first.displayName || '').localeCompare(second.name || second.displayName || '', 'de-DE')
-        );
-    directory.innerHTML = matchingUsers.length
-        ? matchingUsers.map(user => {
-            const earnedCount = userAchievementAwardsList.filter(award => award.userId === user.id).length;
-            const drinkCount = getUserCashStatistics(user.id).drinkCount;
-            const tags = (user.tags || []).map(tagId => tagsList.find(tag => tag.id === tagId)?.name || tagId);
-            return `
-                <button type="button" class="user-directory-card" data-user-profile="${escapeHtml(user.id)}">
-                    ${userAvatarMarkup(user)}
-                    <span><strong>${escapeHtml(user.name || user.displayName || 'Nutzer')}</strong><small>${drinkCount} Getränke · ${earnedCount} Auszeichnungen${tags.length ? ` · ${escapeHtml(tags.join(', '))}` : ''}</small></span>
-                    <span class="user-directory-chevron" aria-hidden="true">›</span>
-                </button>
-            `;
-        }).join('')
-        : '<p class="home-overview-empty" role="status">Keine Nutzer gefunden.</p>';
+    import('./src/tabs/members/index.js').then(({ renderMemberDirectory }) => {
+        if (renderVersion !== memberDirectoryRenderVersion || !directory.isConnected) return;
+        renderMemberDirectory(directory, {
+            members: usersList,
+            tags: tagsList,
+            awards: userAchievementAwardsList,
+            drinkEntries: drinkEntriesList,
+            searchTerm,
+            renderAvatar: userAvatarMarkup,
+            escapeHtml
+        });
+    }).catch(error => {
+        if (renderVersion !== memberDirectoryRenderVersion || !directory.isConnected) return;
+        console.error('Mitgliederverzeichnis konnte nicht geladen werden.', error);
+        directory.innerHTML = '<p class="home-overview-empty" role="status">Mitglieder konnten nicht geladen werden.</p>';
+    });
 }
 
 function renderUserProfile(user) {
@@ -9082,6 +7980,14 @@ function renderUserProfile(user) {
 }
 
 document.getElementById('user-directory-search')?.addEventListener('input', renderUserDirectory);
+window.addEventListener('portal:social-links-updated', event => {
+    const { uid, links } = event.detail || {};
+    if (!uid || auth.currentUser?.uid !== uid || !currentUserData) return;
+    currentUserData.socialLinks = links;
+    usersList = usersList.map(user => user.id === uid ? { ...user, socialLinks: links } : user);
+    updateState({ profile: currentUserData, members: usersList });
+    renderUserDirectory();
+});
 document.getElementById('user-directory-list')?.addEventListener('click', event => {
     const button = event.target.closest('[data-user-profile]');
     if (!button) return;
@@ -10567,175 +9473,83 @@ function loadCalendarEvents() {
 }
 
 function getAccessibleChatRooms() {
-    if (!auth.currentUser) return [];
-    const rooms = [{ id: 'global', title: 'Hütten-Hauptchat' }];
-    const userTags = currentUserData?.tags || [];
-    tagsList.forEach(tag => {
-        if (currentUserData?.role === 'admin' || userTags.includes(tag.name)) {
-            rooms.push({ id: `tag_${tag.name}`, title: `# ${tag.name}` });
-        }
+    return getChatRooms({
+        currentUser: auth.currentUser,
+        profile: currentUserData,
+        tags: tagsList,
+        users: usersList
     });
-    usersList.forEach(user => {
-        if (user.id !== auth.currentUser.uid && user.email) {
-            rooms.push({
-                id: `dm_${getDMId(auth.currentUser.email, user.email)}`,
-                title: user.name || user.email
-            });
-        }
-    });
-    return rooms;
 }
 
-let offlineChatMessagesWarmedUid = null;
+function updateChatRoomsList() {
+    window.portalChat?.updateDirectory({ users: usersList, tags: tagsList, profile: currentUserData });
+}
+
+function renderChatPresence() {
+    window.portalChat?.renderChatPresence();
+}
+
+function updateChatRoomsUnreadBadges() {
+    window.portalChat?.updateUnreadCounts();
+}
+
+function getChatUnreadService() {
+    if (!chatUnreadServicePromise) {
+        chatUnreadServicePromise = import('./src/tabs/chat/services/chat-unread-service.js')
+            .then(({ createChatUnreadService }) => createChatUnreadService({
+                db,
+                firestore: { collection, doc, getCountFromServer, getDoc, query, setDoc, where },
+                getCurrentUser: () => auth.currentUser,
+                getRooms: getAccessibleChatRooms,
+                counts: homeUnreadCounts,
+                errors: homeUnreadErrors,
+                onChange: ({ hasLoaded }) => {
+                    homeUnreadHasLoaded = hasLoaded;
+                    renderHomeOverview();
+                }
+            }))
+            .catch(error => {
+                chatUnreadServicePromise = null;
+                throw error;
+            });
+    }
+    return chatUnreadServicePromise;
+}
+
+function getChatWarmupService() {
+    if (!chatWarmupServicePromise) {
+        chatWarmupServicePromise = import('./src/tabs/chat/offline/chat-warmup-service.js')
+            .then(({ createChatWarmupService }) => createChatWarmupService({
+                getCurrentUid: () => auth.currentUser?.uid,
+                isReady: () => Boolean(currentUserData && usersDataLoaded && tagsDataLoaded),
+                getRooms: () => [...new Map(getAccessibleChatRooms().map(room => [room.id, room])).values()],
+                db,
+                firestore: { collection, getDocs, limit, orderBy, query }
+            }))
+            .catch(error => {
+                chatWarmupServicePromise = null;
+                throw error;
+            });
+    }
+    return chatWarmupServicePromise;
+}
 
 function preloadOfflineChatMessages() {
-    const uid = auth.currentUser?.uid;
-    if (!uid || !currentUserData || !usersDataLoaded || !tagsDataLoaded || offlineChatMessagesWarmedUid === uid) return;
-    offlineChatMessagesWarmedUid = uid;
-    const rooms = [...new Map(getAccessibleChatRooms().map(room => [room.id, room])).values()];
-    const warmBatch = async roomsToWarm => {
-        await Promise.all(roomsToWarm.map(room => getDocs(query(
-            collection(db, `chats/${room.id}/messages`),
-            orderBy('createdAt', 'desc'),
-            limit(50)
-        )).catch(error => {
-            if (auth.currentUser?.uid === uid) {
-                console.warn(`Chatverlauf für ${room.id} konnte nicht offline vorgeladen werden:`, error);
-            }
-        })));
-    };
-    void (async () => {
-        for (let index = 0; index < rooms.length; index += 5) {
-            if (auth.currentUser?.uid !== uid) return;
-            await warmBatch(rooms.slice(index, index + 5));
-        }
-    })();
-}
-
-function getTimestampParts(timestamp) {
-    if (typeof timestamp?.seconds === 'number' && typeof timestamp?.nanoseconds === 'number') {
-        return [timestamp.seconds, timestamp.nanoseconds];
-    }
-    const date = timestamp?.toDate ? timestamp.toDate() : timestamp instanceof Date ? timestamp : null;
-    if (!date || Number.isNaN(date.getTime())) return null;
-    const milliseconds = date.getTime();
-    return [Math.floor(milliseconds / 1000), (milliseconds % 1000) * 1_000_000];
-}
-
-function compareTimestamps(value, reference) {
-    const first = getTimestampParts(value);
-    const second = getTimestampParts(reference);
-    if (!first || !second) return null;
-    if (first[0] !== second[0]) return first[0] > second[0] ? 1 : -1;
-    if (first[1] !== second[1]) return first[1] > second[1] ? 1 : -1;
-    return 0;
-}
-
-function isTimestampAfter(value, reference) {
-    return compareTimestamps(value, reference) === 1;
-}
-
-function subscribeHomeUnreadRoom(room) {
-    const lastRefreshAt = homeUnreadRefreshAt.get(room.id) || 0;
-    if (homeUnreadLoading.has(room.id) || !auth.currentUser || !currentUserData ||
-        Date.now() - lastRefreshAt < HOME_UNREAD_REFRESH_INTERVAL_MS) return;
-    const uid = auth.currentUser.uid;
-    homeUnreadRefreshAt.set(room.id, Date.now());
-    homeUnreadLoading.add(room.id);
-    const readUnreadCount = async () => {
-        try {
-            const readRef = doc(db, `users/${uid}/chatReads/${room.id}`);
-            const hasCachedReadAt = homeUnreadReadAt.has(room.id) &&
-                Date.now() - (homeUnreadReadAtFetchedAt.get(room.id) || 0) < HOME_UNREAD_READ_AT_CACHE_MS;
-            const readSnapshot = hasCachedReadAt ? null : await getDoc(readRef);
-            if (auth.currentUser?.uid !== uid) return;
-
-            const savedReadAt = hasCachedReadAt
-                ? homeUnreadReadAt.get(room.id)
-                : readSnapshot.exists() ? readSnapshot.data().readAt : null;
-            const pendingReadAt = homeUnreadReadAt.get(room.id);
-            let readAt = savedReadAt || pendingReadAt || new Date();
-            if (pendingReadAt && isTimestampAfter(pendingReadAt, readAt)) readAt = pendingReadAt;
-            if (!getAccessibleChatRooms().some(item => item.id === room.id)) return;
-            if (!savedReadAt || (pendingReadAt && isTimestampAfter(pendingReadAt, savedReadAt))) {
-                await setDoc(readRef, { readAt });
-            }
-            if (auth.currentUser?.uid !== uid) return;
-
-            homeUnreadReadAt.set(room.id, readAt);
-            homeUnreadReadAtFetchedAt.set(room.id, Date.now());
-            const messagesQuery = query(
-                collection(db, `chats/${room.id}/messages`),
-                where('createdAt', '>', readAt)
-            );
-            const countSnapshot = await getCountFromServer(messagesQuery);
-            if (auth.currentUser?.uid !== uid) return;
-            homeUnreadErrors.delete(room.id);
-            homeUnreadCounts.set(room.id, countSnapshot.data().count);
-            renderHomeOverview();
-        } catch (error) {
-            if (auth.currentUser?.uid !== uid) return;
-            console.error(`Ungelesene Nachrichten in ${room.id} konnten nicht gezählt werden:`, error);
-            homeUnreadErrors.set(room.id, 'Nachrichten konnten nicht gezählt werden.');
-            renderHomeOverview();
-        } finally {
-            homeUnreadLoading.delete(room.id);
-            if (auth.currentUser?.uid === uid && !homeUnreadLoading.size) {
-                homeUnreadHasLoaded = true;
-                renderHomeOverview();
-            }
-        }
-    };
-    readUnreadCount();
+    if (!auth.currentUser || !currentUserData || !usersDataLoaded || !tagsDataLoaded) return;
+    void getChatWarmupService().then(service => service.warm())
+        .catch(error => console.warn('Chatverlauf konnte nicht offline vorgeladen werden:', error));
 }
 
 function refreshHomeChatSubscriptions() {
     if (!auth.currentUser || !currentUserData) return;
-    const rooms = getAccessibleChatRooms();
-    const roomIds = new Set(rooms.map(room => room.id));
-    homeUnreadCounts.forEach((_, roomId) => {
-        if (!roomIds.has(roomId)) {
-            homeUnreadCounts.delete(roomId);
-            homeUnreadReadAt.delete(roomId);
-            homeUnreadReadAtFetchedAt.delete(roomId);
-            homeUnreadRefreshAt.delete(roomId);
-            homeUnreadErrors.delete(roomId);
-        }
-    });
-    if (!rooms.length) {
-        homeUnreadHasLoaded = true;
-        renderHomeOverview();
-        return;
-    }
-    const roomsToRefresh = rooms.filter(room =>
-        !homeUnreadLoading.has(room.id) &&
-        Date.now() - (homeUnreadRefreshAt.get(room.id) || 0) >= HOME_UNREAD_REFRESH_INTERVAL_MS
-    );
-    if (!roomsToRefresh.length) return;
-    homeUnreadHasLoaded = false;
-    roomsToRefresh.forEach(subscribeHomeUnreadRoom);
-    renderHomeOverview();
+    void getChatUnreadService().then(service => service.refresh())
+        .catch(error => console.error('Ungelesene Chatnachrichten konnten nicht aktualisiert werden:', error));
 }
 
 function markChatRoomRead(roomId, readAt) {
     if (!auth.currentUser || !currentUserData) return;
-    const timestamp = readAt instanceof Date ? readAt : readAt?.toDate?.();
-    if (!timestamp || Number.isNaN(timestamp.getTime())) return;
-    const previousReadAt = homeUnreadReadAt.get(roomId);
-    if (previousReadAt && !isTimestampAfter(readAt, previousReadAt)) return;
-
-    const storedReadAt = readAt?.toDate ? readAt : timestamp;
-    homeUnreadReadAt.set(roomId, storedReadAt);
-    homeUnreadCounts.set(roomId, 0);
-    renderHomeOverview();
-
-    setDoc(doc(db, `users/${auth.currentUser.uid}/chatReads/${roomId}`), { readAt: storedReadAt })
-        .then(() => homeUnreadReadAtFetchedAt.set(roomId, Date.now()))
-        .catch(error => {
-            console.error('Chat-Lesezeit konnte nicht gespeichert werden:', error);
-            homeUnreadErrors.set(roomId, 'Der Lesestatus konnte nicht synchronisiert werden.');
-            renderHomeOverview();
-        });
+    void getChatUnreadService().then(service => service.markRead(roomId, readAt))
+        .catch(error => console.error('Chat-Lesezeit konnte nicht gespeichert werden:', error));
 }
 
 function setOverviewBadge(elementId, count) {
@@ -10762,7 +9576,10 @@ function renderHomeAnnouncement() {
     };
     document.getElementById('home-announcement-label').textContent = labels[announcement.type] || labels.info;
     document.getElementById('home-announcement-title').textContent = announcement.title;
-    document.getElementById('home-announcement-message').innerHTML = renderMarkdownToHtml(announcement.message);
+    document.getElementById('home-announcement-message').innerHTML = renderMarkdownToHtml(
+        announcement.message,
+        { imageSourceAttribute, isPrivateMediaUrl }
+    );
 }
 
 function loadHomeAnnouncement() {
@@ -10814,7 +9631,6 @@ function renderHomeOverview() {
     renderHomeCalendar();
     renderHomeFestivalCountdown();
     renderHomeVouchers();
-    renderHomeBlogActivity();
     const unreadTotal = Array.from(homeUnreadCounts.values()).reduce((sum, count) => sum + count, 0);
     const unreadCount = document.getElementById('home-unread-count');
     const pendingCount = document.getElementById('home-pending-count');
@@ -10920,1648 +9736,6 @@ document.getElementById('tab-home-content')?.addEventListener('click', event => 
     }
 });
 
-function getDMId(email1, email2) { return [email1, email2].sort().join("_"); }
-
-function getUnreadBadgeHtml(roomId) {
-    const count = homeUnreadCounts.get(roomId) || 0;
-    return `<span class="chat-room-unread${count > 0 ? '' : ' hidden'}" data-room-unread="${escapeHtml(roomId)}">${count > 99 ? '99+' : count}</span>`;
-}
-
-function updateChatRoomsUnreadBadges() {
-    document.querySelectorAll('[data-room-unread]').forEach(badge => {
-        const roomId = badge.dataset.roomUnread;
-        const count = homeUnreadCounts.get(roomId) || 0;
-        badge.textContent = count > 99 ? '99+' : String(count);
-        badge.classList.toggle('hidden', count === 0);
-        const roomItem = badge.closest('.chat-room-item');
-        if (roomItem) updateChatRoomAccessibleLabel(roomItem);
-    });
-}
-
-function updateChatRoomsPresenceUI() {
-    const sidebarList = document.getElementById('chat-rooms-list');
-    if (!sidebarList) return;
-    const dmItems = sidebarList.querySelectorAll('[data-presence-uid]');
-    if (!dmItems.length) return;
-    dmItems.forEach(item => {
-        const userId = item.dataset.presenceUid;
-        const isOnline = Boolean(presenceByUid.get(userId)?.isOnline);
-        const dot = item.querySelector('.presence-dot');
-        if (dot) {
-            dot.classList.toggle('online', isOnline);
-            dot.classList.toggle('offline', !isOnline);
-        }
-        const sub = item.querySelector('.room-sub');
-        if (sub) sub.textContent = getPresenceLabel(userId);
-        updateChatRoomAccessibleLabel(item);
-    });
-}
-
-function updateChatRoomsList() {
-    const sidebarList = document.getElementById('chat-rooms-list');
-    if (!sidebarList || !auth.currentUser) return;
-    sidebarList.innerHTML = '';
-
-    const globalItem = document.createElement('div');
-    globalItem.className = `chat-room-item ${currentChatRoom === 'global' ? 'active' : ''}`;
-    globalItem.dataset.roomId = 'global';
-    setChatRoomItemAccessibleState(globalItem, 'Hütten-Hauptchat, öffentlicher Raum für alle');
-    globalItem.innerHTML = `
-    <div class="room-avatar-wrap">
-        <div class="room-avatar" style="background:var(--primary-dark); color:var(--on-primary, #ffffff);">
-            <svg class="icon" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-        </div>
-    </div>
-    <div class="room-meta">
-        <div class="room-name-row">
-            <div class="room-name">Hütten-Hauptchat</div>
-            ${getUnreadBadgeHtml('global')}
-        </div>
-        <div class="room-sub">Öffentlicher Raum für alle</div>
-    </div>
-    `;
-    globalItem.onclick = () => window.switchChatRoom('global', 'Hütten-Hauptchat', 'Öffentlicher Raum für alle', '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>');
-    sidebarList.appendChild(globalItem);
-
-    tagsList.forEach(tag => {
-        const roomId = "tag_" + tag.name;
-        const userTags = currentUserData?.tags || [];
-        const hasThisTag = userTags.includes(tag.name);
-        const isAdmin = currentUserData?.role === 'admin';
-
-        if (hasThisTag || isAdmin) {
-            const tagItem = document.createElement('div');
-            tagItem.className = `chat-room-item ${currentChatRoom === roomId ? 'active' : ''}`;
-            tagItem.dataset.roomId = roomId;
-            setChatRoomItemAccessibleState(tagItem, `Gruppen-Kanal ${tag.name}`);
-            tagItem.innerHTML = `
-            <div class="room-avatar-wrap">
-                <div class="room-avatar" style="background:var(--primary); color:var(--on-primary, #ffffff);">
-                    <svg class="icon" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-                </div>
-            </div>
-            <div class="room-meta">
-                <div class="room-name-row">
-                    <div class="room-name"># ${escapeHtml(tag.name)}</div>
-                    ${getUnreadBadgeHtml(roomId)}
-                </div>
-                <div class="room-sub">Gruppen-Kanal</div>
-            </div>
-            `;
-            tagItem.onclick = () => window.switchChatRoom(roomId, `# ${tag.name}`, `Exklusiver Gruppen-Kanal`, '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>');
-            sidebarList.appendChild(tagItem);
-        }
-    });
-
-    usersList.forEach(u => {
-        if (u.id !== auth.currentUser.uid && u.email) {
-            const dmId = "dm_" + getDMId(auth.currentUser.email, u.email);
-            const isOnline = Boolean(presenceByUid.get(u.id)?.isOnline);
-            const dmItem = document.createElement('div');
-            dmItem.className = `chat-room-item ${currentChatRoom === dmId ? 'active' : ''}`;
-            dmItem.dataset.roomId = dmId;
-            dmItem.dataset.presenceUid = u.id;
-            setChatRoomItemAccessibleState(dmItem, `Privater Chat mit ${u.name || u.email}. ${getPresenceLabel(u.id)}`);
-            dmItem.innerHTML = `
-                <div class="room-avatar-wrap">
-                    <div class="room-avatar">${getAvatarMarkup(u)}</div>
-                    <span class="presence-dot ${isOnline ? 'online' : 'offline'}" aria-hidden="true"></span>
-                </div>
-                <div class="room-meta">
-                    <div class="room-name-row">
-                        <div class="room-name">${escapeHtml(u.name || u.email)}</div>
-                        ${getUnreadBadgeHtml(dmId)}
-                    </div>
-                    <div class="room-sub">${escapeHtml(getPresenceLabel(u.id))}</div>
-                </div>
-            `;
-            dmItem.onclick = () => window.switchChatRoom(dmId, u.name || u.email, `Privater Chat`, getAvatarMarkup(u));
-            sidebarList.appendChild(dmItem);
-        }
-    });
-}
-
-function setChatRoomItemAccessibleState(item, label) {
-    item.setAttribute('role', 'button');
-    item.tabIndex = 0;
-    item.dataset.accessibleLabel = label;
-    updateChatRoomAccessibleLabel(item);
-    if (item.classList.contains('active')) item.setAttribute('aria-current', 'page');
-}
-
-function updateChatRoomAccessibleLabel(item) {
-    const parts = [item.dataset.accessibleLabel || 'Chat'];
-    if (item.dataset.presenceUid) parts.push(getPresenceLabel(item.dataset.presenceUid));
-    const unreadCount = homeUnreadCounts.get(item.dataset.roomId) || 0;
-    if (unreadCount > 0) {
-        parts.push(`${unreadCount} ungelesene Nachricht${unreadCount === 1 ? '' : 'en'}`);
-    }
-    item.setAttribute('aria-label', parts.join('. '));
-}
-
-document.getElementById('chat-rooms-list')?.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    if (!(event.target instanceof Element)) return;
-    const roomItem = event.target.closest('.chat-room-item[role="button"]');
-    if (!roomItem) return;
-    event.preventDefault();
-    roomItem.click();
-});
-
-function clearMessageReadByListeners() {
-    activeMessageReadByUnsubscribes.forEach(unsubscribe => unsubscribe());
-    activeMessageReadByUnsubscribes.clear();
-    messageReadByReaders.clear();
-}
-
-function isMyChatMessage(msg) {
-    if (!auth.currentUser || !msg) return false;
-    const myUid = auth.currentUser.uid;
-    const myEmail = (auth.currentUser.email || '').toLowerCase();
-    return Boolean(
-        (msg.senderUid && msg.senderUid === myUid) ||
-        (msg.senderEmail && msg.senderEmail.toLowerCase() === myEmail)
-    );
-}
-
-function syncPerMessageReadByListeners(roomId) {
-    if (currentChatRoom !== roomId || !auth.currentUser) return;
-    const mySentMessages = activeChatMessages
-        .filter(message => !message.hasPendingWrites && isMyChatMessage(message.data))
-        .slice(-30);
-    const targetIds = new Set(mySentMessages.map(message => message.id));
-
-    activeMessageReadByUnsubscribes.forEach((unsubscribe, messageId) => {
-        if (!targetIds.has(messageId)) {
-            unsubscribe();
-            activeMessageReadByUnsubscribes.delete(messageId);
-            messageReadByReaders.delete(messageId);
-        }
-    });
-
-    mySentMessages.forEach(message => {
-        if (activeMessageReadByUnsubscribes.has(message.id)) return;
-        const unsubscribe = onSnapshot(
-            collection(db, `chats/${roomId}/messages/${message.id}/readBy`),
-            snapshot => {
-                if (currentChatRoom !== roomId) return;
-                const readers = new Map();
-                snapshot.forEach(docSnap => {
-                    readers.set(docSnap.id, docSnap.data());
-                });
-                messageReadByReaders.set(message.id, readers);
-                renderActiveChatTimeline();
-            },
-            error => {
-                console.error(`Lesebestätigung für Nachricht ${message.id} konnte nicht geladen werden:`, error);
-            }
-        );
-        activeMessageReadByUnsubscribes.set(message.id, unsubscribe);
-    });
-}
-
-function subscribeToChatReadReceipts(roomId) {
-    activeReadReceiptsUnsubscribe?.();
-    activeReadReceiptsUnsubscribe = null;
-    clearMessageReadByListeners();
-    roomReadReceiptsByUid = new Map();
-
-    if (readReceiptsPermissionDenied) {
-        syncPerMessageReadByListeners(roomId);
-        return;
-    }
-
-    try {
-        activeReadReceiptsUnsubscribe = onSnapshot(
-            collection(db, `chats/${roomId}/readReceipts`),
-            snapshot => {
-                if (currentChatRoom !== roomId) return;
-                readReceiptsPermissionDenied = false;
-                const receipts = new Map();
-                snapshot.forEach(receiptDoc => {
-                    receipts.set(receiptDoc.id, receiptDoc.data());
-                });
-                roomReadReceiptsByUid = receipts;
-                renderActiveChatTimeline();
-            },
-            error => {
-                if (currentChatRoom !== roomId) return;
-                console.error('Lesebestätigungen konnten nicht geladen werden:', error);
-                if (error?.code === 'permission-denied') {
-                    readReceiptsPermissionDenied = true;
-                    activeReadReceiptsUnsubscribe?.();
-                    activeReadReceiptsUnsubscribe = null;
-                    syncPerMessageReadByListeners(roomId);
-                    markActiveMessagesAsRead(roomId);
-                }
-            }
-        );
-    } catch (error) {
-        console.error('Lesebestätigungen-Listener konnte nicht gestartet werden:', error);
-        syncPerMessageReadByListeners(roomId);
-    }
-}
-
-function getChatMessageDate(message) {
-    const timestamp = message.createdAt ?? message.timestamp;
-    if (timestamp?.toDate) return timestamp.toDate();
-    if (timestamp instanceof Date) return timestamp;
-    if (typeof timestamp?.seconds === 'number') return new Date(timestamp.seconds * 1000);
-    if (timestamp === undefined || timestamp === null || timestamp === '') return null;
-    const date = new Date(timestamp);
-    return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function getSortableItemTime(data, hasPendingWrites = false) {
-    const date = getChatMessageDate(data);
-    if (date) return date.getTime();
-    return hasPendingWrites ? Date.now() : 0;
-}
-
-function markMessagesViaLegacyReadBy(roomId) {
-    const uid = auth.currentUser?.uid;
-    if (!uid || currentChatRoom !== roomId || !isChatRoomVisible()) return;
-
-    const otherMessages = activeChatMessages
-        .filter(message => !message.hasPendingWrites && !isMyChatMessage(message.data))
-        .slice(-25);
-
-    otherMessages.forEach(message => {
-        const key = `${roomId}/${message.id}/${uid}`;
-        if (acknowledgedLegacyReadByKeys.has(key) || pendingLegacyReadByKeys.has(key)) return;
-        if (messageReadByReaders.get(message.id)?.has(uid)) {
-            acknowledgedLegacyReadByKeys.add(key);
-            return;
-        }
-        pendingLegacyReadByKeys.add(key);
-        setDoc(doc(db, `chats/${roomId}/messages/${message.id}/readBy`, uid), {
-            roomId,
-            readAt: serverTimestamp()
-        }, { merge: true }).then(() => {
-            pendingLegacyReadByKeys.delete(key);
-            acknowledgedLegacyReadByKeys.add(key);
-        }).catch(error => {
-            pendingLegacyReadByKeys.delete(key);
-            console.error('Nachricht konnte nicht als gelesen markiert werden:', error);
-        });
-    });
-}
-
-function markActiveMessagesAsRead(roomId) {
-    const uid = auth.currentUser?.uid;
-    if (!uid || currentChatRoom !== roomId || !isChatRoomVisible()) return;
-    if (!activeChatMessages.length) return;
-
-    let latestOtherMessage = null;
-    for (let i = activeChatMessages.length - 1; i >= 0; i -= 1) {
-        const candidate = activeChatMessages[i];
-        if (!candidate.hasPendingWrites && !isMyChatMessage(candidate.data)) {
-            latestOtherMessage = candidate;
-            break;
-        }
-    }
-    if (!latestOtherMessage) return;
-
-    if (readReceiptsPermissionDenied) {
-        markMessagesViaLegacyReadBy(roomId);
-        return;
-    }
-
-    const existingReceipt = roomReadReceiptsByUid.get(uid);
-    const ackKey = `${roomId}:${latestOtherMessage.id}`;
-    if (existingReceipt?.lastReadMessageId === latestOtherMessage.id || lastAcknowledgedReadKeyByRoom.get(roomId) === ackKey) {
-        return;
-    }
-    const latestTs = latestOtherMessage.data?.createdAt ?? latestOtherMessage.data?.timestamp ?? null;
-    if (existingReceipt?.readAt && latestTs && compareTimestamps(existingReceipt.readAt, latestTs) >= 0) {
-        return;
-    }
-
-    lastAcknowledgedReadKeyByRoom.set(roomId, ackKey);
-    setDoc(doc(db, `chats/${roomId}/readReceipts`, uid), {
-        roomId,
-        readAt: serverTimestamp(),
-        lastReadMessageId: latestOtherMessage.id,
-        readerName: currentUserData?.name || auth.currentUser.email || 'Nutzer'
-    }, { merge: true }).catch(error => {
-        if (lastAcknowledgedReadKeyByRoom.get(roomId) === ackKey) {
-            lastAcknowledgedReadKeyByRoom.delete(roomId);
-        }
-        if (error?.code === 'permission-denied') {
-            readReceiptsPermissionDenied = true;
-            syncPerMessageReadByListeners(roomId);
-            markMessagesViaLegacyReadBy(roomId);
-            return;
-        }
-        console.error('Nachricht konnte nicht als gelesen markiert werden:', error);
-    });
-}
-
-function getMessageReadStateHtml(message, msg, messageIndex, messageIndexById) {
-    if (message.hasPendingWrites && !msg.createdAt && !msg.timestamp) {
-        return '<span class="msg-read-state">Wird gesendet …</span>';
-    }
-    const myUid = auth.currentUser?.uid;
-    const msgTimestamp = msg.createdAt ?? msg.timestamp ?? null;
-    const readersByUid = new Map();
-
-    const addReader = (readerUid, readAt = null, fallbackName = '') => {
-        if (!readerUid || readerUid === myUid || readerUid === msg.senderUid) return;
-        const user = usersList.find(u => u.id === readerUid);
-        const name = user?.name || fallbackName || user?.email || 'Nutzer';
-        const existing = readersByUid.get(readerUid);
-        if (!existing || (readAt && (!existing.readAt || compareTimestamps(readAt, existing.readAt) > 0))) {
-            readersByUid.set(readerUid, { name, readAt });
-        }
-    };
-
-    roomReadReceiptsByUid.forEach((receipt, readerUid) => {
-        if (!readerUid || readerUid === myUid || readerUid === msg.senderUid) return;
-        const isLastRead = receipt.lastReadMessageId === message.id;
-        const readMsgIdx = receipt.lastReadMessageId ? (messageIndexById.get(receipt.lastReadMessageId) ?? -1) : -1;
-        const cmp = msgTimestamp && receipt.readAt ? compareTimestamps(receipt.readAt, msgTimestamp) : null;
-        if (isLastRead || (readMsgIdx !== -1 && messageIndex <= readMsgIdx) || (cmp !== null && cmp >= 0)) {
-            addReader(readerUid, receipt.readAt, receipt.readerName);
-        }
-    });
-
-    for (let i = messageIndex; i < activeChatMessages.length; i += 1) {
-        const laterMsg = activeChatMessages[i];
-        const perMsgReaders = messageReadByReaders.get(laterMsg.id);
-        if (!perMsgReaders) continue;
-        perMsgReaders.forEach((receipt, readerUid) => {
-            addReader(readerUid, receipt?.readAt || null, '');
-        });
-    }
-
-    const readers = Array.from(readersByUid.values());
-    if (!readers.length) {
-        return '<span class="msg-read-state" title="Gesendet">✓ Gesendet</span>';
-    }
-
-    if (currentChatRoom.startsWith('dm_')) {
-        const readDate = readers[0]?.readAt ? getChatMessageDate({ createdAt: readers[0].readAt }) : null;
-        const readTimeStr = readDate ? ` · ${readDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
-        return `<span class="msg-read-state read" title="Gelesen${readTimeStr}">✓✓ Gelesen${readTimeStr}</span>`;
-    }
-    const fullList = readers.map(reader => escapeHtml(reader.name)).join(', ');
-    const summary = readers.length <= 2
-        ? fullList
-        : `${readers.slice(0, 2).map(reader => escapeHtml(reader.name)).join(', ')} +${readers.length - 2}`;
-    return `<span class="msg-read-state read" title="Gelesen von ${fullList}">✓✓ Gelesen von ${summary}</span>`;
-}
-
-function getVoteOptionIndices(poll, voteData) {
-    const maxLen = poll?.options?.length || 0;
-    if (!voteData) return [];
-    if (Array.isArray(voteData.optionIndices)) {
-        return Array.from(new Set(
-            voteData.optionIndices.filter(idx => Number.isInteger(idx) && idx >= 0 && idx < maxLen)
-        ));
-    }
-    if (Number.isInteger(voteData.optionIndex) && voteData.optionIndex >= 0 && voteData.optionIndex < maxLen) {
-        return [voteData.optionIndex];
-    }
-    return [];
-}
-
-function buildPollCardElement(poll) {
-    const votes = pollVotesById.get(poll.id) || new Map();
-    const ownVoteData = votes.get(auth.currentUser?.uid);
-    const ownIndices = getVoteOptionIndices(poll, ownVoteData);
-    const isAnonymous = Boolean(poll.anonymous);
-    const allowMultiple = Boolean(poll.allowMultiple);
-    const imageUrl = /^https:\/\//i.test(poll.imageUrl || '') ? poll.imageUrl : '';
-    const pollDocumentPath = `chats/${currentChatRoom}/polls/${poll.id}`;
-    const mediaMarkup = renderPrivateMediaAttachment(
-        poll.mediaUrl,
-        poll.mediaName,
-        poll.mediaType,
-        String(poll.mediaType || '').startsWith('video/') ? 'chat-poll-video' : 'chat-file-link',
-        pollDocumentPath
-    );
-    const totalParticipants = votes.size;
-    let totalSelections = 0;
-    votes.forEach(voteData => {
-        totalSelections += getVoteOptionIndices(poll, voteData).length;
-    });
-
-    const pollDate = getChatMessageDate(poll);
-    const timeStr = pollDate
-        ? pollDate.toLocaleString('de-DE', {
-            day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-        })
-        : '';
-
-    const badges = [];
-    if (isAnonymous) badges.push('<span class="chat-poll-badge">Anonym</span>');
-    if (allowMultiple) badges.push('<span class="chat-poll-badge">Mehrfachauswahl</span>');
-
-    const card = document.createElement('section');
-    card.className = 'chat-poll-card';
-    const optionsHtml = (poll.options || []).map((option, index) => {
-        const optionVoterEntries = Array.from(votes.values()).filter(vote => getVoteOptionIndices(poll, vote).includes(index));
-        const count = optionVoterEntries.length;
-        const percent = totalParticipants ? Math.round(count / totalParticipants * 100) : 0;
-        const isSelected = ownIndices.includes(index);
-        const voterNames = isAnonymous ? [] : optionVoterEntries.map(v => v.voterName).filter(Boolean);
-        return `<button class="chat-poll-option${isSelected ? ' selected' : ''}" type="button" data-option-index="${index}" aria-pressed="${isSelected}">
-            <span style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                <span>${isSelected ? '✓ ' : ''}${escapeHtml(option)}</span>
-                <strong>${count} (${percent}%)</strong>
-            </span>
-            <span class="chat-poll-bar-track"><span class="chat-poll-bar-fill" style="width:${percent}%;"></span></span>
-            ${voterNames.length ? `<div class="chat-poll-voters">${voterNames.map(escapeHtml).join(', ')}</div>` : ''}
-        </button>`;
-    }).join('');
-
-    const countSummary = allowMultiple
-        ? `${totalParticipants} ${totalParticipants === 1 ? 'Person' : 'Personen'} · ${totalSelections} ${totalSelections === 1 ? 'Stimme' : 'Stimmen'}`
-        : `${totalParticipants} ${totalParticipants === 1 ? 'Stimme' : 'Stimmen'}`;
-
-    const hintText = ownIndices.length
-        ? (allowMultiple ? 'Klicke zum Hinzufügen oder Entfernen' : 'Klicke erneut auf deine Wahl zum Zurückziehen')
-        : 'Klicke auf eine Option zum Abstimmen';
-
-    card.innerHTML = `
-        <div class="chat-poll-header">
-            <span>Umfrage von <strong>${escapeHtml(poll.createdByName || 'Nutzer')}</strong></span>
-            <div class="chat-poll-header-actions">${timeStr ? `<time class="msg-time" datetime="${pollDate.toISOString()}">${timeStr}</time>` : ''}</div>
-        </div>
-        ${badges.length ? `<div class="chat-poll-badges">${badges.join('')}</div>` : ''}
-        <strong class="chat-poll-question">${escapeHtml(poll.question)}</strong>
-        ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-poll-image" ${imageSourceAttribute(imageUrl, pollDocumentPath)} alt="Bild zur Umfrage" loading="lazy"></a>` : ''}
-        ${mediaMarkup}
-        ${optionsHtml}
-        <div class="chat-poll-footer">
-            <span>${countSummary} · ${hintText}</span>
-            ${ownIndices.length ? '<button class="small-btn btn-secondary chat-poll-withdraw-btn" type="button">Stimme zurückziehen</button>' : ''}
-        </div>
-    `;
-    if (currentUserData?.role === 'admin' && !poll.hasPendingWrites) {
-        const deleteButton = document.createElement('button');
-        deleteButton.type = 'button';
-        deleteButton.className = 'chat-poll-delete-btn';
-        deleteButton.title = 'Abstimmung löschen (Admin)';
-        deleteButton.setAttribute('aria-label', 'Abstimmung löschen');
-        deleteButton.innerHTML = '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
-        deleteButton.addEventListener('click', event => {
-            event.stopPropagation();
-            deleteChatPoll(poll.id);
-        });
-        card.querySelector('.chat-poll-header-actions')?.appendChild(deleteButton);
-    }
-    card.querySelectorAll('[data-option-index]').forEach(button => {
-        button.addEventListener('click', () => voteInChatPoll(poll, Number(button.dataset.optionIndex)));
-    });
-    card.querySelector('.chat-poll-withdraw-btn')?.addEventListener('click', () => withdrawChatPollVote(poll));
-    return card;
-}
-
-async function deleteChatPoll(pollId) {
-    if (!auth.currentUser || currentUserData?.role !== 'admin' || !pollId) return;
-    if (!confirm('Möchtest du diese Abstimmung und alle Stimmen wirklich löschen?')) return;
-
-    const roomId = currentChatRoom;
-    try {
-        const votesSnapshot = await getDocs(collection(db, `chats/${roomId}/polls/${pollId}/pollVotes`));
-        for (let offset = 0; offset < votesSnapshot.docs.length; offset += 450) {
-            const batch = writeBatch(db);
-            votesSnapshot.docs.slice(offset, offset + 450).forEach(vote => batch.delete(vote.ref));
-            await batch.commit();
-        }
-        await deleteDoc(doc(db, `chats/${roomId}/polls`, pollId));
-        setChatInputStatus('');
-    } catch (error) {
-        if (error?.code === 'permission-denied') {
-            setChatInputStatus('Abstimmung konnte nicht gelöscht werden: Bitte deploye zuerst die aktualisierten Firestore-Regeln.');
-            return;
-        }
-        console.error('Abstimmung konnte nicht gelöscht werden:', error);
-        setChatInputStatus(`Abstimmung konnte nicht gelöscht werden: ${error.message}`);
-    }
-}
-
-const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏'];
-
-function clearMessageReactionsListeners() {
-    activeMessageReactionsUnsubscribes.forEach(unsubscribe => unsubscribe());
-    activeMessageReactionsUnsubscribes.clear();
-    messageReactionsByMessageId.clear();
-    openReactionPickerMessageId = null;
-}
-
-function syncMessageReactionsListeners(roomId) {
-    if (currentChatRoom !== roomId || !auth.currentUser) return;
-    const watchedMessages = activeChatMessages
-        .filter(message => !message.hasPendingWrites)
-        .slice(-20);
-    const targetIds = new Set(watchedMessages.map(message => message.id));
-
-    activeMessageReactionsUnsubscribes.forEach((unsubscribe, messageId) => {
-        if (!targetIds.has(messageId)) {
-            unsubscribe();
-            activeMessageReactionsUnsubscribes.delete(messageId);
-            messageReactionsByMessageId.delete(messageId);
-        }
-    });
-
-    watchedMessages.forEach(message => {
-        if (activeMessageReactionsUnsubscribes.has(message.id)) return;
-        const unsubscribe = onSnapshot(
-            collection(db, `chats/${roomId}/messages/${message.id}/reactions`),
-            snapshot => {
-                if (currentChatRoom !== roomId) return;
-                const byUser = new Map();
-                snapshot.forEach(docSnap => {
-                    byUser.set(docSnap.id, docSnap.data());
-                });
-                messageReactionsByMessageId.set(message.id, byUser);
-                renderActiveChatTimeline();
-            },
-            error => {
-                console.error(`Reaktionen für Nachricht ${message.id} konnten nicht geladen werden:`, error);
-            }
-        );
-        activeMessageReactionsUnsubscribes.set(message.id, unsubscribe);
-    });
-}
-
-async function toggleMessageReaction(messageId, emoji) {
-    if (!auth.currentUser || !messageId || !emoji) return;
-    const uid = auth.currentUser.uid;
-    const roomId = currentChatRoom;
-    const byUser = messageReactionsByMessageId.get(messageId) || new Map();
-    const existing = byUser.get(uid)?.emojis;
-    const currentEmojis = Array.isArray(existing) ? existing.slice() : [];
-    const nextEmojis = currentEmojis.includes(emoji)
-        ? currentEmojis.filter(item => item !== emoji)
-        : [...currentEmojis, emoji].slice(0, 10);
-
-    openReactionPickerMessageId = null;
-    const reactionRef = doc(db, `chats/${roomId}/messages/${messageId}/reactions`, uid);
-    try {
-        if (!nextEmojis.length) {
-            await deleteDoc(reactionRef);
-        } else {
-            await setDoc(reactionRef, {
-                roomId,
-                emojis: nextEmojis,
-                userName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
-                updatedAt: serverTimestamp()
-            });
-        }
-    } catch (error) {
-        if (error?.code === 'permission-denied') {
-            setChatInputStatus('Reaktion konnte nicht gespeichert werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
-            return;
-        }
-        console.error('Reaktion konnte nicht gespeichert werden:', error);
-        setChatInputStatus(`Reaktion konnte nicht gespeichert werden: ${error.message}`);
-    }
-}
-
-async function deleteChatMessage(messageId) {
-    if (!auth.currentUser || currentUserData?.role !== 'admin' || !messageId) return;
-    if (!confirm('Möchtest du diese Nachricht wirklich löschen?')) return;
-    const roomId = currentChatRoom;
-    try {
-        const deletion = await deleteDoc(doc(db, `chats/${roomId}/messages`, messageId));
-        if (currentChatRoom === roomId) {
-            activeChatMessages = activeChatMessages.filter(message => message.id !== messageId);
-            activeChatLatestMessageIds.delete(messageId);
-            renderActiveChatTimeline();
-        }
-        activeMessageReactionsUnsubscribes.get(messageId)?.();
-        activeMessageReactionsUnsubscribes.delete(messageId);
-        messageReactionsByMessageId.delete(messageId);
-        activeMessageReadByUnsubscribes.get(messageId)?.();
-        activeMessageReadByUnsubscribes.delete(messageId);
-        messageReadByReaders.delete(messageId);
-        if (deletion?.queued) setChatInputStatus('Nachricht wurde lokal entfernt und wird bei der nächsten Verbindung synchronisiert.');
-    } catch (error) {
-        if (error?.code === 'firestore/permission-denied' || error?.status === 403) {
-            setChatInputStatus('Nachricht konnte nicht gelöscht werden: Deine Neon-Berechtigung erlaubt diese Aktion nicht.');
-            return;
-        }
-        console.error('Nachricht konnte nicht gelöscht werden:', error);
-        setChatInputStatus(`Nachricht konnte nicht gelöscht werden: ${error.message}`);
-    }
-}
-
-document.addEventListener('click', (event) => {
-    if (!openReactionPickerMessageId) return;
-    if (event.target instanceof Element && (event.target.closest('.msg-reaction-picker') || event.target.closest('.msg-react-btn'))) {
-        return;
-    }
-    openReactionPickerMessageId = null;
-    renderActiveChatTimeline();
-});
-
-function renderActiveChatTimeline() {
-    const container = document.getElementById('chat-messages');
-    if (!container) return;
-    const previousScrollTop = container.scrollTop;
-    const wasNearBottom = (container.scrollHeight - container.scrollTop - container.clientHeight) < 80;
-
-    if (!hasLoadedActiveChatMessages && !activeChatPolls.length) {
-        container.innerHTML = '<p class="chat-timeline-state" role="status">Nachrichten werden geladen …</p>';
-        updateChatScrollButton();
-        return;
-    }
-
-    const messageIndexById = new Map();
-    activeChatMessages.forEach((message, index) => messageIndexById.set(message.id, index));
-
-    const timeline = [
-        ...activeChatMessages.map((message, messageIndex) => ({
-            kind: 'message',
-            time: getSortableItemTime(message.data, message.hasPendingWrites),
-            message,
-            messageIndex
-        })),
-        ...activeChatPolls.map(poll => ({
-            kind: 'poll',
-            time: getSortableItemTime(poll, poll.hasPendingWrites),
-            poll
-        }))
-    ].sort((a, b) => a.time - b.time);
-
-    container.innerHTML = timeline.length ? '' : '<p class="chat-timeline-state" role="status">Noch keine Nachrichten in diesem Kanal.</p>';
-
-    timeline.forEach(entry => {
-        if (entry.kind === 'poll') {
-            container.appendChild(buildPollCardElement(entry.poll));
-            return;
-        }
-        const message = entry.message;
-        const msg = message.data;
-        const isMe = Boolean(
-            auth.currentUser && (
-                (msg.senderUid && msg.senderUid === auth.currentUser.uid) ||
-                (msg.senderEmail && msg.senderEmail === auth.currentUser.email)
-            )
-        );
-        const sender = isMe
-            ? currentUserData
-            : usersList.find(user => (msg.senderUid && user.id === msg.senderUid) || user.email === msg.senderEmail)
-                || { name: msg.senderName || msg.senderEmail, email: msg.senderEmail };
-        const row = document.createElement('div');
-        row.className = `message-row ${isMe ? 'mine' : ''}`;
-        row.dataset.messageId = message.id;
-        const msgDiv = document.createElement('div');
-        msgDiv.className = `message-bubble ${isMe ? 'my-message' : 'other-message'}`;
-        const messageDate = getChatMessageDate(msg);
-        const timeStr = messageDate
-            ? messageDate.toLocaleString('de-DE', {
-                day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
-            })
-            : '';
-        const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
-        const messageDocumentPath = `chats/${currentChatRoom}/messages/${message.id}`;
-        const mediaMarkup = renderPrivateMediaAttachment(
-            msg.mediaUrl,
-            msg.mediaName,
-            msg.mediaType,
-            String(msg.mediaType || '').startsWith('video/') ? 'chat-video' : 'chat-file-link',
-            messageDocumentPath
-        );
-        const senderTags = sender?.tags && sender.tags.length > 0 ? renderTagsHtml(sender.tags, 3) : '';
-        const readStateHtml = isMe ? getMessageReadStateHtml(message, msg, entry.messageIndex, messageIndexById) : '';
-
-        msgDiv.innerHTML = `
-            ${!isMe ? `
-                <div class="msg-sender" style="display:flex; flex-direction:column; gap:2px; margin-bottom:4px;">
-                    <strong>${escapeHtml(sender?.name || msg.senderName || 'Unbenannt')}</strong>
-                    ${sender?.email || msg.senderEmail ? `<span style="font-size:.72rem; color:var(--text-muted); font-weight:normal;">${escapeHtml(sender?.email || msg.senderEmail)}</span>` : ''}
-                    ${senderTags}
-                </div>
-            ` : ''}
-            ${msg.replyToMessageId ? `
-                <button type="button" class="message-reply-quote" data-chat-reply-target="${escapeHtml(msg.replyToMessageId)}">
-                    <strong>${escapeHtml(msg.replyToSenderName || 'Nachricht')}</strong>
-                    <span>${escapeHtml(msg.replyToText || 'Nachricht')}</span>
-                </button>
-            ` : ''}
-            ${msg.text ? `<div class="message-text">${escapeHtml(msg.text)}</div>` : ''}
-            ${imageUrl ? `<a ${isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${imageSourceAttribute(imageUrl, messageDocumentPath)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
-            ${mediaMarkup}
-            <div class="msg-footer">
-                ${timeStr ? `<time class="msg-time" datetime="${messageDate.toISOString()}">${timeStr}</time>` : ''}
-                ${message.hasPendingWrites
-                    ? '<span class="msg-pending-status" title="Wartet auf Synchronisierung" aria-label="Wartet auf Synchronisierung">◷</span>'
-                    : readStateHtml}
-            </div>
-        `;
-        msgDiv.querySelector('.message-reply-quote')?.addEventListener('click', () => {
-            scrollToChatMessage(msg.replyToMessageId);
-        });
-        const avatar = document.createElement('div');
-        avatar.className = 'message-avatar';
-        avatar.innerHTML = getAvatarMarkup(sender);
-
-        const contentCol = document.createElement('div');
-        contentCol.className = 'message-content-col';
-        const bubbleWrap = document.createElement('div');
-        bubbleWrap.className = 'message-bubble-wrap';
-        bubbleWrap.appendChild(msgDiv);
-
-        if (!message.hasPendingWrites) {
-            const replyBtn = document.createElement('button');
-            replyBtn.type = 'button';
-            replyBtn.className = 'msg-reply-btn';
-            replyBtn.title = 'Auf Nachricht antworten';
-            replyBtn.setAttribute('aria-label', 'Auf Nachricht antworten');
-            replyBtn.innerHTML = '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>';
-            replyBtn.addEventListener('click', event => {
-                event.stopPropagation();
-                setChatReplyTarget(message);
-            });
-            bubbleWrap.appendChild(replyBtn);
-
-            const reactBtn = document.createElement('button');
-            reactBtn.type = 'button';
-            reactBtn.className = `msg-react-btn${openReactionPickerMessageId === message.id ? ' active' : ''}`;
-            reactBtn.title = 'Auf Nachricht reagieren';
-            reactBtn.setAttribute('aria-label', 'Auf Nachricht reagieren');
-            reactBtn.textContent = '☺';
-            reactBtn.addEventListener('click', (event) => {
-                event.stopPropagation();
-                openReactionPickerMessageId = openReactionPickerMessageId === message.id ? null : message.id;
-                renderActiveChatTimeline();
-            });
-            bubbleWrap.appendChild(reactBtn);
-
-            if (currentUserData?.role === 'admin') {
-                const deleteBtn = document.createElement('button');
-                deleteBtn.type = 'button';
-                deleteBtn.className = 'msg-delete-btn';
-                deleteBtn.title = 'Nachricht löschen (Admin)';
-                deleteBtn.setAttribute('aria-label', 'Nachricht löschen');
-                deleteBtn.innerHTML = '<svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
-                deleteBtn.addEventListener('click', (event) => {
-                    event.stopPropagation();
-                    deleteChatMessage(message.id);
-                });
-                bubbleWrap.appendChild(deleteBtn);
-            }
-        }
-        contentCol.appendChild(bubbleWrap);
-
-        const reactionsForMsg = messageReactionsByMessageId.get(message.id);
-        const myEmojis = new Set(reactionsForMsg?.get(auth.currentUser?.uid)?.emojis || []);
-        if (reactionsForMsg && reactionsForMsg.size > 0) {
-            const counts = new Map();
-            reactionsForMsg.forEach((reactionData, reactorUid) => {
-                const user = usersList.find(u => u.id === reactorUid);
-                const reactorName = user?.name || reactionData?.userName || user?.email || 'Nutzer';
-                (reactionData?.emojis || []).forEach(emoji => {
-                    if (!counts.has(emoji)) counts.set(emoji, []);
-                    counts.get(emoji).push(reactorName);
-                });
-            });
-            if (counts.size > 0) {
-                const reactionsBar = document.createElement('div');
-                reactionsBar.className = 'msg-reactions';
-                counts.forEach((names, emoji) => {
-                    const pill = document.createElement('button');
-                    pill.type = 'button';
-                    pill.className = `msg-reaction-pill${myEmojis.has(emoji) ? ' reacted' : ''}`;
-                    pill.title = names.join(', ');
-                    pill.innerHTML = `<span>${escapeHtml(emoji)}</span><span>${names.length}</span>`;
-                    pill.addEventListener('click', () => toggleMessageReaction(message.id, emoji));
-                    reactionsBar.appendChild(pill);
-                });
-                contentCol.appendChild(reactionsBar);
-            }
-        }
-
-        if (openReactionPickerMessageId === message.id) {
-            const picker = document.createElement('div');
-            picker.className = 'msg-reaction-picker';
-            QUICK_REACTION_EMOJIS.forEach(emoji => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = `msg-reaction-emoji-btn${myEmojis.has(emoji) ? ' reacted' : ''}`;
-                btn.textContent = emoji;
-                btn.addEventListener('click', (event) => {
-                    event.stopPropagation();
-                    toggleMessageReaction(message.id, emoji);
-                });
-                picker.appendChild(btn);
-            });
-            contentCol.appendChild(picker);
-        }
-
-        if (isMe) {
-            row.appendChild(contentCol);
-            row.appendChild(avatar);
-        } else {
-            row.appendChild(avatar);
-            row.appendChild(contentCol);
-        }
-        container.appendChild(row);
-    });
-
-    const latestMessage = activeChatMessages[activeChatMessages.length - 1]?.data;
-    if (latestMessage) {
-        latestChatMessageTimestamp = latestMessage.createdAt || latestMessage.timestamp || null;
-        markVisibleChatRoomRead();
-    }
-    markActiveMessagesAsRead(currentChatRoom);
-    if (hasOlderChatMessages || isLoadingOlderChatMessages) {
-        const olderButton = document.createElement('button');
-        olderButton.type = 'button';
-        olderButton.className = 'btn-secondary chat-load-older-button';
-        olderButton.textContent = isLoadingOlderChatMessages ? 'Ältere Nachrichten werden geladen …' : 'Ältere Nachrichten laden';
-        olderButton.disabled = isLoadingOlderChatMessages;
-        olderButton.addEventListener('click', loadOlderChatMessages);
-        container.prepend(olderButton);
-    }
-    if (wasNearBottom || timeline.length <= 20) {
-        container.scrollTop = container.scrollHeight;
-    } else {
-        container.scrollTop = previousScrollTop;
-    }
-    updateChatScrollButton();
-}
-
-function updateChatScrollButton() {
-    const container = document.getElementById('chat-messages');
-    const button = document.getElementById('chat-scroll-to-bottom');
-    if (!container || !button) return;
-    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
-    button.classList.toggle('hidden', distanceFromBottom < 120 || container.scrollHeight <= container.clientHeight);
-}
-
-async function loadOlderChatMessages() {
-    if (!auth.currentUser || !hasOlderChatMessages || !activeChatOldestCursor || isLoadingOlderChatMessages) return;
-    const roomId = currentChatRoom;
-    isLoadingOlderChatMessages = true;
-    renderActiveChatTimeline();
-    try {
-        const olderMessagesQuery = query(
-            collection(db, `chats/${roomId}/messages`),
-            orderBy('createdAt', 'desc'),
-            startAfter(activeChatOldestCursor),
-            limit(50)
-        );
-        const snapshot = await getDocs(olderMessagesQuery);
-        if (currentChatRoom !== roomId) return;
-        const existingIds = new Set(activeChatMessages.map(message => message.id));
-        const olderMessages = snapshot.docs
-            .map(docSnap => ({
-                id: docSnap.id,
-                data: docSnap.data(),
-                hasPendingWrites: docSnap.metadata.hasPendingWrites
-            }))
-            .filter(message => !existingIds.has(message.id));
-        activeChatMessages = [...activeChatMessages, ...olderMessages]
-            .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
-        activeChatOldestCursor = snapshot.docs.at(-1) || activeChatOldestCursor;
-        hasOlderChatMessages = snapshot.size === 50;
-        if (readReceiptsPermissionDenied) syncPerMessageReadByListeners(roomId);
-        syncMessageReactionsListeners(roomId);
-    } catch (error) {
-        console.error(`Ältere Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
-        setChatInputStatus(`Ältere Nachrichten konnten nicht geladen werden: ${error.message}`);
-    } finally {
-        if (currentChatRoom === roomId) {
-            isLoadingOlderChatMessages = false;
-            renderActiveChatTimeline();
-        }
-    }
-}
-
-function renderActiveChatMessages() {
-    renderActiveChatTimeline();
-}
-
-function renderChatPolls() {
-    renderActiveChatTimeline();
-}
-
-function subscribeToChatPolls(roomId) {
-    activeChatPollUnsubscribe?.();
-    activeChatPollUnsubscribe = null;
-    activePollVoteUnsubscribes.forEach(unsubscribe => unsubscribe());
-    activePollVoteUnsubscribes.clear();
-    pollVotesById = new Map();
-    activeChatPolls = [];
-    try {
-        activeChatPollUnsubscribe = onSnapshot(
-            query(
-                collection(db, `chats/${roomId}/polls`),
-                orderBy('createdAt', 'desc'),
-                limit(20)
-            ),
-            snapshot => {
-                if (currentChatRoom !== roomId) return;
-                activeChatPolls = snapshot.docs.map(docSnap => ({
-                    id: docSnap.id,
-                    hasPendingWrites: docSnap.metadata.hasPendingWrites,
-                    ...docSnap.data()
-                }));
-                const currentPollIds = new Set(activeChatPolls.map(poll => poll.id));
-                activePollVoteUnsubscribes.forEach((unsubscribe, pollId) => {
-                    if (!currentPollIds.has(pollId)) {
-                        unsubscribe();
-                        activePollVoteUnsubscribes.delete(pollId);
-                        pollVotesById.delete(pollId);
-                    }
-                });
-                activeChatPolls.forEach(poll => {
-                    if (activePollVoteUnsubscribes.has(poll.id)) return;
-                    const unsubscribe = onSnapshot(
-                        collection(db, `chats/${roomId}/polls/${poll.id}/pollVotes`),
-                        voteSnapshot => {
-                            if (currentChatRoom !== roomId) return;
-                            pollVotesById.set(poll.id, new Map(voteSnapshot.docs.map(vote => [vote.id, vote.data()])));
-                            renderActiveChatTimeline();
-                        },
-                        error => console.error('Abstimmungsstimmen konnten nicht geladen werden:', error)
-                    );
-                    activePollVoteUnsubscribes.set(poll.id, unsubscribe);
-                });
-                renderActiveChatTimeline();
-            },
-            error => {
-                console.error('Umfragen konnten nicht geladen werden:', error);
-                setChatInputStatus(`Umfragen konnten nicht geladen werden: ${error.message}`);
-            }
-        );
-    } catch (error) {
-        console.error('Umfragen-Listener konnte nicht gestartet werden:', error);
-    }
-}
-
-async function withdrawChatPollVote(poll) {
-    if (!auth.currentUser) return;
-    try {
-        await deleteDoc(doc(db, `chats/${currentChatRoom}/polls/${poll.id}/pollVotes`, auth.currentUser.uid));
-    } catch (error) {
-        if (error?.code === 'permission-denied') {
-            alert('Stimme konnte nicht zurückgezogen werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
-            return;
-        }
-        alert(`Stimme konnte nicht zurückgezogen werden: ${error.message}`);
-    }
-}
-
-async function voteInChatPoll(poll, optionIndex) {
-    if (!auth.currentUser || optionIndex < 0 || optionIndex >= (poll.options?.length || 0)) return;
-    const uid = auth.currentUser.uid;
-    const votes = pollVotesById.get(poll.id) || new Map();
-    const currentIndices = getVoteOptionIndices(poll, votes.get(uid));
-    const voteDocRef = doc(db, `chats/${currentChatRoom}/polls/${poll.id}/pollVotes`, uid);
-    const voterName = poll.anonymous ? '' : (currentUserData?.name || auth.currentUser.email || 'Nutzer');
-
-    try {
-        if (poll.allowMultiple) {
-            const nextIndices = currentIndices.includes(optionIndex)
-                ? currentIndices.filter(idx => idx !== optionIndex)
-                : [...currentIndices, optionIndex].sort((a, b) => a - b);
-            if (!nextIndices.length) {
-                await deleteDoc(voteDocRef);
-            } else {
-                await setDoc(voteDocRef, {
-                    roomId: currentChatRoom,
-                    optionIndices: nextIndices,
-                    voterName,
-                    votedAt: serverTimestamp()
-                });
-            }
-            return;
-        }
-
-        if (currentIndices.includes(optionIndex)) {
-            await deleteDoc(voteDocRef);
-            return;
-        }
-
-        await setDoc(voteDocRef, {
-            roomId: currentChatRoom,
-            optionIndex,
-            voterName,
-            votedAt: serverTimestamp()
-        });
-    } catch (error) {
-        if (error?.code === 'permission-denied') {
-            alert('Stimme konnte nicht gespeichert oder geändert werden: Bitte stelle sicher, dass die aktualisierten Firestore-Regeln deployed sind.');
-            return;
-        }
-        alert(`Stimme konnte nicht gespeichert werden: ${error.message}`);
-    }
-}
-
-async function applyChatMessageSnapshot(roomId, snapshot) {
-    if (currentChatRoom !== roomId) return;
-    const snapshotSequence = ++activeChatSnapshotSequence;
-    const latestMessages = snapshot.docs
-        .map(docSnap => ({
-            id: docSnap.id,
-            data: docSnap.data(),
-            hasPendingWrites: docSnap.metadata.hasPendingWrites
-        }))
-        .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
-    const nextLatestIds = new Set(latestMessages.map(message => message.id));
-    const missingIds = [...activeChatLatestMessageIds].filter(id => !nextLatestIds.has(id));
-    const confirmedDeletedIds = new Set();
-    if (missingIds.length) {
-        const checks = await Promise.all(missingIds.map(id =>
-            getDoc(doc(db, `chats/${roomId}/messages`, id)).catch(() => null)
-        ));
-        if (currentChatRoom !== roomId || snapshotSequence !== activeChatSnapshotSequence) return;
-        checks.forEach((check, index) => {
-            if (check && !check.exists()) confirmedDeletedIds.add(missingIds[index]);
-        });
-    }
-    if (currentChatRoom !== roomId || snapshotSequence !== activeChatSnapshotSequence) return;
-
-    hasLoadedActiveChatMessages = true;
-    const activeMessagesById = new Map(
-        activeChatMessages
-            .filter(message => !confirmedDeletedIds.has(message.id))
-            .map(message => [message.id, message])
-    );
-    latestMessages.forEach(message => activeMessagesById.set(message.id, message));
-    activeChatMessages = [...activeMessagesById.values()]
-        .sort((a, b) => getSortableItemTime(a.data, a.hasPendingWrites) - getSortableItemTime(b.data, b.hasPendingWrites));
-    activeChatLatestMessageIds = nextLatestIds;
-    if (!activeChatOldestCursor) activeChatOldestCursor = snapshot.docs.at(-1) || null;
-    hasOlderChatMessages = hasOlderChatMessages || snapshot.size === 50;
-    setChatInputStatus('');
-    if (readReceiptsPermissionDenied) syncPerMessageReadByListeners(roomId);
-    syncMessageReactionsListeners(roomId);
-    renderActiveChatTimeline();
-}
-
-window.switchChatRoom = (roomId, title, subtitle, avatarHTML) => {
-    const chatContainer = document.getElementById('chat-container');
-    if (window.innerWidth < 768 && currentAppTab === 'chat' && !chatContainer?.classList.contains('mobile-chat-open')) {
-        const state = history.state;
-        if (state?.huettenPortal && state.tab === 'chat' && state.overlay !== 'chat-room') {
-            history.pushState({ ...state, overlay: 'chat-room' }, '', location.href);
-        }
-    }
-    currentChatRoom = roomId;
-    latestChatMessageTimestamp = null;
-    activeChatMessages = [];
-    activeChatLatestMessageIds = new Set();
-    activeChatSnapshotSequence += 1;
-    activeChatPolls = [];
-    activeChatOldestCursor = null;
-    hasOlderChatMessages = false;
-    isLoadingOlderChatMessages = false;
-    replyingToChatMessage = null;
-    renderChatReplyPreview();
-    roomReadReceiptsByUid = new Map();
-    clearMessageReactionsListeners();
-    hasLoadedActiveChatMessages = false;
-    const messagesContainer = document.getElementById('chat-messages');
-    if (messagesContainer) {
-        messagesContainer.innerHTML = '<p class="chat-timeline-state" role="status">Nachrichten werden geladen …</p>';
-        messagesContainer.scrollTop = 0;
-    }
-    updateChatScrollButton();
-    setChatInputStatus('');
-    document.getElementById('active-chat-title').innerText = title;
-    document.getElementById('active-chat-sub').innerText = subtitle;
-    document.getElementById('active-chat-avatar').innerHTML = avatarHTML || '<svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
-
-    setMobileChatOpen(true);
-
-    document.querySelectorAll('.chat-room-item').forEach(el => {
-        const isActive = el.dataset.roomId === roomId;
-        el.classList.toggle('active', isActive);
-        if (isActive) el.setAttribute('aria-current', 'page');
-        else el.removeAttribute('aria-current');
-    });
-
-    const settingsBtn = document.getElementById('toggle-chat-settings-btn');
-    const settingsPanel = document.getElementById('chat-settings-panel');
-    settingsPanel.classList.add('hidden');
-
-    if (roomId.startsWith('tag_')) {
-        const tagName = roomId.replace('tag_', '');
-        if (currentUserData && currentUserData.role === 'admin') {
-            settingsBtn.classList.remove('hidden');
-            setupTagSettingsPanel(tagName);
-        } else {
-            settingsBtn.classList.add('hidden');
-        }
-    } else {
-        settingsBtn.classList.add('hidden');
-    }
-
-    if (activeChatUnsubscribe) {
-        activeChatUnsubscribe();
-        activeChatUnsubscribe = null;
-    }
-
-    subscribeToChatTyping(roomId);
-    subscribeToChatReadReceipts(roomId);
-    subscribeToChatPolls(roomId);
-    renderChatPresence();
-
-    activeChatUnsubscribe = onSnapshot(
-        query(
-            collection(db, `chats/${roomId}/messages`),
-            orderBy('createdAt', 'desc'),
-            limit(50)
-        ),
-        snapshot => { void applyChatMessageSnapshot(roomId, snapshot); },
-        error => {
-            if (currentChatRoom !== roomId) return;
-            console.error(`Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
-            hasLoadedActiveChatMessages = true;
-            if (!activeChatMessages.length && messagesContainer) {
-                const errorState = document.createElement('p');
-                errorState.className = 'chat-timeline-state';
-                errorState.setAttribute('role', 'status');
-                errorState.textContent = `Nachrichten konnten nicht geladen werden: ${error.message}`;
-                messagesContainer.replaceChildren(errorState);
-            }
-            setChatInputStatus(`Nachrichten konnten nicht geladen werden: ${error.message}`);
-        }
-    );
-};
-
-document.getElementById('toggle-chat-settings-btn').onclick = () => {
-    document.getElementById('chat-settings-panel').classList.toggle('hidden');
-};
-
-function setupTagSettingsPanel(tagName) {
-    if (!currentUserData || currentUserData.role !== 'admin') return;
-    const content = document.getElementById('group-settings-content');
-    const tagObj = tagsList.find(t => t.name === tagName);
-
-    let membersHtml = `<div style="font-size:0.85rem; margin-bottom:12px;"><strong>Mitglieder der Gruppe "${escapeHtml(tagName)}" verwalten:</strong><div style="max-height:120px; overflow-y:auto; border:1px solid var(--border); padding:6px; border-radius:6px; background:var(--background); margin-top:6px;">`;
-    usersList.forEach(u => {
-        const hasTag = u.tags && u.tags.includes(tagName);
-        membersHtml += `<label style="display:block; margin-bottom:4px; font-weight:normal; font-size:0.85rem;">
-        <input type="checkbox" ${hasTag ? 'checked' : ''} onchange="window.toggleUserTag('${u.id}', '${tagName}', this.checked)"> ${escapeHtml(u.name || u.email)} (${escapeHtml(u.email)})
-        </label>`;
-    });
-    membersHtml += '</div></div>';
-
-    if (tagObj) {
-        membersHtml += `<div style="border-top:1px solid var(--border); padding-top:8px; display:flex; justify-content:flex-end;">
-        <button class="small-btn delete-btn" onclick="window.deleteTag('${tagObj.id}', '${tagName}')">Diese Gruppe / Kanal komplett löschen</button>
-        </div>`;
-    }
-
-    content.innerHTML = membersHtml;
-}
-
-document.getElementById('chat-send-btn').addEventListener('click', sendChatMessage);
-document.getElementById('chat-messages')?.addEventListener('scroll', updateChatScrollButton, { passive: true });
-document.getElementById('chat-scroll-to-bottom')?.addEventListener('click', () => {
-    const container = document.getElementById('chat-messages');
-    container?.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
-});
-document.getElementById('chat-input').addEventListener('keypress', (e) => { if (e.key === 'Enter') sendChatMessage(); });
-document.getElementById('chat-input').addEventListener('input', updateTypingState);
-document.getElementById('chat-reply-cancel-btn')?.addEventListener('click', () => {
-    replyingToChatMessage = null;
-    renderChatReplyPreview();
-    document.getElementById('chat-input')?.focus();
-});
-
-function setChatInputStatus(message = '') {
-    const status = document.getElementById('chat-input-status');
-    if (status) status.innerText = message;
-}
-
-function renderChatReplyPreview() {
-    const container = document.getElementById('chat-reply-preview');
-    const sender = document.getElementById('chat-reply-preview-sender');
-    const text = document.getElementById('chat-reply-preview-text');
-    if (!container || !sender || !text) return;
-    container.classList.toggle('hidden', !replyingToChatMessage);
-    sender.textContent = replyingToChatMessage ? `Antwort an ${replyingToChatMessage.senderName}` : '';
-    text.textContent = replyingToChatMessage?.preview || '';
-}
-
-function setChatReplyTarget(message) {
-    const data = message?.data;
-    if (!message?.id || !data || message.hasPendingWrites) return;
-    const fullText = String(data.text || '').trim();
-    const preview = fullText
-        ? `${fullText.slice(0, 160)}${fullText.length > 160 ? '…' : ''}`
-        : data.mediaName || (data.imageUrl ? 'Bild' : 'Nachricht');
-    const sender = usersList.find(user =>
-        (data.senderUid && user.id === data.senderUid) ||
-        (data.senderEmail && user.email === data.senderEmail)
-    );
-    replyingToChatMessage = {
-        messageId: message.id,
-        senderName: sender?.name || data.senderName || data.senderEmail || 'Nutzer',
-        preview
-    };
-    renderChatReplyPreview();
-    document.getElementById('chat-input')?.focus();
-}
-
-function scrollToChatMessage(messageId) {
-    const row = Array.from(document.querySelectorAll('#chat-messages .message-row'))
-        .find(messageRow => messageRow.dataset.messageId === messageId);
-    if (!row) return;
-    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    row.classList.add('message-highlight');
-    window.setTimeout(() => row.classList.remove('message-highlight'), 1400);
-}
-
-document.getElementById('chat-image-btn')?.addEventListener('click', () => {
-    document.getElementById('chat-image-file-input')?.click();
-});
-
-const chatInputTools = document.querySelector('.chat-input-tools');
-chatInputTools?.querySelector('.chat-input-tools-menu')?.addEventListener('click', event => {
-    if (event.target instanceof Element && event.target.closest('button')) chatInputTools.open = false;
-});
-document.addEventListener('click', event => {
-    if (chatInputTools?.open && !chatInputTools.contains(event.target)) chatInputTools.open = false;
-});
-document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !chatInputTools?.open) return;
-    chatInputTools.open = false;
-    chatInputTools.querySelector('summary')?.focus();
-});
-
-document.getElementById('chat-image-file-input')?.addEventListener('change', async (event) => {
-    const file = event.target.files?.[0];
-    if (!file || !auth.currentUser) return;
-    const uploadButton = document.getElementById('chat-image-btn');
-    uploadButton.disabled = true;
-    const maxSize = isSupportedImageFile(file) ? 10 : isSupportedVideoFile(file) ? 50 : 25;
-    if (file.size > maxSize * 1024 * 1024) {
-        setChatInputStatus(`Dieses Medium darf höchstens ${maxSize} MB groß sein.`);
-        event.target.value = '';
-        uploadButton.disabled = false;
-        return;
-    }
-    setChatInputStatus('Medium wird hochgeladen …');
-    try {
-        if (isSupportedImageFile(file)) {
-            const result = await uploadImageToWorker(file, 'chat');
-            if (!await sendChatMessage({ imageUrl: result.url })) return;
-        } else {
-            const result = await uploadPrivateMedia(file, 'chat');
-            if (!await sendChatMessage({
-                mediaUrl: result.url,
-                mediaName: result.name,
-                mediaType: result.mediaType
-            })) return;
-        }
-        setChatInputStatus('Medium gesendet.');
-    } catch (error) {
-        console.error('Chat-Medienupload fehlgeschlagen:', error);
-        setChatInputStatus(`Medium konnte nicht hochgeladen werden: ${error.message}`);
-    } finally {
-        event.target.value = '';
-        uploadButton.disabled = false;
-    }
-});
-
-document.getElementById('chat-speech-btn')?.addEventListener('click', () => {
-    const button = document.getElementById('chat-speech-btn');
-    const input = document.getElementById('chat-input');
-    if (Capacitor.isNativePlatform()) {
-        button.classList.add('recording');
-        setChatInputStatus('Spracheingabe wird gestartet …');
-        import('@capgo/capacitor-speech-recognition').then(({ SpeechRecognition }) =>
-            getNativeSpeechTranscript(SpeechRecognition)
-        ).then(transcript => {
-            if (!transcript) {
-                setChatInputStatus('Es wurde kein Text erkannt.');
-                return;
-            }
-            input.value = transcript;
-            updateTypingState();
-            setChatInputStatus('Text übernommen – du kannst ihn vor dem Senden bearbeiten.');
-        }).catch(error => {
-            console.error('Native Spracheingabe fehlgeschlagen:', error);
-            setChatInputStatus(error.message || 'Spracheingabe fehlgeschlagen.');
-        }).finally(() => button.classList.remove('recording'));
-        return;
-    }
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-        setChatInputStatus('Spracheingabe wird von diesem Browser nicht unterstützt.');
-        return;
-    }
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'de-DE';
-    recognition.interimResults = true;
-    recognition.continuous = false;
-    let transcript = '';
-    recognition.onstart = () => {
-        button.classList.add('recording');
-        setChatInputStatus('Ich höre zu …');
-    };
-    recognition.onresult = (event) => {
-        transcript = Array.from(event.results).map(result => result[0].transcript).join(' ');
-        input.value = transcript.trim();
-        updateTypingState();
-    };
-    recognition.onerror = (event) => {
-        setChatInputStatus(event.error === 'not-allowed' ? 'Mikrofonzugriff wurde nicht erlaubt.' : 'Spracheingabe fehlgeschlagen.');
-    };
-    recognition.onend = () => {
-        button.classList.remove('recording');
-        if (transcript) setChatInputStatus('Text übernommen – du kannst ihn vor dem Senden bearbeiten.');
-    };
-    recognition.start();
-});
-
-function addChatPollOption(value = '') {
-    const container = document.getElementById('chat-poll-options');
-    if (!container || container.children.length >= 6) return;
-    const row = document.createElement('div');
-    row.className = 'settings-row';
-    row.style.marginBottom = '8px';
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.maxLength = 100;
-    input.placeholder = `Antwort ${container.children.length + 1}`;
-    input.value = value;
-    input.className = 'chat-poll-option-input';
-    input.setAttribute('aria-label', input.placeholder);
-    const removeButton = document.createElement('button');
-    removeButton.type = 'button';
-    removeButton.className = 'small-btn btn-secondary';
-    removeButton.textContent = 'Entfernen';
-    removeButton.addEventListener('click', () => {
-        row.remove();
-        Array.from(container.querySelectorAll('input')).forEach((option, index) => {
-            option.placeholder = `Antwort ${index + 1}`;
-            option.setAttribute('aria-label', option.placeholder);
-        });
-        updateChatPollOptionButton();
-    });
-    row.append(input, removeButton);
-    container.appendChild(row);
-    updateChatPollOptionButton();
-}
-
-function updateChatPollOptionButton() {
-    const button = document.getElementById('chat-poll-add-option-btn');
-    const count = document.getElementById('chat-poll-options')?.children.length || 0;
-    if (button) button.disabled = count >= 6;
-}
-
-function resetChatPollOptions() {
-    const container = document.getElementById('chat-poll-options');
-    if (!container) return;
-    container.innerHTML = '';
-    addChatPollOption();
-    addChatPollOption();
-}
-
-let selectedPollImageFile = null;
-let selectedPollImagePreviewUrl = '';
-
-function clearChatPollImageSelection() {
-    selectedPollImageFile = null;
-    if (selectedPollImagePreviewUrl) {
-        URL.revokeObjectURL(selectedPollImagePreviewUrl);
-        selectedPollImagePreviewUrl = '';
-    }
-    const fileInput = document.getElementById('chat-poll-image-input');
-    const previewWrap = document.getElementById('chat-poll-image-preview-wrap');
-    const previewImg = document.getElementById('chat-poll-image-preview');
-    const previewVideo = document.getElementById('chat-poll-video-preview');
-    const previewFile = document.getElementById('chat-poll-file-preview');
-    if (fileInput) fileInput.value = '';
-    if (previewImg) previewImg.removeAttribute('src');
-    previewImg?.classList.remove('hidden');
-    if (previewVideo) {
-        previewVideo.pause();
-        previewVideo.removeAttribute('src');
-        previewVideo.load();
-        previewVideo.classList.add('hidden');
-    }
-    if (previewFile) {
-        previewFile.textContent = '';
-        previewFile.classList.add('hidden');
-    }
-    previewWrap?.classList.add('hidden');
-}
-
-function closeChatPollModal() {
-    chatPollModal?.classList.add('hidden');
-    clearChatPollImageSelection();
-}
-
-const chatPollModal = document.getElementById('chat-poll-modal');
-resetChatPollOptions();
-document.getElementById('chat-create-poll-btn')?.addEventListener('click', () => {
-    document.getElementById('chat-poll-question').value = '';
-    document.getElementById('chat-poll-status').innerText = '';
-    const anonymousCheckbox = document.getElementById('chat-poll-anonymous');
-    const multipleCheckbox = document.getElementById('chat-poll-multiple');
-    if (anonymousCheckbox) anonymousCheckbox.checked = false;
-    if (multipleCheckbox) multipleCheckbox.checked = false;
-    clearChatPollImageSelection();
-    resetChatPollOptions();
-    chatPollModal?.classList.remove('hidden');
-    document.getElementById('chat-poll-question')?.focus();
-});
-document.getElementById('chat-poll-image-btn')?.addEventListener('click', () => {
-    document.getElementById('chat-poll-image-input')?.click();
-});
-document.getElementById('chat-poll-image-input')?.addEventListener('change', (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const maxSize = isSupportedImageFile(file) ? 10 : isSupportedVideoFile(file) ? 50 : 25;
-    if (file.size > maxSize * 1024 * 1024) {
-        document.getElementById('chat-poll-status').innerText = `Das Medium darf höchstens ${maxSize} MB groß sein.`;
-        event.target.value = '';
-        return;
-    }
-    if (selectedPollImagePreviewUrl) URL.revokeObjectURL(selectedPollImagePreviewUrl);
-    selectedPollImageFile = file;
-    selectedPollImagePreviewUrl = URL.createObjectURL(file);
-    const previewImg = document.getElementById('chat-poll-image-preview');
-    const previewVideo = document.getElementById('chat-poll-video-preview');
-    const previewFile = document.getElementById('chat-poll-file-preview');
-    if (isSupportedImageFile(file)) {
-        if (previewImg) previewImg.src = selectedPollImagePreviewUrl;
-        previewImg?.classList.remove('hidden');
-        previewVideo?.classList.add('hidden');
-        previewFile?.classList.add('hidden');
-    } else if (isSupportedVideoFile(file)) {
-        if (previewVideo) {
-            previewVideo.src = selectedPollImagePreviewUrl;
-            previewVideo.classList.remove('hidden');
-        }
-        previewImg?.classList.add('hidden');
-        previewFile?.classList.add('hidden');
-    } else {
-        if (previewFile) {
-            previewFile.textContent = file.name;
-            previewFile.classList.remove('hidden');
-        }
-        previewImg?.classList.add('hidden');
-        previewVideo?.classList.add('hidden');
-    }
-    document.getElementById('chat-poll-image-preview-wrap')?.classList.remove('hidden');
-    document.getElementById('chat-poll-status').innerText = '';
-});
-document.getElementById('chat-poll-image-remove-btn')?.addEventListener('click', clearChatPollImageSelection);
-document.getElementById('close-chat-poll-modal-btn')?.addEventListener('click', closeChatPollModal);
-chatPollModal?.addEventListener('click', (event) => {
-    if (event.target === chatPollModal) closeChatPollModal();
-});
-document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && chatPollModal && !chatPollModal.classList.contains('hidden')) {
-        closeChatPollModal();
-    }
-});
-document.getElementById('chat-poll-add-option-btn')?.addEventListener('click', () => addChatPollOption());
-document.getElementById('chat-poll-submit-btn')?.addEventListener('click', async () => {
-    if (!auth.currentUser) return;
-    const question = document.getElementById('chat-poll-question').value.trim();
-    const options = Array.from(document.querySelectorAll('#chat-poll-options input'))
-        .map(input => input.value.trim())
-        .filter(Boolean);
-    const anonymous = Boolean(document.getElementById('chat-poll-anonymous')?.checked);
-    const allowMultiple = Boolean(document.getElementById('chat-poll-multiple')?.checked);
-    const status = document.getElementById('chat-poll-status');
-    if (!question || options.length < 2 || options.length > 6) {
-        status.innerText = 'Bitte gib eine Frage und mindestens zwei, höchstens sechs Antworten ein.';
-        return;
-    }
-    if (new Set(options.map(option => option.toLocaleLowerCase())).size !== options.length) {
-        status.innerText = 'Antwortmöglichkeiten müssen unterschiedlich sein.';
-        return;
-    }
-
-    const roomId = currentChatRoom;
-    const submitButton = document.getElementById('chat-poll-submit-btn');
-    submitButton.disabled = true;
-    try {
-        let imageUrl = '';
-        let media = null;
-        if (selectedPollImageFile) {
-            status.innerText = 'Medium wird hochgeladen …';
-            const uploadResult = isSupportedImageFile(selectedPollImageFile)
-                ? await uploadImageToWorker(selectedPollImageFile, 'chat')
-                : await uploadPrivateMedia(selectedPollImageFile, 'chat');
-            if (isSupportedImageFile(selectedPollImageFile)) {
-                imageUrl = uploadResult.url;
-            } else {
-                media = uploadResult;
-            }
-        }
-        status.innerText = 'Umfrage wird erstellt …';
-        const pollPayload = {
-            question,
-            options,
-            createdBy: auth.currentUser.uid,
-            createdByName: currentUserData?.name || auth.currentUser.email || 'Nutzer',
-            createdAt: serverTimestamp()
-        };
-        if (anonymous) pollPayload.anonymous = true;
-        if (allowMultiple) pollPayload.allowMultiple = true;
-        if (imageUrl) pollPayload.imageUrl = imageUrl;
-        if (media) {
-            pollPayload.mediaUrl = media.url;
-            pollPayload.mediaName = media.name;
-            pollPayload.mediaType = media.mediaType;
-        }
-
-        await addDoc(collection(db, `chats/${roomId}/polls`), pollPayload);
-        closeChatPollModal();
-        const recipients = getChatNotificationRecipients(roomId);
-        try {
-            await dispatchNotifications(auth.currentUser, 'chat', recipients, 'Neue Chat-Abstimmung', question, { roomId, poll: true });
-        } catch (error) {
-            console.error('E-Mail-Auftrag für Chat-Abstimmung fehlgeschlagen:', error);
-            setChatInputStatus(`Abstimmung erstellt, E-Mail-Auftrag fehlgeschlagen: ${error.message}`);
-        }
-    } catch (error) {
-        if (error?.code === 'permission-denied') {
-            status.innerText = 'Umfrage konnte nicht erstellt werden: Bitte deploye zuerst die aktualisierten Firestore-Regeln.';
-        } else {
-            status.innerText = `Abstimmung konnte nicht erstellt werden: ${error.message}`;
-        }
-    } finally {
-        submitButton.disabled = false;
-    }
-});
-
-function getChatNotificationRecipients(roomId) {
-    return usersList
-        .filter(user => user.id !== auth.currentUser?.uid && (
-            roomId === 'global' ||
-            (roomId.startsWith('tag_') && (user.tags || []).includes(roomId.slice(4))) ||
-            (roomId.startsWith('dm_') && roomId.includes(user.email))
-        ))
-        .map(user => user.id);
-}
-
-async function sendChatMessage({ imageUrl = '', mediaUrl = '', mediaName = '', mediaType = '' } = {}) {
-    const input = document.getElementById('chat-input');
-    const text = input.value.trim();
-    if ((!text && !imageUrl && !mediaUrl) || !auth.currentUser) return;
-    const roomId = currentChatRoom;
-    const reply = replyingToChatMessage;
-    try {
-        const messageRef = await addDoc(collection(db, `chats/${roomId}/messages`), {
-            text,
-            imageUrl,
-            ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
-            senderUid: auth.currentUser.uid,
-            senderEmail: auth.currentUser.email,
-            senderName: currentUserData ? currentUserData.name : auth.currentUser.email,
-            ...(reply ? {
-                replyToMessageId: reply.messageId,
-                replyToSenderName: reply.senderName,
-                replyToText: reply.preview
-            } : {}),
-            createdAt: serverTimestamp()
-        });
-        input.value = '';
-        if (replyingToChatMessage === reply) {
-            replyingToChatMessage = null;
-            renderChatReplyPreview();
-        }
-        updateTypingState();
-        if (messageRef.pendingOffline) {
-            setChatInputStatus('Nachricht lokal vorgemerkt. Sie wird bei der nächsten Verbindung synchronisiert; Push wird dabei nicht nachgesendet.');
-            return true;
-        }
-    } catch (error) {
-        console.error('Chatnachricht konnte nicht gespeichert werden:', error);
-        setChatInputStatus(`Nachricht konnte nicht gespeichert werden: ${error.message}`);
-        return false;
-    }
-
-    const recipientUids = getChatNotificationRecipients(roomId);
-    const preview = text || (mediaUrl
-        ? `hat ${mediaType.startsWith('video/') ? 'ein Video' : 'eine Datei'} geteilt.`
-        : 'hat ein Bild geteilt.');
-    try {
-        const result = await dispatchNotifications(auth.currentUser, 'chat', recipientUids, 'Neue Chatnachricht', `${currentUserData?.name || auth.currentUser.email}: ${preview}`, { roomId });
-        if (result?.pushErrors?.length) {
-            const firstError = result.pushErrors[0];
-            setChatInputStatus(`Nachricht gesendet, FCM-Push fehlgeschlagen (${firstError.code}): ${firstError.message}`);
-        } else if (result?.pushEnabledRecipients && !result?.pushTargets) {
-            setChatInputStatus('Nachricht gesendet; bei Push-aktivierten Empfängern ist kein Geräte-Token registriert.');
-        } else if (recipientUids.length && !result?.pushEnabledRecipients) {
-            setChatInputStatus('Nachricht gesendet; Push ist bei den Empfängern deaktiviert.');
-        } else if (result?.emailEnabled === false) {
-            setChatInputStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
-        }
-    } catch (error) {
-        console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', error);
-        setChatInputStatus(`Nachricht gesendet, Benachrichtigung fehlgeschlagen: ${error.message}`);
-    }
-    return true;
-}
-
 function renderAdminUsers() {
     if (!currentUserData || currentUserData.role !== 'admin') return;
     const container = document.getElementById('admin-user-list');
@@ -12593,57 +9767,3 @@ function renderAdminUsers() {
         container.appendChild(div);
     });
 }
-
-document.getElementById('new-chat-btn')?.addEventListener('click', () => {
-    const modal = document.getElementById('new-chat-modal');
-    const userListContainer = document.getElementById('new-chat-user-list');
-    const adminSection = document.getElementById('admin-create-channel-section');
-
-    if (!modal || !userListContainer) return;
-
-    userListContainer.innerHTML = '';
-
-    if (currentUserData && currentUserData.role === 'admin') {
-        adminSection?.classList.remove('hidden');
-    } else {
-        adminSection?.classList.add('hidden');
-    }
-
-    usersList.forEach(u => {
-        if (u.email !== auth.currentUser.email) {
-            const item = document.createElement('div');
-            item.className = 'chat-room-item';
-            item.style.borderRadius = 'var(--radius-sm)';
-            item.style.border = '1px solid var(--border-strong)';
-            item.innerHTML = renderUserProfileBadge(u, { maxTags: 3, showEmail: true });
-            item.onclick = () => {
-                const dmId = "dm_" + getDMId(auth.currentUser.email, u.email);
-                window.switchChatRoom(dmId, u.name || u.email, 'Privater Chat', getAvatarMarkup(u));
-                modal.classList.add('hidden');
-            };
-            userListContainer.appendChild(item);
-        }
-    });
-
-    modal.classList.remove('hidden');
-});
-
-document.getElementById('modal-create-tag-btn')?.addEventListener('click', async () => {
-    if (!currentUserData || currentUserData.role !== 'admin') return;
-    const input = document.getElementById('modal-new-tag-input');
-    const name = input.value.trim();
-    if (!name) return;
-
-    if (tagsList.some(t => t.name.toLowerCase() === name.toLowerCase())) {
-        alert('Diesen Tag bzw. Kanal gibt es bereits.');
-        return;
-    }
-
-    try {
-        await addDoc(collection(db, "tags"), { name, createdAt: serverTimestamp() });
-        input.value = '';
-        document.getElementById('new-chat-modal')?.classList.add('hidden');
-    } catch (err) {
-        alert('Fehler beim Erstellen des Kanals: ' + err.message);
-    }
-});

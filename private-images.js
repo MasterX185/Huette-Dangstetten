@@ -4,19 +4,19 @@ export const IMAGE_UPLOAD_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/upload`;
 const PRIVATE_IMAGE_PATH = /^\/photo\/(?:profile|blog|chat|album|achievement|voucher|static)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/;
 const PRIVATE_MEDIA_PATH = /^\/media\/(?:profile|blog|chat|album|event|video|voucher|static)\/[0-9a-f-]{36}$/i;
 
-export function isPrivateImageUrl(value) {
+export function isPrivateImageUrl(value, workerBaseUrl = IMAGE_WORKER_BASE_URL) {
     try {
         const url = new URL(value);
-        return url.origin === IMAGE_WORKER_BASE_URL && PRIVATE_IMAGE_PATH.test(url.pathname);
+        return url.origin === new URL(workerBaseUrl).origin && PRIVATE_IMAGE_PATH.test(url.pathname);
     } catch {
         return false;
     }
 }
 
-export function isPrivateMediaUrl(value) {
+export function isPrivateMediaUrl(value, workerBaseUrl = IMAGE_WORKER_BASE_URL) {
     try {
         const url = new URL(value);
-        return url.origin === IMAGE_WORKER_BASE_URL && PRIVATE_MEDIA_PATH.test(url.pathname);
+        return url.origin === new URL(workerBaseUrl).origin && PRIVATE_MEDIA_PATH.test(url.pathname);
     } catch {
         return false;
     }
@@ -64,7 +64,16 @@ export function initializePrivateImageLoader(getIdToken) {
     const objectUrls = new Map();
     const loadingImages = new WeakSet();
     const loadingMedia = new WeakSet();
+    const deletedMediaPaths = new Set();
     let intersectionObserver;
+
+    function pathFor(value) {
+        try {
+            return new URL(value, window.location.origin).pathname;
+        } catch {
+            return '';
+        }
+    }
 
     function releaseImages(node) {
         if (node instanceof HTMLImageElement) releaseImage(node);
@@ -90,8 +99,9 @@ export function initializePrivateImageLoader(getIdToken) {
                 headers: { Authorization: `Bearer ${token}` }
             });
             if (!response.ok) throw new Error(`Bild konnte nicht geladen werden (HTTP ${response.status}).`);
+            if (deletedMediaPaths.has(imageUrl.pathname)) return;
             const objectUrl = URL.createObjectURL(await response.blob());
-            if (!image.isConnected) {
+            if (!image.isConnected || deletedMediaPaths.has(imageUrl.pathname)) {
                 URL.revokeObjectURL(objectUrl);
                 return;
             }
@@ -138,10 +148,11 @@ export function initializePrivateImageLoader(getIdToken) {
             element.dataset.privateMediaError = 'true';
             return;
         }
+        if (deletedMediaPaths.has(pathFor(mediaUrl))) return;
         loadingMedia.add(element);
         try {
             const signedUrl = await getSignedMediaUrl(mediaUrl, element.dataset.privateMediaContext || '');
-            if (!element.isConnected) return;
+            if (!element.isConnected || deletedMediaPaths.has(pathFor(mediaUrl))) return;
             if (element instanceof HTMLVideoElement) {
                 element.src = signedUrl;
                 element.load();
@@ -216,6 +227,37 @@ export function initializePrivateImageLoader(getIdToken) {
         });
     }
 
+    function invalidateDeletedMedia(event) {
+        const assetPath = event.detail?.assetPath;
+        if (typeof assetPath !== 'string' || !assetPath.startsWith('/')) return;
+        deletedMediaPaths.add(assetPath);
+        document.querySelectorAll('[data-private-image], [data-private-media], [data-private-media-link]').forEach(element => {
+            const source = element.dataset.privateImage || element.dataset.privateMedia || element.dataset.privateMediaLink;
+            if (pathFor(source) !== assetPath) return;
+            intersectionObserver?.unobserve(element);
+            loadingMedia.delete(element);
+            if (element instanceof HTMLImageElement) {
+                releaseImage(element);
+                element.removeAttribute('src');
+                element.dataset.privateImageError = 'true';
+                const link = element.closest('a[data-private-image-link]');
+                if (link) {
+                    link.removeAttribute('href');
+                    link.removeAttribute('data-private-image-link');
+                }
+            } else if (element instanceof HTMLVideoElement) {
+                element.pause();
+                element.removeAttribute('src');
+                element.load();
+                element.dataset.privateMediaError = 'true';
+            } else if (element instanceof HTMLAnchorElement) {
+                element.removeAttribute('href');
+                element.setAttribute('aria-disabled', 'true');
+                element.dataset.privateMediaError = 'true';
+            }
+        });
+    }
+
     if ('IntersectionObserver' in window) {
         intersectionObserver = new IntersectionObserver(entries => {
             entries.forEach(entry => {
@@ -235,10 +277,12 @@ export function initializePrivateImageLoader(getIdToken) {
     });
     mutationObserver.observe(document.body, { childList: true, subtree: true });
     observeNode(document.body);
+    window.addEventListener('huettenportal:media-deleted', invalidateDeletedMedia);
 
     window.addEventListener('beforeunload', () => {
         mutationObserver.disconnect();
         intersectionObserver?.disconnect();
+        window.removeEventListener?.('huettenportal:media-deleted', invalidateDeletedMedia);
         objectUrls.forEach(objectUrl => URL.revokeObjectURL(objectUrl));
         objectUrls.clear();
     }, { once: true });

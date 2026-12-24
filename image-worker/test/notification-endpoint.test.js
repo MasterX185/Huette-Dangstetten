@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { Readable } from "node:stream";
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
+import { createTestRateLimitStore, TEST_RATE_LIMIT_HASH_SECRET } from "../rate-limit-test-helper.js";
 
 const endpoint = "https://worker.example/notify";
 const origin = "https://portal.example.com";
@@ -37,6 +38,8 @@ test("calendar event notifications are admin-only and archive mail only for opte
             private_key: servicePrivateKeyPem
         }),
         GITHUB_TOKEN: "test-github-token",
+        __RATE_LIMIT_STORE: createTestRateLimitStore(),
+        RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET,
         __PORTAL_STORE: {
             async getMutationReceipt(ownerUid, requestId) {
                 return notificationReceipts.get(`${ownerUid}:${requestId}`) || null;

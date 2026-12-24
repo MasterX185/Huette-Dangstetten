@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
     EXTRA_DESIGNS,
@@ -8,6 +9,8 @@ import {
     getDesignPalette
 } from '../design-presets.mjs';
 
+const stylesheet = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+
 test('provides 200 extra designs, including 100 new layout designs', () => {
     assert.equal(EXTRA_DESIGNS.length, 200);
     assert.equal(EXTRA_LAYOUT_DESIGNS.length, 100);
@@ -15,19 +18,46 @@ test('provides 200 extra designs, including 100 new layout designs', () => {
     assert.equal(new Set(EXTRA_DESIGNS.map(design => design.name)).size, 200);
 });
 
-test('all new layout designs have a unique, complete layout signature', () => {
-    const layoutSignatures = new Set();
+test('layout variants use deliberate, consistent geometry within each visual family', () => {
+    const layoutsByFamily = new Map();
     for (const design of EXTRA_LAYOUT_DESIGNS) {
         const layout = getDesignLayout(design.id);
         assert.deepEqual(layout, design.layout);
         assert.ok(layout.id);
         assert.ok(layout.family);
-        const dimensions = Object.fromEntries(Object.entries(layout).filter(([key]) => key !== 'id' && key !== 'family'));
-        layoutSignatures.add(JSON.stringify(dimensions));
+        const dimensions = Object.fromEntries(Object.entries(layout).filter(([key]) => key !== 'id'));
+        const familyLayouts = layoutsByFamily.get(layout.family) || new Set();
+        familyLayouts.add(JSON.stringify(dimensions));
+        layoutsByFamily.set(layout.family, familyLayouts);
         for (const value of Object.values(layout)) assert.match(value, /^(layout-\d{3}|atlas|editorial|orchard|mineral|seaside|ceramic|meadow|nocturne|citrus|festival|\d+px)$/);
     }
-    assert.equal(layoutSignatures.size, 100);
+    assert.equal(layoutsByFamily.size, 10);
+    assert.ok([...layoutsByFamily.values()].every(layouts => layouts.size === 1));
     assert.equal(getDesignLayout(EXTRA_DESIGNS[0].id), null);
+});
+
+test('all generated palettes keep restrained radii and shadows in both color modes', () => {
+    for (const design of EXTRA_DESIGNS) {
+        for (const palette of [getDesignPalette(design.id), getDesignPalette(design.id, true)]) {
+            for (const variable of ['--radius-sm', '--radius-md', '--radius-lg']) {
+                assert.ok(Number.parseInt(palette[variable], 10) <= 24, `${design.id} ${variable}`);
+            }
+            const shadowAlpha = Number(palette['--shadow'].match(/,\s*([\d.]+)\)$/)?.[1]);
+            assert.ok(shadowAlpha <= 0.1, `${design.id} shadow alpha ${shadowAlpha}`);
+        }
+    }
+});
+
+test('named visual styles keep restrained typography, surfaces, and button treatments', () => {
+    const nothingOs = stylesheet.match(/:root\[data-design="nothingos"\][\s\S]*?(?=:root\[data-design="oneui"\])/)[0];
+    const liquidGlass = stylesheet.match(/:root\[data-design="liquidglass"\][\s\S]*?(?=@media \(max-width: 640px\))/)[0];
+
+    assert.match(nothingOs, /font-family: "Arial", "Helvetica Neue", sans-serif/);
+    assert.doesNotMatch(nothingOs, /Courier New|border-radius:\s*999px/);
+    assert.match(liquidGlass, /--radius-lg: 22px/);
+    assert.match(liquidGlass, /background: var\(--primary\)/);
+    assert.match(liquidGlass, /linear-gradient\(/);
+    assert.doesNotMatch(liquidGlass, /background-attachment:\s*fixed/);
 });
 
 test('matches generated palettes to their named color families', () => {

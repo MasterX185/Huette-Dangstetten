@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { Readable } from "node:stream";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { createTestRateLimitStore, TEST_RATE_LIMIT_HASH_SECRET } from "../rate-limit-test-helper.js";
 
 const endpoint = "https://worker.example";
 const origin = "https://portal.example.com";
@@ -148,6 +149,8 @@ test("member calendar feed link is private and includes only invitations visible
     const env = {
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
+        __RATE_LIMIT_STORE: createTestRateLimitStore(),
+        RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET,
         __PORTAL_STORE: portalStore
     };
     const originalFetch = globalThis.fetch;
@@ -173,7 +176,7 @@ test("member calendar feed link is private and includes only invitations visible
             headers: { Origin: origin, Authorization: `Bearer ${memberToken}`, "Content-Type": "application/json" },
             body: JSON.stringify({})
         }), env);
-        assert.equal(linkResponse.status, 200);
+        assert.equal(linkResponse.status, 200, await linkResponse.clone().text());
         assert.equal(linkResponse.headers.get("cache-control"), "no-store");
         const { url: feedUrl } = await linkResponse.json();
         const parsedFeedUrl = new URL(feedUrl);

@@ -58,31 +58,31 @@
                 <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;">HüttenPortal Dangstetten</p>
             </div>
 
-            <div id="name-group" class="form-group" style="display: none;">
-                <label>Name</label>
-                <input type="text" id="auth-name" placeholder="Dein Name">
-            </div>
-            <div class="form-group">
-                <label>E-Mail</label>
-                <input type="email" id="auth-email" placeholder="name@beispiel.de">
-            </div>
-            <div class="form-group">
-                <label>Passwort</label>
-                <input type="password" id="auth-password" placeholder="••••••••">
-            </div>
+            <form id="auth-form" novalidate>
+                <div class="form-group">
+                    <label for="auth-email">E-Mail</label>
+                    <input type="email" id="auth-email" autocomplete="email" placeholder="name@beispiel.de" required>
+                </div>
+                <div class="form-group">
+                    <label for="auth-password">Passwort</label>
+                    <input type="password" id="auth-password" autocomplete="current-password" placeholder="••••••••" required>
+                </div>
+                <div id="auth-password-confirm-group" class="form-group hidden">
+                    <label for="auth-password-confirm">Passwort wiederholen</label>
+                    <input type="password" id="auth-password-confirm" autocomplete="new-password" placeholder="Passwort erneut eingeben">
+                </div>
 
-            <!-- Passwort vergessen Button/Link -->
-            <div id="forgot-password-container" style="text-align: right; margin-top: -6px; margin-bottom: 14px;">
-                <a href="#" id="forgot-password-btn" style="color: var(--primary); font-size: 0.8rem; font-weight: 600; text-decoration: none;">Passwort vergessen?</a>
-            </div>
+                <div id="forgot-password-container" style="text-align: right; margin-top: -6px; margin-bottom: 14px;">
+                    <a href="#" id="forgot-password-btn" style="color: var(--primary); font-size: 0.8rem; font-weight: 600; text-decoration: none;">Passwort vergessen?</a>
+                </div>
 
-            <button id="auth-submit-btn" class="btn-primary" style="margin-bottom: 10px;">Anmelden</button>
-            <span id="auth-toggle-text" style="font-size: 0.85rem; color: var(--text-muted);">Noch keinen Account?</span>
-                <a href="#" id="auth-toggle-btn" class="auth-toggle-link">Registrieren</a>
+                <button id="auth-submit-btn" class="btn-primary" type="submit" style="margin-bottom: 10px;">Anmelden</button>
+                <button id="auth-register-btn" class="btn-secondary auth-provider-btn" type="button">Noch kein Konto? E-Mail registrieren</button>
+            </form>
+            <p class="settings-hint" style="margin: 0 0 14px; text-align: center;">Ein neues Firebase-Konto erhält erst nach Adminfreigabe Portalzugriff. Nach der Registrierung wird eine Bestätigungsmail versendet; teile dem Administrator deine registrierte E-Mail-Adresse mit, damit er das Profil unter Einstellungen → Verwaltung → Nutzer &amp; Rollen freischalten kann.</p>
             <div class="auth-divider">oder anmelden mit</div>
             <button id="google-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit Google anmelden</button>
             <button id="github-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit GitHub anmelden</button>
-            <p class="recaptcha-disclosure">This site is protected by reCAPTCHA and the Google <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a> and <a href="https://policies.google.com/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> apply.</p>
 
 
 
@@ -113,6 +113,10 @@
             <div style="text-align: center; margin-top: 10px;">
                 <button type="button" id="open-help-modal-btn" class="small-btn btn-secondary" style="font-size:0.78rem;">📖 Hilfe &amp; Anleitung öffnen</button>
             </div>
+            <nav class="legal-links-inline" aria-label="Rechtliche Informationen">
+                <a href="impressum.html">Impressum</a>
+                <a href="datenschutz.html">Datenschutzerklärung</a>
+            </nav>
         </div>
     </div>
     
@@ -685,6 +689,13 @@
                     <div id="chat-rooms-list" role="group" aria-label="Chats und Kanäle" style="flex: 1; overflow-y: auto;"></div>
                 </div>
 <!-- Chat Hauptfenster -->
+<div id="chat-overview" class="chat-overview" role="status" aria-live="polite">
+    <div class="chat-overview-content">
+        <div class="chat-overview-icon" aria-hidden="true">💬</div>
+        <h2>Deine Chats</h2>
+        <p>Wähle einen Chat oder Kanal aus, um die Unterhaltung zu öffnen.</p>
+    </div>
+</div>
 <div id="chat-main" class="chat-main">
     <div class="chat-header-bar">
         <div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
@@ -699,6 +710,7 @@
                 <div id="chat-typing-status" aria-live="polite"></div>
             </div>
         </div>
+        <button id="chat-report-btn" class="small-btn btn-secondary hidden" type="button" title="Diesen Chat melden">Chat melden</button>
         <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
@@ -1048,6 +1060,27 @@
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
                 </button>
                 </div>
+                <div class="settings-section social-links-profile-section">
+                    <div id="profile-social-links-editor"></div>
+                    <div>
+                        <h4 class="settings-title">Deine Profil-Links</h4>
+                        <div id="profile-social-links-preview" class="settings-hint" aria-live="polite"></div>
+                    </div>
+                    <div>
+                        <h4 class="settings-title">Hüttensocials</h4>
+                        <div id="hut-social-links-preview" class="settings-hint" aria-live="polite">Hüttensocials werden geladen …</div>
+                    </div>
+                    <section id="profile-hut-socials-admin" class="settings-section hidden" aria-label="Hüttensocials für die Website">
+                        <h4 class="settings-title">Hüttensocials für die Website · nur Admins</h4>
+                        <p class="settings-hint">Hier bearbeitest du die Links, die alle Mitglieder im Profilbereich sehen. Pfad: Einstellungen → Profil → Hüttensocials für die Website.</p>
+                        <p id="hut-socials-status" class="settings-hint" role="status" aria-live="polite">Hüttensocials werden geladen …</p>
+                        <div id="hut-socials-editor"></div>
+                        <div class="settings-section">
+                            <h5 class="settings-title">Vorschau der aktuellen Hüttensocials</h5>
+                            <div id="hut-socials-preview" aria-live="polite"></div>
+                        </div>
+                    </section>
+                </div>
                 <p style="margin-top: 10px; font-size: 0.9rem; color: var(--text-muted);">Angemeldet als: <strong id="header-user-badge" style="color: var(--text);"></strong></p>
                 <div class="settings-section" style="font-size: 0.9rem;"><h4 class="settings-title">Deine Gruppen</h4><div id="user-profile-tags" style="margin-top: 6px;"></div></div>
                 </div>
@@ -1185,6 +1218,7 @@
                             <option value="postcard">Postkarte</option>
                             <option value="copper">Kupferwerkstatt</option>
                             <option value="minimal">Minimal</option>
+                            <option value="glass">Glass</option>
                             <option value="frosted">Frosted Glass</option>
                             <option value="brutalist">Neo-Brutalismus</option>
                             <option value="bauhaus">Bauhaus</option>
@@ -1203,6 +1237,7 @@
                                 <option value="nothingos">Nothing OS</option>
                                 <option value="oneui">One UI</option>
                                 <option value="ios">iOS</option>
+                                <option value="liquidglass">Liquid Glass</option>
                             </optgroup>
                         </select>
                         <span id="design-save-status" aria-live="polite"></span>
@@ -1297,6 +1332,7 @@
                     <details class="settings-disclosure notification-disclosure">
                         <summary><span>Push-Themen auswählen</span><small>Welche Inhalte Push-Nachrichten auslösen</small></summary>
                     <div id="push-notification-options" class="notification-settings-grid notification-topic-grid" style="margin-top:8px;">
+                        <label class="notification-option"><input type="checkbox" id="notify-push-support-tickets"><span>Support-Tickets und Antworten</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-calendar-events"><span>Neue allgemeine Kalendertermine</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-chat"><span>Neue Chatnachrichten</span></label>
@@ -1320,6 +1356,7 @@
                         <summary><span>E-Mail-Themen auswählen</span><small>Newsletter und weitere Mitteilungen</small></summary>
                     <div id="email-notification-options" class="notification-settings-grid notification-topic-grid" style="margin-top:8px;">
                         <label class="notification-option"><input type="checkbox" id="notify-newsletter"><span>Newsletter des Hütten-Teams (freiwillig abonnierbar)</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-support-tickets"><span>Support-Tickets und Antworten</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-calendar-events"><span>Neue allgemeine Kalendertermine</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-chat"><span>Neue Chatnachrichten</span></label>
@@ -1328,6 +1365,7 @@
                         <label class="notification-option"><input type="checkbox" id="notify-event-summary"><span>Hüttenfest-Abschlussbericht</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-achievement-awards"><span>Neue Auszeichnungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
+                        <label class="notification-option hidden" data-admin-notification><input type="checkbox" id="notify-content-reports"><span>Neue Meldungen zu Blog- und Galerieinhalten (nur Admins)</span></label>
                     </div>
                     </details>
                     <p class="settings-hint">Newsletter abonnieren: Schalte oben „E-Mail-Benachrichtigungen“ und hier „Newsletter des Hütten-Teams“ ein. Die Newsletter-Anmeldung ist freiwillig und zunächst ausgeschaltet.</p>
@@ -1452,6 +1490,14 @@
                         </a></li>
                     </ul>
                 </div>
+                <div class="settings-section">
+                    <h4 class="settings-title">Rechtliches</h4>
+                    <p class="settings-hint">Die Seiten sind direkt erreichbar; Betreiber- und Vertragsangaben müssen vor dem Produktivbetrieb noch ergänzt und geprüft werden.</p>
+                    <nav class="legal-links-inline" aria-label="Rechtliche Informationen">
+                        <a href="impressum.html">Impressum</a>
+                        <a href="datenschutz.html">Datenschutzerklärung</a>
+                    </nav>
+                </div>
                 </section>
                 <section id="settings-panel-admin" class="settings-tab-panel hidden" aria-labelledby="settings-detail-title" data-settings-panel="admin">
                     <div id="admin-section" class="admin-settings-panel hidden">
@@ -1496,6 +1542,15 @@
                                 <div class="settings-section">
                                     <h4 class="settings-title">Nutzer &amp; Rollen</h4>
                                     <p class="settings-hint">Verwalte Mitgliederkonten und weise die passende Rolle zu.</p>
+                                    <form id="portal-member-access-form" class="settings-section">
+                                        <h5 class="settings-title">Portalzugang freischalten</h5>
+                                        <p class="settings-hint">Es muss bereits ein Firebase-Authentifizierungskonto existieren. Suche es in der Firebase Console unter Authentication → Users anhand der E-Mail und übernimm dessen UID. Die Freischaltung legt ausschließlich ein Portalprofil mit der normalen Mitgliederrolle an.</p>
+                                        <label class="form-group"><span>Firebase-UID</span><input id="portal-member-uid" name="uid" type="text" minlength="1" maxlength="128" pattern="[A-Za-z0-9_-]+" autocomplete="off" required></label>
+                                        <label class="form-group"><span>Name</span><input id="portal-member-name" name="name" type="text" maxlength="120" autocomplete="name" required></label>
+                                        <label class="form-group"><span>E-Mail des Firebase-Kontos</span><input id="portal-member-email" name="email" type="email" maxlength="254" autocomplete="email" required></label>
+                                        <button class="small-btn" type="submit">Mitglied freischalten</button>
+                                        <p id="portal-member-access-status" class="settings-hint" role="status" aria-live="polite"></p>
+                                    </form>
                                     <div id="admin-user-list"></div>
                                 </div>
                             </section>

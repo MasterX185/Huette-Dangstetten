@@ -89,12 +89,25 @@ const LAYOUT_FAMILIES = Object.freeze([
     'ceramic', 'meadow', 'nocturne', 'citrus', 'festival'
 ]);
 
+const LAYOUT_PROFILES = Object.freeze({
+    atlas: Object.freeze({ contentWidth: '1120px', pageGutter: '24px', sectionGap: '20px', cardPadding: '20px', cardRadius: '12px', gridMinWidth: '250px', headerHeight: '68px' }),
+    editorial: Object.freeze({ contentWidth: '980px', pageGutter: '30px', sectionGap: '26px', cardPadding: '24px', cardRadius: '4px', gridMinWidth: '270px', headerHeight: '64px' }),
+    orchard: Object.freeze({ contentWidth: '1140px', pageGutter: '24px', sectionGap: '22px', cardPadding: '20px', cardRadius: '14px', gridMinWidth: '240px', headerHeight: '68px' }),
+    mineral: Object.freeze({ contentWidth: '1040px', pageGutter: '20px', sectionGap: '18px', cardPadding: '18px', cardRadius: '6px', gridMinWidth: '230px', headerHeight: '64px' }),
+    seaside: Object.freeze({ contentWidth: '1160px', pageGutter: '28px', sectionGap: '24px', cardPadding: '22px', cardRadius: '16px', gridMinWidth: '260px', headerHeight: '72px' }),
+    ceramic: Object.freeze({ contentWidth: '1080px', pageGutter: '24px', sectionGap: '20px', cardPadding: '20px', cardRadius: '8px', gridMinWidth: '240px', headerHeight: '68px' }),
+    meadow: Object.freeze({ contentWidth: '1080px', pageGutter: '24px', sectionGap: '22px', cardPadding: '20px', cardRadius: '12px', gridMinWidth: '240px', headerHeight: '68px' }),
+    nocturne: Object.freeze({ contentWidth: '1040px', pageGutter: '22px', sectionGap: '18px', cardPadding: '18px', cardRadius: '8px', gridMinWidth: '230px', headerHeight: '64px' }),
+    citrus: Object.freeze({ contentWidth: '1120px', pageGutter: '24px', sectionGap: '20px', cardPadding: '20px', cardRadius: '10px', gridMinWidth: '250px', headerHeight: '68px' }),
+    festival: Object.freeze({ contentWidth: '1080px', pageGutter: '24px', sectionGap: '22px', cardPadding: '20px', cardRadius: '12px', gridMinWidth: '240px', headerHeight: '68px' })
+});
+
 const SHAPES = [
-    { small: '8px', medium: '16px', large: '24px', shadow: 0.1 },
-    { small: '3px', medium: '8px', large: '12px', shadow: 0.07 },
-    { small: '12px', medium: '22px', large: '30px', shadow: 0.13 },
-    { small: '6px', medium: '12px', large: '18px', shadow: 0.08 },
-    { small: '10px', medium: '20px', large: '28px', shadow: 0.12 }
+    { small: '4px', medium: '8px', large: '12px', shadow: 0.035 },
+    { small: '2px', medium: '5px', large: '8px', shadow: 0.02 },
+    { small: '6px', medium: '12px', large: '18px', shadow: 0.045 },
+    { small: '4px', medium: '10px', large: '14px', shadow: 0.03 },
+    { small: '8px', medium: '16px', large: '22px', shadow: 0.04 }
 ];
 
 const COLOR_STYLES = [
@@ -124,17 +137,12 @@ export const EXTRA_LAYOUT_DESIGNS = Object.freeze(LAYOUT_DESIGN_FAMILIES.flatMap
     family.names.map((name, index) => {
         const layoutIndex = familyIndex * family.names.length + index;
         const designIndex = COLOR_DESIGNS.length + layoutIndex;
+        const layoutFamily = LAYOUT_FAMILIES[familyIndex];
         const layout = Object.freeze({
             id: `layout-${String(layoutIndex + 1).padStart(3, '0')}`,
-            family: LAYOUT_FAMILIES[familyIndex],
-            contentWidth: `${1020 + ((layoutIndex * 17) % 211)}px`,
-            pageGutter: `${16 + ((layoutIndex * 7) % 9)}px`,
-            sectionGap: `${16 + ((layoutIndex * 5) % 9)}px`,
-            cardPadding: `${16 + ((layoutIndex * 3) % 9)}px`,
-            cardRadius: SHAPES[(layoutIndex * 3 + familyIndex) % SHAPES.length].large,
+            family: layoutFamily,
+            ...LAYOUT_PROFILES[layoutFamily],
             cardBorderWidth: '1px',
-            gridMinWidth: `${220 + ((layoutIndex * 13) % 41)}px`,
-            headerHeight: `${64 + ((layoutIndex * 11) % 13)}px`
         });
         return Object.freeze({
             id: `${family.id}-${String(index + 1).padStart(2, '0')}`,
@@ -202,8 +210,8 @@ export function getDesignPalette(designId, isDark = false) {
             '--primary-dark': hsl(hue, saturation, 82),
             '--primary-light': hsl(hue, Math.round(saturation * 0.55), 24),
             '--on-primary': hsl(hue, 20, 14),
-            '--secondary': hsl(secondaryHue, 38 + design.colorStyle * 3, 70 + design.colorStyle),
-            '--accent': hsl(accentHue, 60 + design.colorStyle * 5, 68 + design.colorStyle),
+            '--secondary': hsl(secondaryHue, 32 + design.colorStyle * 3, 68 + design.colorStyle),
+            '--accent': hsl(accentHue, 48 + design.colorStyle * 4, 66 + design.colorStyle),
             '--background': hsl(backgroundHue, 16 + design.colorStyle * 3, 8 + design.colorStyle * 2),
             '--surface': hsl(backgroundHue, 14 + design.colorStyle * 3, 13 + design.colorStyle * 2),
             '--surface-container': hsl(backgroundHue, 15 + design.colorStyle * 3, 16 + design.colorStyle * 2),
@@ -217,7 +225,7 @@ export function getDesignPalette(designId, isDark = false) {
             '--radius-sm': shape.small,
             '--radius-md': shape.medium,
             '--radius-lg': shape.large,
-            '--shadow': `0 8px 26px hsla(${Math.round(hue)}, 28%, 2%, ${shape.shadow + 0.08})`,
+            '--shadow': `0 6px 18px hsla(${Math.round(hue)}, 24%, 2%, ${shape.shadow + 0.035})`,
             '--focus-ring': `hsla(${Math.round(hue)}, ${saturation}%, 72%, 0.32)`,
             ...layoutVariables
         };
@@ -229,8 +237,8 @@ export function getDesignPalette(designId, isDark = false) {
         '--primary-dark': hsl(hue, saturation, 24),
         '--primary-light': hsl(hue, Math.round(saturation * 0.65), 94),
         '--on-primary': '#ffffff',
-        '--secondary': hsl(secondaryHue, 34 + design.colorStyle * 5, 38 + design.colorStyle * 3),
-        '--accent': hsl(accentHue, 52 + design.colorStyle * 7, 34 + design.colorStyle * 4),
+        '--secondary': hsl(secondaryHue, 32 + design.colorStyle * 3, 38 + design.colorStyle * 2),
+        '--accent': hsl(accentHue, 44 + design.colorStyle * 4, 34 + design.colorStyle * 3),
         '--background': hsl(backgroundHue, 18 + design.colorStyle * 4, 97 - design.colorStyle),
         '--surface': hsl(backgroundHue, 14 + design.colorStyle * 3, colorStyle.surfaceLightness),
         '--surface-container': hsl(backgroundHue, 17 + design.colorStyle * 4, colorStyle.containerLightness),

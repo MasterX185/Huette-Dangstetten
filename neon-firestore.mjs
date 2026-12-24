@@ -20,10 +20,20 @@ import {
 
 const DEFAULT_DATABASE_ENDPOINT = "https://huettenportal-image-worker.j-s-schulze.workers.dev/database";
 const POLL_INTERVAL_MS = 5000;
+const SNAPSHOT_REQUESTS_PER_MINUTE = 120;
 const pendingSyncUids = new Set();
 const knownFirestoreByUid = new Map();
 const activeSnapshotCacheKeys = new Map();
 const portalWriteEvents = new EventTarget();
+
+export function getSnapshotPollDelayMs(activeSubscriptions, retryAfterMs = 0) {
+    const subscriptionCount = Number.isSafeInteger(activeSubscriptions)
+        ? Math.max(1, activeSubscriptions)
+        : 1;
+    const retryDelay = Number.isFinite(retryAfterMs) ? Math.max(0, retryAfterMs) : 0;
+    const budgetDelay = Math.ceil(subscriptionCount * 60_000 / SNAPSHOT_REQUESTS_PER_MINUTE);
+    return Math.max(POLL_INTERVAL_MS, budgetDelay, retryDelay);
+}
 
 class NeonTimestamp {
     constructor(value) {
@@ -220,22 +230,36 @@ async function databaseRequest(firestore, payload, { allowQueue = true } = {}) {
         if (allowQueue && uid && isMutationPayload(requestPayload) && isRetryableMutationFailure(error)) {
             return queueMutation(uid, requestPayload, error);
         }
-        if (canUseCachedRead(error)) dispatchReadStatus("portal:server-unavailable");
+        if (canUseCachedRead(error)) dispatchReadStatus("portal:server-unavailable", {
+            status: Number.isInteger(error?.status) ? error.status : null,
+            code: error?.workerCode || null,
+            networkError: isNetworkRequestError(error)
+        });
         throw error;
     }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
         const error = new Error(result.error || `Datenbankanfrage fehlgeschlagen (HTTP ${response.status})`);
         error.status = response.status;
+        const retryAfter = response.headers.get("Retry-After");
+        const retryAfterSeconds = Number(retryAfter);
+        if (response.status === 429 && retryAfter?.trim() && Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
+            error.retryAfterMs = retryAfterSeconds * 1000;
+        }
         error.code = response.status === 401 ? "firestore/unauthenticated" :
             response.status === 403 ? "firestore/permission-denied" :
                 response.status === 409 ? "firestore/aborted" :
                     response.status === 408 || response.status === 429 || response.status >= 500 ? "firestore/unavailable" : "firestore/failed-precondition";
+        error.workerCode = typeof result.code === "string" ? result.code : null;
         error.conflict = response.status === 409 && result.conflict === true;
         if (allowQueue && uid && isMutationPayload(requestPayload) && isRetryableMutationFailure(error)) {
             return queueMutation(uid, requestPayload, error);
         }
-        if (canUseCachedRead(error)) dispatchReadStatus("portal:server-unavailable");
+        if (canUseCachedRead(error)) dispatchReadStatus("portal:server-unavailable", {
+            status: Number.isInteger(error?.status) ? error.status : null,
+            code: error?.workerCode || null,
+            networkError: isNetworkRequestError(error)
+        });
         throw error;
     }
 
@@ -252,7 +276,7 @@ export async function syncPendingWrites(firestore) {
     const config = databaseConfig(firestore);
     const currentUser = config?.auth?.currentUser;
     const uid = currentUser?.uid;
-    if (!uid || globalThis.navigator?.onLine === false || pendingSyncUids.has(uid)) return 0;
+    if (!uid || pendingSyncUids.has(uid)) return 0;
     pendingSyncUids.add(uid);
     knownFirestoreByUid.set(uid, config);
     let synced = 0;
@@ -332,15 +356,21 @@ if (typeof globalThis.addEventListener === "function") {
     });
 }
 
-function dispatchReadStatus(eventName) {
+function dispatchReadStatus(eventName, detail = {}) {
     if (typeof globalThis.dispatchEvent !== "function" || typeof globalThis.Event !== "function") return;
-    globalThis.dispatchEvent(new Event(eventName));
+    const event = new Event(eventName);
+    event.detail = detail;
+    globalThis.dispatchEvent(event);
 }
 
 function canUseCachedRead(error) {
     if (error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) return false;
     return error instanceof TypeError || error?.code === "auth/network-request-failed" ||
-        error?.code === "firestore/unavailable" || globalThis.navigator?.onLine === false;
+        error?.code === "firestore/unavailable";
+}
+
+function isNetworkRequestError(error) {
+    return error instanceof TypeError || error?.code === "auth/network-request-failed";
 }
 
 const LOCAL_DELETED = Symbol("local-deleted");
@@ -541,7 +571,11 @@ async function readWithCache(firestore, key, readFromServer, cacheDetails) {
         dispatchReadStatus("portal:server-data");
     } catch (error) {
         if (!canUseCachedRead(error)) throw error;
-        dispatchReadStatus("portal:server-unavailable");
+        dispatchReadStatus("portal:server-unavailable", {
+            status: Number.isInteger(error?.status) ? error.status : null,
+            code: error?.workerCode || null,
+            networkError: isNetworkRequestError(error)
+        });
         if (!uid) throw error;
         let cached = await getCachedRead(uid, key);
         if (!cached && cacheDetails.kind === "query") {
@@ -749,6 +783,7 @@ export function onSnapshot(referenceValue, next, error) {
     let readInProgress = false;
     let readAgain = false;
     let pollTimer = null;
+    let retryAfterMs = 0;
     const cacheKey = snapshotCacheKey(referenceValue);
     activeSnapshotCacheKeys.set(cacheKey, (activeSnapshotCacheKeys.get(cacheKey) || 0) + 1);
 
@@ -780,6 +815,7 @@ export function onSnapshot(referenceValue, next, error) {
             const snapshot = referenceValue.__neonKind === "document"
                 ? await getDoc(referenceValue)
                 : await getDocs(referenceValue.__neonKind === "collection" ? query(referenceValue) : referenceValue);
+            retryAfterMs = 0;
             const fingerprint = JSON.stringify(snapshot instanceof DocumentSnapshot
                 ? { exists: snapshot.exists(), data: snapshot.data(), revision: snapshot.revision, fromCache: snapshot.metadata.fromCache }
                 : {
@@ -798,6 +834,7 @@ export function onSnapshot(referenceValue, next, error) {
                 next(snapshot);
             }
         } catch (caught) {
+            retryAfterMs = caught?.status === 429 ? Number(caught.retryAfterMs) || 0 : 0;
             if (active) {
                 const signature = `${caught?.status || ""}:${caught?.code || ""}:${caught?.message || ""}`;
                 if (signature !== lastErrorSignature) {
@@ -819,10 +856,11 @@ export function onSnapshot(referenceValue, next, error) {
             readAgain = false;
             void read();
         } else if (active) {
+            const activeSubscriptions = [...activeSnapshotCacheKeys.values()].reduce((total, count) => total + count, 0);
             pollTimer = setTimeout(() => {
                 pollTimer = null;
                 void read();
-            }, POLL_INTERVAL_MS);
+            }, getSnapshotPollDelayMs(activeSubscriptions, retryAfterMs));
         }
     };
     void read();

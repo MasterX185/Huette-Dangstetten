@@ -11,7 +11,7 @@ function aiText(value, maxLength) {
 export const AI_ALLOWED_DESIGNS = [
     "forest", "slate", "terracotta", "dashboard", "pixel", "nordic",
     "terminal", "newspaper", "blueprint", "botanical", "sunset",
-    "monochrome", "postcard", "copper", "minimal", "frosted",
+    "monochrome", "postcard", "copper", "minimal", "glass", "frosted",
     "material3", "brutalist", "bauhaus", "aurora", "zen", "retro",
     "highcontrast", "compact", "cyberpunk", "clay", "swiss", "sketchbook",
     "gallery"
@@ -30,6 +30,7 @@ const AI_DESIGN_ALIASES = {
     postcard: ["postkarte"],
     copper: ["kupfer"],
     minimal: ["minimalistisch"],
+    glass: ["glas"],
     brutalist: ["brutalistisch"],
     highcontrast: ["high contrast", "kontrastreich"],
     compact: ["kompakt"],
@@ -149,12 +150,18 @@ export function inferAiSettingAction(message) {
 
     const designCandidates = [
         ...AI_ALLOWED_DESIGNS.flatMap(design => {
-            const matches = [...normalizedMessage.matchAll(new RegExp(`\\b${design}\\b`, "g"))];
+            const matches = [...normalizedMessage.matchAll(new RegExp(`\\b${design}\\b`, "g"))]
+                .filter(match => design !== "glass" || !/\bliquid\s+$/.test(normalizedMessage.slice(0, match.index)));
             return matches.length ? [{ design, index: matches.at(-1).index }] : [];
         }),
         ...Object.entries(AI_DESIGN_ALIASES).flatMap(([design, aliases]) =>
-            aliases.map(alias => ({ design, index: normalizedMessage.lastIndexOf(alias) }))
-                .filter(candidate => candidate.index >= 0)
+            aliases.flatMap(alias => {
+                const escapedAlias = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const matches = [...normalizedMessage.matchAll(new RegExp(`\\b${escapedAlias}\\b`, "g"))]
+                    .filter(match => design !== "glass" || !/\bliquid\s+$/.test(normalizedMessage.slice(0, match.index)));
+                const match = matches.at(-1);
+                return match ? [{ design, index: match.index }] : [];
+            })
         )
     ];
     const requestedDesign = designCandidates.sort((first, second) => second.index - first.index)[0]?.design;

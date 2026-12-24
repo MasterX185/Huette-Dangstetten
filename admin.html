@@ -33,7 +33,11 @@
                 <h1 id="admin-panel-title">Kasse &amp; Verwaltung</h1>
                 <p id="admin-user-label" class="admin-user-label"></p>
             </div>
-            <a class="admin-back-link" href="index.html">Zurück zur App</a>
+            <nav class="admin-header-links" aria-label="App und Rechtliches">
+                <a class="admin-back-link" href="impressum.html">Impressum</a>
+                <a class="admin-back-link" href="datenschutz.html">Datenschutz</a>
+                <a class="admin-back-link" href="index.html">Zurück zur App</a>
+            </nav>
         </header>
 
         <nav class="admin-panel-tabs" aria-label="Verwaltungsbereiche">
@@ -51,6 +55,7 @@
                     <button type="button" class="admin-tab-button" data-panel-tab="catalogue" data-admin-only="true">Produkte &amp; Preise</button>
                     <button type="button" class="admin-tab-button" data-panel-tab="achievements" data-admin-only="true">Auszeichnungen</button>
                     <button type="button" class="admin-tab-button" data-panel-tab="inventory" data-admin-only="true">Lagerverwaltung</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="media" data-admin-only="true">Medienverwaltung</button>
                 </div>
             </div>
             <div class="admin-panel-tab-group" role="group" aria-label="Finanzen">
@@ -64,6 +69,8 @@
                 <div class="admin-panel-tab-buttons">
                     <button type="button" class="admin-tab-button" data-panel-tab="announcements" data-admin-only="true">Startseiten-Hinweis</button>
                     <button type="button" class="admin-tab-button" data-panel-tab="newsletter" data-admin-only="true">Newsletter</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="chat-reports" data-admin-only="true">Meldungen</button>
+                    <button type="button" class="admin-tab-button" data-panel-tab="hut-socials" data-admin-only="true">Hüttensocials</button>
                 </div>
             </div>
         </nav>
@@ -659,6 +666,87 @@
                 </section>
             </section>
 
+            <section id="admin-view-media" class="admin-panel-view hidden" aria-labelledby="media-management-title">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Geschützte Portaldateien</p>
+                        <h2 id="media-management-title">Medienverwaltung</h2>
+                        <p>Registrierte Uploads durchsuchen, Referenzen prüfen und Dateien über den Worker löschen. Private Chatdateien sind für berechtigte Admins eingeschlossen.</p>
+                    </div>
+                    <div class="cash-heading-actions">
+                        <button id="media-management-sync-b2" type="button" class="admin-secondary-button">Backblaze-Bestand prüfen</button>
+                        <button id="media-management-refresh" type="button" class="admin-secondary-button">Aktualisieren</button>
+                    </div>
+                </div>
+                <p class="settings-hint">B2-Dateien ohne bisherigen Medienindex werden beim Öffnen eingelesen. Für nicht registrierte Altdateien kann der ursprüngliche Dateiname unbekannt sein.</p>
+                <p id="media-management-status" class="admin-status" role="status" aria-live="polite"></p>
+                <div id="media-management-stats" class="media-management-stats" aria-live="polite">
+                    <p class="admin-empty-state">Medienstatistik wird geladen …</p>
+                </div>
+                <section class="admin-card media-management-filter-card" aria-label="Dateien filtern und sortieren">
+                    <form id="media-management-filters" class="media-management-filters">
+                        <label class="admin-field"><span>Dateiname enthält</span><input name="search" type="search" maxlength="100"></label>
+                        <label class="admin-field"><span>Dateityp</span><select name="kind"><option value="">Alle</option><option value="image">Bilder</option><option value="video">Videos</option><option value="pdf">PDF</option><option value="other">Sonstige</option></select></label>
+                        <label class="admin-field"><span>Quelle</span><select name="source"><option value="">Alle Quellen</option><option value="profile">Profil</option><option value="blog">Blog</option><option value="chat">Chat</option><option value="album">Galerie</option><option value="event">Veranstaltung</option><option value="video">Video</option><option value="achievement">Auszeichnungen</option><option value="voucher">Gutscheine</option><option value="static">Sonstiges</option></select></label>
+                        <label class="admin-field"><span>Uploader-ID</span><input name="uploader" type="search" maxlength="256"></label>
+                        <label class="admin-field"><span>Speicheranbieter</span><select name="provider"><option value="">Alle</option><option value="b2">Backblaze B2</option><option value="neon">Neon Storage (Bestand)</option></select></label>
+                        <label class="admin-field"><span>Hochgeladen ab</span><input name="from" type="date"></label>
+                        <label class="admin-field"><span>Hochgeladen bis</span><input name="to" type="date"></label>
+                        <label class="admin-field"><span>Status</span><select name="status"><option value="active">Aktiv</option><option value="deleted">Gelöscht</option><option value="all">Alle</option></select></label>
+                        <label class="admin-field"><span>Sortieren nach</span><select name="sort"><option value="uploaded">Uploaddatum</option><option value="size">Dateigröße</option><option value="filename">Dateiname</option></select></label>
+                        <div class="admin-form-actions"><button type="submit" class="admin-primary-button">Filtern</button><button id="media-management-reset" type="button" class="admin-secondary-button">Zurücksetzen</button></div>
+                    </form>
+                </section>
+                <div id="media-management-list" class="media-management-list" aria-live="polite"></div>
+                <div class="media-management-pagination">
+                    <button id="media-management-previous" type="button" class="admin-secondary-button" disabled>Zurück</button>
+                    <span id="media-management-page-label" class="settings-hint">Seite 1</span>
+                    <button id="media-management-next" type="button" class="admin-secondary-button" disabled>Weitere laden</button>
+                </div>
+                <section id="media-management-details" class="admin-card media-management-details hidden" aria-live="polite"></section>
+                <dialog id="media-management-preview" class="media-management-preview-dialog">
+                    <form method="dialog" class="media-management-preview-close"><button type="submit" class="admin-secondary-button">Schließen</button></form>
+                    <div id="media-management-preview-content"></div>
+                </dialog>
+            </section>
+
+            <section id="admin-view-chat-reports" class="admin-panel-view hidden" aria-labelledby="chat-reports-title">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Vertrauliche Prüfung</p>
+                        <h2 id="chat-reports-title">Meldungen</h2>
+                        <p>Nur Administratoren können gemeldete Unterhaltungen samt Chatdateien und andere gemeldete Portal-Inhalte prüfen.</p>
+                    </div>
+                    <div class="cash-heading-actions">
+                        <label class="admin-field"><span>Status</span><select id="chat-reports-status"><option value="open">Offen</option><option value="reviewed">Geprüft</option><option value="all">Alle</option></select></label>
+                        <button id="chat-reports-refresh" type="button" class="admin-secondary-button">Aktualisieren</button>
+                    </div>
+                </div>
+                <p id="chat-reports-status-message" class="admin-status" role="status" aria-live="polite"></p>
+                <div id="chat-reports-list" class="chat-reports-list" aria-live="polite"></div>
+                <div class="media-management-pagination">
+                    <button id="chat-reports-previous" type="button" class="admin-secondary-button" disabled>Zurück</button>
+                    <span id="chat-reports-page-label" class="settings-hint">Seite 1</span>
+                    <button id="chat-reports-next" type="button" class="admin-secondary-button" disabled>Weitere Meldungen</button>
+                </div>
+                <section id="chat-reports-detail" class="admin-card chat-report-detail hidden" aria-live="polite"></section>
+                <section class="admin-card content-reports-section" aria-labelledby="content-reports-title">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3 id="content-reports-title">Blog- und Galerieinhalte</h3>
+                            <p>Beiträge, Kommentare und Galerie-Medien werden mit einem serverseitig gespeicherten Prüf-Snapshot angezeigt.</p>
+                        </div>
+                    </div>
+                    <div id="content-reports-list" class="chat-reports-list" aria-live="polite"></div>
+                    <div class="media-management-pagination">
+                        <button id="content-reports-previous" type="button" class="admin-secondary-button" disabled>Zurück</button>
+                        <span id="content-reports-page-label" class="settings-hint">Seite 1</span>
+                        <button id="content-reports-next" type="button" class="admin-secondary-button" disabled>Weitere Meldungen</button>
+                    </div>
+                    <section id="content-reports-detail" class="admin-card chat-report-detail hidden" aria-live="polite"></section>
+                </section>
+            </section>
+
             <section id="admin-view-tasks" class="admin-panel-view hidden">
                 <div class="admin-section-heading">
                     <div>
@@ -763,6 +851,21 @@
                         </div>
                     </div>
                     <div id="shopping-item-list" class="shopping-item-list"></div>
+                </section>
+            </section>
+            <section id="admin-view-hut-socials" class="admin-panel-view hidden" aria-labelledby="hut-socials-title">
+                <div class="admin-section-heading">
+                    <div>
+                        <p class="admin-eyebrow">Portalprofil</p>
+                        <h2 id="hut-socials-title">Hüttensocials</h2>
+                        <p>Verwalte die öffentlichen Kanäle der Hütte. Freigeschaltete Mitglieder sehen diese Links in ihren Profileinstellungen.</p>
+                    </div>
+                </div>
+                <p id="hut-socials-status" class="admin-status" role="status" aria-live="polite">Hüttensocials werden geladen …</p>
+                <div id="hut-socials-editor"></div>
+                <section class="admin-card">
+                    <h3>Aktuelle Links</h3>
+                    <div id="hut-socials-preview" aria-live="polite"></div>
                 </section>
             </section>
         </main>

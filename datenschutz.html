@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex,follow">
+    <title>Datenschutzerklärung – HüttenPortal</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="container legal-document card">
+        <nav class="legal-links-inline" aria-label="Seitennavigation">
+            <a href="index.html">Zur Portal-Anmeldung</a>
+            <a href="impressum.html">Impressum</a>
+        </nav>
+        <h1>Datenschutz</h1>
+        <p class="legal-draft-notice" role="alert">Technische Arbeitsfassung – keine vollständige oder rechtlich geprüfte Datenschutzerklärung. Verantwortliche Person, Verträge, konkrete Speicherorte und Aufbewahrungsfristen sind teilweise nicht verifiziert und müssen vor dem produktiven Einsatz ergänzt werden.</p>
+        <p>Das HüttenPortal ist laut Projektvorgabe für einen begrenzten, nicht-kommerziellen Mitgliederkreis bestimmt. Der Zugang setzt eine administrative Freischaltung voraus. Diese Kurzfassung beschreibt erkennbare technische Verarbeitungen; sie ersetzt weder die Prüfung der tatsächlichen Konfiguration noch die Information durch den verantwortlichen Betreiber.</p>
+
+        <h2>Welche Daten verarbeitet werden</h2>
+        <ul>
+            <li>Kontodaten und Anmeldestatus über Firebase Authentication; Mitgliederprofile und Einstellungen umfassen abhängig von der Nutzung beispielsweise Name, E-Mail, Gruppen, Profilbild und Präferenzen.</li>
+            <li>Portal-Inhalte wie Chatnachrichten, Reaktionen, Lesestatus, Blog- und Galeriebeiträge, Einladungen, Event-Anfragen, Kassen-/Aktivitätsdaten sowie Meldungen über Inhalte.</li>
+            <li>Für bestimmte Echtzeitfunktionen verwendet die Anwendung Firebase Realtime Database, insbesondere Verbindungs-/Presence- und Schreibstatusdaten.</li>
+            <li>Anwendungsdaten werden über den Cloudflare Worker verarbeitet und in der Neon-Datenbank gespeichert. Hochgeladene Medien werden für neue Uploads über den Worker in Backblaze B2 abgelegt; bestehende historische Medien können noch einem anderen Altpfad folgen.</li>
+            <li>Für Benachrichtigungen kommen je nach aktivierter Funktion E-Mail- und Push-Dienste zum Einsatz. Die tatsächlich beteiligten Anbieter, Regionen, Verträge und Laufzeiten müssen vom Betreiber anhand der produktiven Konfiguration bestätigt werden.</li>
+            <li>Die Anwendung verwendet technisch notwendige Browser-/App-Speichermechanismen, darunter lokale Einstellungen, Offline-Warteschlangen, IndexedDB und Cache- beziehungsweise Service-Worker-Speicher. Inhalte können dadurch auf dem jeweiligen Gerät zwischengespeichert bleiben.</li>
+        </ul>
+
+        <h2>Zwecke und Rechtsgrundlagen</h2>
+        <p>Die technische Verarbeitung dient nach dem Code unter anderem Anmeldung und Zugriffssteuerung, Kommunikation im Mitgliederkreis, Termin-/Eventorganisation, Darstellung nutzergenerierter Inhalte, Medienbereitstellung, Offline-Betrieb und Sicherheit. Die passende Rechtsgrundlage für den konkreten Betrieb sowie die Frage, ob eine Ausnahme für persönliche oder familiäre Tätigkeiten greift, muss die verantwortliche Person rechtlich prüfen; sie wird hier nicht behauptet.</p>
+
+        <h2>Empfänger und Drittanbieter</h2>
+        <p>Aus dem Code sind Firebase, Cloudflare, Neon, Backblaze B2 sowie für einzelne historische oder ergänzende Abläufe GitHub- und E-Mail-/Push-Komponenten erkennbar. Welche Gesellschaften Daten in welchen Ländern verarbeiten, welche Auftragsverarbeitungs- oder sonstigen Verträge bestehen und welche Unterauftragnehmer beteiligt sind, ist anhand der tatsächlichen Konten und Verträge zu verifizieren.</p>
+
+        <h2>Speicherdauer, Löschung und Nutzeranfragen</h2>
+        <p>Für einzelne technische Warteschlangen und Medienlöschungen bestehen Lösch-/Retry-Mechanismen. Eine vollständige, verbindliche Aufbewahrungsfrist für sämtliche Profile, Buchungshistorien, Nachrichten, Meldungen, Backups und Provider-Protokolle ist im Projekt nicht festgelegt. Wende dich für Auskunft, Berichtigung oder Löschanfragen an die vom Betreiber noch zu veröffentlichende Kontaktstelle; gesetzliche Aufbewahrungspflichten und Rechte anderer Personen können einer sofortigen vollständigen Löschung entgegenstehen.</p>
+
+        <h2>Kontakt und Aktualisierung</h2>
+        <p>Die verantwortliche Kontaktstelle ist noch nicht verifiziert und muss vom Betreiber ergänzt werden. Vor Veröffentlichung als endgültige Datenschutzerklärung müssen insbesondere Verantwortlicher, Provider-Verträge und -Standorte, konkrete Rechtsgrundlagen, Empfänger, Speicherfristen, Betroffenenrechte und Minderjährigennutzung geprüft werden.</p>
+        <p><strong>Wichtiger Hinweis:</strong> Bereits heruntergeladene Kopien außerhalb der Anwendung können durch die Anwendung nicht zurückgerufen werden. Der Betreiber muss das Löschkonzept einschließlich Sicherungen und Provider-Protokollen gesondert festlegen.</p>
+    </main>
+</body>
+</html>

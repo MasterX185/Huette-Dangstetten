@@ -172,6 +172,41 @@ export async function invalidateCachedReads(uid, documentPaths) {
     });
 }
 
+export async function invalidateCachedMediaReferences(uid, canonicalPath) {
+    if (!uid || typeof canonicalPath !== "string" || !canonicalPath.startsWith("/")) return 0;
+    const database = await openDatabase();
+    if (!database) return 0;
+
+    return new Promise(resolve => {
+        let transaction;
+        let removed = 0;
+        try {
+            transaction = database.transaction(STORE_NAME, "readwrite");
+            const store = transaction.objectStore(STORE_NAME);
+            const request = store.index(USER_INDEX).getAll(uid);
+            request.onsuccess = () => {
+                for (const record of request.result) {
+                    let serialized;
+                    try {
+                        serialized = JSON.stringify(record.value);
+                    } catch {
+                        continue;
+                    }
+                    if (serialized?.includes(canonicalPath)) {
+                        store.delete(record.key);
+                        removed += 1;
+                    }
+                }
+            };
+            transaction.oncomplete = () => resolve(removed);
+            transaction.onerror = () => resolve(0);
+            transaction.onabort = () => resolve(0);
+        } catch {
+            resolve(0);
+        }
+    });
+}
+
 export async function enqueuePendingMutation(uid, payload) {
     if (!uid || !payload?.requestId) throw new TypeError("Für eine Offlineänderung werden Nutzer und Request-ID benötigt.");
     const database = await openDatabase();

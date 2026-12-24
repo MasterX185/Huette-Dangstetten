@@ -185,6 +185,22 @@ export function createPortalStore(env, createSql = neon) {
             return rows.map(mapDocument);
         },
 
+        async findMediaReferences(canonicalPath, limit = 10001) {
+            if (typeof canonicalPath !== "string" || !/^\/(?:photo|media)\//.test(canonicalPath) ||
+                !Number.isInteger(limit) || limit < 1 || limit > 10001) {
+                throw new TypeError("Ungültiger Medienverweis");
+            }
+            const rows = await sql.query(
+                `SELECT DISTINCT ${DOCUMENT_COLUMNS.split(", ").map(column => `document.${column}`).join(", ")}
+                 FROM media_references AS reference
+                 JOIN portal_documents AS document ON document.document_path = reference.document_path
+                 WHERE reference.canonical_path = $1
+                 ORDER BY document.document_path ASC LIMIT $2`,
+                [canonicalPath, limit]
+            );
+            return rows.map(mapDocument);
+        },
+
         async getCollectionRevision(collectionPath) {
             normalizeCollectionPath(collectionPath);
             const rows = await sql.query(
@@ -241,6 +257,32 @@ export function createPortalStore(env, createSql = neon) {
                 documents: page,
                 collectionRevision: await this.getCollectionRevision(collectionPath)
             };
+        },
+
+        async queryChatMessages(roomId, { limit = 51, cursor = null } = {}) {
+            if (typeof roomId !== "string" || roomId.length > 512 || !/^(?:global|tag_.{1,120}|dm_.{3,500})$/u.test(roomId) ||
+                /[\u0000-\u001f/]/.test(roomId) || !Number.isInteger(limit) || limit < 1 || limit > 101) {
+                throw new TypeError("Ungültige Chatverlaufsabfrage");
+            }
+            let cursorDate = null;
+            let cursorId = "";
+            if (cursor) {
+                cursorDate = typeof cursor.createdAt === "string" && Number.isFinite(Date.parse(cursor.createdAt))
+                    ? new Date(cursor.createdAt).toISOString()
+                    : null;
+                cursorId = cursor.id;
+                if (!cursorDate || typeof cursorId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(cursorId)) {
+                    throw new TypeError("Ungültiger Chatverlauf-Cursor");
+                }
+            }
+            const rows = await sql.query(
+                `SELECT ${DOCUMENT_COLUMNS} FROM portal_documents
+                 WHERE collection_path = $1 AND collection_path LIKE 'chats/%/messages'
+                    AND ($2::timestamptz IS NULL OR (COALESCE(data->>'createdAt', data->>'timestamp', '1970-01-01T00:00:00Z')::timestamptz, document_id) < ($2::timestamptz, $3::text))
+                 ORDER BY COALESCE(data->>'createdAt', data->>'timestamp', '1970-01-01T00:00:00Z')::timestamptz DESC, document_id DESC LIMIT $4`,
+                [`chats/${roomId}/messages`, cursorDate, cursorId, limit]
+            );
+            return rows.map(mapDocument);
         },
 
         async applyWrites(expectedDocuments = [], expectedCollections = [], writes = []) {

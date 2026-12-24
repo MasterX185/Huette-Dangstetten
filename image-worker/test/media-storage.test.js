@@ -9,6 +9,7 @@ import {
     getFile,
     getFileMetadata,
     getStorageProvider,
+    listBackblazeFiles,
     normalizeS3Endpoint,
     readFileBytes,
     saveFileMetadata,
@@ -16,11 +17,8 @@ import {
     uploadFile
 } from "../src/media-storage.js";
 
-test("routes durable media to Neon and user uploads or videos to Backblaze B2", () => {
-    for (const category of ["profile", "blog", "achievement", "voucher", "static"]) {
-        assert.equal(getStorageProvider(category, "image/jpeg"), "neon");
-    }
-    for (const category of ["chat", "album", "event", "video"]) {
+test("routes new uploaded media from every feature to Backblaze B2", () => {
+    for (const category of ["profile", "blog", "achievement", "voucher", "static", "chat", "album", "event", "video"]) {
         assert.equal(getStorageProvider(category, "image/jpeg"), "b2");
     }
     assert.equal(getStorageProvider("profile", "video/mp4"), "b2");
@@ -34,12 +32,31 @@ test("object keys are versioned and reject unsafe path components", () => {
     assert.throws(() => createObjectKey("profile", "../avatar", checksum, "jpg"), /Ungültige Objektpfad/);
 });
 
+test("Backblaze inventory listing passes bounded pagination through the storage adapter", async () => {
+    const calls = [];
+    const env = {
+        __MEDIA_STORAGE_BACKENDS: {
+            b2: {
+                async listFiles(options) {
+                    calls.push(options);
+                    return { items: [{ key: "blog/object/hash.jpg", size: 12 }], nextContinuationToken: "next-page" };
+                }
+            }
+        }
+    };
+    const page = await listBackblazeFiles(env, { continuationToken: "page-token", limit: 500 });
+    assert.deepEqual(calls, [{ continuationToken: "page-token", limit: 500 }]);
+    assert.equal(page.nextContinuationToken, "next-page");
+    await assert.rejects(listBackblazeFiles(env, { limit: 1001 }), /Backblaze-Inventarabfrage/);
+    await assert.rejects(listBackblazeFiles(env, { continuationToken: "x".repeat(2049) }), /Backblaze-Inventarabfrage/);
+});
+
 test("storage abstraction routes upload, download, existence, deletion, and metadata operations", async () => {
     const objects = new Map();
     const rows = new Map();
     const env = {
         __MEDIA_STORAGE_BACKENDS: {
-            neon: {
+            b2: {
                 async uploadFile(key, bytes, options) { objects.set(key, { bytes, options }); },
                 async getFile(key) {
                     const object = objects.get(key);
@@ -61,13 +78,13 @@ test("storage abstraction routes upload, download, existence, deletion, and meta
     const uploaded = await uploadFile(env, {
         category: "profile", mimeType: "image/jpeg", key, body: bytes, checksumSha256
     });
-    assert.deepEqual(uploaded, { provider: "neon", key });
+    assert.deepEqual(uploaded, { provider: "b2", key });
     assert.equal(await fileExists(env, uploaded), true);
     assert.deepEqual((await getFile(env, uploaded)).body, bytes);
 
     const metadata = {
         id: "15970a1f-28cd-4ce0-95ba-f7947075e81c",
-        storageProvider: "neon",
+        storageProvider: "b2",
         objectKey: key,
         originalFilename: "avatar.jpg",
         mimeType: "image/jpeg",
@@ -101,7 +118,7 @@ test("metadata rejects provider/category mismatches and invalid legacy reference
     await assert.rejects(getFileMetadata(env, "/photo/../private/file.jpg"), /Ungültiger Medienverweis/);
 });
 
-test("Neon S3 operations use the configured private bucket and preserve object metadata", async () => {
+test("existing Neon S3 objects remain readable and removable", async () => {
     const calls = [];
     const bytes = new TextEncoder().encode("neon object");
     const env = {
@@ -121,19 +138,16 @@ test("Neon S3 operations use the configured private bucket and preserve object m
         }
     };
     const key = createObjectKey("blog", "post-image", "b".repeat(64), "jpg");
-    await uploadFile(env, {
-        category: "blog", mimeType: "image/jpeg", key, body: bytes, checksumSha256: "b".repeat(64)
-    });
     const downloaded = await getFile(env, { provider: "neon", key });
     assert.deepEqual(downloaded.body, bytes);
     assert.equal(downloaded.cacheControl, "private, max-age=300");
     assert.equal(await fileExists(env, { provider: "neon", key }), true);
     await deleteFile(env, { provider: "neon", key });
     assert.deepEqual(calls.map(command => command.constructor.name), [
-        "PutObjectCommand", "GetObjectCommand", "HeadObjectCommand", "DeleteObjectCommand"
+        "GetObjectCommand", "HeadObjectCommand", "DeleteObjectCommand"
     ]);
-    assert.equal(calls[0].input.Bucket, "portal-assets");
-    assert.equal(calls[0].input.Key, key);
+    assert.ok(calls.every(command => command.input.Bucket === "portal-assets"));
+    assert.ok(calls.every(command => command.input.Key === key));
 });
 
 test("Backblaze B2 S3 operations use isolated credentials, ranged downloads, and the configured bucket", async () => {
@@ -330,12 +344,12 @@ test("Backblaze B2 does not fall back to Neon credentials", async () => {
     }), /Backblaze-B2-Zugangsdaten oder S3-Endpunkt/);
 });
 
-test("Neon storage failures are reported when Neon credentials are missing", async () => {
+test("new uploads report missing Backblaze B2 credentials", async () => {
     const bytes = new Uint8Array([1]);
     const key = createObjectKey("blog", "missing-credentials", "d".repeat(64), "jpg");
     await assert.rejects(uploadFile({}, {
         category: "blog", mimeType: "image/jpeg", key, body: bytes
-    }), /Neon-Storage-Zugangsdaten oder S3-Endpunkt/);
+    }), /Backblaze-B2-Zugangsdaten oder S3-Endpunkt/);
 });
 
 test("migration target verification compares streamed bytes without buffering a second full file", async () => {

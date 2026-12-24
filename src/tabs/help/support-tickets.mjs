@@ -1,11 +1,14 @@
 import {
     addDoc,
     collection,
+    deleteDoc,
     doc,
     getDocs,
+    limit,
     orderBy,
     query,
     serverTimestamp,
+    startAfter,
     updateDoc,
     where,
     writeBatch
@@ -40,16 +43,31 @@ function displayName(user, profile) {
     return String(profile?.name || user?.displayName || user?.email || "Mitglied").trim().slice(0, 120);
 }
 
-export function initializeSupportTickets({ db, auth, getProfile }) {
+export function initializeSupportTickets({ db, auth, getProfile, signal }) {
     const form = document.getElementById("support-ticket-form");
     const list = document.getElementById("support-ticket-list");
     const detail = document.getElementById("support-ticket-detail");
     const status = document.getElementById("support-ticket-status");
-    if (!form || !list || !detail || !status) return async () => {};
+    if (!form || !list || !detail || !status) {
+        return { refresh: async () => {}, destroy() {} };
+    }
 
     let tickets = [];
     let selectedTicketId = "";
     let loadSequence = 0;
+    let destroyed = false;
+    const controller = new AbortController();
+
+    function destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        loadSequence += 1;
+        signal?.removeEventListener("abort", destroy);
+        controller.abort();
+    }
+
+    if (signal?.aborted) destroy();
+    else signal?.addEventListener("abort", destroy, { once: true });
 
     function setStatus(message, kind = "") {
         status.textContent = message;
@@ -81,7 +99,7 @@ export function initializeSupportTickets({ db, auth, getProfile }) {
                 selectedTicketId = ticket.id;
                 renderTicketList();
                 void renderTicket(ticket);
-            });
+            }, { signal: controller.signal });
             list.append(button);
         });
     }
@@ -106,24 +124,69 @@ export function initializeSupportTickets({ db, auth, getProfile }) {
             createElement("p", "support-ticket-detail-meta", `${CATEGORY_LABELS[ticket.category] || "Support"} · ${STATUS_LABELS[ticket.status] || "Offen"}`)
         );
         heading.append(titleGroup);
-        if (getProfile()?.role === "admin" && ticket.status !== "closed") {
-            const closeButton = createElement("button", "small-btn btn-secondary", "Ticket schließen");
-            closeButton.type = "button";
-            closeButton.addEventListener("click", async () => {
-                closeButton.disabled = true;
+        if (getProfile()?.role === "admin") {
+            const actions = createElement("div", "support-ticket-admin-actions");
+            if (ticket.status !== "closed") {
+                const closeButton = createElement("button", "small-btn btn-secondary", "Ticket schließen");
+                closeButton.type = "button";
+                closeButton.addEventListener("click", async () => {
+                    closeButton.disabled = true;
+                    try {
+                        await updateDoc(doc(db, `supportTickets/${ticket.id}`), {
+                            status: "closed",
+                            updatedAt: serverTimestamp()
+                        });
+                        setStatus("Ticket geschlossen.", "success");
+                        await loadTickets(ticket.id);
+                    } catch (error) {
+                        closeButton.disabled = false;
+                        setStatus(error.message || "Ticket konnte nicht geschlossen werden.", "error");
+                    }
+                });
+                actions.append(closeButton);
+            }
+
+            const deleteButton = createElement("button", "small-btn btn-secondary support-ticket-delete-button", "Ticket löschen");
+            deleteButton.type = "button";
+            deleteButton.addEventListener("click", async () => {
+                if (!window.confirm(`Support-Ticket „${ticket.subject || "Support-Anfrage"}“ und alle Nachrichten wirklich löschen?`)) return;
+                deleteButton.disabled = true;
                 try {
-                    await updateDoc(doc(db, `supportTickets/${ticket.id}`), {
-                        status: "closed",
-                        updatedAt: serverTimestamp()
-                    });
-                    setStatus("Ticket geschlossen.", "success");
-                    await loadTickets(ticket.id);
+                    if (ticket.status !== "closed") {
+                        await updateDoc(doc(db, `supportTickets/${ticket.id}`), {
+                            status: "closed",
+                            updatedAt: serverTimestamp()
+                        });
+                        ticket.status = "closed";
+                    }
+
+                    const messages = collection(db, `supportTickets/${ticket.id}/messages`);
+                    let cursor;
+                    while (true) {
+                        const constraints = [orderBy("createdAt", "asc"), limit(500)];
+                        if (cursor) constraints.push(startAfter(cursor));
+                        const page = await getDocs(query(messages, ...constraints));
+                        if (!page.size) break;
+
+                        const batch = writeBatch(db);
+                        page.docs.forEach(message => batch.delete(message.ref));
+                        await batch.commit();
+                        cursor = page.docs.at(-1);
+                        if (page.size < 500) break;
+                    }
+
+                    await deleteDoc(doc(db, `supportTickets/${ticket.id}`));
+                    selectedTicketId = "";
+                    setStatus("Support-Ticket und Nachrichten wurden gelöscht.", "success");
+                    await loadTickets();
                 } catch (error) {
-                    closeButton.disabled = false;
-                    setStatus(error.message || "Ticket konnte nicht geschlossen werden.", "error");
+                    deleteButton.disabled = false;
+                    setStatus(error.message || "Ticket konnte nicht gelöscht werden.", "error");
+                    await loadTickets(ticket.id);
                 }
             });
-            heading.append(closeButton);
+            actions.append(deleteButton);
+            heading.append(actions);
         }
 
         const conversation = createElement("div", "support-ticket-conversation");
@@ -192,11 +255,12 @@ export function initializeSupportTickets({ db, auth, getProfile }) {
                 sendButton.disabled = false;
                 setStatus(error.message || "Antwort konnte nicht gesendet werden.", "error");
             }
-        });
+        }, { signal: controller.signal });
         detail.append(replyForm);
     }
 
     async function loadTickets(preferredTicketId = selectedTicketId) {
+        if (destroyed) return;
         const requestId = ++loadSequence;
         const user = auth.currentUser;
         const profile = getProfile();
@@ -214,7 +278,7 @@ export function initializeSupportTickets({ db, auth, getProfile }) {
                 ? [orderBy("updatedAt", "desc")]
                 : [where("ownerUid", "==", user.uid), orderBy("updatedAt", "desc")];
             const snapshot = await getDocs(query(collection(db, "supportTickets"), ...constraints));
-            if (requestId !== loadSequence) return;
+            if (requestId !== loadSequence || destroyed) return;
             tickets = snapshot.docs.map(document => ({ id: document.id, ...document.data() }));
             selectedTicketId = tickets.some(ticket => ticket.id === preferredTicketId)
                 ? preferredTicketId
@@ -267,7 +331,7 @@ export function initializeSupportTickets({ db, auth, getProfile }) {
         } finally {
             submitButton.disabled = false;
         }
-    });
+    }, { signal: controller.signal });
 
-    return loadTickets;
+    return { refresh: loadTickets, destroy };
 }

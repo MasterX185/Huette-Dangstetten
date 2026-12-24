@@ -99,6 +99,36 @@ test("lists nested subcollection documents through validated parameterized paths
     assert.equal(calls.length, 1);
 });
 
+test("admin chat history queries use bounded descending keyset pagination", async () => {
+    const calls = [];
+    const row = {
+        document_path: "chats/global/messages/message-1",
+        collection_path: "chats/global/messages",
+        document_id: "message-1",
+        data: { text: "hello", createdAt: "2026-12-01T10:00:00.000Z" },
+        revision: "1"
+    };
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            return [row];
+        }
+    }));
+
+    const messages = await store.queryChatMessages("global", {
+        limit: 26,
+        cursor: { id: "message-2", createdAt: "2026-12-01T11:00:00.000Z" }
+    });
+    assert.equal(messages[0].path, row.document_path);
+    assert.match(calls[0].statement, /collection_path LIKE 'chats\/%\/messages'/);
+    assert.match(calls[0].statement, /ORDER BY COALESCE\(data->>'createdAt', data->>'timestamp'/);
+    assert.match(calls[0].statement, /document_id\) < \(\$2::timestamptz, \$3::text\)/);
+    assert.deepEqual(calls[0].parameters, ["chats/global/messages", "2026-12-01T11:00:00.000Z", "message-2", 26]);
+    await assert.rejects(store.queryChatMessages("../private"), /Chatverlaufsabfrage/);
+    await assert.rejects(store.queryChatMessages("global", { limit: 102 }), /Chatverlaufsabfrage/);
+    assert.equal(calls.length, 1);
+});
+
 test("requires a worker DATABASE_URL", () => {
     assert.throws(() => createPortalStore({}), /DATABASE_URL/);
 });
