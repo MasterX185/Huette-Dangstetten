@@ -13,12 +13,18 @@ cd image-worker
 npm install
 npx wrangler login
 npx wrangler secret put DATABASE_URL
+openssl rand -hex 32 | npx wrangler secret put RATE_LIMIT_HASH_SECRET
 npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GITHUB_TOKEN
 npx wrangler secret put GITHUB_PHOTOS_TOKEN
 npx wrangler secret put GEMINI_API_KEY
 npx wrangler secret put RECAPTCHA_SECRET_KEY
 openssl rand -hex 32 | npx wrangler secret put MEDIA_SIGNING_SECRET
+```
+
+Vor dem Deployment mit dem aktuellen Rate-Limit-Code muss `migrations/0013_worker_rate_limits.sql` über den freigegebenen Migrationsprozess auf genau der Neon-Datenbank ausgeführt sein, auf die `DATABASE_URL` zeigt. `RATE_LIMIT_HASH_SECRET` muss ein eigener zufälliger Wert mit mindestens 32 Zeichen sein und ausschließlich als Cloudflare-Secret gespeichert werden. Fehlt das Secret, die Tabelle oder die Neon-Verbindung, antworten Worker-Endpunkte absichtlich mit HTTP 503. Bei einem bereits erfolgten Deployment zuerst Migration und Secret ergänzen und anschließend den Worker erneut deployen:
+
+```bash
 npx wrangler deploy
 ```
 

@@ -1,8 +1,17 @@
 import { initializeAuth } from "./core/auth.js";
+import { createModuleLoadRecovery } from "./core/module-recovery.js";
+
+const moduleRecovery = createModuleLoadRecovery();
 
 async function initializePortal() {
     await initializeAuth();
-    await import("../app.js");
+    try {
+        await import("../app.js");
+        moduleRecovery.markHealthy();
+    } catch (error) {
+        if (moduleRecovery.reloadOnce(error)) return;
+        throw error;
+    }
 }
 
 initializePortal().catch(error => {

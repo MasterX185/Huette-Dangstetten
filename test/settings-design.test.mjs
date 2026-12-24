@@ -67,6 +67,35 @@ test('provides light and dark styling for each platform design', () => {
     }
 });
 
+test('offers Glass as a selectable base design with its own light and dark palettes', () => {
+    assert.ok(html.includes('<option value="glass">Glass</option>'));
+    assert.match(styles, /:root\[data-design="glass"\]\s*\{[^}]*--surface:/);
+    assert.match(styles, /:root\[data-design="glass"\]\[data-theme="dark"\]\s*\{[^}]*--surface:/);
+    assert.match(styles, /:root\[data-design="glass"\] \.card[\s\S]*?backdrop-filter:/);
+});
+
+test('gives Frosted Glass richer layered surfaces and Liquid Glass a distinct luminous finish', () => {
+    const frostedStyles = styles.slice(styles.indexOf(':root[data-design="frosted"] body {'));
+    const liquidGlassStyles = styles.slice(styles.indexOf(':root[data-design="liquidglass"] {'));
+    assert.match(frostedStyles, /:root\[data-design="frosted"\] \.bottom-nav/);
+    assert.match(frostedStyles, /linear-gradient\(/);
+    assert.match(frostedStyles, /inset 0 1px 0/);
+    assert.match(liquidGlassStyles, /background:\s*radial-gradient\(/);
+    assert.match(liquidGlassStyles, /backdrop-filter:\s*blur\(24px\) saturate\(1\.65\)/);
+    assert.match(liquidGlassStyles, /box-shadow:[\s\S]*?inset 0 -1px 0/);
+});
+
+test('keeps brand icon choices rounded rectangles in every design', () => {
+    assert.match(styles, /:root\[data-design\]\s+\.brand-design-choice\s*\{[^}]*border-radius:\s*16px/);
+});
+
+test('keeps Liquid Glass brand-choice labels inside their cards and layers the glass surface', () => {
+    const liquidGlassStyles = styles.slice(styles.indexOf(':root[data-design="liquidglass"] {'));
+    assert.match(liquidGlassStyles, /:root\[data-design="liquidglass"\] \.brand-design-choice (?:strong|span)\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    assert.match(liquidGlassStyles, /background:\s*linear-gradient\(/);
+    assert.match(liquidGlassStyles, /backdrop-filter:\s*blur\(24px\) saturate\(/);
+});
+
 test('applies platform-specific typefaces to all text elements', () => {
     for (const id of ['nothingos', 'oneui', 'ios', 'material3']) {
         assert.match(

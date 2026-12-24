@@ -3,8 +3,16 @@ import { isValidAchievementRewardAsset } from "./achievement-art.js";
 const USER_UPDATE_FIELDS = new Set([
     "name", "email", "notificationPreferences", "pushPreferences", "pushTokens",
     "photoURL", "avatarConfig", "design", "logoDesign", "logoAchievementId", "bottomNavigation", "bottomNavigationItems",
-    "assistantChatContextEnabled", "assistantPortalContextEnabled", "onboardingCompleted"
+    "assistantChatContextEnabled", "assistantPortalContextEnabled", "onboardingCompleted", "socialLinks"
 ]);
+const SOCIAL_LINK_HOSTS = Object.freeze({
+    instagram: new Set(["instagram.com", "www.instagram.com"]),
+    facebook: new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "fb.com"]),
+    youtube: new Set(["youtube.com", "www.youtube.com", "youtu.be", "www.youtu.be"]),
+    tiktok: new Set(["tiktok.com", "www.tiktok.com"]),
+    x: new Set(["x.com", "www.x.com", "twitter.com", "www.twitter.com"]),
+    website: null
+});
 
 const NAVIGATION_ITEMS = new Set([
     "home", "invite", "chat", "blog", "leaderboard", "members", "profile",
@@ -14,9 +22,9 @@ const NAVIGATION_ITEMS = new Set([
 const DESIGNS = new Set([
     "forest", "slate", "terracotta", "dashboard", "pixel", "nordic", "terminal",
     "newspaper", "blueprint", "botanical", "sunset", "monochrome", "postcard",
-    "copper", "minimal", "liquid", "frosted", "material3", "brutalist", "bauhaus",
+    "copper", "minimal", "glass", "liquid", "frosted", "material3", "brutalist", "bauhaus",
     "aurora", "zen", "retro", "highcontrast", "compact", "cyberpunk", "clay",
-    "swiss", "sketchbook", "gallery"
+    "swiss", "sketchbook", "gallery", "nothingos", "oneui", "ios", "liquidglass"
 ]);
 const BRAND_DESIGNS = new Set([
     "cabin", "outline", "mountain", "alpine", "lantern", "pine", "sunrise", "badge", "trail", "campfire",
@@ -111,6 +119,28 @@ function validString(value, minLength = 0, maxLength = 10000) {
     return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
 }
 
+function validSocialLinks(links) {
+    if (!isObject(links) || Object.keys(links).some(key => !Object.hasOwn(SOCIAL_LINK_HOSTS, key))) return false;
+    return Object.entries(links).every(([platform, value]) => {
+        if (!validString(value, 0, 300)) return false;
+        if (!value) return true;
+        try {
+            const url = new URL(value);
+            if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return false;
+            const hostname = url.hostname.toLowerCase();
+            if (SOCIAL_LINK_HOSTS[platform]) return SOCIAL_LINK_HOSTS[platform].has(hostname);
+            return hostname.includes(".") && !hostname.endsWith(".") && hostname !== "localhost" &&
+                !hostname.endsWith(".localhost") && !hostname.endsWith(".local");
+        } catch {
+            return false;
+        }
+    });
+}
+
+function validHutSocialLinks(data) {
+    return hasOnlyKeys(data, new Set(["links"])) && hasRequiredKeys(data, ["links"]) && validSocialLinks(data.links);
+}
+
 function validSupportTicket(data) {
     return hasOnlyKeys(data, new Set([
         "ownerUid", "ownerName", "subject", "category", "initialMessage", "status", "createdAt", "updatedAt"
@@ -155,18 +185,9 @@ function validBottomNavigationItems(items) {
 }
 
 function validProfileCreate(data) {
-    const allowed = new Set([
-        "name", "email", "role", "tags", "design", "notificationPreferences", "pushPreferences",
-        "pushTokens", "bottomNavigation", "bottomNavigationItems", "assistantChatContextEnabled",
-        "assistantPortalContextEnabled", "onboardingCompleted"
-    ]);
-    return data?.role === "user" && Array.isArray(data.tags) && data.tags.length === 0 && hasOnlyKeys(data, allowed) &&
-        (!Object.hasOwn(data, "assistantChatContextEnabled") || typeof data.assistantChatContextEnabled === "boolean") &&
-        (!Object.hasOwn(data, "assistantPortalContextEnabled") || typeof data.assistantPortalContextEnabled === "boolean") &&
-        (!Object.hasOwn(data, "onboardingCompleted") || typeof data.onboardingCompleted === "boolean") &&
-        (!Object.hasOwn(data, "bottomNavigation") || typeof data.bottomNavigation === "boolean") &&
-        (!Object.hasOwn(data, "bottomNavigationItems") || (validBottomNavigationItems(data.bottomNavigationItems) && !data.bottomNavigationItems.some(item => ["event-requests", "admin-panel"].includes(item)))) &&
-        (!Object.hasOwn(data, "design") || DESIGNS.has(data.design));
+    return hasOnlyKeys(data, new Set(["name", "email", "role", "tags"])) &&
+        validString(data.name, 1, 120) && validString(data.email, 1, 254) &&
+        data.role === "user" && Array.isArray(data.tags) && data.tags.length === 0;
 }
 
 function validRegistrationVoucher(data, userId) {
@@ -540,6 +561,11 @@ async function canAccessChatRoom(store, roomId, user, admins, documents) {
     return Boolean(email && (normalizedRoomId.startsWith(`dm_${email}_`) || normalizedRoomId.endsWith(`_${email}`)));
 }
 
+export async function canUserAccessChatRoom(store, roomId, user) {
+    if (typeof roomId !== "string" || roomId.length > 512 || /[\u0000-\u001f/]/.test(roomId) || !user?.uid) return false;
+    return canAccessChatRoom(store, roomId, user, new Map(), new Map());
+}
+
 export async function canReadPortalDocument(store, path, document, user, admins = new Map(), documents = new Map()) {
     if (!user?.uid) return false;
     const parts = path.split("/");
@@ -634,6 +660,7 @@ function validProfileUpdate(userId, before, after, user, admin) {
         (typeof after.logoAchievementId !== "string" || !ACHIEVEMENT_ID_PATTERN.test(after.logoAchievementId))) return false;
     if (changed.includes("photoURL") && !validProfileImageUrl(after.photoURL)) return false;
     if (changed.includes("avatarConfig") && after.avatarConfig !== null && !isValidProfileAvatarConfig(after.avatarConfig)) return false;
+    if (changed.includes("socialLinks") && !validSocialLinks(after.socialLinks)) return false;
     return true;
 }
 
@@ -662,11 +689,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
 
     if (parts.length === 2 && root === "users") {
         if (isDelete) return admin || deny();
-        if (isCreate) {
-            const voucherWrite = writes.find(item => item.path === `registrationVouchers/${user.uid}` && item.type !== "delete");
-            return parts[1] === user.uid && validProfileCreate(data) && voucherWrite?.data?.status === "available" &&
-                validRegistrationVoucher(voucherWrite.data, user.uid) || deny();
-        }
+        if (isCreate) return admin && validProfileCreate(data) || deny();
         if (!validProfileUpdate(parts[1], before.data, data, user, admin)) return deny();
         if (!admin) {
             const avatarPartId = data.avatarConfig?.achievementPartId;
@@ -680,7 +703,8 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         return !isDelete && parts[1] === user.uid && hasOnlyKeys(data, new Set(["readAt"])) && isTimestamp(data.readAt) || deny();
     }
     if (root === "supportTickets" && parts.length === 2) {
-        if (isDelete || !validSupportTicket(data) || data.ownerUid !== (before?.data?.ownerUid || user.uid) ||
+        if (isDelete) return admin && before?.data?.status === "closed" || deny();
+        if (!validSupportTicket(data) || data.ownerUid !== (before?.data?.ownerUid || user.uid) ||
             data.updatedAt !== write.commitTime) return deny();
         if (isCreate) {
             return data.ownerUid === user.uid && data.status === "open" &&
@@ -697,8 +721,9 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
     }
     if (root === "supportTickets" && parts.length === 4 && parts[2] === "messages") {
         const ticket = await store.get(`supportTickets/${parts[1]}`);
+        if (isDelete) return admin && ticket?.data?.status === "closed" && Boolean(before?.data) || deny();
         const ownsTicket = ticket?.data?.ownerUid === user.uid;
-        return !isDelete && isCreate && ticket && ticket.data.status !== "closed" &&
+        return isCreate && ticket && ticket.data.status !== "closed" &&
             (admin || ownsTicket) && data.ownerUid === ticket.data.ownerUid && data.authorUid === user.uid &&
             validSupportMessage(data) && data.createdAt === write.commitTime || deny();
     }
@@ -759,6 +784,10 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         if (isCreate) return validCalendarEvent(data, user.uid, true) && data.createdAt === write.commitTime || deny();
         return validCalendarEvent(data, before.data.createdByUid, true) && data.createdByUid === before.data.createdByUid &&
             sameTimestamp(data.createdAt, before.data.createdAt) || deny();
+    }
+    if (parts.length === 2 && root === "appConfig" && parts[1] === "hutSocialLinks") {
+        if (isDelete) return admin || deny();
+        return admin && validHutSocialLinks(data) || deny();
     }
     if (parts.length === 2 && ["tags", "templates", "appConfig", "chat_groups"].includes(root)) return admin || deny();
     if (parts.length === 2 && root === "hutTasks") {

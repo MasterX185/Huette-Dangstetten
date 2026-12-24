@@ -1,7 +1,9 @@
 import {
     onAuthStateChanged
 } from "firebase/auth";
-import { auth, db } from "./src/core/firebase.js";
+import { onDisconnect, onValue, ref, remove, serverTimestamp as realtimeServerTimestamp, set } from "firebase/database";
+import { auth, db, realtimeDb } from "./src/core/firebase.js";
+import { createPortalPresenceService } from './src/core/presence-service.js';
 import {
     getFirestore,
     arrayUnion,
@@ -44,6 +46,18 @@ import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
 
 initializeOfflineStatus();
 initializeCustomSelectMenus();
+const portalPresence = createPortalPresenceService({
+    auth,
+    realtimeDb,
+    realtime: {
+        onDisconnect,
+        onValue,
+        ref,
+        remove,
+        serverTimestamp: realtimeServerTimestamp,
+        set
+    }
+});
 
 const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
 const ACHIEVEMENT_ART_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/ai/achievement-art`;
@@ -104,6 +118,12 @@ const bookingCart = new Map();
 const selectedDiscountLineKeys = new Set();
 const attemptedAchievementAwards = new Set();
 let competenceModeActive = false;
+let adminMediaInstance = null;
+let adminMediaImport = null;
+let adminChatReportsInstance = null;
+let adminChatReportsImport = null;
+let adminHutSocialsInstance = null;
+let adminHutSocialsImport = null;
 
 function byId(id) {
     return document.getElementById(id);
@@ -320,6 +340,7 @@ function showAccessDenied(message) {
 }
 
 function setActivePanel(panelName, historyMode = 'push') {
+    if (['media', 'chat-reports', 'hut-socials'].includes(panelName) && !isAdmin) return;
     const panel = document.getElementById(`admin-view-${panelName}`);
     if (!panel) return;
     if (historyMode === 'push') {
@@ -342,6 +363,85 @@ function setActivePanel(panelName, historyMode = 'push') {
     });
     if (panelName !== 'catalogue') setStatus('catalogue-status', '');
     setupSubscriptions(panelName);
+    if (panelName === 'media') {
+        adminChatReportsInstance?.destroy();
+        adminChatReportsInstance = null;
+        adminHutSocialsInstance?.destroy();
+        adminHutSocialsInstance = null;
+        void activateAdminMediaPanel();
+    } else if (panelName === 'chat-reports') {
+        adminMediaInstance?.destroy();
+        adminMediaInstance = null;
+        adminHutSocialsInstance?.destroy();
+        adminHutSocialsInstance = null;
+        void activateAdminChatReportsPanel();
+    } else if (panelName === 'hut-socials') {
+        adminMediaInstance?.destroy();
+        adminMediaInstance = null;
+        adminChatReportsInstance?.destroy();
+        adminChatReportsInstance = null;
+        void activateAdminHutSocialsPanel();
+    } else {
+        adminMediaInstance?.destroy();
+        adminMediaInstance = null;
+        adminChatReportsInstance?.destroy();
+        adminChatReportsInstance = null;
+        adminHutSocialsInstance?.destroy();
+        adminHutSocialsInstance = null;
+    }
+}
+
+async function activateAdminMediaPanel() {
+    if (!isAdmin || adminMediaInstance) return;
+    try {
+        adminMediaImport ||= import('./src/admin/media-management.js');
+        const { mountAdminMediaManagement } = await adminMediaImport;
+        if (!isAdmin || document.querySelector('[data-panel-tab="media"].active') === null) return;
+        adminMediaInstance = mountAdminMediaManagement({
+            container: byId('admin-view-media'),
+            getCurrentUser: () => currentUser,
+            workerBaseUrl: IMAGE_WORKER_BASE_URL
+        });
+    } catch (error) {
+        const status = byId('media-management-status');
+        if (status) {
+            status.textContent = `Medienverwaltung konnte nicht geladen werden: ${error.message}`;
+            status.classList.add('error');
+        }
+    }
+}
+
+async function activateAdminChatReportsPanel() {
+    if (!isAdmin || adminChatReportsInstance) return;
+    try {
+        adminChatReportsImport ||= import('./src/admin/chat-reports.js');
+        const { mountAdminChatReports } = await adminChatReportsImport;
+        if (!isAdmin || document.querySelector('[data-panel-tab="chat-reports"].active') === null) return;
+        adminChatReportsInstance = mountAdminChatReports({
+            container: byId('admin-view-chat-reports'),
+            getCurrentUser: () => currentUser,
+            workerBaseUrl: IMAGE_WORKER_BASE_URL
+        });
+    } catch (error) {
+        const status = byId('chat-reports-status-message');
+        if (status) {
+            status.textContent = `Chatmeldungen konnten nicht geladen werden: ${error.message}`;
+            status.classList.add('error');
+        }
+    }
+}
+
+async function activateAdminHutSocialsPanel() {
+    if (!isAdmin || adminHutSocialsInstance) return;
+    try {
+        adminHutSocialsImport ||= import('./src/admin/hut-social-links.js');
+        const { mountAdminHutSocials } = await adminHutSocialsImport;
+        if (!isAdmin || document.querySelector('[data-panel-tab="hut-socials"].active') === null) return;
+        adminHutSocialsInstance = mountAdminHutSocials({ container: byId('admin-view-hut-socials') });
+    } catch (error) {
+        const status = byId('hut-socials-status');
+        if (status) status.textContent = `Hüttensocials konnten nicht geladen werden: ${error.message}`;
+    }
 }
 
 function configurePanels() {
@@ -352,6 +452,9 @@ function configurePanels() {
     const financeTab = document.querySelector('[data-panel-tab="finance"]');
     const announcementsTab = document.querySelector('[data-panel-tab="announcements"]');
     const newsletterTab = document.querySelector('[data-panel-tab="newsletter"]');
+    const mediaTab = document.querySelector('[data-panel-tab="media"]');
+    const chatReportsTab = document.querySelector('[data-panel-tab="chat-reports"]');
+    const hutSocialsTab = document.querySelector('[data-panel-tab="hut-socials"]');
     const shoppingTab = document.querySelector('[data-panel-tab="shopping"]');
     if (!isAdmin) {
         cashTab?.classList.add('hidden');
@@ -361,12 +464,15 @@ function configurePanels() {
         financeTab?.classList.add('hidden');
         announcementsTab?.classList.add('hidden');
         newsletterTab?.classList.add('hidden');
+        mediaTab?.classList.add('hidden');
+        chatReportsTab?.classList.add('hidden');
+        hutSocialsTab?.classList.add('hidden');
         shoppingTab?.classList.add('hidden');
         setActivePanel('tasks', 'replace');
         byId('admin-panel-title').textContent = 'Hütten-Aufgaben';
     } else {
         const requestedView = new URLSearchParams(window.location.search).get('view');
-        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'announcements', 'newsletter', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
+        setActivePanel(['catalogue', 'achievements', 'inventory', 'finance', 'announcements', 'newsletter', 'media', 'chat-reports', 'hut-socials', 'tasks', 'shopping'].includes(requestedView) ? requestedView : 'cash', 'replace');
     }
 
     window.addEventListener('popstate', event => {
@@ -4367,6 +4473,7 @@ function warmAssignedOfflineTaskData() {
 function activateAdminSession(user, profile) {
     currentUser = user;
     currentUserData = profile;
+    portalPresence.start(user);
     isAdmin = currentUserData.role === 'admin';
     void getPendingMutationCount(user.uid).then(count => {
         window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
@@ -4381,6 +4488,7 @@ function activateAdminSession(user, profile) {
 
 onAuthStateChanged(auth, async user => {
     if (!user) {
+        portalPresence.stop();
         if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
         window.location.replace('index.html');
         return;

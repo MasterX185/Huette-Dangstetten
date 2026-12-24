@@ -1,3 +1,5 @@
+import { createFeatureLifecycle } from "./lifecycle.js";
+
 const tabModules = {
     home: () => import("../tabs/home/index.js"),
     invite: () => import("../tabs/events/index.js"),
@@ -25,10 +27,27 @@ const tabContainers = {
 };
 
 let activeTab = null;
-let activeModule = null;
+let activeFeature = null;
 let navigationRequest = 0;
 let legacyTabRenderer = null;
 const busyRequests = new WeakMap();
+
+async function destroyFeature(feature) {
+    if (!feature || feature.destroyed) return;
+    feature.destroyed = true;
+
+    try {
+        await feature.lifecycle.destroy();
+    } catch (error) {
+        console.error(`Cleanup für Feature ${feature.name} fehlgeschlagen:`, error);
+    }
+
+    try {
+        await feature.module?.destroy?.();
+    } catch (error) {
+        console.error(`Feature ${feature.name} konnte nicht beendet werden:`, error);
+    }
+}
 
 export function registerLegacyTabRenderer(renderer) {
     if (typeof renderer !== "function") {
@@ -51,27 +70,46 @@ export async function openTab(name, options = {}) {
     const requestId = ++navigationRequest;
     busyRequests.set(container, requestId);
     container.setAttribute("aria-busy", "true");
+    const feature = {
+        name,
+        module: null,
+        lifecycle: createFeatureLifecycle(),
+        destroyed: false
+    };
+    let activated = false;
 
     try {
         const module = await loader();
+        feature.module = module;
         if (requestId !== navigationRequest) return false;
 
-        if (activeModule?.destroy) await activeModule.destroy();
+        const previousFeature = activeFeature;
+        activeFeature = null;
+        await destroyFeature(previousFeature);
         if (requestId !== navigationRequest) return false;
 
-        await module.render(container, {
+        activeFeature = feature;
+        const context = {
             ...options,
+            lifecycle: feature.lifecycle,
+            signal: feature.lifecycle.signal,
+            registerCleanup: feature.lifecycle.registerCleanup,
             renderLegacyTab: (tabName, context) => {
                 if (!legacyTabRenderer) {
                     throw new Error("Legacy tab renderer has not been registered");
                 }
                 return legacyTabRenderer(tabName, context);
             }
-        });
+        };
+
+        await module.init?.(context);
+        if (requestId !== navigationRequest) return false;
+
+        await module.render(container, context);
         if (requestId !== navigationRequest) return false;
 
         activeTab = name;
-        activeModule = module;
+        activated = true;
         return true;
     } catch (error) {
         if (requestId === navigationRequest) {
@@ -79,9 +117,21 @@ export async function openTab(name, options = {}) {
         }
         return false;
     } finally {
+        if (!activated) {
+            if (activeFeature === feature) activeFeature = null;
+            await destroyFeature(feature);
+        }
         if (busyRequests.get(container) === requestId) {
             busyRequests.delete(container);
             container.removeAttribute("aria-busy");
         }
     }
+}
+
+export async function destroyActiveTab() {
+    navigationRequest += 1;
+    const feature = activeFeature;
+    activeFeature = null;
+    activeTab = null;
+    await destroyFeature(feature);
 }

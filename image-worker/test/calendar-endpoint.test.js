@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { Readable } from "node:stream";
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
+import { createTestRateLimitStore, TEST_RATE_LIMIT_HASH_SECRET } from "../rate-limit-test-helper.js";
 
 const endpoint = "https://worker.example/calendar-events";
 const origin = "https://portal.example.com";
@@ -33,6 +34,8 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             private_key: servicePrivateKeyPem
         }),
         GOOGLE_CALENDAR_ID: "huttenfest@example.group.calendar.google.com",
+        __RATE_LIMIT_STORE: createTestRateLimitStore(),
+        RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET,
         __PORTAL_STORE: {
             async get(path) {
                 const uid = path.split("/").at(-1);

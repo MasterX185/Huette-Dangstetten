@@ -10,11 +10,11 @@ export const DEFAULT_DESIGN = "forest";
 export const BASE_DESIGNS = Object.freeze([
     "forest", "slate", "terracotta", "dashboard", "pixel",
     "nordic", "terminal", "newspaper", "blueprint", "botanical",
-    "sunset", "monochrome", "postcard", "copper", "minimal",
+    "sunset", "monochrome", "postcard", "copper", "minimal", "glass",
     "frosted", "material3", "brutalist", "bauhaus",
     "aurora", "zen", "retro", "highcontrast", "compact",
     "cyberpunk", "clay", "swiss", "sketchbook", "gallery",
-    "nothingos", "oneui", "ios"
+    "nothingos", "oneui", "ios", "liquidglass"
 ]);
 
 export const AVAILABLE_DESIGNS = Object.freeze([

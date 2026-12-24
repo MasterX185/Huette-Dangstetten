@@ -59,6 +59,11 @@ test("infers confirmation actions only for available designs", () => {
         value: "forest"
     });
     assert.equal(inferAiSettingAction("Wechsle mein Design von Forest auf Slate")?.value, "slate");
+    assert.deepEqual(inferAiSettingAction("Bitte ändere mein Design auf Glas"), {
+        type: "set_setting",
+        setting: "design",
+        value: "glass"
+    });
     assert.equal(inferAiSettingAction("Bitte ändere mein Design auf Liquid Glass"), null);
     assert.equal(inferAiSettingAction("Wie ändere ich mein Design?"), null);
     assert.equal(inferAiSettingAction("Ändere mein Design"), null);

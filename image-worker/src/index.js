@@ -23,21 +23,34 @@ import {
 } from "./notification-policy.js";
 import { searchPortalDocumentation } from "./portal-documentation.js";
 import { applyPortalWrite } from "./portal-document-ops.js";
-import { authorizePortalWrite, canReadPortalDocument, isValidProfileAvatarConfig } from "./portal-policy.js";
+import { authorizePortalWrite, canReadPortalDocument, canUserAccessChatRoom, isValidProfileAvatarConfig } from "./portal-policy.js";
 import { isValidAchievementRewardAsset } from "./achievement-art.js";
 import { createPortalStore, documentPathParts } from "./portal-store.js";
+import { createAdminMediaStore } from "./admin-media-store.js";
+import { createChatReportStore } from "./chat-report-store.js";
+import { createContentReportStore } from "./content-report-store.js";
+import { createWorkerRateLimitStore } from "./rate-limit-store.js";
+import { createWorkerRateLimiter, rateLimitCategoryFor } from "./rate-limiter.js";
 import { migrateMediaBatch } from "./media-migration.js";
 import {
+    beginMediaDeletion,
+    completeMediaDeletion,
     createObjectKey,
     deleteFile,
     getFile,
     getFileMetadata,
+    getFileMetadataById,
+    getMediaDeletionJob,
     getStorageProvider,
+    listBackblazeFiles,
+    listPendingMediaDeletions,
     removeFileMetadata,
+    recordMediaDeletionFailure,
     saveFileMetadata,
     sha256,
     uploadFile
 } from "./media-storage.js";
+import { removePrivateMediaReference } from "./media-lifecycle.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -76,42 +89,48 @@ const PRIVATE_DOCUMENT_TYPES = new Map([
     ["application/rtf", "rtf"]
 ]);
 const PRIVATE_MEDIA_CATEGORIES = new Set(["profile", "blog", "chat", "album", "event", "video", "voucher", "static"]);
+const ALL_MEDIA_CATEGORIES = new Set([...PRIVATE_MEDIA_CATEGORIES, "achievement"]);
 const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+
+const CORS_METHODS = new Set(["GET", "POST", "DELETE"]);
+const CORS_HEADERS = new Set([
+    "authorization",
+    "content-type",
+    "x-media-purpose",
+    "x-media-name",
+    "x-media-id",
+    "x-media-length"
+]);
+
+function isCanonicalHttpOrigin(value) {
+    try {
+        const url = new URL(value);
+        return (url.protocol === "https:" || url.protocol === "http:") &&
+            !url.username && !url.password && url.origin === value;
+    } catch {
+        return false;
+    }
+}
 
 function isOriginAllowed(request, env) {
     const origin = request.headers.get("Origin");
-    if (!origin || origin === "null") return true;
+    if (!origin) return true;
+    if (origin === "null") return false;
     const allowedOrigins = (env.ALLOWED_ORIGIN || "")
         .split(",")
         .map(value => value.trim())
-        .filter(Boolean);
-    if (allowedOrigins.includes("*") || allowedOrigins.includes(origin)) return true;
-    try {
-        const url = new URL(origin);
-        const host = url.hostname;
-        if (
-            host === "localhost" ||
-            host === "127.0.0.1" ||
-            host === "raspberrypi" ||
-            host.endsWith(".local") ||
-            host.endsWith(".github.io") ||
-            /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
-            /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
-            /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)
-        ) {
-            return true;
-        }
-    } catch {}
-    return false;
+        .filter(value => value !== "*" && isCanonicalHttpOrigin(value));
+    return allowedOrigins.includes(origin);
 }
 
 function corsHeaders(request, env) {
     const origin = request.headers.get("Origin");
-    const allowed = (origin && isOriginAllowed(request, env)) ? origin : (origin || "*");
     return {
-        "Access-Control-Allow-Origin": allowed,
-        "Access-Control-Allow-Methods": "POST, OPTIONS, GET, DELETE",
+        ...(!origin ? { "Access-Control-Allow-Origin": "*" } :
+            isOriginAllowed(request, env) ? { "Access-Control-Allow-Origin": origin } : {}),
+        "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Media-Purpose, X-Media-Name, X-Media-Id, X-Media-Length",
+        "Access-Control-Expose-Headers": "Retry-After",
         "Access-Control-Max-Age": "86400",
         "Vary": "Origin"
     };
@@ -134,6 +153,29 @@ async function authenticate(request, env) {
         audience: env.FIREBASE_PROJECT_ID
     });
     return { payload, token };
+}
+
+async function applyWorkerRateLimit(request, env, uid = null, categoryOverride = null) {
+    const category = categoryOverride || rateLimitCategoryFor(new URL(request.url).pathname, request.method);
+    const edgeIp = request.headers.get("CF-Connecting-IP")?.trim().slice(0, 128);
+    const principal = uid ? `uid:${uid}` : `ip:${edgeIp || "unavailable"}`;
+    try {
+        const limiter = createWorkerRateLimiter({ store: createWorkerRateLimitStore(env) });
+        const decision = await limiter.consume({ principal, category, env });
+        if (decision.allowed) return null;
+        return json(
+            { error: "Zu viele Anfragen. Bitte warte kurz und versuche es erneut." },
+            429,
+            request,
+            env,
+            { "Retry-After": String(decision.retryAfter), "Cache-Control": "no-store" }
+        );
+    } catch {
+        return json({
+            error: "Anfragebegrenzung ist vorübergehend nicht verfügbar.",
+            code: "RATE_LIMIT_UNAVAILABLE"
+        }, 503, request, env, { "Cache-Control": "no-store" });
+    }
 }
 
 function getPortalStore(env) {
@@ -255,15 +297,9 @@ const PRIVATE_IMAGE_TYPES = new Map([
     ["image/gif", "gif"],
     ["image/avif", "avif"]
 ]);
-
-function bytesToBase64(bytes) {
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-    }
-    return btoa(binary);
-}
+const MEDIA_MIME_TYPES_BY_EXTENSION = new Map(
+    [...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_DOCUMENT_TYPES].map(([mimeType, extension]) => [extension, mimeType])
+);
 
 function getPhotosRepository(env) {
     const repository = env.GITHUB_PHOTOS_REPO || "MasterX185/huette-dangstetten-fotos";
@@ -305,37 +341,16 @@ function getPrivateMediaAssetName(path) {
     return `${purpose}-${assetId}`;
 }
 
-async function getPrivateMediaRelease(env, createIfMissing = false) {
+async function getPrivateMediaRelease(env) {
     const tag = encodeURIComponent(PRIVATE_MEDIA_RELEASE_TAG);
-    let result = await githubPhotosApi(`/releases/tags/${tag}`, { method: "GET" }, env);
+    const result = await githubPhotosApi(`/releases/tags/${tag}`, { method: "GET" }, env);
     if (result.response.ok) return result.data;
-    if (result.response.status !== 404 || !createIfMissing) {
-        if (result.response.status === 404) return null;
-        throw new Error(result.data?.message || "GitHub-Medienablage konnte nicht geladen werden");
-    }
-
-    result = await githubPhotosApi("/releases", {
-        method: "POST",
-        body: JSON.stringify({
-            tag_name: PRIVATE_MEDIA_RELEASE_TAG,
-            name: "Private Portalmedien",
-            body: "Private Videos und Dateien des HüttenPortals. Nicht veröffentlichen.",
-            draft: false,
-            prerelease: true
-        })
-    }, env);
-    if (result.response.ok) return result.data;
-
-    // Another upload may have created the single media release concurrently.
-    if (result.response.status === 422) {
-        const existing = await githubPhotosApi(`/releases/tags/${tag}`, { method: "GET" }, env);
-        if (existing.response.ok) return existing.data;
-    }
-    throw new Error(result.data?.message || "GitHub-Medienablage konnte nicht erstellt werden");
+    if (result.response.status === 404) return null;
+    throw new Error(result.data?.message || "GitHub-Medienablage konnte nicht geladen werden");
 }
 
-async function getPrivateMediaAsset(path, env, createRelease = false) {
-    const release = await getPrivateMediaRelease(env, createRelease);
+async function getPrivateMediaAsset(path, env) {
+    const release = await getPrivateMediaRelease(env);
     if (!release) return null;
     const assets = release.assets || [];
     return assets.find(asset => asset.name === getPrivateMediaAssetName(path)) || null;
@@ -556,52 +571,25 @@ async function uploadPrivateMedia(request, env, user, url) {
     }
     const assetId = purpose === "album" ? suppliedId.toLowerCase() : crypto.randomUUID();
     const path = `${purpose}/${assetId}`;
+    if (await getMediaDeletionJob(env, `/media/${path}`)) {
+        return json({ error: "Dieses Medien-Asset wurde bereits gelöscht oder ist zur Löschung vorgemerkt." }, 409, request, env);
+    }
+    if (!isMediaStorageEnabled(env)) {
+        return json({ error: "Der Datei-Upload benötigt die aktivierte Backblaze-B2-Medienablage." }, 503, request, env);
+    }
     try {
-        if (isMediaStorageEnabled(env)) {
-            const bytes = new Uint8Array(await request.arrayBuffer());
-            if (bytes.byteLength !== contentLength) return json({ error: "Die tatsächliche Dateigröße stimmt nicht mit der Upload-Angabe überein" }, 400, request, env);
-            if (!bytes.byteLength) return json({ error: "Die Datei ist leer" }, 400, request, env);
-            await saveObjectMedia(env, {
-                category: purpose,
-                id: assetId,
-                fileName,
-                mimeType: contentType,
-                bytes,
-                ownerUid: user.payload.sub,
-                legacyPath: `/media/${path}`
-            });
-            return json({
-                url: `${url.origin}/media/${path}`,
-                name: fileName,
-                mediaType: contentType,
-                mediaKind
-            }, 200, request, env);
-        }
-
-        const release = await getPrivateMediaRelease(env, true);
-        const assetName = getPrivateMediaAssetName(path);
-        const uploadUrl = new URL(release.upload_url.replace(/\{\?name,label\}$/, ""));
-        uploadUrl.searchParams.set("name", assetName);
-        uploadUrl.searchParams.set("label", fileName);
-        const uploadResponse = await fetch(uploadUrl, {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${env.GITHUB_PHOTOS_TOKEN}`,
-                "User-Agent": "HuetteDangstetten-Cloudflare-Worker",
-                Accept: "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "Content-Type": contentType,
-                "Content-Length": String(contentLength)
-            },
-            body: request.body
+        const bytes = new Uint8Array(await request.arrayBuffer());
+        if (bytes.byteLength !== contentLength) return json({ error: "Die tatsächliche Dateigröße stimmt nicht mit der Upload-Angabe überein" }, 400, request, env);
+        if (!bytes.byteLength) return json({ error: "Die Datei ist leer" }, 400, request, env);
+        await saveObjectMedia(env, {
+            category: purpose,
+            id: assetId,
+            fileName,
+            mimeType: contentType,
+            bytes,
+            ownerUid: user.payload.sub,
+            legacyPath: `/media/${path}`
         });
-        const uploadResult = await uploadResponse.json().catch(() => null);
-        if (!uploadResponse.ok || uploadResult?.name !== assetName) {
-            const status = uploadResponse.status === 413 ? 413 : 502;
-            return json({
-                error: uploadResult?.message || "Upload in die privaten GitHub-Release-Assets fehlgeschlagen"
-            }, status, request, env);
-        }
         return json({
             url: `${url.origin}/media/${path}`,
             name: fileName,
@@ -621,6 +609,9 @@ async function servePrivateMedia(request, env, path, url) {
     }
     const rangeHeader = request.headers.get("Range");
     const legacyPath = `/media/${path}`;
+    if (await mediaDeletionBlocksAccess(env, legacyPath)) {
+        return json({ error: "Datei nicht gefunden" }, 404, request, env);
+    }
     if (isMediaStorageEnabled(env)) {
         const metadata = await getFileMetadata(env, legacyPath);
         if (metadata) {
@@ -697,43 +688,174 @@ async function servePrivateMedia(request, env, path, url) {
     return new Response(response.body, { status: response.status, headers });
 }
 
-async function deletePrivateMedia(request, env, user, path, url) {
-    if (!path.startsWith("album/")) {
-        return json({ error: "Nur Albumdateien können hier gelöscht werden" }, 400, request, env);
+function mediaPathForDocumentReference(document, uid) {
+    const parts = document.path.split("/");
+    const data = document.data || {};
+    if (parts[0] === "users" && parts.length === 2) return parts[1] === uid;
+    if (parts[0] === "galleryPhotos" && parts.length === 2) return data.uploadedBy === uid;
+    if (parts[0] === "chats" && parts.length === 4 && ["messages", "polls"].includes(parts[2])) {
+        return data.senderUid === uid || data.createdBy === uid;
     }
-    const mediaId = path.split("/")[1];
-    const document = await getPortalStore(env).get(`galleryPhotos/${mediaId}`);
-    if (!document) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
-    const media = document.data;
-    const expectedUrl = `${url.origin}/media/${path}`;
-    if ((media.mediaUrl && media.mediaUrl !== expectedUrl) ||
-        (!media.mediaUrl && media.uploadStatus !== "pending")) {
-        return json({ error: "Datei und Albumeintrag stimmen nicht überein" }, 409, request, env);
+    return false;
+}
+
+async function findMediaReferences(store, canonicalPath, limit = 450) {
+    if (typeof store.findMediaReferences !== "function") {
+        throw Object.assign(new Error("Neon-Migration 0008_media_lifecycle.sql fehlt; Medienverweise können nicht sicher geprüft werden."), { statusCode: 412 });
     }
-    if (media.uploadedBy !== user.payload.sub && !(await isAdminFromPortal(user.payload.sub, env))) {
-        return json({ error: "Nur die hochladende Person oder ein Admin darf diese Datei löschen" }, 403, request, env);
-    }
-    if (isMediaStorageEnabled(env)) {
-        const legacyPath = `/media/${path}`;
-        const metadata = await getFileMetadata(env, legacyPath);
-        if (metadata) {
-            if (!metadata.deletedAt) await removeFileMetadata(env, legacyPath);
-            await deleteFile(env, { provider: metadata.storageProvider, key: metadata.objectKey });
-            return json({ deleted: true }, 200, request, env);
+    return store.findMediaReferences(canonicalPath, limit);
+}
+
+async function removeAllMediaReferences(store, canonicalPath) {
+    let removed = 0;
+    for (let batchNumber = 0; batchNumber < 25; batchNumber += 1) {
+        let committed = false;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+            const documents = await findMediaReferences(store, canonicalPath);
+            if (!documents.length) return removed;
+            const writes = documents.map(document => {
+                const data = removePrivateMediaReference(document.data, canonicalPath);
+                if (JSON.stringify(data) === JSON.stringify(document.data)) {
+                    throw new Error(`Medienverweis in ${document.path} konnte nicht sicher entfernt werden.`);
+                }
+                return { type: "update", path: document.path, data };
+            });
+            const collectionPaths = [...new Set(documents.map(document => document.collectionPath))];
+            const expectedDocuments = documents.map(document => ({ path: document.path, revision: document.revision }));
+            const expectedCollections = await Promise.all(collectionPaths.map(async path => ({
+                path,
+                revision: await store.getCollectionRevision(path)
+            })));
+            if (await store.applyWrites(expectedDocuments, expectedCollections, writes) === true) {
+                committed = true;
+                removed += documents.length;
+                break;
+            }
+        }
+        if (!committed) {
+            throw Object.assign(new Error("Medienverweise wurden parallel geändert; die Bereinigung wird erneut versucht."), { statusCode: 409 });
         }
     }
-    const asset = await getPrivateMediaAsset(path, env);
-    if (!asset) return json({ error: "Albumdatei nicht gefunden" }, 404, request, env);
-    const { response: deleteResponse, data } = await githubPhotosApi(`/releases/assets/${asset.id}`, {
-        method: "DELETE"
-    }, env);
-    if (!deleteResponse.ok) {
-        return json({ error: data?.message || "Datei konnte nicht aus den GitHub-Release-Assets gelöscht werden" }, 502, request, env);
+    if ((await findMediaReferences(store, canonicalPath)).length) {
+        throw new Error("Zu viele Medienverweise konnten in einem Lauf nicht vollständig entfernt werden.");
     }
-    return json({ deleted: true }, 200, request, env);
+    return removed;
+}
+
+async function deletePhysicalMediaAsset(env, canonicalPath, metadata, legacyMedia = null) {
+    if (metadata) {
+        await deleteFile(env, { provider: metadata.storageProvider, key: metadata.objectKey });
+        return;
+    }
+    if (canonicalPath.startsWith("/media/")) {
+        const path = privateMediaPath(canonicalPath);
+        const asset = legacyMedia?.source === "release" && /^\d+$/.test(String(legacyMedia.assetId || ""))
+            ? { id: legacyMedia.assetId }
+            : await getPrivateMediaAsset(path, env);
+        if (!asset) return;
+        const { response, data } = await githubPhotosApi(`/releases/assets/${encodeURIComponent(asset.id)}`, { method: "DELETE" }, env);
+        if (!response.ok && response.status !== 404) {
+            throw new Error(data?.message || "Datei konnte nicht aus den GitHub-Release-Assets gelöscht werden");
+        }
+        return;
+    }
+
+    const imagePath = legacyMedia?.source === "photo" && typeof legacyMedia.sourcePath === "string"
+        ? privatePhotoPath(`/photo/${legacyMedia.sourcePath}`)
+        : privatePhotoPath(canonicalPath);
+    const contentPath = `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`;
+    const branch = env.GITHUB_PHOTOS_BRANCH || "main";
+    const { response: fileResponse, data: file } = await githubPhotosApi(
+        `${contentPath}?ref=${encodeURIComponent(branch)}`,
+        { method: "GET" },
+        env
+    );
+    if (fileResponse.status === 404) return;
+    if (!fileResponse.ok || !file?.sha) throw new Error("GitHub-Bilddatei konnte nicht geprüft werden.");
+    const { response, data } = await githubPhotosApi(contentPath, {
+        method: "DELETE",
+        body: JSON.stringify({ message: "Remove private portal media", sha: file.sha, branch })
+    }, env);
+    if (!response.ok && response.status !== 404) {
+        throw new Error(data?.message || "Bild konnte im privaten Repository nicht gelöscht werden.");
+    }
+}
+
+async function processMediaDeletion(env, canonicalPath, scope, requestedBy = "") {
+    const store = getPortalStore(env);
+    let job = await getMediaDeletionJob(env, canonicalPath);
+    if (job?.status === "completed") return { deleted: true, physicalDeleted: true, referencesRemoved: 0 };
+    job = await beginMediaDeletion(env, canonicalPath, requestedBy || job?.requestedBy || "worker-retry", scope);
+    if (!job) return { deleted: true, retained: true, physicalDeleted: false, referencesRemoved: 0 };
+    if (job.status === "completed") return { deleted: true, physicalDeleted: true, referencesRemoved: 0 };
+
+    if (job.scope === "orphan" && (await findMediaReferences(store, canonicalPath)).length) {
+        return { deleted: true, retained: true, physicalDeleted: false, referencesRemoved: 0 };
+    }
+    const metadata = await getFileMetadata(env, canonicalPath);
+    const mediaStore = !metadata ? createAdminMediaStore(env) : null;
+    const legacyMedia = mediaStore ? await mediaStore.getLegacyMediaByPath(canonicalPath) : null;
+    if (metadata && !metadata.deletedAt) await removeFileMetadata(env, canonicalPath);
+    let referencesRemoved = 0;
+    if (job.scope === "global") referencesRemoved = await removeAllMediaReferences(store, canonicalPath);
+    else if ((await findMediaReferences(store, canonicalPath)).length) {
+        throw new Error("Das Medium wird noch referenziert; die sichere Einzelreferenz-Löschung muss erneut geprüft werden.");
+    }
+    await deletePhysicalMediaAsset(env, canonicalPath, metadata, legacyMedia);
+    if (!metadata) await mediaStore.markLegacyDeleted(canonicalPath);
+    await completeMediaDeletion(env, canonicalPath);
+    return { deleted: true, physicalDeleted: true, referencesRemoved };
+}
+
+async function authorizeMediaDeletion(user, env, canonicalPath, metadata, references, job) {
+    if (await isAdminFromPortal(user.payload.sub, env)) return true;
+    if (metadata?.ownerUid) return metadata.ownerUid === user.payload.sub;
+    if (job?.requestedBy === user.payload.sub) return true;
+    return references.some(document => mediaPathForDocumentReference(document, user.payload.sub));
+}
+
+async function mediaDeletionBlocksAccess(env, canonicalPath) {
+    const job = await getMediaDeletionJob(env, canonicalPath);
+    if (!job) return false;
+    if (job.status === "completed" || job.scope === "global") return true;
+    return (await findMediaReferences(getPortalStore(env), canonicalPath)).length === 0;
+}
+
+async function deleteMediaAsset(request, env, user, canonicalPath) {
+    const scope = new URL(request.url).searchParams.get("scope") || "global";
+    if (!["global", "orphan"].includes(scope)) {
+        return json({ error: "Ungültiger Medienlöschumfang" }, 400, request, env);
+    }
+    const store = getPortalStore(env);
+    const metadata = await getFileMetadata(env, canonicalPath);
+    const job = await getMediaDeletionJob(env, canonicalPath);
+    if (job?.status === "completed") {
+        if (!(await authorizeMediaDeletion(user, env, canonicalPath, metadata, [], job))) {
+            return json({ error: "Du darfst dieses Medium nicht löschen" }, 403, request, env);
+        }
+        return json({ deleted: true, physicalDeleted: true, referencesRemoved: 0 }, 200, request, env);
+    }
+    const references = await findMediaReferences(store, canonicalPath);
+    if (!(await authorizeMediaDeletion(user, env, canonicalPath, metadata, references, job))) {
+        return json({ error: "Nur die besitzende Person oder ein Admin darf dieses Medium löschen" }, 403, request, env);
+    }
+    try {
+        const result = await processMediaDeletion(env, canonicalPath, scope, user.payload.sub);
+        return json(result, 200, request, env);
+    } catch (error) {
+        await recordMediaDeletionFailure(env, canonicalPath, error).catch(() => {});
+        throw error;
+    }
+}
+
+async function deletePrivateMedia(request, env, user, path) {
+    return deleteMediaAsset(request, env, user, `/media/${path}`);
 }
 
 async function servePrivatePhoto(request, env, user, imagePath, contextPath = "") {
+    if (await mediaDeletionBlocksAccess(env, `/photo/${imagePath}`)) {
+        return json({ error: "Bild nicht gefunden" }, 404, request, env);
+    }
     if (imagePath.startsWith("album/")) {
         const photoId = imagePath.split("/")[1].split(".")[0];
         const photoDocument = await getPortalStore(env).get(`galleryPhotos/${photoId}`);
@@ -800,49 +922,7 @@ async function servePrivatePhoto(request, env, user, imagePath, contextPath = ""
 }
 
 async function deletePrivatePhoto(request, env, user, imagePath) {
-    const match = imagePath.match(/^album\/([0-9a-f-]{36})\.(?:jpg|png|webp|gif|avif)$/);
-    if (!match) return json({ error: "Nur Albumfotos können hier gelöscht werden" }, 400, request, env);
-    const photoId = match[1];
-    const photoUrl = `${new URL(request.url).origin}/photo/${imagePath}`;
-    const photoDocument = await getPortalStore(env).get(`galleryPhotos/${photoId}`);
-    if (!photoDocument) return json({ error: "Foto nicht gefunden" }, 404, request, env);
-    const photo = photoDocument.data;
-    const isPendingUpload = photo.uploadStatus === "pending" && !photo.imageUrl;
-    if (photo.imageUrl !== photoUrl && !isPendingUpload) {
-        return json({ error: "Bild und Albumeintrag stimmen nicht überein" }, 409, request, env);
-    }
-    if (photo.uploadedBy !== user.payload.sub && !(await isAdminFromPortal(user.payload.sub, env))) {
-        return json({ error: "Nur die hochladende Person oder ein Admin darf dieses Foto löschen" }, 403, request, env);
-    }
-
-    if (isMediaStorageEnabled(env)) {
-        const legacyPath = `/photo/${imagePath}`;
-        const metadata = await getFileMetadata(env, legacyPath);
-        if (metadata) {
-            if (!metadata.deletedAt) await removeFileMetadata(env, legacyPath);
-            await deleteFile(env, { provider: metadata.storageProvider, key: metadata.objectKey });
-            return json({ deleted: true }, 200, request, env);
-        }
-    }
-
-    const contentPath = `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`;
-    const ref = encodeURIComponent(env.GITHUB_PHOTOS_BRANCH || "main");
-    const { response: fileResponse, data: file } = await githubPhotosApi(`${contentPath}?ref=${ref}`, { method: "GET" }, env);
-    if (fileResponse.status === 404) return json({ error: "Bilddatei wurde nicht gefunden" }, 404, request, env);
-    if (!fileResponse.ok || !file?.sha) return json({ error: "GitHub-Bilddatei konnte nicht geprüft werden" }, 502, request, env);
-
-    const { response: deleteResponse, data } = await githubPhotosApi(contentPath, {
-        method: "DELETE",
-        body: JSON.stringify({
-            message: "Remove private gallery photo",
-            sha: file.sha,
-            branch: env.GITHUB_PHOTOS_BRANCH || "main"
-        })
-    }, env);
-    if (!deleteResponse.ok) {
-        return json({ error: data?.message || "Foto konnte im privaten Repository nicht gelöscht werden" }, 502, request, env);
-    }
-    return json({ deleted: true }, 200, request, env);
+    return deleteMediaAsset(request, env, user, `/photo/${imagePath}`);
 }
 
 function migrationImageType(path) {
@@ -917,7 +997,8 @@ async function listLegacyMedia(env) {
                     extension: extensionForMedia(mimeType, fileName),
                     size: asset.size,
                     source: "release",
-                    assetId: asset.id
+                    assetId: asset.id,
+                    uploadedAt: asset.created_at || null
                 });
             }
             if (data.length < 100) break;
@@ -1028,6 +1109,9 @@ async function uploadPrivatePhoto(request, env, user, url) {
         const assetId = purpose === "album" ? suppliedId.toLowerCase() : crypto.randomUUID();
         const fileName = `${assetId}.${PRIVATE_IMAGE_TYPES.get(image.type)}`;
         const imagePath = `${purpose}/${fileName}`;
+        if (await getMediaDeletionJob(env, `/photo/${imagePath}`)) {
+            return json({ error: "Dieses Medien-Asset wurde bereits gelöscht oder ist zur Löschung vorgemerkt." }, 409, request, env);
+        }
         const imageBytes = new Uint8Array(await image.arrayBuffer());
         if (isMediaStorageEnabled(env)) {
             await saveObjectMedia(env, {
@@ -1041,26 +1125,9 @@ async function uploadPrivatePhoto(request, env, user, url) {
             });
             return json({ url: `${url.origin}/photo/${imagePath}`, path: imagePath }, 200, request, env);
         }
-
-        const { response, data } = await githubPhotosApi(
-            `/contents/photos/${imagePath.split("/").map(encodeURIComponent).join("/")}`,
-            {
-                method: "PUT",
-                body: JSON.stringify({
-                    message: `Upload private ${purpose} image`,
-                    content: bytesToBase64(imageBytes),
-                    branch: env.GITHUB_PHOTOS_BRANCH || "main"
-                })
-            },
-            env
-        );
-        if (!response.ok || !data?.content?.path) {
-            return json({ error: data?.message || "Upload in das private Foto-Repository fehlgeschlagen" }, 502, request, env);
-        }
-        return json({ url: `${url.origin}/photo/${imagePath}`, path: imagePath }, 200, request, env);
+        return json({ error: "Der Bild-Upload benötigt die aktivierte Backblaze-B2-Medienablage." }, 503, request, env);
     } catch (error) {
-        const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 502;
-        return json({ error: error.message || "Bild-Upload fehlgeschlagen" }, status, request, env);
+        return json({ error: error.message || "Bild-Upload fehlgeschlagen" }, 502, request, env);
     }
 }
 
@@ -1244,6 +1311,15 @@ function buildGoogleCalendarEvent(payload) {
         };
     }
     return event;
+}
+
+function bytesToBase64(bytes) {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+    }
+    return btoa(binary);
 }
 
 function calendarFeedToken() {
@@ -2927,19 +3003,758 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     }
 }
 
+async function retryPendingMediaDeletions(env) {
+    const jobs = await listPendingMediaDeletions(env, 25);
+    for (const job of jobs) {
+        try {
+            await processMediaDeletion(env, job.canonicalPath, job.scope, job.requestedBy);
+        } catch (error) {
+            await recordMediaDeletionFailure(env, job.canonicalPath, error).catch(() => {});
+            console.error("Private Medienbereinigung wird erneut versucht:", job.canonicalPath, error.message);
+        }
+    }
+}
+
+function parseAdminMediaCursor(value) {
+    if (!value) return null;
+    if (value.length > 1024) throw Object.assign(new Error("Ungültiger Medien-Cursor"), { statusCode: 400 });
+    try {
+        const cursor = JSON.parse(value);
+        if (!cursor || typeof cursor !== "object" || Array.isArray(cursor)) throw new Error();
+        return cursor;
+    } catch {
+        throw Object.assign(new Error("Ungültiger Medien-Cursor"), { statusCode: 400 });
+    }
+}
+
+function parseBackblazeInventoryItem(object) {
+    const key = object?.key;
+    const match = typeof key === "string"
+        ? key.match(/^([a-z]+)\/([A-Za-z0-9_-]{1,100})\/([0-9a-f]{64})(?:\.([a-z0-9]{1,10}))?$/i)
+        : null;
+    if (!match) return null;
+    const [, category, objectId, checksumSha256, rawExtension] = match;
+    const normalizedCategory = category.toLowerCase();
+    const normalizedExtension = String(rawExtension || "").toLowerCase();
+    const uploadedIdMatch = objectId.match(/^([A-Za-z0-9_-]{1,100})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    const isLegacyMigrationId = /^legacy-[0-9a-f]{40}$/i.test(objectId);
+    const assetId = uploadedIdMatch?.[1] || (isLegacyMigrationId ? objectId : null);
+    if (!ALL_MEDIA_CATEGORIES.has(normalizedCategory)) return null;
+    if (!assetId || !/^[A-Za-z0-9-]{1,100}$/.test(assetId)) return null;
+    if (!Number.isSafeInteger(object.size) || object.size < 0) return null;
+    const mimeType = MEDIA_MIME_TYPES_BY_EXTENSION.get(normalizedExtension) || "application/octet-stream";
+    const normalizedAssetId = assetId;
+    const legacyPaths = [`/media/${normalizedCategory}/${normalizedAssetId}`];
+    if (mimeType.startsWith("image/") && ["jpg", "png", "webp", "gif", "avif"].includes(normalizedExtension)) {
+        legacyPaths.unshift(`/photo/${normalizedCategory}/${normalizedAssetId}.${normalizedExtension}`);
+        if (normalizedCategory === "achievement") legacyPaths.splice(1, 1);
+    }
+    const uploadedAt = object.lastModified ? new Date(object.lastModified) : null;
+    return {
+        id: crypto.randomUUID(),
+        objectKey: key,
+        originalFilename: `B2-${normalizedAssetId}.${normalizedExtension || "bin"}`,
+        mimeType,
+        fileSize: object.size,
+        checksumSha256: checksumSha256.toLowerCase(),
+        category: normalizedCategory,
+        legacyPaths,
+        uploadedAt: uploadedAt && Number.isFinite(uploadedAt.getTime()) ? uploadedAt.toISOString() : null
+    };
+}
+
+async function writeMediaAdminAudit(env, user, media, action, result, reason = "") {
+    const auditId = crypto.randomUUID();
+    await createAdminMediaStore(env).recordAudit({
+        id: auditId,
+        adminUid: user.payload.sub,
+        action,
+        mediaId: media.id,
+        canonicalPath: media.canonicalPath || media.legacyPath,
+        filename: media.originalFilename,
+        source: media.category,
+        result,
+        reason: typeof reason === "string" ? reason.trim().slice(0, 500) : ""
+    });
+    return auditId;
+}
+
+async function removeAdminMediaReference(env, user, media, documentPath, reason) {
+    const store = getPortalStore(env);
+    const documents = await findMediaReferences(store, media.canonicalPath || media.legacyPath, 10001);
+    const document = documents.find(entry => entry.path === documentPath);
+    if (!document) {
+        throw Object.assign(new Error("Diese Anwendungreferenz ist nicht mehr mit der Datei verknüpft."), { statusCode: 404 });
+    }
+    const data = removePrivateMediaReference(document.data, media.canonicalPath || media.legacyPath);
+    if (JSON.stringify(data) === JSON.stringify(document.data)) {
+        throw Object.assign(new Error("Die Datei-Referenz konnte nicht sicher entfernt werden."), { statusCode: 409 });
+    }
+    const expectedCollections = [{
+        path: document.collectionPath,
+        revision: await store.getCollectionRevision(document.collectionPath)
+    }];
+    await writeMediaAdminAudit(env, user, media, "reference_removed", "started", reason);
+    const committed = await store.applyWrites(
+        [{ path: document.path, revision: document.revision }],
+        expectedCollections,
+        [{ type: "update", path: document.path, data }]
+    );
+    if (committed !== true) {
+        throw Object.assign(new Error("Die Referenz wurde parallel geändert. Bitte aktualisiere die Medienübersicht."), { statusCode: 409 });
+    }
+    await writeMediaAdminAudit(env, user, media, "reference_removed", "completed", reason);
+    return (await findMediaReferences(store, media.canonicalPath || media.legacyPath, 10001)).length;
+}
+
+async function handleAdminMedia(request, env, user, url) {
+    if (!(await isAdminFromPortal(user.payload.sub, env))) {
+        return json({ error: "Nur Administratoren dürfen die Medienverwaltung verwenden." }, 403, request, env);
+    }
+    const store = createAdminMediaStore(env);
+    if (url.pathname === "/admin/media/sync-b2" && request.method === "POST") {
+        let body = {};
+        try { body = await request.json(); } catch { return json({ error: "Ungültige JSON-Anfrage." }, 400, request, env); }
+        const continuationToken = body?.continuationToken ?? null;
+        if (continuationToken !== null && (typeof continuationToken !== "string" || continuationToken.length > 2048)) {
+            return json({ error: "Ungültiger Backblaze-Seitencursor." }, 400, request, env);
+        }
+        const auditEntry = {
+            id: crypto.randomUUID(),
+            adminUid: user.payload.sub,
+            action: "inventory_synced",
+            mediaId: null,
+            canonicalPath: "/admin/media/sync-b2",
+            filename: "Backblaze B2 inventory",
+            source: "admin",
+            result: "started",
+            reason: ""
+        };
+        await store.recordAudit(auditEntry);
+        try {
+            const inventory = await listBackblazeFiles(env, { continuationToken, limit: 1000 });
+            const objects = Array.isArray(inventory?.items) ? inventory.items : [];
+            const items = objects.map(parseBackblazeInventoryItem).filter(Boolean);
+            const registeredCount = await store.syncBackblazeMedia(items);
+            await store.recordAudit({
+                ...auditEntry,
+                id: crypto.randomUUID(),
+                result: `synced:${registeredCount}/${items.length}`
+            });
+            return json({
+                scannedCount: objects.length,
+                discoveredCount: items.length,
+                registeredCount,
+                skippedCount: objects.length - items.length,
+                nextContinuationToken: inventory.nextContinuationToken || null
+            }, 200, request, env, { "Cache-Control": "no-store" });
+        } catch (error) {
+            await store.recordAudit({ ...auditEntry, id: crypto.randomUUID(), result: "failed" }).catch(() => {});
+            throw error;
+        }
+    }
+    if (url.pathname === "/admin/media/sync-legacy" && request.method === "POST") {
+        const syncAudit = {
+            id: crypto.randomUUID(),
+            adminUid: user.payload.sub,
+            action: "inventory_synced",
+            mediaId: null,
+            canonicalPath: "/admin/media/sync-legacy",
+            filename: "Legacy GitHub media inventory",
+            source: "admin",
+            result: "started",
+            reason: ""
+        };
+        await store.recordAudit(syncAudit);
+        try {
+            const { items, unsupportedCount } = await listLegacyMedia(env);
+            if (items.length > 50000) {
+            return json({ error: "Das Legacy-Inventar ist zu groß für einen einzelnen sicheren Sync-Lauf." }, 413, request, env);
+            }
+            const legacyItems = items.map(item => ({
+            id: crypto.randomUUID(),
+            canonicalPath: item.legacyPath,
+            sourceKind: item.source,
+            sourcePath: item.source === "photo" ? item.sourcePath : null,
+            releaseAssetId: item.source === "release" ? item.assetId : null,
+            originalFilename: item.originalFilename,
+            mimeType: item.mimeType,
+            fileSize: item.size,
+            ownerUid: null,
+            category: item.category,
+                uploadedAt: item.uploadedAt || null
+            }));
+            let syncedCount = 0;
+            for (let offset = 0; offset < legacyItems.length; offset += 1000) {
+                syncedCount += await store.syncLegacyMedia(legacyItems.slice(offset, offset + 1000));
+            }
+            await store.recordAudit({
+                ...syncAudit,
+                id: crypto.randomUUID(),
+                result: `synced:${syncedCount}/${legacyItems.length}`
+            });
+            return json({ syncedCount, total: legacyItems.length, unsupportedCount }, 200, request, env, { "Cache-Control": "no-store" });
+        } catch (error) {
+            await store.recordAudit({ ...syncAudit, id: crypto.randomUUID(), result: "failed" }).catch(() => {});
+            throw error;
+        }
+    }
+    if (url.pathname === "/admin/media/stats" && request.method === "GET") {
+        return json(await store.getStats(), 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (url.pathname === "/admin/media" && request.method === "GET") {
+        const limitValue = Number(url.searchParams.get("limit") || 25);
+        const sort = url.searchParams.get("sort") || "uploaded";
+        if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 50) {
+            return json({ error: "Die Seitengröße muss zwischen 1 und 50 liegen." }, 400, request, env);
+        }
+        const cursor = parseAdminMediaCursor(url.searchParams.get("cursor"));
+        const rows = await store.listMedia({
+            limit: limitValue,
+            sort,
+            cursor,
+            category: url.searchParams.get("source") || "",
+            provider: url.searchParams.get("provider") || "",
+            ownerUid: url.searchParams.get("uploader") || "",
+            search: url.searchParams.get("search") || "",
+            kind: url.searchParams.get("kind") || "",
+            from: url.searchParams.get("from") || "",
+            to: url.searchParams.get("to") || "",
+            status: url.searchParams.get("status") || "active"
+        });
+        const hasMore = rows.length > limitValue;
+        const items = rows.slice(0, limitValue);
+        const last = items.at(-1);
+        const nextCursor = hasMore && last ? JSON.stringify({
+            sort,
+            id: last.id,
+            value: sort === "size" ? last.fileSize : sort === "filename" ? last.originalFilename.toLowerCase() : last.createdAt
+        }) : null;
+        return json({ items, nextCursor }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+
+    const match = url.pathname.match(/^\/admin\/media\/([0-9a-f-]{36})(?:\/(references\/remove|preview|retry))?$/i);
+    if (!match) return json({ error: "Medieneintrag nicht gefunden." }, 404, request, env);
+    const [, id, action = "details"] = match;
+    if (!UUID_PATTERN.test(id)) return json({ error: "Ungültige Medien-ID." }, 400, request, env);
+    let media = await getFileMetadataById(env, id);
+    if (!media) media = await store.getMediaById(id);
+    if (!media) return json({ error: "Medieneintrag nicht gefunden." }, 404, request, env);
+    media.legacyPath ||= media.canonicalPath;
+    if (action === "details" && request.method === "GET") {
+        const references = await store.getReferences(media.legacyPath, 100);
+        const allReferences = await findMediaReferences(getPortalStore(env), media.legacyPath, 10001);
+        const deletionJob = await getMediaDeletionJob(env, media.legacyPath);
+        return json({
+            media: {
+                id: media.id,
+                storageProvider: media.storageProvider,
+                originalFilename: media.originalFilename,
+                mimeType: media.mimeType,
+                fileSize: media.fileSize,
+                ownerUid: media.ownerUid,
+                category: media.category,
+                canonicalPath: media.legacyPath,
+                createdAt: media.createdAt,
+                uploadDateKnown: media.uploadDateKnown !== false,
+                deletedAt: media.deletedAt,
+                referenceCount: allReferences.length,
+                deletionStatus: deletionJob?.status || (media.deletedAt ? "completed" : "active"),
+                deletionAttempts: deletionJob?.attempts || 0
+            },
+            references
+        }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (action === "preview" && request.method === "GET") {
+        if (media.deletedAt || await mediaDeletionBlocksAccess(env, media.legacyPath)) {
+            return json({ error: "Die Datei ist nicht verfügbar." }, 404, request, env);
+        }
+        await writeMediaAdminAudit(env, user, media, "preview", "issued");
+        const expires = String(Math.floor(Date.now() / 1000) + 300);
+        const previewPath = `/admin/media-preview/${media.id}`;
+        const signature = await mediaSignature(previewPath, expires, env);
+        return json({ url: `${url.origin}${previewPath}?expires=${expires}&signature=${signature}` }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (action === "references/remove" && request.method === "POST") {
+        let body;
+        try { body = await request.json(); } catch { return json({ error: "Ungültige JSON-Anfrage." }, 400, request, env); }
+        if (typeof body?.documentPath !== "string" || body.documentPath.length > 1500) {
+            return json({ error: "Ungültiger Medienverweis." }, 400, request, env);
+        }
+        const remainingReferences = await removeAdminMediaReference(env, user, media, body.documentPath, body.reason);
+        return json({ removed: true, remainingReferences }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (action === "retry" && request.method === "POST") {
+        const job = await getMediaDeletionJob(env, media.legacyPath);
+        if (!job || job.status !== "pending") return json({ error: "Für diese Datei gibt es keinen ausstehenden Löschauftrag." }, 404, request, env);
+        await writeMediaAdminAudit(env, user, media, "deletion_retried", "requested");
+        try {
+            const result = await processMediaDeletion(env, media.legacyPath, job.scope, user.payload.sub);
+            await writeMediaAdminAudit(env, user, media, "deletion_retried", result.physicalDeleted ? "completed" : "retained");
+            return json(result, 200, request, env, { "Cache-Control": "no-store" });
+        } catch (error) {
+            await recordMediaDeletionFailure(env, media.legacyPath, error).catch(() => {});
+            await writeMediaAdminAudit(env, user, media, "delete_failed", "retry_failed").catch(() => {});
+            throw error;
+        }
+    }
+    if (action === "details" && request.method === "DELETE") {
+        let body;
+        try { body = await request.json(); } catch { return json({ error: "Ungültige JSON-Anfrage." }, 400, request, env); }
+        if (body?.confirmGlobal !== true) return json({ error: "Die globale Löschung muss ausdrücklich bestätigt werden." }, 400, request, env);
+        const references = await findMediaReferences(getPortalStore(env), media.legacyPath, 10001);
+        await writeMediaAdminAudit(env, user, media, "delete_requested", "started", body.reason);
+        try {
+            const result = await processMediaDeletion(env, media.legacyPath, "global", user.payload.sub);
+            await writeMediaAdminAudit(env, user, media, "delete_completed", "completed", body.reason);
+            return json({ ...result, referencesAffected: references.length }, 200, request, env, { "Cache-Control": "no-store" });
+        } catch (error) {
+            await recordMediaDeletionFailure(env, media.legacyPath, error).catch(() => {});
+            await writeMediaAdminAudit(env, user, media, "delete_failed", "failed", body.reason).catch(() => {});
+            throw error;
+        }
+    }
+    return json({ error: "Aktion für diesen Medieneintrag nicht gefunden." }, 404, request, env);
+}
+
+function chatReportStore(env) {
+    return env.__CHAT_REPORT_STORE || createChatReportStore(env);
+}
+
+function adminChatReportView(report) {
+    return {
+        id: report.id,
+        roomLabel: report.roomId === "global" ? "Hütten-Hauptchat" :
+            report.roomId.startsWith("tag_") ? `Kanal: ${report.roomId.slice(4)}` : "Privater Chat",
+        reporterUid: report.reporterUid,
+        reason: report.reason,
+        status: report.status,
+        createdAt: report.createdAt,
+        updatedAt: report.updatedAt,
+        reviewedAt: report.reviewedAt,
+        reviewedBy: report.reviewedBy
+    };
+}
+
+function timestampToIso(value) {
+    if (typeof value === "string" && Number.isFinite(Date.parse(value))) return new Date(value).toISOString();
+    if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+    if (typeof value?.seconds === "number") return new Date(value.seconds * 1000 + (value.nanoseconds || 0) / 1_000_000).toISOString();
+    return null;
+}
+
+function chatAttachmentPath(value, origin) {
+    if (typeof value !== "string") return null;
+    try {
+        const parsed = new URL(value);
+        return parsed.origin === origin && /^\/(?:photo|media)\/chat\/[A-Za-z0-9-]+(?:\.(?:jpg|png|webp|gif|avif))?$/i.test(parsed.pathname)
+            ? parsed.pathname
+            : null;
+    } catch {
+        return null;
+    }
+}
+
+async function adminChatAttachment(value, fallbackName, env, url) {
+    const path = chatAttachmentPath(value, url.origin);
+    if (!path) return { filename: fallbackName || "Chat-Anhang", mimeType: "application/octet-stream", unavailable: true };
+    const metadata = await getFileMetadata(env, path);
+    if (!metadata || metadata.deletedAt || await mediaDeletionBlocksAccess(env, path)) {
+        return { filename: fallbackName || "Chat-Anhang", mimeType: metadata?.mimeType || "application/octet-stream", unavailable: true };
+    }
+    const expires = String(Math.floor(Date.now() / 1000) + 300);
+    const previewPath = `/admin/media-preview/${metadata.id}`;
+    const signature = await mediaSignature(previewPath, expires, env);
+    return {
+        filename: metadata.originalFilename || fallbackName || "Chat-Anhang",
+        mimeType: metadata.mimeType || "application/octet-stream",
+        fileSize: metadata.fileSize,
+        previewUrl: `${url.origin}${previewPath}?expires=${expires}&signature=${signature}`
+    };
+}
+
+async function mapAdminChatMessage(document, env, url) {
+    const data = document.data || {};
+    const attachments = [];
+    const seenPaths = new Set();
+    for (const [field, fallbackName] of [["imageUrl", "Chatbild"], ["mediaUrl", data.mediaName || "Chat-Anhang"]]) {
+        if (typeof data[field] !== "string" || !data[field]) continue;
+        const path = chatAttachmentPath(data[field], url.origin);
+        if (path && seenPaths.has(path)) continue;
+        if (path) seenPaths.add(path);
+        attachments.push(await adminChatAttachment(data[field], fallbackName, env, url));
+    }
+    return {
+        id: document.id,
+        senderUid: typeof data.senderUid === "string" ? data.senderUid : "",
+        senderName: typeof data.senderName === "string" ? data.senderName : "",
+        senderEmail: typeof data.senderEmail === "string" ? data.senderEmail : "",
+        text: typeof data.text === "string" ? data.text : "",
+        createdAt: timestampToIso(data.createdAt) || timestampToIso(data.timestamp),
+        attachments
+    };
+}
+
+async function handleChatReports(request, env, authenticatedUser, url) {
+    const uid = authenticatedUser.payload?.sub;
+    if (!uid) return json({ error: "Authentifizierung fehlgeschlagen." }, 401, request, env);
+    const reports = chatReportStore(env);
+
+    if (url.pathname === "/chat-reports" && request.method === "POST") {
+        let body;
+        try { body = await request.json(); } catch { return json({ error: "Ungültige JSON-Anfrage." }, 400, request, env); }
+        if (typeof body?.roomId !== "string" || body.roomId.length > 512 ||
+            (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000))) {
+            return json({ error: "Ungültige Chatmeldung." }, 400, request, env);
+        }
+        const requester = { uid, payload: authenticatedUser.payload };
+        if (!(await canUserAccessChatRoom(getPortalStore(env), body.roomId, requester))) {
+            return json({ error: "Du hast keinen Zugriff auf diesen Chat." }, 403, request, env);
+        }
+        const report = await reports.createReport({
+            id: crypto.randomUUID(),
+            roomId: body.roomId,
+            reporterUid: uid,
+            reason: body.reason || ""
+        });
+        return json({ report: { id: report.id, status: report.status, createdAt: report.createdAt } }, 201, request, env, { "Cache-Control": "no-store" });
+    }
+
+    if (!url.pathname.startsWith("/admin/chat-reports")) {
+        return json({ error: "Chatmeldung nicht gefunden." }, 404, request, env);
+    }
+    if (!(await isAdminFromPortal(uid, env))) {
+        return json({ error: "Nur Administratoren dürfen Chatmeldungen einsehen." }, 403, request, env);
+    }
+
+    if (url.pathname === "/admin/chat-reports" && request.method === "GET") {
+        const limitValue = Number(url.searchParams.get("limit") || 25);
+        const offset = Number(url.searchParams.get("offset") || 0);
+        const status = url.searchParams.get("status") || "open";
+        const page = await reports.listReports({ limit: Math.min(limitValue, 50), offset, status });
+        return json({ items: page.map(adminChatReportView) }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+
+    const match = url.pathname.match(/^\/admin\/chat-reports\/([0-9a-f-]{36})(?:\/(review))?$/i);
+    if (!match || !UUID_PATTERN.test(match[1])) return json({ error: "Chatmeldung nicht gefunden." }, 404, request, env);
+    const [, reportId, action] = match;
+    const report = await reports.getReport(reportId);
+    if (!report) return json({ error: "Chatmeldung nicht gefunden." }, 404, request, env);
+    if (action === "review" && request.method === "POST") {
+        const updated = await reports.markReviewed(reportId, uid);
+        await reports.recordAudit({ id: crypto.randomUUID(), adminUid: uid, reportId, action: "report_reviewed" });
+        return json({ report: adminChatReportView(updated) }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (!action && request.method === "DELETE") {
+        if (report.status !== "reviewed") {
+            return json({ error: "Nur bereits geprüfte Chatmeldungen können gelöscht werden." }, 409, request, env);
+        }
+        const deleted = await reports.deleteReport(reportId, uid, crypto.randomUUID());
+        if (!deleted) return json({ error: "Die Meldung wurde parallel geändert oder bereits gelöscht." }, 409, request, env);
+        return json({ deleted: true }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (action || request.method !== "GET") return json({ error: "Aktion für diese Chatmeldung nicht gefunden." }, 404, request, env);
+
+    const limitValue = Number(url.searchParams.get("limit") || 50);
+    if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 100) {
+        return json({ error: "Die Seitengröße muss zwischen 1 und 100 liegen." }, 400, request, env);
+    }
+    let cursor = null;
+    const encodedCursor = url.searchParams.get("cursor");
+    if (encodedCursor) {
+        if (encodedCursor.length > 1024) return json({ error: "Ungültiger Nachrichten-Cursor." }, 400, request, env);
+        try {
+            const parsed = JSON.parse(encodedCursor);
+            if (!parsed || typeof parsed.id !== "string" || typeof parsed.createdAt !== "string") throw new Error();
+            cursor = { id: parsed.id, createdAt: parsed.createdAt };
+        } catch {
+            return json({ error: "Ungültiger Nachrichten-Cursor." }, 400, request, env);
+        }
+    }
+    const messageDocuments = await getPortalStore(env).queryChatMessages(report.roomId, { limit: limitValue + 1, cursor });
+    const hasMore = messageDocuments.length > limitValue;
+    const page = messageDocuments.slice(0, limitValue);
+    const last = page.at(-1);
+    const nextCursor = hasMore && last ? JSON.stringify({
+        id: last.id,
+        createdAt: timestampToIso(last.data?.createdAt) || timestampToIso(last.data?.timestamp) || "1970-01-01T00:00:00.000Z"
+    }) : null;
+    await reports.recordAudit({ id: crypto.randomUUID(), adminUid: uid, reportId, action: "report_opened" });
+    return json({
+        report: adminChatReportView(report),
+        messages: await Promise.all(page.map(document => mapAdminChatMessage(document, env, url))),
+        nextCursor
+    }, 200, request, env, { "Cache-Control": "no-store" });
+}
+
+function contentReportStore(env) {
+    return env.__CONTENT_REPORT_STORE || createContentReportStore(env);
+}
+
+function contentReportSnapshot(targetType, data, parentData = null) {
+    const text = value => typeof value === "string" ? value.slice(0, 5000) : "";
+    if (targetType === "blog_post") {
+        return {
+            title: text(data.title),
+            author: text(data.author),
+            content: text(data.content),
+            createdAt: timestampToIso(data.createdAt)
+        };
+    }
+    if (targetType === "blog_comment") {
+        return {
+            title: text(parentData?.title),
+            authorUid: text(data.userId),
+            content: text(data.text),
+            createdAt: timestampToIso(data.createdAt)
+        };
+    }
+    return {
+        caption: text(data.caption),
+        eventName: text(data.eventName),
+        mediaName: text(data.mediaName),
+        mediaType: text(data.mediaType),
+        uploaderUid: text(data.uploadedBy),
+        uploaderName: text(data.uploadedByName),
+        createdAt: timestampToIso(data.createdAt)
+    };
+}
+
+function adminContentReportView(report, includeSnapshot = false) {
+    return {
+        id: report.id,
+        targetType: report.targetType,
+        targetLabel: report.targetLabel,
+        reporterUid: report.reporterUid,
+        reason: report.reason,
+        status: report.status,
+        createdAt: report.createdAt,
+        reviewedAt: report.reviewedAt,
+        reviewedBy: report.reviewedBy,
+        ...(includeSnapshot ? { snapshot: report.snapshot } : {})
+    };
+}
+
+function safeReportEmailText(value, maxLength) {
+    return String(value || "")
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .slice(0, maxLength);
+}
+
+async function notifyContentReportAdmins(report, env) {
+    try {
+        const admins = await getAdminUsers(env);
+        const recipients = admins
+            .filter(admin => admin.email && admin.notificationPreferences?.emailEnabled !== false &&
+                admin.notificationPreferences?.contentReports !== false)
+            .map(admin => ({ email: admin.email, name: admin.name || "" }));
+        if (!recipients.length) return false;
+        const targetLabel = safeReportEmailText(report.targetLabel || "Portal-Inhalt", 120);
+        const reason = safeReportEmailText(report.reason || "Kein Grund angegeben", 1000);
+        return await archiveEmail(
+            "Benachrichtigung",
+            recipients,
+            "Neue Meldung im HüttenPortal",
+            `Ein ${targetLabel} wurde zur Prüfung gemeldet.\nMeldungsgrund: ${reason}\nÖffne im Admin-Panel den Bereich „Meldungen“.`,
+            { notificationType: "contentReports", reportId: report.id },
+            env
+        );
+    } catch (error) {
+        console.warn("E-Mail-Archiv für Inhaltsmeldung fehlgeschlagen:", error);
+        return false;
+    }
+}
+
+async function handleContentReports(request, env, authenticatedUser, url) {
+    const uid = authenticatedUser.payload?.sub;
+    if (!uid) return json({ error: "Authentifizierung fehlgeschlagen." }, 401, request, env);
+    const reports = contentReportStore(env);
+
+    if (url.pathname === "/content-reports" && request.method === "POST") {
+        let body;
+        try { body = await request.json(); } catch { return json({ error: "Ungültige JSON-Anfrage." }, 400, request, env); }
+        if (!body || !["blog_post", "blog_comment", "gallery_photo"].includes(body.targetType) ||
+            typeof body.targetId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(body.targetId) ||
+            (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000))) {
+            return json({ error: "Ungültiges Meldeziel oder Meldungsgrund." }, 400, request, env);
+        }
+        const portal = getPortalStore(env);
+        let targetPath;
+        let targetLabel;
+        let snapshot;
+        if (body.targetType === "blog_post") {
+            const document = await portal.get(`blogs/${body.targetId}`);
+            if (!document) return json({ error: "Der Blogbeitrag wurde nicht gefunden." }, 404, request, env);
+            targetPath = document.path;
+            targetLabel = `Blogbeitrag: ${String(document.data.title || "Ohne Titel").slice(0, 90)}`;
+            snapshot = contentReportSnapshot(body.targetType, document.data);
+        } else if (body.targetType === "blog_comment") {
+            if (typeof body.parentId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(body.parentId)) {
+                return json({ error: "Der Blogbeitrag zum Kommentar fehlt." }, 400, request, env);
+            }
+            const [parent, comment] = await Promise.all([
+                portal.get(`blogs/${body.parentId}`),
+                portal.get(`blogs/${body.parentId}/comments/${body.targetId}`)
+            ]);
+            if (!parent || !comment) return json({ error: "Der Kommentar wurde nicht gefunden." }, 404, request, env);
+            targetPath = comment.path;
+            targetLabel = `Blog-Kommentar zu: ${String(parent.data.title || "Ohne Titel").slice(0, 90)}`;
+            snapshot = contentReportSnapshot(body.targetType, comment.data, parent.data);
+        } else {
+            const document = await portal.get(`galleryPhotos/${body.targetId}`);
+            if (!document || document.data.uploadStatus !== "ready") {
+                return json({ error: "Das veröffentlichte Galerie-Medium wurde nicht gefunden." }, 404, request, env);
+            }
+            targetPath = document.path;
+            targetLabel = `Galerie: ${String(document.data.caption || document.data.eventName || document.data.mediaName || "Medium").slice(0, 100)}`;
+            snapshot = contentReportSnapshot(body.targetType, document.data);
+        }
+        const report = await reports.createReport({
+            id: crypto.randomUUID(),
+            targetType: body.targetType,
+            targetId: body.targetId,
+            parentId: body.targetType === "blog_comment" ? body.parentId : "",
+            targetPath,
+            targetLabel,
+            snapshot,
+            reporterUid: uid,
+            reason: body.reason || ""
+        });
+        const notificationQueued = await notifyContentReportAdmins(report, env);
+        return json({ report: { id: report.id, status: report.status, createdAt: report.createdAt }, notificationQueued }, 201, request, env, { "Cache-Control": "no-store" });
+    }
+
+    if (!url.pathname.startsWith("/admin/content-reports")) {
+        return json({ error: "Inhaltsmeldung nicht gefunden." }, 404, request, env);
+    }
+    if (!(await isAdminFromPortal(uid, env))) {
+        return json({ error: "Nur Administratoren dürfen Inhaltsmeldungen einsehen." }, 403, request, env);
+    }
+    if (url.pathname === "/admin/content-reports" && request.method === "GET") {
+        const limitValue = Number(url.searchParams.get("limit") || 25);
+        const offset = Number(url.searchParams.get("offset") || 0);
+        const status = url.searchParams.get("status") || "open";
+        if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 49 || !Number.isInteger(offset) || offset < 0 || offset > 100000) {
+            return json({ error: "Ungültige Seitengröße oder Seitenposition." }, 400, request, env);
+        }
+        const items = await reports.listReports({ limit: limitValue + 1, offset, status });
+        return json({ items: items.slice(0, limitValue).map(report => adminContentReportView(report)), hasMore: items.length > limitValue }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+
+    const match = url.pathname.match(/^\/admin\/content-reports\/([0-9a-f-]{36})(?:\/(review))?$/i);
+    if (!match) return json({ error: "Inhaltsmeldung nicht gefunden." }, 404, request, env);
+    const [, reportId, action] = match;
+    const report = await reports.getReport(reportId);
+    if (!report) return json({ error: "Inhaltsmeldung nicht gefunden." }, 404, request, env);
+    if (action === "review" && request.method === "POST") {
+        const updated = await reports.markReviewed(reportId, uid, crypto.randomUUID());
+        if (!updated) return json({ error: "Die Meldung wurde parallel geändert oder gelöscht." }, 409, request, env);
+        return json({ report: adminContentReportView(updated, true) }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (!action && request.method === "DELETE") {
+        if (report.status !== "reviewed") return json({ error: "Nur geprüfte Inhaltsmeldungen können gelöscht werden." }, 409, request, env);
+        const deleted = await reports.deleteReport(reportId, uid, crypto.randomUUID());
+        if (!deleted) return json({ error: "Die Meldung wurde parallel geändert oder gelöscht." }, 409, request, env);
+        return json({ deleted: true }, 200, request, env, { "Cache-Control": "no-store" });
+    }
+    if (action || request.method !== "GET") return json({ error: "Aktion für diese Inhaltsmeldung nicht gefunden." }, 404, request, env);
+    await reports.recordAudit({ id: crypto.randomUUID(), adminUid: uid, reportId, action: "report_opened" });
+    return json({ report: adminContentReportView(report, true) }, 200, request, env, { "Cache-Control": "no-store" });
+}
+
+async function serveAdminMediaPreview(request, env, url, mediaId) {
+    const expires = url.searchParams.get("expires") || "";
+    const signature = url.searchParams.get("signature") || "";
+    if (!(await isValidMediaSignature(url.pathname, expires, signature, env))) {
+        return json({ error: "Der Vorschau-Link ist ungültig oder abgelaufen." }, 403, request, env);
+    }
+    let metadata = await getFileMetadataById(env, mediaId);
+    let object;
+    let range = null;
+    if (metadata) {
+        if (metadata.deletedAt || await mediaDeletionBlocksAccess(env, metadata.legacyPath)) {
+            return json({ error: "Datei nicht gefunden." }, 404, request, env);
+        }
+        range = parseMediaRange(request.headers.get("Range"), metadata.fileSize);
+        if (range === false) return json({ error: "Ungültiger Bytebereich." }, 416, request, env, { "Content-Range": `bytes */${metadata.fileSize}` });
+        object = await getFile(env, { provider: metadata.storageProvider, key: metadata.objectKey, range });
+    } else {
+        const store = createAdminMediaStore(env);
+        const legacy = await store.getMediaById(mediaId);
+        if (!legacy?.isLegacy || legacy.deletedAt || await mediaDeletionBlocksAccess(env, legacy.canonicalPath)) {
+            return json({ error: "Datei nicht gefunden." }, 404, request, env);
+        }
+        const source = await store.getLegacyMediaSource(mediaId);
+        if (!source) return json({ error: "Datei nicht gefunden." }, 404, request, env);
+        object = await readLegacyMedia(source, env);
+        metadata = {
+            legacyPath: legacy.canonicalPath,
+            originalFilename: legacy.originalFilename,
+            mimeType: legacy.mimeType,
+            fileSize: legacy.fileSize
+        };
+    }
+    if (!object) {
+        return json({ error: "Datei nicht gefunden." }, 404, request, env);
+    }
+    const contentType = metadata.mimeType || object.contentType || "application/octet-stream";
+    const canInline = /^(?:image\/(?:jpeg|png|webp|gif|avif)|video\/(?:mp4|webm|quicktime)|application\/pdf)$/i.test(contentType);
+    const headers = new Headers(corsHeaders(request, env));
+    headers.set("Content-Type", contentType);
+    headers.set("Content-Disposition", `${canInline ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(metadata.originalFilename)}`);
+    headers.set("Cache-Control", "private, no-store, max-age=0");
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    headers.set("Accept-Ranges", "bytes");
+    headers.set("Content-Length", String(range ? range.end - range.start + 1 : metadata.fileSize));
+    if (range) headers.set("Content-Range", `bytes ${range.start}-${range.end}/${metadata.fileSize}`);
+    if (object.etag) headers.set("ETag", object.etag);
+    return new Response(objectResponseBody(object.body), { status: range ? 206 : 200, headers });
+}
+
 export default {
+    async scheduled(_controller, env, context) {
+        const tasks = [retryPendingMediaDeletions(env)];
+        if (env.DATABASE_URL) {
+            tasks.push(createWorkerRateLimitStore(env).purgeExpired());
+        }
+        const cleanupTask = Promise.allSettled(tasks);
+        if (context?.waitUntil) context.waitUntil(cleanupTask);
+        else await cleanupTask;
+    },
     async fetch(request, env) {
         if (request.method === "OPTIONS") {
-            return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+            if (!isOriginAllowed(request, env)) {
+                return json({ error: "Origin nicht erlaubt" }, 403, request, env);
+            }
+            const requestedMethod = request.headers.get("Access-Control-Request-Method")?.trim().toUpperCase();
+            if (requestedMethod && !CORS_METHODS.has(requestedMethod)) {
+                return json({ error: "CORS-Methode nicht erlaubt" }, 403, request, env);
+            }
+            const requestedHeaders = (request.headers.get("Access-Control-Request-Headers") || "")
+                .split(",")
+                .map(header => header.trim().toLowerCase())
+                .filter(Boolean);
+            if (requestedHeaders.some(header => !CORS_HEADERS.has(header))) {
+                return json({ error: "CORS-Header nicht erlaubt" }, 403, request, env);
+            }
+            return new Response(null, {
+                status: 204,
+                headers: { ...corsHeaders(request, env), "Cache-Control": "no-store" }
+            });
         }
 
         const url = new URL(request.url);
-        if (url.pathname === "/calendar-feed" && request.method === "GET") {
-            return await serveCalendarFeed(url, env);
-        }
-
         if (!isOriginAllowed(request, env)) {
             return json({ error: "Origin nicht erlaubt" }, 403, request, env);
+        }
+        if (url.pathname === "/calendar-feed" && request.method === "GET") {
+            const rateLimitResponse = await applyWorkerRateLimit(request, env);
+            if (rateLimitResponse) return rateLimitResponse;
+            return await serveCalendarFeed(url, env);
         }
 
         if (url.pathname === "/" && request.method === "GET") {
@@ -2947,12 +3762,29 @@ export default {
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
-        if (photoRoute
-            ? !["GET", "DELETE"].includes(request.method)
-            : mediaRoute
-                ? !["GET", "DELETE"].includes(request.method)
-                : (!["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) || request.method !== "POST")) {
+        const adminMediaRoute = url.pathname === "/admin/media" || url.pathname.startsWith("/admin/media/");
+        const chatReportsRoute = url.pathname === "/chat-reports" || url.pathname === "/admin/chat-reports" || url.pathname.startsWith("/admin/chat-reports/");
+        const contentReportsRoute = url.pathname === "/content-reports" || url.pathname === "/admin/content-reports" || url.pathname.startsWith("/admin/content-reports/");
+        const adminMediaPreviewRoute = /^\/admin\/media-preview\/[0-9a-f-]{36}$/i.test(url.pathname);
+        const allowedRoute = contentReportsRoute
+            ? (url.pathname === "/content-reports" ? request.method === "POST" : ["GET", "POST", "DELETE"].includes(request.method))
+            : chatReportsRoute
+            ? (url.pathname === "/chat-reports" ? request.method === "POST" : ["GET", "POST", "DELETE"].includes(request.method))
+            : adminMediaRoute
+            ? ["GET", "POST", "DELETE"].includes(request.method)
+            : adminMediaPreviewRoute
+                ? request.method === "GET"
+                : photoRoute || mediaRoute
+                    ? ["GET", "DELETE"].includes(request.method)
+                    : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
+        if (!allowedRoute) {
             return json({ error: "Not found" }, 404, request, env);
+        }
+
+        if (url.pathname === "/event-request" || url.pathname === "/recaptcha/verify-registration" ||
+            (adminMediaPreviewRoute && request.method === "GET") || (mediaRoute && request.method === "GET")) {
+            const rateLimitResponse = await applyWorkerRateLimit(request, env);
+            if (rateLimitResponse) return rateLimitResponse;
         }
 
         if (url.pathname === "/event-request") {
@@ -2968,6 +3800,15 @@ export default {
                 return json(await verifyRegistrationRecaptcha(request, env), 200, request, env);
             } catch (error) {
                 return json({ error: error.message || "Die Sicherheitsprüfung konnte nicht abgeschlossen werden" }, error.statusCode || 400, request, env);
+            }
+        }
+
+        const adminPreviewMatch = url.pathname.match(/^\/admin\/media-preview\/([0-9a-f-]{36})$/i);
+        if (adminPreviewMatch && request.method === "GET") {
+            try {
+                return await serveAdminMediaPreview(request, env, url, adminPreviewMatch[1]);
+            } catch (error) {
+                return json({ error: error.message || "Datei konnte nicht in der Vorschau geöffnet werden." }, error.statusCode || 502, request, env);
             }
         }
 
@@ -2989,11 +3830,59 @@ export default {
         try {
             user = await authenticate(request, env);
         } catch {
+            const rateLimitResponse = await applyWorkerRateLimit(request, env, null, "authFailures");
+            if (rateLimitResponse) return rateLimitResponse;
             return json({ error: "Authentifizierung fehlgeschlagen" }, 401, request, env);
+        }
+
+        const rateLimitResponse = await applyWorkerRateLimit(request, env, user.payload.sub);
+        if (rateLimitResponse) return rateLimitResponse;
+
+        let memberProfile;
+        try {
+            memberProfile = await getPortalStore(env).get(`users/${user.payload.sub}`);
+        } catch {
+            return json({
+                error: "Portal-Mitgliedschaft konnte vorübergehend nicht geprüft werden.",
+                code: "PORTAL_MEMBERSHIP_UNAVAILABLE"
+            }, 503, request, env, { "Cache-Control": "no-store" });
+        }
+        if (!memberProfile || !["user", "member", "admin"].includes(memberProfile.data?.role)) {
+            return json({
+                error: "Dieses Konto ist nicht für das HüttenPortal freigeschaltet.",
+                code: "PORTAL_MEMBERSHIP_REQUIRED"
+            }, 403, request, env, { "Cache-Control": "no-store" });
         }
 
         if (url.pathname === "/database") {
             return await handlePortalDatabase(request, env, user);
+        }
+
+        if (chatReportsRoute) {
+            try {
+                return await handleChatReports(request, env, user, url);
+            } catch (error) {
+                const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);
+                return json({ error: error.message || "Chatmeldung konnte nicht verarbeitet werden." }, status, request, env);
+            }
+        }
+
+        if (contentReportsRoute) {
+            try {
+                return await handleContentReports(request, env, user, url);
+            } catch (error) {
+                const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);
+                return json({ error: error.message || "Inhaltsmeldung konnte nicht verarbeitet werden." }, status, request, env);
+            }
+        }
+
+        if (adminMediaRoute) {
+            try {
+                return await handleAdminMedia(request, env, user, url);
+            } catch (error) {
+                const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);
+                return json({ error: error.message || "Medienverwaltung konnte nicht verarbeitet werden." }, status, request, env);
+            }
         }
 
         if (url.pathname === "/ai/achievement-art") {
@@ -3019,7 +3908,7 @@ export default {
                     ? await servePrivatePhoto(request, env, user, imagePath, url.searchParams.get("contextPath") || "")
                     : await deletePrivatePhoto(request, env, user, imagePath);
             } catch (error) {
-                const status = error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 400;
+                const status = error.statusCode || (error.message?.includes("GITHUB_PHOTOS_TOKEN") ? 500 : 502);
                 return json({ error: error.message || "Privates Bild konnte nicht verarbeitet werden" }, status, request, env);
             }
         }
@@ -3027,9 +3916,9 @@ export default {
         if (mediaRoute && request.method === "DELETE") {
             try {
                 const path = privateMediaPath(url.pathname);
-                return await deletePrivateMedia(request, env, user, path, url);
+                return await deletePrivateMedia(request, env, user, path);
             } catch (error) {
-                return json({ error: error.message || "Private Datei konnte nicht gelöscht werden" }, 502, request, env);
+                return json({ error: error.message || "Private Datei konnte nicht gelöscht werden" }, error.statusCode || 502, request, env);
             }
         }
 
@@ -3064,6 +3953,9 @@ export default {
                     return json({ error: "Datei ist nicht freigegeben" }, 404, request, env);
                 }
                 let mediaExists = false;
+                if (await mediaDeletionBlocksAccess(env, `/media/${path}`)) {
+                    return json({ error: "Datei nicht gefunden" }, 404, request, env);
+                }
                 if (isMediaStorageEnabled(env)) {
                     const metadata = await getFileMetadata(env, `/media/${path}`);
                     if (metadata?.deletedAt) return json({ error: "Datei nicht gefunden" }, 404, request, env);

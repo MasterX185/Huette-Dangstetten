@@ -37,7 +37,7 @@ test("migration dry run inventories a file without writing it", async () => {
     const env = migrationEnvironment();
     const result = await migrateMediaBatch({ env, items: [item], readLegacyFile: async () => ({ body: image }) });
     assert.equal(result.results[0].status, "ready");
-    assert.equal(result.results[0].storageProvider, "neon");
+    assert.equal(result.results[0].storageProvider, "b2");
     assert.equal(env.objects.size, 0);
     assert.equal(env.rows.size, 0);
 });
@@ -83,7 +83,7 @@ test("migration does not record metadata when the source size or target checksum
     assert.equal(env.rows.size, 0);
 
     const mismatchEnv = migrationEnvironment();
-    mismatchEnv.__MEDIA_STORAGE_BACKENDS.neon.getFile = async () => ({ body: new TextEncoder().encode("wrong bytes") });
+    mismatchEnv.__MEDIA_STORAGE_BACKENDS.b2.getFile = async () => ({ body: new TextEncoder().encode("wrong bytes") });
     const mismatch = await migrateMediaBatch({
         env: mismatchEnv, items: [item], dryRun: false, readLegacyFile: async () => ({ body: image })
     });

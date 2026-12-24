@@ -17,7 +17,7 @@ try {
 } catch (error) {
     console.warn('Firebase Messaging ist in diesem Service-Worker nicht verfügbar:', error);
 }
-const APP_SHELL_CACHE = 'huettenportal-shell-v6.2.1';
+const APP_SHELL_CACHE = 'huettenportal-shell-v6.2.3';
 
 function getScopedUrl(path) {
     try {
@@ -60,7 +60,10 @@ self.addEventListener('fetch', event => {
         const cache = await caches.open(APP_SHELL_CACHE);
         const cached = await cache.match(request);
         try {
-            const response = await fetch(request);
+            const networkRequest = request.mode === 'navigate'
+                ? new Request(request, { cache: 'no-cache' })
+                : request;
+            const response = await fetch(networkRequest);
             if (response.ok) await cache.put(request, response.clone());
             return response;
         } catch {

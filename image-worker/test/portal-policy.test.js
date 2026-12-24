@@ -29,6 +29,27 @@ test("allows authenticated profile reads and denies private admin collections", 
     assert.equal(await canReadPortalDocument(store, "cashGuests/guest_1", { data: {} }, admin), true);
 });
 
+test("only admins can provision a new portal profile and new profiles cannot grant admin roles", async () => {
+    const store = createStore({ "users/admin-1": { role: "admin" } });
+    const profile = { name: "Neues Mitglied", email: "member@example.com", role: "user", tags: [] };
+
+    await authorizePortalWrite(store, admin, {
+        type: "create",
+        path: "users/member-2",
+        data: profile
+    }, null);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "create",
+        path: "users/member-3",
+        data: profile
+    }, null), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, admin, {
+        type: "create",
+        path: "users/member-4",
+        data: { ...profile, role: "admin" }
+    }, null), /Berechtigung/);
+});
+
 test("allows admins to rename and delete cash guest profiles while retaining booking history", async () => {
     const guestId = "guest_12345678-1234-1234-1234-123456789abc";
     const guest = {
@@ -130,6 +151,57 @@ test("allows members to change safe fields on their own profiles only", async ()
     }, { data: { name: "other" } }), /Berechtigung/);
 });
 
+test("members may save only validated social links on their own profile", async () => {
+    const store = createStore({
+        "users/admin-1": { role: "admin" },
+        "users/member-1": { role: "user", socialLinks: {} },
+        "users/other-user": { role: "user", socialLinks: {} }
+    });
+    const before = { data: { role: "user", socialLinks: {} } };
+
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", socialLinks: { instagram: "https://www.instagram.com/huette/", website: "" } }
+    }, before);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", socialLinks: { instagram: "javascript:alert(1)" } }
+    }, before), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/other-user",
+        data: { role: "user", socialLinks: { instagram: "https://instagram.com/member" } }
+    }, { data: { role: "user", socialLinks: {} } }), /Berechtigung/);
+});
+
+test("hut social links are member-readable but admin-writable and validated server-side", async () => {
+    const store = createStore({
+        "users/admin-1": { role: "admin" },
+        "users/member-1": { role: "user" },
+        "appConfig/hutSocialLinks": { links: { youtube: "https://youtu.be/example" } }
+    });
+    const document = { data: { links: { youtube: "https://youtu.be/example" } } };
+
+    assert.equal(await canReadPortalDocument(store, "appConfig/hutSocialLinks", document, member), true);
+    await authorizePortalWrite(store, admin, {
+        type: "set",
+        path: "appConfig/hutSocialLinks",
+        data: { links: { instagram: "https://instagram.com/huette", website: "https://huette.example.org" } }
+    }, document);
+    await assert.rejects(() => authorizePortalWrite(store, admin, {
+        type: "set",
+        path: "appConfig/hutSocialLinks",
+        data: { links: { instagram: "https://evil.example/impersonation" } }
+    }, document), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "set",
+        path: "appConfig/hutSocialLinks",
+        data: { links: { instagram: "https://instagram.com/attacker" } }
+    }, document), /Berechtigung/);
+});
+
 test("allows database-context consent changes only on the signed-in member's own profile", async () => {
     const store = createStore({ "users/member-1": { role: "user" } });
     await authorizePortalWrite(store, member, {
@@ -147,6 +219,17 @@ test("allows database-context consent changes only on the signed-in member's own
         path: "users/other-user",
         data: { role: "user", assistantPortalContextEnabled: true }
     }, { data: { role: "user", assistantPortalContextEnabled: false } }), /Berechtigung/);
+});
+
+test("allows saved Glass and platform themes including Liquid Glass", async () => {
+    const store = createStore({ "users/member-1": { role: "user" } });
+    for (const design of ["glass", "nothingos", "oneui", "ios", "liquidglass"]) {
+        await authorizePortalWrite(store, member, {
+            type: "update",
+            path: "users/member-1",
+            data: { role: "user", design }
+        }, { data: { role: "user", design: "forest" } });
+    }
 });
 
 test("allows validated customizable avatars on a member's own profile", async () => {
@@ -272,27 +355,27 @@ test("allows announcement updates when exported timestamps normalize to UTC", as
     }, before);
 });
 
-test("requires a registration voucher to be created with a new user profile", async () => {
-    const store = createStore();
-    const userWrite = {
+test("only administrators can provision member profiles; a signup voucher is not membership approval", async () => {
+    const store = createStore({ "users/admin-1": { role: "admin" } });
+    const memberWrite = {
         type: "set",
-        path: "users/member-1",
-        data: { role: "user", tags: [], design: "forest" }
+        path: "users/new-member",
+        data: { name: "Neues Mitglied", email: "new@example.com", role: "user", tags: [] }
     };
     const voucherWrite = {
         type: "set",
-        path: "registrationVouchers/member-1",
+        path: "registrationVouchers/new-member",
         data: {
-            userId: "member-1",
+            userId: "new-member",
             promoType: "signupBuyTenGetOne",
             status: "available",
             createdAt: "2026-01-01T00:00:00.000Z"
         }
     };
 
-    await assert.rejects(() => authorizePortalWrite(store, member, userWrite, null, [userWrite]), /Berechtigung/);
-    await authorizePortalWrite(store, member, userWrite, null, [userWrite, voucherWrite]);
-    await authorizePortalWrite(store, member, voucherWrite, null, [userWrite, voucherWrite]);
+    await assert.rejects(() => authorizePortalWrite(store, member, memberWrite, null, [memberWrite, voucherWrite]), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, voucherWrite, null, [memberWrite, voucherWrite]), /Berechtigung/);
+    await authorizePortalWrite(store, admin, memberWrite, null, [memberWrite]);
 });
 
 test("validates drink ledger entries against the current catalog and invitation", async () => {
@@ -447,4 +530,28 @@ test("validates support ticket creation, replies, and admin-only status changes"
         data: { ...ticket, status: "closed", updatedAt: commitTime }
     };
     await authorizePortalWrite(store, admin, closeTicket, { data: ticket }, [closeTicket]);
+});
+
+test("allows only admins to delete support tickets and their messages", async () => {
+    const ticket = { ownerUid: member.uid, status: "closed" };
+    const message = { ownerUid: member.uid, authorUid: member.uid, text: "Noch eine Information" };
+    const ticketPath = "supportTickets/ticket-1";
+    const messagePath = `${ticketPath}/messages/message-1`;
+    const store = createStore({
+        "users/member-1": { role: "user" },
+        "users/admin-1": { role: "admin" },
+        [ticketPath]: ticket,
+        [messagePath]: message
+    });
+
+    await authorizePortalWrite(store, admin, { type: "delete", path: ticketPath }, { data: ticket });
+    await authorizePortalWrite(store, admin, { type: "delete", path: messagePath }, { data: message });
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "delete",
+        path: ticketPath
+    }, { data: ticket }), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "delete",
+        path: messagePath
+    }, { data: message }), /Berechtigung/);
 });

@@ -15,6 +15,7 @@ import {
     getDoc,
     getDocs,
     getFirestore,
+    getSnapshotPollDelayMs,
     increment,
     orderBy,
     query,
@@ -31,6 +32,32 @@ import {
 } from "../../neon-firestore.mjs";
 
 const endpoint = "https://worker.example/database";
+
+test("scales snapshot polling with active listeners and honors Retry-After", () => {
+    assert.equal(getSnapshotPollDelayMs(1), 5000);
+    assert.equal(getSnapshotPollDelayMs(10), 5000);
+    assert.equal(getSnapshotPollDelayMs(15), 7500);
+    assert.equal(getSnapshotPollDelayMs(50), 25000);
+    assert.equal(getSnapshotPollDelayMs(50, 60000), 60000);
+});
+
+test("preserves Retry-After on rate-limited database reads", async () => {
+    const restoreFetch = replaceFetch(async () => new Response(JSON.stringify({ error: "Zu viele Anfragen" }), {
+        status: 429,
+        headers: { "Retry-After": "17" }
+    }));
+
+    try {
+        const db = makeFirestore("retry-after-user");
+        await assert.rejects(() => getDocs(collection(db, "announcements")), error => {
+            assert.equal(error.status, 429);
+            assert.equal(error.retryAfterMs, 17000);
+            return true;
+        });
+    } finally {
+        restoreFetch();
+    }
+});
 
 function makeFirestore(uid = "test-user") {
     return getFirestore({}, { currentUser: { uid, getIdToken: async () => "firebase-id-token" } }, endpoint);

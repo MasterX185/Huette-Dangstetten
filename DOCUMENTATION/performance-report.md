@@ -49,7 +49,7 @@ Die FCP/LCP-Einzelwerte schwanken und verbesserten sich nicht in jedem Profil; s
 - Kein angemeldeter Browser-/Android-Smoke-Test für CAPTCHA-Registrierung, Admin-Karte/Datumsauswahl, Echtzeit-Chat, Kalender und responsive Ansichten; die UI-/Flowkorrekturen sind automatisiert bzw. codebasiert geprüft, nicht auf realen Geräten visuell abgenommen.
 - Kein Lighthouse-Score, kein INP, keine realen Produktions-CDN-/Cache-Header und kein Zugriff auf Firebase Usage, Neon `pg_stat_statements` oder Cloudflare Analytics. Die Transferwerte sind einzelne lokale Laborläufe.
 - Blog-Listener ohne Limit, Media-Link-Signing, Galerie-Originalgrößen und Produktions-Worker-/Datenbanklast bleiben Beobachtungspunkte; Änderungen wurden mangels Volumenmessung und wegen Realtime-/Download-Risiken bewusst zurückgestellt.
-- `app.js` bleibt ein großer gemeinsamer Funktionsgraph; die dünnen `src/tabs/`-Adapter splitten Fachlogik weiterhin nicht. Eine größere Migration braucht eine eigene, flowweise Regressionsteststrecke.
+- `app.js` bleibt ein großer gemeinsamer Funktionsgraph; die meisten `src/tabs/`-Einträge splitten Fachlogik weiterhin nicht. Help-Dokumente und Support-Tickets liegen inzwischen in separaten, lazy geladenen Modulen; Shell-Navigation und Kontextübergabe bleiben legacy-gebunden. Weitere Migrationen brauchen je Feature eine eigene, flowweise Regressionsteststrecke.
 - Buildhinweise: Google Services wurden für das Debug-Paket wie konfiguriert übersprungen; native Firebase-Funktionen brauchen die Registrierung von `de.huette.dangstetten.portal.debug`. Gradle meldet außerdem künftig inkompatible veraltete APIs ab Gradle 10.
 
 ## Empfehlungen

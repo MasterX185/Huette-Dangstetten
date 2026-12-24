@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { createTestRateLimitStore, TEST_RATE_LIMIT_HASH_SECRET } from "../rate-limit-test-helper.js";
 
 const endpoint = "https://worker.example/ai/achievement-art";
 const origin = "https://portal.example.com";
@@ -27,6 +28,8 @@ test("achievement artwork generation is admin-only and returns validated vector 
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
         GEMINI_API_KEY: "test-gemini-api-key",
+        __RATE_LIMIT_STORE: createTestRateLimitStore(),
+        RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET,
         __PORTAL_STORE: {
             async get(path) {
                 const uid = path.split("/").at(-1);

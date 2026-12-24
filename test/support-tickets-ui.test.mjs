@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+const helpFeature = await readFile(new URL('../src/tabs/help/index.js', import.meta.url), 'utf8');
 const moduleSource = await readFile(new URL('../src/tabs/help/support-tickets.mjs', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../style.css', import.meta.url), 'utf8');
 
@@ -24,7 +25,28 @@ test('uses private owner-filtered ticket queries and role-aware replies', () => 
     assert.match(moduleSource, /status: isAdmin \? "answered" : "open"/);
     assert.match(moduleSource, /status: "closed"/);
     assert.doesNotMatch(moduleSource, /\.innerHTML\s*=/);
-    assert.match(app, /void refreshSupportTickets\(\)/);
+    assert.doesNotMatch(app, /import\s*\{\s*initializeSupportTickets\s*\}\s*from/);
+    assert.match(helpFeature, /import\("\.\/support-tickets\.mjs"\)/);
+    assert.match(helpFeature, /context\.registerCleanup\(supportTickets\.destroy\)/);
+    assert.match(moduleSource, /addEventListener\("abort", destroy/);
+});
+
+test('offers admins a confirmed ticket deletion that also removes conversation messages', () => {
+    assert.match(moduleSource, /Ticket löschen/);
+    assert.match(moduleSource, /window\.confirm\(/);
+    assert.match(moduleSource, /supportTickets\/\$\{ticket\.id\}\/messages/);
+    assert.match(moduleSource, /batch\.delete\(message\.ref\)/);
+    assert.match(moduleSource, /deleteDoc\(doc\(db, `supportTickets\/\$\{ticket\.id\}`\)\)/);
+});
+
+test('offers support-ticket topics in email and push notification settings', () => {
+    assert.match(html, /id="notify-support-tickets"><span>Support-Tickets und Antworten/);
+    assert.match(html, /id="notify-push-support-tickets"><span>Support-Tickets und Antworten/);
+    assert.match(app, /supportTickets: true/);
+    assert.match(app, /supportTickets: 'notify-support-tickets'/);
+    assert.match(app, /supportTickets: 'notify-push-support-tickets'/);
+    assert.match(app, /'notify-support-tickets'/);
+    assert.match(app, /'notify-push-support-tickets'/);
 });
 
 test('opens the landingpage directly in the in-app browser instead of an overlay', () => {
@@ -45,4 +67,6 @@ test('styles ticket flows and landingpage for narrow screens and platform design
     for (const design of ['nothingos', 'oneui', 'ios']) {
         assert.ok(styles.includes(`:root[data-design="${design}"] .support-ticket-list-item`));
     }
+    assert.match(html, /value="liquidglass">Liquid Glass/);
+    assert.match(styles, /:root\[data-design="liquidglass"\][\s\S]*?backdrop-filter: blur\(24px\)/);
 });
