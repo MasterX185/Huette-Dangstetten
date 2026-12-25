@@ -4,6 +4,7 @@ import { getAccessibleChatRooms, getDMId } from '../src/tabs/chat/chat-rooms.js'
 import { createChatRepository } from '../src/tabs/chat/repositories/chat-repository.js';
 import { createChatService } from '../src/tabs/chat/services/chat-service.js';
 import { createChatPresenceService } from '../src/tabs/chat/services/chat-presence-service.js';
+import { createChatController } from '../src/tabs/chat/chat-controller.js';
 import { initializeChatEvents } from '../src/tabs/chat/events/chat-events.js';
 import { getChatProfileUid } from '../src/tabs/chat/ui/chat-view.js';
 
@@ -328,6 +329,55 @@ test('clicking a known chat identity opens that member profile', () => {
         assert.equal(openedUid, 'member-7');
         assert.equal(prevented, true);
     } finally {
+        globalThis.document = previousDocument;
+        globalThis.window = previousWindow;
+        if (previousElement === undefined) delete globalThis.Element;
+        else globalThis.Element = previousElement;
+    }
+});
+
+test('chat controller passes profile clicks to the application navigation', () => {
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    const previousElement = globalThis.Element;
+    class TestElement {
+        constructor() { this.dataset = { chatProfileUid: 'member-7' }; }
+        closest(selector) { return selector === '[data-chat-profile-uid]' ? this : null; }
+    }
+    const messages = {
+        listeners: new Map(),
+        addEventListener(type, listener) { this.listeners.set(type, listener); }
+    };
+    const root = { querySelector: selector => selector === '#chat-messages' ? messages : null };
+    globalThis.document = { addEventListener() {}, querySelector: () => null };
+    globalThis.window = { addEventListener() {} };
+    globalThis.Element = TestElement;
+    let openedUid = '';
+    let controller;
+    try {
+        const { firestore } = createFirestoreStub();
+        controller = createChatController({
+            auth: { currentUser: { uid: 'current-user', email: 'current@example.test' } },
+            db: {},
+            firestore,
+            root,
+            workerBaseUrl: 'https://worker.example',
+            fetchImpl: async () => ({ ok: true, json: async () => ({}) }),
+            presenceService: { subscribe: () => () => {} },
+            getProfile: () => ({ name: 'Current user' }),
+            getUsers: () => [{ id: 'member-7', name: 'Member' }],
+            getTags: () => [],
+            openMemberProfile: uid => { openedUid = uid; },
+            setMobileChatOpen: () => {}
+        });
+        initializeChatEvents({ root, controller, signal: new AbortController().signal });
+        messages.listeners.get('click')({
+            target: new TestElement(),
+            preventDefault() {}
+        });
+        assert.equal(openedUid, 'member-7');
+    } finally {
+        controller?.destroy();
         globalThis.document = previousDocument;
         globalThis.window = previousWindow;
         if (previousElement === undefined) delete globalThis.Element;

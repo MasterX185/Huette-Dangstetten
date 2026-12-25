@@ -9,7 +9,7 @@ crons = ["*/15 * * * *"]
 [vars]
 FIREBASE_PROJECT_ID = "huette-dangstetten-3a737"
 GOOGLE_CALENDAR_ID = "7dc9fda5be6aac89826d481300a61de4cb5ec39daedd6d188a42b2373deab67d@group.calendar.google.com"
-ALLOWED_ORIGIN = "https://masterx185.github.io,https://huette-dangstetten.vercel.app,https://localhost,http://localhost:63342,http://localhost:8000,http://localhost:4173,http://127.0.0.1:4173"
+ALLOWED_ORIGIN = "https://masterx185.github.io,https://huette-dangstetten.vercel.app,https://localhost,capacitor://localhost,http://localhost:63342,http://localhost:8000,http://localhost:4173,http://127.0.0.1:4173"
 RATE_LIMIT_DATABASE_PER_MINUTE = "600"
 GITHUB_PHOTOS_REPO = "MasterX185/huette-dangstetten-fotos"
 GITHUB_PHOTOS_BRANCH = "main"

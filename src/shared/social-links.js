@@ -63,6 +63,6 @@ export function renderSocialLinksMarkup(value, className = "member-social-links"
     }
     const entries = SOCIAL_PLATFORMS
         .filter(({ key }) => links[key])
-        .map(({ key, label }) => `<a href="${escapeHtml(links[key])}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        .map(({ key, label }) => `<a href="${escapeHtml(links[key])}" data-social-link="${key}" target="_blank" rel="noopener noreferrer">${label}</a>`);
     return entries.length ? `<span class="${escapeHtml(className)}">${entries.join("")}</span>` : "";
 }

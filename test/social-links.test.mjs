@@ -25,6 +25,7 @@ test("social link markup escapes href data and opens links without opener access
     const markup = renderSocialLinksMarkup({ website: "https://example.org/path?a=1&b=2" });
     assert.match(markup, /href="https:\/\/example\.org\/path\?a=1&amp;b=2"/);
     assert.match(markup, /rel="noopener noreferrer"/);
+    assert.match(markup, /data-social-link/);
     assert.equal(renderSocialLinksMarkup({ instagram: "javascript:alert(1)" }), "");
 });
 

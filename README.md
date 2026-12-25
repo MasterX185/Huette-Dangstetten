@@ -49,7 +49,7 @@ Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Di
 
 Im Blog veröffentlicht das Team Neuigkeiten. Mitglieder können Beiträge mit Reaktionen versehen und kommentieren; eigene Kommentare lassen sich löschen. E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen. Den separat versendeten Newsletter des Hütten-Teams musst du dort freiwillig abonnieren; dafür müssen E-Mail-Mitteilungen und der Newsletter-Schalter eingeschaltet sein. Im Admin-Panel können Admins eine Nachricht verfassen und einzelne aktive Abonnenten auswählen. Vor der Übergabe an den Versand werden Opt-in und E-Mail-Einstellung erneut geprüft.
 
-Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Profil- und Blogbilder werden in Neon Object Storage abgelegt; Chat-, Album- und Event-Anhänge sowie Videos liegen in Backblaze B2. Der authentifizierte Cloudflare Worker kontrolliert Uploads und Abrufe. Nicht migrierte ältere Dateien können vorübergehend noch über den GitHub-Fallback oder bestehende externe Referenzen geladen werden.
+Im **Fotoalbum** können angemeldete Mitglieder Fotos zu Festen und Highlights hochladen. Alle neuen Medien-Uploads – darunter Profil-, Blog-, Chat-, Album-, Event- und statische Medien sowie Videos – werden über den authentifizierten Cloudflare Worker in Backblaze B2 gespeichert. Bereits registrierte Dateien können weiterhin in Neon Object Storage liegen; ihr Speicherort wird anhand der Medienmetadaten bestimmt. Nicht migrierte ältere Dateien können vorübergehend noch über einen gültigen GitHub-Legacy-Eintrag oder bestehende externe Referenzen geladen werden. Die [B2-Einrichtungsanleitung](DOCUMENTATION/BACKBLAZE-SETUP.md) erklärt Bucket, Worker-Secrets und Schema.
 
 ### Rangliste und Aufgaben
 
@@ -164,15 +164,15 @@ In der Android-App verwendet die Spracheingabe den nativen Android-Spracherkennu
 
 ### Medien-Uploads
 
-Neue Uploads werden vom Cloudflare Worker anhand von Kategorie und MIME-Typ zugeordnet. Dateien werden nicht direkt aus dem Browser in einen Bucket geschrieben; PostgreSQL speichert nur Metadaten und Objektverweise, nicht den Dateiinhalt.
+Alle neuen Uploads gehen über den Cloudflare Worker nach B2. Dateien werden nicht direkt aus dem Browser in einen Bucket geschrieben; PostgreSQL speichert nur Metadaten und Objektverweise, nicht den Dateiinhalt.
 
 | Upload-Inhalt | Zielspeicher |
 | --- | --- |
-| Profilbilder und Avatare, Blogbilder, Gutschein- und Auszeichnungsbilder, Logos, Banner und statische Grafiken | Neon Object Storage |
-| Chatbilder, Dokumente und Anhänge; Fotoalbum- und Hüttenfestbilder; Event-Anhänge | Backblaze B2 |
-| Videos aller Kategorien, auch Videos aus Profilen | Backblaze B2 |
+| Alle neuen Medien-Uploads in allen Kategorien (Profil, Blog, Gutschein, Auszeichnung, statische Grafiken, Chat, Album, Event und Video) | Backblaze B2 |
+| Bereits registrierte Medien | Provider laut `media_files` (Neon Object Storage oder Backblaze B2) |
+| Noch nicht migrierte historische Dateien | Vorhandener GitHub-Legacy-Eintrag oder bestehende externe Referenz, sofern vorhanden |
 
-Die Zuordnung gilt für neue Uploads und bereits migrierte Medien. Nicht migrierte Altdateien können vorübergehend noch über den GitHub-Fallback oder bestehende externe Referenzen (z. B. ImgBB) geladen werden; sie werden nicht automatisch verschoben. Details zu Secrets, Migration und Rollout stehen in [`image-worker/MEDIA-STORAGE.md`](image-worker/MEDIA-STORAGE.md).
+Neue Uploads werden immer in B2 abgelegt; bereits migrierte Dateien behalten ihren in `media_files` registrierten Provider. Altdateien werden nicht automatisch verschoben. Details zu Secrets, Schema, optionaler Altmedien-Migration und Rollout stehen in der [B2-Einrichtungsanleitung](DOCUMENTATION/BACKBLAZE-SETUP.md) und der technischen [Medienablage-Dokumentation](image-worker/MEDIA-STORAGE.md).
 
 ## Einrichtung und Deployment
 

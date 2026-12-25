@@ -28,10 +28,11 @@
     "@capacitor/clipboard": "^9.0.3",
     "@capacitor/core": "^9.2.0",
     "@capacitor/push-notifications": "^9.0.3",
+    "@capacitor-firebase/authentication": "^8.0.0",
     "@capgo/capacitor-speech-recognition": "^9.0.1",
     "@neon/config": "^1.18.1",
     "@neon/env": "^2.1.30",
-    "firebase": "^10.14.1",
+    "firebase": "^12.6.0",
     "firebase-admin": "^14.6.0",
     "flatpickr": "^4.6.13",
     "leaflet": "^1.9.4"

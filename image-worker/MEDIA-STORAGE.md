@@ -50,14 +50,19 @@ Chatnachrichten und ihre Medienverweise liegen im Neon-Portal-Store. Für Chatme
 
 ## Datenbankschema
 
-Die additive Migration liegt unter `migrations/0005_media_files.sql`. Sie speichert Provider (`neon` oder `b2`), Objektschlüssel, Originalnamen, MIME-Typ, Größe, SHA-256, optionalen Eigentümer, Kategorie, bisherige Worker-URL und einen `deleted_at`-Tombstone. `migrations/0006_dual_storage_media.sql` aktualisiert den Provider-Constraint und bricht sicher ab, falls unbekannte Providerwerte vorhanden sind. Die bestehende Datenbank hat kein relationales User-Fremdschlüsselmodell für diese Metadaten; die Migration erzeugt deshalb keine künstlichen Fremdschlüssel oder Duplikate bestehender Portal-Dokumente.
+Die additive Migration liegt unter `migrations/0005_media_files.sql`. Sie speichert Provider (`neon` oder `b2`), Objektschlüssel, Originalnamen, MIME-Typ, Größe, SHA-256, optionalen Eigentümer, Kategorie, bisherige Worker-URL und einen `deleted_at`-Tombstone. `migrations/0006_dual_storage_media.sql` aktualisiert den Provider-Constraint und bricht sicher ab, falls unbekannte Providerwerte vorhanden sind. `migrations/0008_media_lifecycle.sql` erstellt unter anderem `media_deletion_jobs`, Medienreferenzen und den Portal-Dokument-Trigger. **Sie ist Upload-Voraussetzung**: beide Upload-Endpunkte prüfen vor dem Schreiben `media_deletion_jobs`; ohne die Tabelle schlägt der Upload mit `relation "media_deletion_jobs" does not exist` fehl. Die bestehende Datenbank hat kein relationales User-Fremdschlüsselmodell für diese Metadaten; die Migration erzeugt deshalb keine künstlichen Fremdschlüssel oder Duplikate bestehender Portal-Dokumente.
 
-Vor dem Anwenden sicherstellen, dass `DATABASE_URL` auf den gewünschten Neon-Branch zeigt und eine rückfallfähige Datenbanksicherung vorhanden ist. Die erste Migration erstellt Tabelle und Indizes. Die zweite prüft vorhandene Providerwerte und bricht ab, statt Nicht-Neon-Referenzen stillschweigend ungültig zu machen:
+Vor dem Anwenden sicherstellen, dass `DATABASE_URL` des Workers und die direkte Migrationsverbindung `NEON_MIGRATION_URL` auf denselben gewünschten Neon-Branch zeigen und eine rückfallfähige Datenbanksicherung vorhanden ist. Die erste Migration erstellt Tabelle und Indizes. Die zweite prüft vorhandene Providerwerte und bricht ab, statt Nicht-Neon-Referenzen stillschweigend ungültig zu machen; `0008` richtet die Lifecycle-Tabellen, Funktionen und Trigger ein:
+
+Nutze für Schemaänderungen die direkte, nicht gepoolte Neon-Verbindung des geprüften Branches. Die gepoolte Worker-`DATABASE_URL` nicht als Migrationsverbindung verwenden.
 
 ```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0005_media_files.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0006_dual_storage_media.sql
+psql "$NEON_MIGRATION_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0005_media_files.sql
+psql "$NEON_MIGRATION_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0006_dual_storage_media.sql
+psql "$NEON_MIGRATION_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0008_media_lifecycle.sql
 ```
+
+Wenn ein Upload bereits `relation "media_deletion_jobs" does not exist` meldet, `0008_media_lifecycle.sql` fehlt auf dem Neon-Branch, den der Ziel-Worker verwendet, oder wurde dort nicht vollständig ausgeführt. Vor dem erneuten Upload Branch und Migrationsergebnis prüfen.
 
 ## Endpunkte und Migration
 
@@ -66,7 +71,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f image-worker/migrations/0006_dual_sto
 - `POST /media-url`: gibt nur nach Firebase-Authentifizierung einen kurzlebigen signierten Worker-Link zurück; Albumdateien erfordern einen freigegebenen Albumeintrag, Chatbilder/-dateien zusätzlich den Pfad zur Nachricht/Umfrage, die den URL-Verweis enthält, und eine erfolgreiche Chat-Mitgliedschaftsprüfung.
 - `POST /media-migrate`: nur Admins. Liest vorhandene Dateien aus dem privaten GitHub-Foto-Repository beziehungsweise den paginierten Assets des privaten Release-Tags und schreibt geprüfte Kopien nach B2. Der Endpunkt lädt keine neuen Nutzermedien nach GitHub hoch und löscht die GitHub-Quelle bei der Migration nicht.
 
-Vor einem produktiven Rollout prüfe, ob die Zielumgebung über Neon-/B2-Secrets und beide SQL-Migrationen verfügt. Die aktuelle Repository-Konfiguration ist bereits aktiviert; ein Deployment dieser Konfiguration veröffentlicht neue Uploads auf Object Storage und ist kein Verbindungstest. Führe den folgenden Befehl nur aus, wenn Credentials, Schema und Zielumgebung geprüft sind; bei Unsicherheit zuerst eine getrennte Testumgebung verwenden und nicht mit fehlenden Secrets oder Schema deployen:
+Vor einem produktiven Rollout prüfe, ob die Zielumgebung über Neon-/B2-Secrets und die SQL-Migrationen `0005`, `0006` und `0008` verfügt. Die aktuelle Repository-Konfiguration ist bereits aktiviert; ein Deployment dieser Konfiguration veröffentlicht neue Uploads auf Object Storage und ist kein Verbindungstest. Führe den folgenden Befehl nur aus, wenn Credentials, Schema und Zielumgebung geprüft sind; bei Unsicherheit zuerst eine getrennte Testumgebung verwenden und nicht mit fehlenden Secrets oder Schema deployen:
 
 ```bash
 cd image-worker
@@ -111,7 +116,7 @@ curl -sS -X POST "$WORKER_URL/upload" \
 
 ## Verifikation und bekannte Grenzen
 
-Bei einem Ladefehler zuerst im Browser-Netzwerkprotokoll `/media-url` und anschließend den signierten `/media/...`-Aufruf prüfen. Ein `404` bei `/media-url` bedeutet in der Regel, dass der Neon-Medienverweis/Chatkontext nicht passt oder die Datei fehlt; ein `502` beim Erstellen des Links weist auf Worker-/Neon-Konfiguration hin. Ein `502` beim signierten Download weist eher auf Providerzugriff, Bucket/Region oder Objektmetadaten hin. Prüfe die Worker-Secrets (Namen mit `npx wrangler secret list`, niemals Secret-Werte ausgeben), `DATABASE_URL`, die Migrationen und `ALLOWED_ORIGIN`; B2-CORS ist für diesen serververmittelten Ablauf nicht zuständig.
+Bei einem Ladefehler zuerst im Browser-Netzwerkprotokoll `/media-url` und anschließend den signierten `/media/...`-Aufruf prüfen. Ein `404` bei `/media-url` bedeutet in der Regel, dass der Neon-Medienverweis/Chatkontext nicht passt oder die Datei fehlt; ein `502` beim Erstellen des Links weist auf Worker-/Neon-Konfiguration hin. Ein `502` beim signierten Download weist eher auf Providerzugriff, Bucket/Region oder Objektmetadaten hin. Prüfe die Worker-Secrets (Namen mit `npx wrangler secret list`, niemals Secret-Werte ausgeben), `DATABASE_URL`, die Migrationen `0005`, `0006` und `0008` sowie `ALLOWED_ORIGIN`; B2-CORS ist für diesen serververmittelten Ablauf nicht zuständig.
 
 ```bash
 npm test --prefix image-worker

@@ -1261,7 +1261,6 @@ export function createChatController(dependencies) {
             markVisibleRoomRead();
             markActiveMessagesAsRead(state.currentRoom);
         },
-        openMemberProfile: uid => dependencies.openMemberProfile?.(uid),
         replyToMessage: setReplyTarget,
         scrollToMessage,
         toggleReaction,
@@ -1392,6 +1391,7 @@ export function createChatController(dependencies) {
         handlePageShow,
         handleVisibilityOrFocus,
         hasOpenReactionPicker: () => Boolean(state.openReactionPickerMessageId),
+        openMemberProfile: uid => dependencies.openMemberProfile?.(uid),
         openNewChatModal,
         resetPollOptions,
         reportCurrentChat,

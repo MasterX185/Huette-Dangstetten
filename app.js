@@ -1,9 +1,11 @@
 import { Capacitor } from "@capacitor/core";
+import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
+import { createSocialLinkClickHandler, openInAppBrowser } from "./src/shared/in-app-browser.js";
 import {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
-    signInWithPopup, signInWithRedirect, getRedirectResult,
+    signInWithPopup, signInWithCredential, signInWithRedirect, getRedirectResult,
     linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail,
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
@@ -84,6 +86,10 @@ import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
 import { createPortalPresenceService } from './src/core/presence-service.js';
 import { createMemberAccessService } from './src/admin/member-access.js';
 import { registerEmailAuthAccount } from './src/core/email-registration.js';
+import {
+    getNativeProviderConfigurationMessage,
+    signInWithPlatformProvider
+} from './src/core/native-provider-auth.mjs';
 
 initializeCustomSelectMenus();
 const portalPresence = createPortalPresenceService({
@@ -1161,15 +1167,13 @@ async function subscribeFromRegistration() {
         const userRef = doc(db, 'users', user.uid);
         const snapshot = await getDoc(userRef);
         if (!snapshot.exists()) throw new Error('Das Nutzerprofil wurde noch nicht angelegt. Bitte versuche es erneut.');
-        const notificationPreferences = {
-            ...DEFAULT_NOTIFICATION_PREFERENCES,
-            ...(snapshot.data().notificationPreferences || {}),
-            emailEnabled: true,
-            newsletter: true
-        };
-        await updateDoc(userRef, { notificationPreferences });
+        await persistNotificationPreferenceChanges(userRef, { emailEnabled: true, newsletter: true });
         if (auth.currentUser?.uid === user.uid && currentUserData) {
-            currentUserData.notificationPreferences = notificationPreferences;
+            currentUserData.notificationPreferences = {
+                ...(currentUserData.notificationPreferences || {}),
+                emailEnabled: true,
+                newsletter: true
+            };
         }
         dialog.close();
     } catch (error) {
@@ -3318,7 +3322,7 @@ async function executeAssistantSetting(action) {
                 ...(currentUserData.notificationPreferences || {}),
                 emailEnabled: value
                 };
-                await updateDoc(userRef, { notificationPreferences });
+                await persistNotificationPreferenceChanges(userRef, { emailEnabled: value });
                 currentUserData.notificationPreferences = notificationPreferences;
             }
             renderNotificationSettings();
@@ -3331,7 +3335,7 @@ async function executeAssistantSetting(action) {
                 ...(currentUserData.pushPreferences || {}),
                 pushEnabled: value
                 };
-                await updateDoc(userRef, { pushPreferences });
+                await persistPushPreferenceChanges(userRef, { pushEnabled: value });
                 currentUserData.pushPreferences = pushPreferences;
             }
             renderNotificationSettings();
@@ -4374,11 +4378,20 @@ document.getElementById('open-help-modal-btn')?.addEventListener('click', () => 
 });
 
 const landingpageUrl = 'https://hutte-dangstetten-2.jimdosite.com/';
+const handleSocialLinkClick = createSocialLinkClickHandler({
+    isNativePlatform: () => Capacitor.isNativePlatform(),
+    openUrl: url => openInAppBrowser(url, { isNativePlatform: () => Capacitor.isNativePlatform() }),
+    onError: (url, error) => {
+        console.warn('Social-Link konnte nicht im App-Browser geöffnet werden:', error);
+        if (Capacitor.isNativePlatform()) window.location.assign(url);
+    }
+});
+document.addEventListener('click', handleSocialLinkClick);
+
 async function openLandingpage() {
     try {
         if (Capacitor.isNativePlatform()) {
-            const { Browser } = await import('@capacitor/browser');
-            await Browser.open({ url: landingpageUrl, presentationStyle: 'fullscreen' });
+            await openInAppBrowser(landingpageUrl, { isNativePlatform: () => Capacitor.isNativePlatform() });
         } else {
             window.open(landingpageUrl, '_blank', 'noopener,noreferrer');
         }
@@ -4856,13 +4869,13 @@ if (forgotPasswordBtn) {
 googleLoginBtn?.addEventListener('click', () => {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    signInWithProvider(provider, 'Google');
+    signInWithProvider(provider, 'Google', 'google.com');
 });
 
 githubLoginBtn?.addEventListener('click', () => {
     const provider = new GithubAuthProvider();
     provider.addScope('user:email');
-    signInWithProvider(provider, 'GitHub');
+    signInWithProvider(provider, 'GitHub', 'github.com');
 });
 
 let pendingGithubCredential = null;
@@ -5192,10 +5205,33 @@ async function linkGithubToCurrentUser() {
     }
 }
 
-async function signInWithProvider(provider, providerName) {
+async function signInWithProvider(provider, providerName, providerId) {
     if (authMessage) authMessage.innerText = '';
+    let nativeGithubCredential = null;
     try {
-        const result = await signInWithPopup(auth, provider);
+        const result = await signInWithPlatformProvider({
+            auth,
+            provider,
+            providerId,
+            isNativePlatform: () => Capacitor.getPlatform() === 'android',
+            signInWithPopup,
+            signInWithCredential,
+            signInNativeProvider: nativeProviderId => nativeProviderId === 'google.com'
+                ? FirebaseAuthentication.signInWithGoogle()
+                : FirebaseAuthentication.signInWithGithub({ scopes: ['user:email'] }),
+            createCredential: (nativeProviderId, nativeCredential) => {
+                if (nativeProviderId === 'google.com') {
+                    if (!nativeCredential?.idToken) throw new Error('Google hat kein ID-Token zurückgegeben.');
+                    return GoogleAuthProvider.credential(nativeCredential.idToken, nativeCredential.accessToken);
+                }
+                if (nativeProviderId === 'github.com') {
+                    if (!nativeCredential?.accessToken) throw new Error('GitHub hat kein Zugriffstoken zurückgegeben.');
+                    nativeGithubCredential = GithubAuthProvider.credential(nativeCredential.accessToken);
+                    return nativeGithubCredential;
+                }
+                throw new Error('Dieser Anmeldeanbieter wird auf Android nicht unterstützt.');
+            }
+        });
         await ensureUserDocument(result.user);
         await consumePendingGithubCredential(result.user);
     } catch (error) {
@@ -5204,10 +5240,17 @@ async function signInWithProvider(provider, providerName) {
             setAuthStatusText('Dieses Konto ist nicht für das HüttenPortal freigeschaltet. Bitte wende dich an einen Administrator.');
             return;
         }
+        const nativeConfigurationMessage = Capacitor.getPlatform() === 'android'
+            ? getNativeProviderConfigurationMessage(error, providerName)
+            : null;
+        if (nativeConfigurationMessage) {
+            setAuthStatusText(nativeConfigurationMessage);
+            return;
+        }
         if (error.code === 'auth/account-exists-with-different-credential') {
             const email = error.customData?.email;
             pendingGithubCredential = provider instanceof GithubAuthProvider
-            ? GithubAuthProvider.credentialFromError(error)
+            ? GithubAuthProvider.credentialFromError(error) || nativeGithubCredential
             : null;
             const methods = email ? await fetchSignInMethodsForEmail(auth, email) : [];
             const hint = methods.length ? ` (${methods.join(', ')})` : '';
@@ -5216,7 +5259,7 @@ async function signInWithProvider(provider, providerName) {
             );
             return;
         }
-        if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
+        if (Capacitor.getPlatform() !== 'android' && (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user')) {
             setAuthStatusText('Anmeldefenster wurde blockiert oder geschlossen. Bitte Popups und Werbeblocker (z. B. AdGuard) für diese Seite erlauben.');
             try {
                 await signInWithRedirect(auth, provider);
@@ -5718,6 +5761,27 @@ const notificationPreferenceFields = {
 };
 
 const adminOnlyNotificationPreferences = new Set(['contentReports']);
+let notificationPreferencesSaveQueue = Promise.resolve();
+let pushPreferencesSaveQueue = Promise.resolve();
+let adminEmailSettingsLoadSequence = 0;
+
+function persistNotificationPreferenceChanges(userRef, preferences) {
+    const updates = Object.fromEntries(Object.entries(preferences)
+        .map(([key, value]) => [`notificationPreferences.${key}`, value]));
+    const save = notificationPreferencesSaveQueue.catch(() => {})
+        .then(() => updateDoc(userRef, updates));
+    notificationPreferencesSaveQueue = save;
+    return save;
+}
+
+function persistPushPreferenceChanges(userRef, preferences) {
+    const updates = Object.fromEntries(Object.entries(preferences)
+        .map(([key, value]) => [`pushPreferences.${key}`, value]));
+    const save = pushPreferencesSaveQueue.catch(() => {})
+        .then(() => updateDoc(userRef, updates));
+    pushPreferencesSaveQueue = save;
+    return save;
+}
 
 const pushPreferenceFields = {
     pushEnabled: 'notify-push-enabled',
@@ -5810,6 +5874,8 @@ function setPushNotificationOptionsEnabled(enabled) {
 
 async function saveNotificationPreferences() {
     if (!auth.currentUser) return;
+    const userId = auth.currentUser.uid;
+    const userRef = doc(db, 'users', userId);
     const notificationPreferences = {};
     Object.entries(notificationPreferenceFields).forEach(([key, id]) => {
         if (adminOnlyNotificationPreferences.has(key) && currentUserData?.role !== 'admin') return;
@@ -5818,11 +5884,13 @@ async function saveNotificationPreferences() {
     });
     const status = document.getElementById('notification-status');
     try {
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), { notificationPreferences });
-        currentUserData.notificationPreferences = {
-            ...(currentUserData.notificationPreferences || {}),
-            ...notificationPreferences
-        };
+        await persistNotificationPreferenceChanges(userRef, notificationPreferences);
+        if (auth.currentUser?.uid === userId && currentUserData) {
+            currentUserData.notificationPreferences = {
+                ...(currentUserData.notificationPreferences || {}),
+                ...notificationPreferences
+            };
+        }
         if (status) status.innerText = 'E-Mail-Einstellungen gespeichert.';
     } catch (error) {
         if (status) status.innerText = `Einstellungen konnten nicht gespeichert werden: ${error.message}`;
@@ -5832,14 +5900,21 @@ async function saveNotificationPreferences() {
 
 async function savePushPreferences({ showSuccess = true } = {}) {
     if (!auth.currentUser) return;
+    const userId = auth.currentUser.uid;
+    const userRef = doc(db, 'users', userId);
     const pushPreferences = {};
     Object.entries(pushPreferenceFields).forEach(([key, id]) => {
         pushPreferences[key] = Boolean(document.getElementById(id)?.checked);
     });
     const status = document.getElementById('push-notification-status');
     try {
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushPreferences });
-        currentUserData.pushPreferences = pushPreferences;
+        await persistPushPreferenceChanges(userRef, pushPreferences);
+        if (auth.currentUser?.uid === userId && currentUserData) {
+            currentUserData.pushPreferences = {
+                ...(currentUserData.pushPreferences || {}),
+                ...pushPreferences
+            };
+        }
         if (status && showSuccess) status.innerText = 'Push-Einstellungen gespeichert.';
     } catch (error) {
         if (status) status.innerText = `Push-Einstellungen konnten nicht gespeichert werden: ${error.message}`;
@@ -6122,6 +6197,8 @@ document.getElementById('admin-save-vapid-btn')?.addEventListener('click', async
 });
 
 async function loadAdminEmailSetting() {
+    const loadSequence = ++adminEmailSettingsLoadSequence;
+    const userId = auth.currentUser?.uid;
     const checkbox = document.getElementById('admin-email-enabled');
     const status = document.getElementById('admin-email-status');
     if (!checkbox || currentUserData?.role !== 'admin') return;
@@ -6129,23 +6206,29 @@ async function loadAdminEmailSetting() {
     if (status) status.innerText = 'Einstellung wird geladen …';
     try {
         const result = await emailSettingsApi('get');
-        checkbox.checked = result.enabled;
-        checkbox.disabled = false;
+        if (loadSequence !== adminEmailSettingsLoadSequence || auth.currentUser?.uid !== userId) return;
+        checkbox.checked = Boolean(result.enabled);
         if (status) status.innerText = result.enabled ? 'E-Mail-Versand ist aktiviert.' : 'E-Mail-Versand ist pausiert.';
     } catch (error) {
-        if (status) status.innerText = `Einstellung konnte nicht geladen werden: ${error.message}`;
+        if (loadSequence === adminEmailSettingsLoadSequence && auth.currentUser?.uid === userId && status) {
+            status.innerText = `Einstellung konnte nicht geladen werden: ${error.message}`;
+        }
+    } finally {
+        if (loadSequence === adminEmailSettingsLoadSequence && auth.currentUser?.uid === userId) {
+            checkbox.disabled = false;
+        }
     }
 }
 
-['notify-newsletter', 'notify-support-tickets', 'notify-blog', 'notify-chat', 'notify-invitations', 'notify-event-requests'].forEach(id => {
-    document.getElementById(id)?.addEventListener('change', saveNotificationPreferences);
-});
-document.getElementById('notify-email-enabled')?.addEventListener('change', (event) => {
-    setEmailNotificationOptionsEnabled(event.target.checked);
-    saveNotificationPreferences();
+Object.entries(notificationPreferenceFields).forEach(([key, id]) => {
+    document.getElementById(id)?.addEventListener('change', event => {
+        if (key === 'emailEnabled') setEmailNotificationOptionsEnabled(event.target.checked);
+        saveNotificationPreferences();
+    });
 });
 
-['notify-push-support-tickets', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-event-requests'].forEach(id => {
+Object.entries(pushPreferenceFields).forEach(([key, id]) => {
+    if (key === 'pushEnabled') return;
     document.getElementById(id)?.addEventListener('change', savePushPreferences);
 });
 document.getElementById('notify-push-enabled')?.addEventListener('change', async (event) => {

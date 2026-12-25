@@ -264,6 +264,14 @@ function makeEnvironment({ adminUids = [], adminProfiles = {}, documents = new M
                 chatReportAudits.push({ adminUid, reportId: id, action: "report_deleted" });
                 return true;
             },
+            async deleteReportedMessage({ reportId, messageId, adminUid }) {
+                const report = chatReports.get(reportId);
+                if (!report) return false;
+                const path = `chats/${report.roomId}/messages/${messageId}`;
+                if (!documents.delete(path)) return false;
+                chatReportAudits.push({ adminUid, reportId, messageId, action: "message_deleted" });
+                return true;
+            },
             async recordAudit(entry) { chatReportAudits.push(entry); return entry.id; }
         },
         __CONTENT_REPORT_STORE: {
@@ -517,6 +525,34 @@ test("chat reports require room access; admins can inspect private B2 attachment
     assert.equal((await deleted.json()).deleted, true);
     assert.equal(chatReports.has(reportId), false);
     assert.equal(chatReportAudits.some(entry => entry.action === "report_deleted" && entry.adminUid === "admin-1"), true);
+});
+
+test("only admins can delete a specific message from its reported chat and the action is audited", async () => {
+    const reportId = "a36d7d1a-079e-4bcc-b7fb-1d711d7864cd";
+    const roomId = "global";
+    const messageId = "message-1";
+    const documents = new Map([
+        [`chats/${roomId}/messages/${messageId}`, { data: { text: "zu entfernen" } }],
+        [`chats/${roomId}/messages/message-2`, { data: { text: "bleibt bestehen" } }],
+        ["chats/tag_private/messages/message-1", { data: { text: "anderer Raum" } }]
+    ]);
+    const { env, chatReports, chatReportAudits } = makeEnvironment({ adminUids: ["admin-1"], documents });
+    chatReports.set(reportId, { id: reportId, roomId, status: "open", reporterUid: "member-1", reason: "Bitte prüfen" });
+    const memberToken = await tokenFor("member-1");
+    const adminToken = await tokenFor("admin-1");
+    const path = `https://worker.example/admin/chat-reports/${reportId}/messages/${messageId}`;
+
+    const denied = await worker.fetch(new Request(path, { method: "DELETE", headers: authHeaders(memberToken) }), env);
+    assert.equal(denied.status, 403);
+    assert.equal(documents.has(`chats/${roomId}/messages/${messageId}`), true);
+
+    const response = await worker.fetch(new Request(path, { method: "DELETE", headers: authHeaders(adminToken) }), env);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).deleted, true);
+    assert.equal(documents.has(`chats/${roomId}/messages/${messageId}`), false);
+    assert.equal(documents.has(`chats/${roomId}/messages/message-2`), true);
+    assert.equal(documents.has("chats/tag_private/messages/message-1"), true);
+    assert.equal(chatReportAudits.some(entry => entry.action === "message_deleted" && entry.messageId === messageId), true);
 });
 
 test("admin media inventory discovers unregistered Backblaze objects and previews them through the Worker", async () => {
@@ -915,6 +951,42 @@ test("photo uploads refuse to fall back to GitHub when Backblaze B2 is disabled"
     });
 });
 
+test("media uploads identify a missing media lifecycle migration", async () => {
+    const { env, objects, metadata } = makeEnvironment();
+    env.__MEDIA_LIFECYCLE_STORE.getDeletionJob = async () => {
+        throw Object.assign(new Error('relation "media_deletion_jobs" does not exist'), { code: "42P01" });
+    };
+    const token = await tokenFor("member-1");
+    const imageBytes = new Uint8Array([0xff, 0xd8, 0xff, 0x03]);
+    const fileBytes = new TextEncoder().encode("private chat attachment");
+
+    await withFetch(async url => { throw new Error(`Unexpected outbound request: ${url}`); }, async () => {
+        const photoUpload = await worker.fetch(new Request("https://worker.example/upload", {
+            method: "POST",
+            headers: authHeaders(token),
+            body: imageForm(imageBytes, "chat")
+        }), env);
+        assert.equal(photoUpload.status, 412);
+        assert.match((await photoUpload.json()).error, /0008_media_lifecycle\.sql/);
+
+        const mediaUpload = await worker.fetch(new Request("https://worker.example/media-upload", {
+            method: "POST",
+            headers: authHeaders(token, {
+                "Content-Type": "application/pdf",
+                "X-Media-Purpose": "chat",
+                "X-Media-Name": encodeURIComponent("message.pdf"),
+                "X-Media-Length": String(fileBytes.byteLength)
+            }),
+            body: fileBytes
+        }), env);
+        assert.equal(mediaUpload.status, 412);
+        assert.match((await mediaUpload.json()).error, /0008_media_lifecycle\.sql/);
+    });
+
+    assert.equal(objects.b2.size, 0);
+    assert.equal(metadata.size, 0);
+});
+
 test("generic media uploads refuse to fall back to GitHub when Backblaze B2 is disabled", async () => {
     const { env, objects, metadata } = makeEnvironment();
     env.MEDIA_STORAGE_ENABLED = "false";
@@ -1229,7 +1301,8 @@ test("content reports resolve trusted Blog data, honor admin email preferences, 
 test("Worker CORS preflight accepts only explicitly configured origins, methods, and headers", async () => {
     const { env } = makeEnvironment();
     const allowedOrigin = "https://portal.example.test";
-    env.ALLOWED_ORIGIN = allowedOrigin;
+    const capacitorOrigin = "capacitor://localhost";
+    env.ALLOWED_ORIGIN = `${allowedOrigin},${capacitorOrigin}`;
 
     const allowed = await worker.fetch(new Request("https://worker.example/admin/media", {
         method: "OPTIONS",
@@ -1242,6 +1315,28 @@ test("Worker CORS preflight accepts only explicitly configured origins, methods,
     assert.equal(allowed.status, 204);
     assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), allowedOrigin);
     assert.match(allowed.headers.get("Access-Control-Allow-Methods"), /GET/);
+
+    const capacitorAllowed = await worker.fetch(new Request("https://worker.example/email-settings", {
+        method: "OPTIONS",
+        headers: {
+            Origin: capacitorOrigin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type"
+        }
+    }), env);
+    assert.equal(capacitorAllowed.status, 204);
+    assert.equal(capacitorAllowed.headers.get("Access-Control-Allow-Origin"), capacitorOrigin);
+
+    const untrustedCapacitorOrigin = await worker.fetch(new Request("https://worker.example/email-settings", {
+        method: "OPTIONS",
+        headers: {
+            Origin: "capacitor://localhost.evil.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type"
+        }
+    }), env);
+    assert.equal(untrustedCapacitorOrigin.status, 403);
+    assert.equal(untrustedCapacitorOrigin.headers.get("Access-Control-Allow-Origin"), null);
 
     const unlistedOrigin = await worker.fetch(new Request("https://worker.example/admin/media", {
         method: "OPTIONS",

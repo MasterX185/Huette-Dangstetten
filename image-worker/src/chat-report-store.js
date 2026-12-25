@@ -98,6 +98,32 @@ export function createChatReportStore(env, createSql = neon) {
             return rows.length > 0;
         },
 
+        async deleteReportedMessage({ id, adminUid, reportId, messageId }) {
+            if (!UUID_PATTERN.test(id || "") || !UUID_PATTERN.test(reportId || "") ||
+                typeof adminUid !== "string" || !adminUid || adminUid.length > 256 ||
+                typeof messageId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(messageId)) {
+                throw new TypeError("Ungültige Chatnachrichten-Aktion");
+            }
+            const rows = await sql.query(
+                `WITH target_report AS (
+                    SELECT id, room_id FROM chat_reports WHERE id = $2::uuid
+                 ), removed AS (
+                    DELETE FROM portal_documents document
+                    USING target_report report
+                    WHERE document.document_path = 'chats/' || report.room_id || '/messages/' || $4
+                    RETURNING document.document_path
+                 ), audited AS (
+                    INSERT INTO chat_report_audit (id, admin_uid, report_id, action, message_id)
+                    SELECT $1::uuid, $3, report.id, 'message_deleted', $4
+                    FROM target_report report, removed
+                    RETURNING message_id
+                 )
+                 SELECT message_id FROM audited`,
+                [id, reportId, adminUid, messageId]
+            );
+            return rows.length > 0;
+        },
+
         async recordAudit({ id, adminUid, reportId, action }) {
             if (!UUID_PATTERN.test(id || "") || !UUID_PATTERN.test(reportId || "") ||
                 typeof adminUid !== "string" || !adminUid || adminUid.length > 256 ||
