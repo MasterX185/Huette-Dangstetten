@@ -666,6 +666,45 @@ test("retries legacy blocked queue entries created by a server error", async () 
     }
 });
 
+test("refreshes the pending count after an Android background sync completes", async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const scheduledRetries = [];
+    const uid = "native-background-sync-user";
+    const requestId = "native-background-sync-request";
+    let completedRequests = [];
+    let pendingRequestIds = [requestId];
+    const nativeSyncAdapters = {
+        getCompletedRequests: async () => completedRequests,
+        getPendingRequestIds: async () => pendingRequestIds,
+        acknowledgeCompletedRequests: async () => {}
+    };
+    globalThis.setTimeout = (callback, delay, ...args) => {
+        scheduledRetries.push({ callback, delay, args });
+        return scheduledRetries.length;
+    };
+
+    try {
+        await enqueuePendingMutation(uid, {
+            action: "write",
+            requestId,
+            write: { type: "set", path: "users/native-sync", data: { name: "Synced" } }
+        });
+
+        assert.equal(await syncPendingWrites(makeFirestore(uid), nativeSyncAdapters), 0);
+        assert.equal(await getPendingMutationCount(uid), 1);
+        assert.equal(scheduledRetries[0].delay, 5000);
+
+        completedRequests = [{ requestId }];
+        pendingRequestIds = [];
+        await scheduledRetries[0].callback(...scheduledRetries[0].args);
+
+        assert.equal(await getPendingMutationCount(uid), 0);
+        assert.equal(scheduledRetries.length, 1);
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+    }
+});
+
 test("retries queued writes previously blocked by HTTP 429", async () => {
     let attempts = 0;
     const restoreFetch = replaceFetch(async () => {

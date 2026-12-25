@@ -4,6 +4,7 @@ import test from 'node:test';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+const inAppBrowser = await readFile(new URL('../src/shared/in-app-browser.js', import.meta.url), 'utf8');
 const helpFeature = await readFile(new URL('../src/tabs/help/index.js', import.meta.url), 'utf8');
 const moduleSource = await readFile(new URL('../src/tabs/help/support-tickets.mjs', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../style.css', import.meta.url), 'utf8');
@@ -55,8 +56,10 @@ test('opens the landingpage directly in the in-app browser instead of an overlay
     assert.doesNotMatch(html, /id="landingpage-iframe"/);
     assert.match(app, /querySelectorAll\('\[data-open-landingpage\]'\)/);
     assert.match(app, /void openLandingpage\(\)/);
-    assert.match(app, /import\('@capacitor\/browser'\)/);
-    assert.match(app, /Browser\.open\(\{ url: landingpageUrl/);
+    assert.match(app, /openInAppBrowser\(landingpageUrl/);
+    assert.match(app, /createSocialLinkClickHandler/);
+    assert.match(inAppBrowser, /import\('@capacitor\/browser'\)/);
+    assert.match(inAppBrowser, /Browser\.open\(\{ url, presentationStyle: 'fullscreen' \}\)/);
     assert.doesNotMatch(app, /landingpageDialog\?\.showModal\(\)/);
 });
 

@@ -101,6 +101,7 @@ const CORS_HEADERS = new Set([
     "x-media-id",
     "x-media-length"
 ]);
+const CAPACITOR_APP_ORIGIN = "capacitor://localhost";
 
 function isCanonicalHttpOrigin(value) {
     try {
@@ -119,7 +120,7 @@ function isOriginAllowed(request, env) {
     const allowedOrigins = (env.ALLOWED_ORIGIN || "")
         .split(",")
         .map(value => value.trim())
-        .filter(value => value !== "*" && isCanonicalHttpOrigin(value));
+        .filter(value => value !== "*" && (value === CAPACITOR_APP_ORIGIN || isCanonicalHttpOrigin(value)));
     return allowedOrigins.includes(origin);
 }
 
@@ -597,6 +598,9 @@ async function uploadPrivateMedia(request, env, user, url) {
             mediaKind
         }, 200, request, env);
     } catch (error) {
+        if (isMissingMediaLifecycleMigration(error)) {
+            return json({ error: MISSING_MEDIA_LIFECYCLE_MIGRATION }, 412, request, env);
+        }
         return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
     }
 }
@@ -1127,6 +1131,9 @@ async function uploadPrivatePhoto(request, env, user, url) {
         }
         return json({ error: "Der Bild-Upload benötigt die aktivierte Backblaze-B2-Medienablage." }, 503, request, env);
     } catch (error) {
+        if (isMissingMediaLifecycleMigration(error)) {
+            return json({ error: MISSING_MEDIA_LIFECYCLE_MIGRATION }, 412, request, env);
+        }
         return json({ error: error.message || "Bild-Upload fehlgeschlagen" }, 502, request, env);
     }
 }
@@ -2802,6 +2809,14 @@ function isMissingMutationReceiptMigration(error) {
         /portal_mutation_receipts|portal_apply_idempotent_document_writes/i.test(detail);
 }
 
+const MISSING_MEDIA_LIFECYCLE_MIGRATION = "Neon-Migration fehlt: Bitte image-worker/migrations/0008_media_lifecycle.sql auf den vom Worker verwendeten Neon-Branch anwenden.";
+
+function isMissingMediaLifecycleMigration(error) {
+    const detail = `${error?.message || ""} ${error?.cause?.message || ""}`;
+    return ["42P01", "42883"].includes(error?.code || error?.cause?.code) &&
+        /media_deletion_jobs|media_references|begin_portal_media_deletion|sync_portal_media_references/i.test(detail);
+}
+
 export async function handlePortalDatabase(request, env, authenticatedUser, createStore = getPortalStore) {
     const rawBody = await request.text();
     if (new TextEncoder().encode(rawBody).byteLength > 1_500_000) {
@@ -2997,6 +3012,9 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     } catch (error) {
         if (body?.requestId && isMissingMutationReceiptMigration(error)) {
             return json({ error: "Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql auf den verwendeten Neon-Branch anwenden." }, 412, request, env);
+        }
+        if (isMissingMediaLifecycleMigration(error)) {
+            return json({ error: MISSING_MEDIA_LIFECYCLE_MIGRATION }, 412, request, env);
         }
         const status = error.statusCode || (error instanceof TypeError || error instanceof RangeError ? 400 : 500);
         return json({ error: status >= 500 ? "Datenbankanfrage fehlgeschlagen" : error.message }, status, request, env);
@@ -3425,6 +3443,20 @@ async function handleChatReports(request, env, authenticatedUser, url) {
     }
     if (!(await isAdminFromPortal(uid, env))) {
         return json({ error: "Nur Administratoren dürfen Chatmeldungen einsehen." }, 403, request, env);
+    }
+
+    const messageDeleteMatch = url.pathname.match(/^\/admin\/chat-reports\/([0-9a-f-]{36})\/messages\/([A-Za-z0-9_-]{1,128})$/i);
+    if (messageDeleteMatch && request.method === "DELETE") {
+        const [, reportId, messageId] = messageDeleteMatch;
+        if (!UUID_PATTERN.test(reportId)) return json({ error: "Chatmeldung nicht gefunden." }, 404, request, env);
+        const deleted = await reports.deleteReportedMessage({
+            id: crypto.randomUUID(),
+            adminUid: uid,
+            reportId,
+            messageId
+        });
+        if (!deleted) return json({ error: "Die Chatnachricht oder Meldung wurde nicht gefunden." }, 404, request, env);
+        return json({ deleted: true }, 200, request, env, { "Cache-Control": "no-store" });
     }
 
     if (url.pathname === "/admin/chat-reports" && request.method === "GET") {
@@ -3978,6 +4010,9 @@ export default {
             try {
                 return await uploadPrivateMedia(request, env, user, url);
             } catch (error) {
+                if (isMissingMediaLifecycleMigration(error)) {
+                    return json({ error: MISSING_MEDIA_LIFECYCLE_MIGRATION }, 412, request, env);
+                }
                 return json({ error: error.message || "Datei konnte nicht gespeichert werden" }, 502, request, env);
             }
         }

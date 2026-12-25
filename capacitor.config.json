@@ -2,5 +2,10 @@
   "appId": "de.huette.dangstetten.portal",
   "appName": "HüttenPortal",
   "webDir": "dist",
-  "bundledWebRuntime": false
+  "bundledWebRuntime": false,
+  "plugins": {
+    "FirebaseAuthentication": {
+      "providers": ["github.com", "google.com"]
+    }
+  }
 }

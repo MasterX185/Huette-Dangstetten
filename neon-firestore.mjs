@@ -20,6 +20,7 @@ import {
 
 const DEFAULT_DATABASE_ENDPOINT = "https://huettenportal-image-worker.j-s-schulze.workers.dev/database";
 const POLL_INTERVAL_MS = 5000;
+const NATIVE_SYNC_STATUS_POLL_INTERVAL_MS = 5000;
 const SNAPSHOT_REQUESTS_PER_MINUTE = 60;
 const DEFAULT_RATE_LIMIT_RETRY_MS = 30_000;
 const MAX_RATE_LIMIT_RETRY_MS = 300_000;
@@ -283,7 +284,7 @@ async function databaseRequest(firestore, payload, { allowQueue = true } = {}) {
     return result;
 }
 
-export async function syncPendingWrites(firestore) {
+export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
     const config = databaseConfig(firestore);
     const currentUser = config?.auth?.currentUser;
     const uid = currentUser?.uid;
@@ -297,9 +298,13 @@ export async function syncPendingWrites(firestore) {
     }
     let synced = 0;
     let shouldRetry = false;
+    let hasNativePendingRequests = false;
     let retryAfterMs = 0;
     try {
-        const completedInBackground = await getNativeCompletedRequests(uid).catch(() => []);
+        const getCompletedRequests = nativeSyncAdapters.getCompletedRequests || getNativeCompletedRequests;
+        const getPendingRequestIds = nativeSyncAdapters.getPendingRequestIds || getNativePendingRequestIds;
+        const acknowledgeCompletedRequests = nativeSyncAdapters.acknowledgeCompletedRequests || acknowledgeNativeCompletedRequests;
+        const completedInBackground = await getCompletedRequests(uid).catch(() => []);
         const acknowledgedRequestIds = [];
         const localMutations = await getPendingMutations(uid);
         for (const completed of completedInBackground) {
@@ -314,8 +319,9 @@ export async function syncPendingWrites(firestore) {
             });
             synced += 1;
         }
-        await acknowledgeNativeCompletedRequests(uid, acknowledgedRequestIds).catch(() => {});
-        const backgroundRequestIds = new Set(await getNativePendingRequestIds(uid).catch(() => []));
+        await acknowledgeCompletedRequests(uid, acknowledgedRequestIds).catch(() => {});
+        const backgroundRequestIds = new Set(await getPendingRequestIds(uid).catch(() => []));
+        hasNativePendingRequests = backgroundRequestIds.size > 0;
         const pending = (await getPendingMutations(uid)).filter(mutation => !backgroundRequestIds.has(mutation.requestId));
         for (const mutation of pending) {
             const retryableBlocked = mutation.status === "blocked" && (
@@ -371,13 +377,15 @@ export async function syncPendingWrites(firestore) {
         });
         if (pendingCount === 0) {
             pendingWriteRetryCounts.delete(uid);
-        } else if (shouldRetry && globalThis.navigator?.onLine !== false) {
+        } else if ((shouldRetry || hasNativePendingRequests) && globalThis.navigator?.onLine !== false) {
             const retryCount = pendingWriteRetryCounts.get(uid) || 0;
-            const delay = getRateLimitRetryDelayMs(retryAfterMs, retryCount);
-            pendingWriteRetryCounts.set(uid, retryCount + 1);
+            const delay = shouldRetry
+                ? getRateLimitRetryDelayMs(retryAfterMs, retryCount)
+                : NATIVE_SYNC_STATUS_POLL_INTERVAL_MS;
+            if (shouldRetry) pendingWriteRetryCounts.set(uid, retryCount + 1);
             const timer = setTimeout(() => {
                 pendingWriteRetryTimers.delete(uid);
-                return syncPendingWrites(config).catch(error => {
+                return syncPendingWrites(config, nativeSyncAdapters).catch(error => {
                     console.warn("Erneuter Synchronisierungsversuch fehlgeschlagen:", error);
                 });
             }, delay);

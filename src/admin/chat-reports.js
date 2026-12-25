@@ -294,6 +294,12 @@ export function mountAdminChatReports({ container, getCurrentUser, workerBaseUrl
                 message.attachments.forEach(attachment => appendAttachment(attachments, attachment));
                 article.append(attachments);
             }
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'admin-secondary-button';
+            deleteButton.dataset.reportMessageDelete = message.id;
+            deleteButton.textContent = 'Nachricht löschen';
+            article.append(deleteButton);
             messages.append(article);
         });
         const olderButton = detail.querySelector('#chat-reports-older');
@@ -361,6 +367,29 @@ export function mountAdminChatReports({ container, getCurrentUser, workerBaseUrl
         }
         if (event.target.closest('#chat-reports-older') && messageCursor) {
             await loadMessages(messageCursor);
+            return;
+        }
+        const deleteMessageButton = event.target.closest('[data-report-message-delete]');
+        if (deleteMessageButton && selectedReport) {
+            const reportId = selectedReport.id;
+            const messageId = deleteMessageButton.dataset.reportMessageDelete;
+            const message = messageRows.find(row => row.id === messageId);
+            if (!message || !window.confirm(`Nachricht von ${message.senderName || message.senderEmail || message.senderUid || 'Unbekannt'} vom ${formatDate(message.createdAt)} endgültig aus diesem Chat löschen?`)) return;
+            deleteMessageButton.disabled = true;
+            detailRequest += 1;
+            try {
+                await api(`/admin/chat-reports/${encodeURIComponent(reportId)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' });
+                if (selectedReport?.id === reportId) {
+                    messageRows = messageRows.filter(row => row.id !== messageId);
+                    renderDetail(selectedReport);
+                }
+                setStatus('Chatnachricht gelöscht; die Moderationsaktion wurde protokolliert.', 'success');
+            } catch (error) {
+                if (active) {
+                    deleteMessageButton.disabled = false;
+                    setStatus(error.message, 'error');
+                }
+            }
             return;
         }
         if (event.target.closest('[data-report-delete]') && selectedReport?.status === 'reviewed') {

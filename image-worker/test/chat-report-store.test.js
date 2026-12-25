@@ -57,3 +57,18 @@ test("only reviewed reports can be deleted and the deletion audit is written ato
     assert.equal(calls.length, 2);
     await assert.rejects(store.deleteReport(reportId, "admin-1", "bad"), /Chatmeldungs-Aktion/);
 });
+
+test("reported chat messages are deleted only inside their report room and audited atomically", async () => {
+    const auditId = "381b9004-6612-4c70-8b2e-8e3b96087d10";
+    let deleteCount = 0;
+    const { store, calls } = makeStore(async statement => statement.includes("WITH target_report") && deleteCount++ === 0 ? [{ message_id: "message-1" }] : []);
+
+    assert.equal(await store.deleteReportedMessage({ id: auditId, adminUid: "admin-1", reportId, messageId: "message-1" }), true);
+    assert.match(calls[0].statement, /DELETE FROM portal_documents document\s+USING target_report report/);
+    assert.match(calls[0].statement, /document\.document_path = 'chats\/' \|\| report\.room_id \|\| '\/messages\/' \|\| \$4/);
+    assert.match(calls[0].statement, /'message_deleted'/);
+    assert.deepEqual(calls[0].parameters, [auditId, reportId, "admin-1", "message-1"]);
+    assert.equal(await store.deleteReportedMessage({ id: auditId, adminUid: "admin-1", reportId, messageId: "message-1" }), false);
+    await assert.rejects(store.deleteReportedMessage({ id: auditId, adminUid: "admin-1", reportId, messageId: "../other" }), /Chatnachrichten-Aktion/);
+    assert.equal(calls.length, 2);
+});
