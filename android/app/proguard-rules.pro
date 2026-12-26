@@ -1,3 +1,9 @@
+# Facebook SDK wird nicht verwendet und ist nicht eingebunden.
+# Optionale Referenzen des Firebase-Authentication-Plugins ignorieren.
+-dontwarn com.facebook.CallbackManager
+-dontwarn com.facebook.CallbackManager$Factory
+-dontwarn com.facebook.FacebookCallback
+-dontwarn com.facebook.login.LoginManager
 # Add project specific ProGuard rules here.
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
