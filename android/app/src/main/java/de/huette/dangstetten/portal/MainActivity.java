@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(AppBrandingPlugin.class);
         registerPlugin(OfflineSyncPlugin.class);
+        registerPlugin(NativeGithubAuthPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

@@ -1,5 +1,6 @@
 import { isSafeCustomWebsiteHostname, SOCIAL_PLATFORMS } from "../../social-platforms.mjs";
 import { getSocialFaviconCandidates } from "./social-profile-images.mjs";
+import { renderSocialLinkAvatarMarkup } from "./components/social-link-avatar.mjs";
 
 export { SOCIAL_PLATFORMS };
 
@@ -49,7 +50,7 @@ function escapeHtml(value) {
     })[character]);
 }
 
-export function renderSocialLinksMarkup(value, className = "member-social-links") {
+export function renderSocialLinksMarkup(value, className = "member-social-links", { includeProfileAvatars = false } = {}) {
     let links;
     try {
         links = normalizeSocialLinks(value);
@@ -62,11 +63,12 @@ export function renderSocialLinksMarkup(value, className = "member-social-links"
             const { key, label, icon } = platform;
             const candidates = getSocialFaviconCandidates(platform, links[key]);
             const fallback = `<span class="social-link-mark" aria-hidden="true">${escapeHtml(icon)}</span>`;
+            const avatar = includeProfileAvatars ? renderSocialLinkAvatarMarkup(key) : "";
             const imageSource = key === "website" ? "" : candidates[0];
             const image = candidates.length
                 ? `<img class="social-link-icon-image"${imageSource ? ` src="${escapeHtml(imageSource)}"` : ""} data-social-icon="${escapeHtml(key)}" data-favicon-candidates="${escapeHtml(JSON.stringify(candidates))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
                 : "";
-            return `<a href="${escapeHtml(links[key])}" data-social-link="${escapeHtml(key)}" target="_blank" rel="noopener noreferrer"><span class="social-link-icon">${image}${fallback}</span><span>${escapeHtml(label)}</span></a>`;
+            return `<a href="${escapeHtml(links[key])}" data-social-link="${escapeHtml(key)}" target="_blank" rel="noopener noreferrer">${avatar}<span class="social-link-icon">${image}${fallback}</span><span>${escapeHtml(label)}</span></a>`;
         });
     return entries.length ? `<span class="${escapeHtml(className)}">${entries.join("")}</span>` : "";
 }

@@ -140,7 +140,8 @@ test('reports sanitized per-user synchronization diagnostics and last confirmed 
             write: { path: `users/${uid}`, data: { privateNote: 'must-not-appear' } }
         });
         await updatePendingMutation(uid, operationId, {
-            status: 'blocked', attempts: 4, lastStatus: 403, lastError: 'raw-private-error'
+            status: 'blocked', attempts: 4, lastStatus: 403, lastError: 'raw-private-error',
+            lastAttemptAt: Date.now(), endpoint: '/database'
         });
         assert.equal(recordOfflineSyncSuccess(uid, committedAt), true);
 
@@ -150,6 +151,14 @@ test('reports sanitized per-user synchronization diagnostics and last confirmed 
         assert.equal(diagnostics.lastFailure.module, 'Profil/Einstellungen');
         assert.equal(diagnostics.lastFailure.errorCategory, 'Berechtigung fehlt');
         assert.equal(diagnostics.lastFailure.attempts, 4);
+        assert.equal(diagnostics.lastFailure.operationId, operationId);
+        assert.equal(diagnostics.lastFailure.category, 'Profil/Einstellungen');
+        assert.equal(diagnostics.lastFailure.endpoint, '/database');
+        assert.equal(diagnostics.lastFailure.status, 403);
+        assert.equal(diagnostics.lastFailure.commitConfirmed, false);
+        assert.equal(Number.isFinite(diagnostics.lastFailure.createdAt), true);
+        assert.equal(Number.isFinite(diagnostics.lastFailure.lastAttemptAt), true);
+        assert.equal(diagnostics.lastFailure.lastError, 'Berechtigung fehlt');
         assert.equal(diagnostics.lastSuccessfulAt, Date.parse(committedAt));
         assert.equal(JSON.stringify(diagnostics).includes('must-not-appear'), false);
         assert.equal(JSON.stringify(diagnostics).includes('raw-private-error'), false);

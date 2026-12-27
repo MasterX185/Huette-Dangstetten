@@ -55,6 +55,7 @@ import {
     uploadFile
 } from "./media-storage.js";
 import { removePrivateMediaReference } from "./media-lifecycle.js";
+import { createFirebaseCustomToken, resolveFreshGithubUid } from "./native-github-session.js";
 
 const FIREBASE_ISSUER = (projectId) => `https://securetoken.google.com/${projectId}`;
 const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -4073,7 +4074,7 @@ export default {
         }
 
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", registrationRequests: "/registration-requests", socialFavicon: "/social-favicon?hostname=example.org", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat", achievementArtwork: "/ai/achievement-art" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", registrationRequests: "/registration-requests", socialFavicon: "/social-favicon?hostname=example.org", nativeAuthSession: "/auth/native-session", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat", achievementArtwork: "/ai/achievement-art" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
@@ -4097,7 +4098,9 @@ export default {
                         ? ["GET", "POST"].includes(request.method)
                         : socialFaviconRoute
                             ? request.method === "GET"
-                        : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
+                            : url.pathname === "/auth/native-session"
+                                ? request.method === "POST"
+                                : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
         if (!allowedRoute) {
             return json({ error: "Not found" }, 404, request, env);
         }
@@ -4194,6 +4197,17 @@ export default {
             } catch (error) {
                 console.error("Registrierungsanfrage konnte nicht verarbeitet werden:", error.message);
                 return json({ error: error.message || "Registrierungsanfrage konnte nicht verarbeitet werden." }, error.statusCode || 500, request, env, { "Cache-Control": "no-store" });
+            }
+        }
+
+        if (url.pathname === "/auth/native-session") {
+            if (request.method !== "POST") return json({ error: "Methode nicht erlaubt." }, 405, request, env, { "Cache-Control": "no-store" });
+            try {
+                const uid = resolveFreshGithubUid(user.payload);
+                const customToken = await createFirebaseCustomToken(uid, env);
+                return json({ customToken }, 200, request, env, { "Cache-Control": "no-store" });
+            } catch (error) {
+                return json({ error: error.message || "Sichere Firebase-Sitzungsübergabe fehlgeschlagen." }, error.statusCode || 503, request, env, { "Cache-Control": "no-store" });
             }
         }
 

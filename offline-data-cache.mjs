@@ -218,6 +218,7 @@ export async function enqueuePendingMutation(uid, payload) {
         let transaction;
         try {
             transaction = database.transaction(MUTATION_STORE_NAME, "readwrite");
+            const createdAt = Date.now();
             transaction.objectStore(MUTATION_STORE_NAME).put({
                 id,
                 uid,
@@ -225,8 +226,11 @@ export async function enqueuePendingMutation(uid, payload) {
                 payload,
                 status: "pending",
                 attempts: 0,
-                createdAt: Date.now(),
-                updatedAt: Date.now()
+                endpoint: diagnosticEndpointForMutation(payload),
+                lastAttemptAt: null,
+                commitConfirmed: false,
+                createdAt,
+                updatedAt: createdAt
             });
             transaction.oncomplete = () => resolve(true);
             transaction.onerror = () => reject(transaction.error || new Error("Offlineänderung konnte nicht gespeichert werden."));
@@ -282,21 +286,44 @@ export async function getOfflineSyncDiagnostics(uid) {
     const pending = mutations.filter(mutation => mutation.status !== "completed");
     const failed = pending.filter(mutation => mutation.status === "blocked");
     const latestFailure = failed.slice().sort((left, right) => (right.updatedAt || right.createdAt) - (left.updatedAt || left.createdAt))[0];
+    const oldestPending = pending.slice().sort((left, right) => (left.createdAt || 0) - (right.createdAt || 0))[0];
     return {
         storageAvailable: true,
         pendingCount: pending.length,
         syncingCount: pending.filter(mutation => mutation.status === "sending").length,
         failedCount: failed.length,
         oldestPendingAt: pending.length ? Math.min(...pending.map(mutation => mutation.createdAt || Date.now())) : null,
+        oldestPendingOperation: oldestPending ? mutationDiagnosticSummary(oldestPending) : null,
         lastFailure: latestFailure ? {
+            ...mutationDiagnosticSummary(latestFailure),
             operationType: latestFailure.payload?.action || "unknown",
             module: diagnosticModuleForMutation(latestFailure.payload),
             attempts: Number.isSafeInteger(latestFailure.attempts) ? latestFailure.attempts : 0,
             status: Number.isInteger(latestFailure.lastStatus) ? latestFailure.lastStatus : null,
-            errorCategory: diagnosticErrorCategory(latestFailure)
+            errorCategory: diagnosticErrorCategory(latestFailure),
+            lastError: diagnosticErrorMessage(latestFailure)
         } : null,
         lastSuccessfulAt: getOfflineLastSuccessfulAt(uid)
     };
+}
+
+function mutationDiagnosticSummary(mutation) {
+    return {
+        operationId: mutation.requestId || "",
+        category: diagnosticModuleForMutation(mutation.payload),
+        createdAt: Number.isFinite(mutation.createdAt) ? mutation.createdAt : null,
+        lastAttemptAt: Number.isFinite(mutation.lastAttemptAt) ? mutation.lastAttemptAt : null,
+        status: mutation.status || "pending",
+        endpoint: mutation.endpoint || diagnosticEndpointForMutation(mutation.payload),
+        commitConfirmed: mutation.commitConfirmed === true
+    };
+}
+
+function diagnosticEndpointForMutation(payload) {
+    if (payload?.queueType === "calendar") return "/calendar-events";
+    if (payload?.action === "notify") return "/notify";
+    if (["write", "batch", "transaction"].includes(payload?.action)) return "/database";
+    return "unbekannt";
 }
 
 function diagnosticModuleForMutation(payload) {
@@ -315,9 +342,17 @@ function diagnosticErrorCategory(mutation) {
     if (mutation.lastStatus === 403) return "Berechtigung fehlt";
     if (mutation.lastStatus === 409) return "Datenkonflikt";
     if (mutation.lastStatus === 429) return "Anfragelimit erreicht";
+    if (mutation.lastStatus === 412 && mutation.lastError?.includes("0007_offline_mutation_receipts.sql")) return "Datenbankmigration fehlt";
     if (mutation.lastStatus >= 500) return "Portaldienst vorübergehend nicht verfügbar";
     if (mutation.retryExhausted) return "Automatische Wiederholung ausgeschöpft";
     return "Änderung konnte nicht bestätigt werden";
+}
+
+function diagnosticErrorMessage(mutation) {
+    if (mutation.lastStatus === 412 && mutation.lastError?.includes("0007_offline_mutation_receipts.sql")) {
+        return "Erforderliche Datenbankmigration 0007 fehlt.";
+    }
+    return diagnosticErrorCategory(mutation);
 }
 
 function getOfflineLastSuccessfulAt(uid) {

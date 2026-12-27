@@ -159,7 +159,7 @@ export async function downloadGitHubAvatarFile(avatarUrl, { fetchImpl = globalTh
 }
 
 export function getSocialFaviconCandidates(platform, link) {
-    if (platform?.key !== "website") return platform?.iconUrl ? [platform.iconUrl] : [];
+    if (platform?.key !== "website") return [];
     try {
         const url = new URL(link);
         if (url.protocol !== "https:" || url.username || url.password || url.port) return [];

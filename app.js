@@ -5,7 +5,7 @@ import {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
-    signInWithPopup, signInWithCredential, signInWithRedirect, getRedirectResult,
+    signInWithPopup, signInWithCredential, signInWithCustomToken, signInWithRedirect, getRedirectResult,
     linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail, getAdditionalUserInfo,
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail,
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
@@ -53,6 +53,7 @@ import {
     getSafeNotificationUrl,
     isNativePushDisabledForBuild,
     registerNativePushNotifications,
+    getNativeGithubAuthPlugin,
     removePushToken,
     syncNativeAppIcon,
     shouldRegisterNativePushForUser,
@@ -89,8 +90,11 @@ import { sendRegistrationRequest } from './src/core/registration-requests.js';
 import {
     downloadGitHubAvatarFile,
     fetchGitHubProfileAvatar,
-    getGitHubUsername
+    getGitHubUsername,
+    initializeSocialLinkIcons
 } from './src/shared/social-profile-images.mjs';
+import { initializeSocialLinkAvatars } from './src/shared/components/social-link-avatar.mjs';
+import { renderSocialLinksMarkup } from './src/shared/social-links.js';
 import {
     createPushDeviceRecord,
     getCurrentPushDeviceStatus,
@@ -101,6 +105,7 @@ import {
     getNativeProviderConfigurationMessage,
     signInWithPlatformProvider
 } from './src/core/native-provider-auth.mjs';
+import { completeNativeGithubAuth } from './src/core/native-github-auth.mjs';
 
 initializeCustomSelectMenus();
 const portalPresence = createPortalPresenceService({
@@ -4996,6 +5001,7 @@ let pendingTotpSecret = null;
 let pendingMfaResolver = null;
 let pendingMfaHints = [];
 let pendingMfaActionCompletion = null;
+let pendingNativeMfaChallenge = null;
 
 function setAuthStatusText(message, isSuccess = false) {
     if (authMessage) {
@@ -5014,12 +5020,10 @@ function setMfaStatus(message, isSuccess = false) {
     status.style.color = isSuccess ? 'var(--success)' : 'var(--text-muted)';
 }
 
-function showMfaChallenge(resolver, reauthentication = false) {
-    pendingMfaResolver = resolver;
-    pendingMfaHints = resolver.hints.filter(hint =>
-        hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+function showMfaChallengeHints(hints, reauthentication = false) {
+    pendingMfaHints = (Array.isArray(hints) ? hints : []).filter(hint =>
+        hint?.factorId === TotpMultiFactorGenerator.FACTOR_ID && typeof hint.uid === 'string');
     if (!pendingMfaHints.length) {
-        pendingMfaResolver = null;
         pendingMfaHints = [];
         return false;
     }
@@ -5045,12 +5049,38 @@ function showMfaChallenge(resolver, reauthentication = false) {
     return true;
 }
 
+function showMfaChallenge(resolver, reauthentication = false) {
+    pendingMfaResolver = resolver;
+    if (showMfaChallengeHints(resolver?.hints, reauthentication)) return true;
+    pendingMfaResolver = null;
+    return false;
+}
+
+function requestNativeMfaChallenge(hints, plugin, reauthentication = false) {
+    return new Promise((resolve, reject) => {
+        pendingMfaResolver = null;
+        const supportedHints = (Array.isArray(hints) ? hints : []).filter(hint =>
+            hint?.factorId === TotpMultiFactorGenerator.FACTOR_ID && typeof hint.uid === 'string');
+        if (!supportedHints.length) {
+            void Promise.resolve(plugin.cancelMfaChallenge?.()).catch(() => {});
+            reject(new Error('Für dieses Konto ist kein unterstützter TOTP-Authenticator eingerichtet.'));
+            return;
+        }
+        pendingNativeMfaChallenge = { plugin, resolve, reject };
+        if (!showMfaChallengeHints(supportedHints, reauthentication)) {
+            pendingNativeMfaChallenge = null;
+            void Promise.resolve(plugin.cancelMfaChallenge?.()).catch(() => {});
+            reject(new Error('Der native TOTP-Dialog konnte nicht geöffnet werden.'));
+        }
+    });
+}
+
 function handleMfaSignInRequired(error) {
-    if (error?.code === 'auth/mfa-required' && Capacitor.isNativePlatform()) {
-        setAuthStatusText('GitHub verlangt einen zweiten Faktor, aber das installierte Android-Authentifizierungsplugin stellt den nativen MFA-Resolver nicht für die App bereit. Die Anmeldung wurde abgebrochen; MFA bleibt aktiv.');
+    if (error?.code === 'auth/mfa-required' && Capacitor.getPlatform() === 'android') {
+        setAuthStatusText('Die native Zwei-Faktor-Anfrage konnte nicht fortgesetzt werden. Starte die GitHub-Anmeldung erneut; MFA wurde nicht umgangen.');
         return true;
     }
-    if (error.code !== 'auth/multi-factor-auth-required') return false;
+    if (error?.code !== 'auth/multi-factor-auth-required') return false;
     try {
         const resolver = getMultiFactorResolver(auth, error);
         if (!showMfaChallenge(resolver)) {
@@ -5125,7 +5155,20 @@ async function reauthenticateForMfa(user) {
         } else if (providerId === 'github.com') {
             const provider = new GithubAuthProvider();
             provider.addScope('user:email');
-            credential = await reauthenticateWithPopup(user, provider);
+            if (Capacitor.getPlatform() === 'android') {
+                const plugin = await getNativeGithubAuthPlugin();
+                credential = await completeNativeGithubAuth({
+                    plugin,
+                    auth,
+                    expectedUid: user.uid,
+                    requestTotpCode: hints => requestNativeMfaChallenge(hints, plugin, true),
+                    exchangeIdToken: exchangeNativeGithubIdToken,
+                    signInWithCustomToken,
+                    signOut
+                });
+            } else {
+                credential = await reauthenticateWithPopup(user, provider);
+            }
         } else {
             throw new Error('Die gewählte Anmeldeart wird für die Bestätigung nicht unterstützt.');
         }
@@ -5228,7 +5271,7 @@ document.getElementById('mfa-factor-list')?.addEventListener('click', async even
 
 document.getElementById('mfa-signin-form')?.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!pendingMfaResolver) return;
+    if (!pendingMfaResolver && !pendingNativeMfaChallenge) return;
     const code = document.getElementById('mfa-signin-code').value.trim();
     if (!/^\d{6}$/.test(code)) {
         document.getElementById('mfa-signin-status').textContent = 'Gib einen sechsstelligen Code ein.';
@@ -5240,6 +5283,18 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
         return;
     }
     try {
+        if (pendingNativeMfaChallenge) {
+            const challenge = pendingNativeMfaChallenge;
+            const result = await challenge.plugin.resolveTotpChallenge({ factorUid: hint.uid, code });
+            if (pendingNativeMfaChallenge !== challenge) return;
+            pendingNativeMfaChallenge = null;
+            pendingMfaHints = [];
+            document.getElementById('mfa-signin-modal').classList.add('hidden');
+            document.getElementById('mfa-signin-title').textContent = 'Zwei-Faktor-Code eingeben';
+            document.querySelector('#mfa-signin-form button[type="submit"]').textContent = 'Anmeldung bestätigen';
+            challenge.resolve(result);
+            return;
+        }
         const assertion = TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code);
         const userCredential = await pendingMfaResolver.resolveSignIn(assertion);
         const completion = pendingMfaActionCompletion;
@@ -5253,7 +5308,7 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
     } catch (error) {
         console.error('Zwei-Faktor-Anmeldung fehlgeschlagen:', error);
         document.getElementById('mfa-signin-status').textContent =
-            error.code === 'auth/invalid-verification-code'
+            error.code === 'auth/invalid-verification-code' || pendingNativeMfaChallenge
                 ? 'Der Code ist ungültig oder abgelaufen. Bitte versuche es mit dem aktuellen Code erneut.'
                 : `Anmeldung fehlgeschlagen: ${error.message}`;
     }
@@ -5261,13 +5316,20 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
 
 document.getElementById('mfa-signin-cancel')?.addEventListener('click', () => {
     const completion = pendingMfaActionCompletion;
+    const nativeChallenge = pendingNativeMfaChallenge;
     pendingMfaActionCompletion = null;
+    pendingNativeMfaChallenge = null;
     pendingMfaResolver = null;
     pendingMfaHints = [];
     document.getElementById('mfa-signin-modal').classList.add('hidden');
     document.getElementById('mfa-signin-title').textContent = 'Zwei-Faktor-Code eingeben';
     document.querySelector('#mfa-signin-form button[type="submit"]').textContent = 'Anmeldung bestätigen';
-    completion?.reject(new Error('Erneute Anmeldung wurde abgebrochen.'));
+    if (nativeChallenge) {
+        void Promise.resolve(nativeChallenge.plugin.cancelMfaChallenge?.()).catch(() => {});
+        nativeChallenge.reject(new Error('Die GitHub-Anmeldung wurde abgebrochen.'));
+    } else {
+        completion?.reject(new Error('Erneute Anmeldung wurde abgebrochen.'));
+    }
 });
 
 async function consumePendingGithubCredential(user = auth.currentUser) {
@@ -5322,34 +5384,65 @@ async function linkGithubToCurrentUser() {
     }
 }
 
+async function exchangeNativeGithubIdToken(idToken) {
+    const workerUrl = `${IMAGE_WORKER_BASE_URL.replace(/\/$/, '')}/auth/native-session`;
+    const response = await fetch(workerUrl, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json'
+        }
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.customToken !== 'string' || !result.customToken) {
+        const error = new Error(result.error || `Sichere Firebase-Sitzungsübergabe fehlgeschlagen (HTTP ${response.status}).`);
+        error.status = response.status;
+        throw error;
+    }
+    return result.customToken;
+}
+
 async function signInWithProvider(provider, providerName, providerId) {
     if (authMessage) authMessage.innerText = '';
     let nativeGithubCredential = null;
     try {
-        const result = await signInWithPlatformProvider({
-            auth,
-            provider,
-            providerId,
-            isNativePlatform: () => Capacitor.getPlatform() === 'android',
-            signInWithPopup,
-            signInWithCredential,
-            signInNativeProvider: nativeProviderId => nativeProviderId === 'google.com'
-                ? FirebaseAuthentication.signInWithGoogle()
-                : FirebaseAuthentication.signInWithGithub({ scopes: ['user:email'] }),
-            createCredential: (nativeProviderId, nativeCredential) => {
-                if (nativeProviderId === 'google.com') {
-                    if (!nativeCredential?.idToken) throw new Error('Google hat kein ID-Token zurückgegeben.');
-                    return GoogleAuthProvider.credential(nativeCredential.idToken, nativeCredential.accessToken);
+        let result;
+        if (providerId === 'github.com' && Capacitor.getPlatform() === 'android') {
+            const plugin = await getNativeGithubAuthPlugin();
+            result = await completeNativeGithubAuth({
+                plugin,
+                auth,
+                requestTotpCode: hints => requestNativeMfaChallenge(hints, plugin),
+                exchangeIdToken: exchangeNativeGithubIdToken,
+                signInWithCustomToken,
+                signOut
+            });
+        } else {
+            result = await signInWithPlatformProvider({
+                auth,
+                provider,
+                providerId,
+                isNativePlatform: () => Capacitor.getPlatform() === 'android',
+                signInWithPopup,
+                signInWithCredential,
+                signInNativeProvider: nativeProviderId => nativeProviderId === 'google.com'
+                    ? FirebaseAuthentication.signInWithGoogle()
+                    : FirebaseAuthentication.signInWithGithub({ scopes: ['user:email'] }),
+                createCredential: (nativeProviderId, nativeCredential) => {
+                    if (nativeProviderId === 'google.com') {
+                        if (!nativeCredential?.idToken) throw new Error('Google hat kein ID-Token zurückgegeben.');
+                        return GoogleAuthProvider.credential(nativeCredential.idToken, nativeCredential.accessToken);
+                    }
+                    if (nativeProviderId === 'github.com') {
+                        if (!nativeCredential?.accessToken) throw new Error('GitHub hat kein Zugriffstoken zurückgegeben.');
+                        nativeGithubCredential = GithubAuthProvider.credential(nativeCredential.accessToken);
+                        return nativeGithubCredential;
+                    }
+                    throw new Error('Dieser Anmeldeanbieter wird auf Android nicht unterstützt.');
                 }
-                if (nativeProviderId === 'github.com') {
-                    if (!nativeCredential?.accessToken) throw new Error('GitHub hat kein Zugriffstoken zurückgegeben.');
-                    nativeGithubCredential = GithubAuthProvider.credential(nativeCredential.accessToken);
-                    return nativeGithubCredential;
-                }
-                throw new Error('Dieser Anmeldeanbieter wird auf Android nicht unterstützt.');
-            }
-        });
-        if (getAdditionalUserInfo(result)?.isNewUser) setPushOptInChoice(result.user.uid, 'pending');
+            });
+        }
+        if (result.nativeIsNewUser || getAdditionalUserInfo(result)?.isNewUser) setPushOptInChoice(result.user.uid, 'pending');
         await ensureUserDocument(result.user);
         void showPushOptInPromptIfNeeded(result.user.uid);
         await consumePendingGithubCredential(result.user);
@@ -8565,6 +8658,15 @@ function renderUserProfile(user) {
     const stats = getUserCashStatistics(user.id);
     const header = document.getElementById('user-profile-header');
     header.innerHTML = `${userAvatarMarkup(user, true)}<div><h3>${escapeHtml(user.name || user.displayName || 'Nutzer')}</h3><span>${user.role === 'admin' ? 'Administrator' : 'Mitglied'}</span></div>`;
+    const socialSection = document.getElementById('user-profile-social-section');
+    const socialLinks = document.getElementById('user-profile-social-links');
+    const socialMarkup = renderSocialLinksMarkup(user.socialLinks, 'profile-social-links', { includeProfileAvatars: true });
+    socialSection?.classList.toggle('hidden', !socialMarkup);
+    if (socialLinks) {
+        socialLinks.innerHTML = socialMarkup;
+        initializeSocialLinkIcons(socialLinks, { getIdToken: () => auth.currentUser?.getIdToken() });
+        initializeSocialLinkAvatars(socialLinks);
+    }
 
     const values = [
         ['Ausgaben nach Rabatten', formatEuro(stats.spentCents)],

@@ -4,6 +4,7 @@ import { mountSocialLinksEditor } from "../../shared/components/social-links-edi
 import { createSocialLinksRepository } from "../../shared/repositories/social-links-repository.js";
 import { renderSocialLinksMarkup } from "../../shared/social-links.js";
 import { initializeSocialLinkIcons } from "../../shared/social-profile-images.mjs";
+import { initializeSocialLinkAvatars } from "../../shared/components/social-link-avatar.mjs";
 import { doc, getDoc, setDoc, updateDoc } from "../../../neon-firestore.mjs";
 
 const repository = createSocialLinksRepository({
@@ -11,10 +12,11 @@ const repository = createSocialLinksRepository({
     firestore: { doc, getDoc, setDoc, updateDoc }
 });
 
-function renderLinks(container, links, emptyText) {
+function renderLinks(container, links, emptyText, { personal = false } = {}) {
     if (!container) return;
-    container.innerHTML = renderSocialLinksMarkup(links, "profile-social-links");
+    container.innerHTML = renderSocialLinksMarkup(links, "profile-social-links", { includeProfileAvatars: personal });
     initializeSocialLinkIcons(container, { getIdToken: () => auth.currentUser?.getIdToken() });
+    if (personal) initializeSocialLinkAvatars(container);
     if (!container.firstElementChild) container.textContent = emptyText;
 }
 
@@ -26,7 +28,7 @@ export function mountProfileSocialLinks() {
     const profile = getState().profile || {};
     let active = true;
 
-    renderLinks(memberPreview, profile.socialLinks, "Du hast noch keine Social-Links hinterlegt.");
+    renderLinks(memberPreview, profile.socialLinks, "Du hast noch keine Social-Links hinterlegt.", { personal: true });
     const editor = user && editorContainer
         ? mountSocialLinksEditor(editorContainer, {
             title: "Deine Social-Links",
@@ -38,7 +40,7 @@ export function mountProfileSocialLinks() {
                 const savedLinks = await repository.saveMemberLinks(user.uid, links);
                 if (!active || auth.currentUser?.uid !== user.uid) return;
                 updateState({ settings: { socialLinks: savedLinks } });
-                renderLinks(memberPreview, savedLinks, "Du hast noch keine Social-Links hinterlegt.");
+                renderLinks(memberPreview, savedLinks, "Du hast noch keine Social-Links hinterlegt.", { personal: true });
                 window.dispatchEvent(new CustomEvent("portal:social-links-updated", {
                     detail: { uid: user.uid, links: savedLinks }
                 }));

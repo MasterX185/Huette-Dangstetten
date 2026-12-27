@@ -40,11 +40,7 @@
 </head>
 <body>
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
-    <button id="retry-offline-writes-btn" class="offline-sync-retry-btn" type="button" hidden>Fehlerhafte Änderung erneut versuchen</button>
-    <details id="offline-sync-diagnostics" class="offline-sync-diagnostics" hidden>
-        <summary>Synchronisierungsdetails</summary>
-        <p id="offline-sync-diagnostics-body" aria-live="polite"></p>
-    </details>
+    <button id="retry-offline-writes-btn" class="offline-sync-retry-btn" type="button" hidden>Erneut versuchen</button>
 
     <!-- Ladebildschirm -->
     <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
@@ -825,6 +821,10 @@
             <section id="user-profile-panel" class="hidden">
                 <button id="user-profile-back" type="button" class="small-btn btn-secondary">← Alle Nutzer</button>
                 <div id="user-profile-header" class="card user-profile-heading"></div>
+                <section id="user-profile-social-section" class="card member-profile-social-section hidden" aria-labelledby="user-profile-social-title">
+                    <h3 id="user-profile-social-title">Social Links</h3>
+                    <div id="user-profile-social-links" class="profile-social-links" aria-live="polite"></div>
+                </section>
                 <section class="card">
                     <h3>Gesamtstatistik</h3>
                     <div id="user-profile-statistics" class="user-statistics-grid"></div>

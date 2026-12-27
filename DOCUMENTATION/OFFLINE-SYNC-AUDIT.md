@@ -11,7 +11,7 @@ This inventory documents the current `develop` implementation. A local optimisti
 5. Only `{ committed: true, operationId: same requestId, status: committed|duplicate, committedAt: valid timestamp, persistedPaths: all requested paths }` permits local queue removal. On a lost response, retrying the same ID/hash returns a duplicate receipt and the same paths without applying the mutation twice. A reused ID with different data is rejected.
 6. Retryable failures use bounded exponential/rate-limit delays; automatic mutation retries stop after eight client attempts, retain the record and surface a manual retry. Android WorkManager also stops after eight automatic attempts and stores response evidence in its encrypted queue. A later web replay removes blocked native work only after a validated server receipt.
 
-`image-worker/migrations/0007_offline_mutation_receipts.sql` is required for server idempotency. Apply it through the normal migration process on a test Neon branch before deploying the matching Worker. This work does not run migrations or deploy Worker code.
+`image-worker/migrations/0007_offline_mutation_receipts.sql` is required for server idempotency. If `portal_mutation_receipts` is missing, the Worker returns HTTP 412 before applying the document write; the client leaves the queue item blocked and permits an explicit retry after rollout. Apply the migration through the normal migration process on a test Neon branch before deploying the matching Worker. This work does not run migrations or deploy Worker code.
 
 ## Operation inventory
 
@@ -30,8 +30,8 @@ This inventory documents the current `develop` implementation. A local optimisti
 
 ## Diagnostics and limitations
 
-- The app status banner reports online/offline, queued count and a blocked-write error and offers a manual retry. It does not expose a full exportable diagnostic record or a last-success history; avoid including message contents, tokens, or arbitrary document payloads in diagnostics.
+- The app status banner is deliberately concise; it reports queued/offline state, a safe category-specific explanation for blocked writes, and offers manual retry. `getOfflineSyncDiagnostics(uid)` exposes operation ID, module, timestamps, route, status, commit confirmation, and a sanitized error category/message without operation payloads or credentials.
 - `getPendingMutations(uid)` orders IndexedDB records by their original creation time. Queue records are account-isolated, but direct upload payloads are not durably stored.
-- The regression integration test sends a queued profile mutation through the actual frontend adapter and Worker handler into a mocked authoritative store; Worker tests separately verify idempotent writes and receipt fields. This is not a live Neon database test and does not prove production Worker deployment/configuration.
+- The regression integration test sends a queued profile mutation through the actual frontend adapter and Worker handler into a mocked authoritative store; Worker tests separately verify idempotent writes, receipt fields, and the explicit HTTP 412 response for a missing receipt table. This is not a live Neon database test and does not prove production Worker deployment/configuration.
 - No live Neon, Worker, email, FCM, Google Calendar or Android device verification was available. A `DATABASE_URL`, Worker secrets, migration rollout, per-feature Android smoke test and real device account-switch/restart test remain deployment/acceptance steps.
 - This code change does not add a byte-persistent media upload queue. Files/images must remain online-only until a separately designed, quota-limited encrypted upload spool can preserve account binding and recover media references without losing originals.

@@ -39,6 +39,15 @@ export async function syncNativeAppIcon(logoDesign) {
     return setNativeAppIcon(nativeAppBrandingPlugin, logoDesign);
 }
 
+let nativeGithubAuthPlugin;
+
+export async function getNativeGithubAuthPlugin() {
+    const { Capacitor, registerPlugin } = await import('@capacitor/core');
+    if (Capacitor.getPlatform() !== 'android') return null;
+    nativeGithubAuthPlugin ||= registerPlugin('NativeGithubAuth');
+    return nativeGithubAuthPlugin;
+}
+
 export function isNativePushDisabledForBuild(environment = {}) {
     return environment.VITE_DISABLE_NATIVE_PUSH === 'true';
 }

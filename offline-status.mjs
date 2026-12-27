@@ -2,8 +2,6 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
     const banner = document.getElementById("offline-status-banner");
     if (!banner) return;
     const retryButton = document.getElementById("retry-offline-writes-btn");
-    const diagnosticsPanel = document.getElementById("offline-sync-diagnostics");
-    const diagnosticsBody = document.getElementById("offline-sync-diagnostics-body");
 
     let cachedDataVisible = false;
     let serverUnavailable = false;
@@ -14,16 +12,23 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
     let blockedWrite = null;
     let retryInProgress = false;
     let activeUid = "";
-    let diagnostics = null;
-    const formatDate = value => Number.isFinite(value) ? new Date(value).toLocaleString() : "nicht verfügbar";
+    const userFacingSyncError = (error, status = null) => {
+        const message = String(error || "").toLowerCase();
+        if (status === 412 && message.includes("0007_offline_mutation_receipts.sql")) {
+            return "Für die Synchronisierung fehlt ein Server-Update. Deine Änderung bleibt gespeichert.";
+        }
+        if (status === 401) return "Deine Anmeldung muss erneuert werden. Die Änderung bleibt gespeichert.";
+        if (status === 403 || message.includes("berechtigung")) return "Diese Änderung wurde nicht freigegeben. Bitte wende dich an einen Administrator.";
+        if (status === 409) return "Die Daten haben sich zwischenzeitlich geändert. Bitte versuche es erneut.";
+        if (status === 429) return "Der Portalserver ist ausgelastet. Die Änderung bleibt gespeichert und kann später erneut versucht werden.";
+        if (Number.isInteger(status) && status >= 500) return "Der Portalserver ist vorübergehend nicht verfügbar. Die Änderung bleibt gespeichert.";
+        return "Der Server konnte die Änderung nicht bestätigen. Sie bleibt gespeichert und kann erneut versucht werden.";
+    };
     const trackUid = uid => {
         if (typeof uid !== "string" || !uid) return;
         if (activeUid && activeUid !== uid) {
             pendingWriteCount = 0;
             blockedWrite = null;
-            diagnostics = null;
-            if (diagnosticsPanel) diagnosticsPanel.open = false;
-            if (diagnosticsBody) diagnosticsBody.textContent = "";
         }
         activeUid = uid;
     };
@@ -42,39 +47,12 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
                     ? `${serverLabel}${pendingWriteCount ? ` · ${pendingWriteCount} Änderung${pendingWriteCount === 1 ? "" : "en"} vorgemerkt` : ""}.`
                     : `${pendingWriteCount} Änderung${pendingWriteCount === 1 ? "" : "en"} warten auf Synchronisierung.`;
         banner.textContent = blockedWrite?.error
-            ? `${message} · Synchronisierungsfehler: ${blockedWrite.error}`
+            ? `${message} · ${blockedWrite.error}`
             : message;
         if (retryButton) {
             retryButton.hidden = !blockedWrite || typeof onRetryPendingWrites !== "function";
             retryButton.disabled = retryInProgress;
-            retryButton.textContent = retryInProgress ? "Wird erneut versucht …" : "Fehlerhafte Änderung erneut versuchen";
-        }
-        if (diagnosticsPanel && diagnosticsBody) {
-            const details = diagnostics;
-            const showDiagnostics = offline || Boolean(details && (details.pendingCount || details.failedCount || details.lastSuccessfulAt || details.storageAvailable === false));
-            diagnosticsPanel.hidden = !showDiagnostics;
-            if (showDiagnostics) {
-                const stateLabels = {
-                    syncing: "Synchronisierung läuft",
-                    queued: "Änderung vorgemerkt",
-                    "retry-wait": "Wiederholung geplant",
-                    "account-changed": "Konto gewechselt; Vorgang bleibt gespeichert",
-                    pending: "Wartet auf Synchronisierung",
-                    synced: "Synchronisiert"
-                };
-                const lines = [];
-                if (!details?.storageAvailable) lines.push("Lokaler Warteschlangenspeicher ist nicht verfügbar; ausstehende Änderungen können nicht bestätigt werden.");
-                if (details) {
-                    lines.push(`${stateLabels[details.state] || "Synchronisierungsstatus"} · ${details.pendingCount || 0} wartend · ${details.syncingCount || 0} aktiv · ${details.failedCount || 0} fehlerhaft`);
-                    if (details.oldestPendingAt) lines.push(`Älteste Änderung: ${formatDate(details.oldestPendingAt)}`);
-                    if (details.lastSuccessfulAt) lines.push(`Letzter bestätigter Server-Commit: ${formatDate(details.lastSuccessfulAt)}`);
-                    if (details.lastFailure) {
-                        const failure = details.lastFailure;
-                        lines.push(`Letzter Fehler: ${failure.module || "Portal-Daten"} · ${failure.operationType || "Änderung"} · ${failure.errorCategory || "nicht bestätigt"}${failure.status ? ` (HTTP ${failure.status})` : ""} · ${failure.attempts || 0} Versuche`);
-                    }
-                } else if (offline) lines.push("Gerät ist offline; lokale Änderungen werden bei Wiederverbindung synchronisiert.");
-                diagnosticsBody.textContent = lines.join("\n");
-            }
+            retryButton.textContent = retryInProgress ? "Wird versucht …" : "Erneut versuchen";
         }
     };
 
@@ -85,7 +63,7 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
         try {
             await onRetryPendingWrites(blockedWrite.uid);
         } catch (error) {
-            blockedWrite = { ...blockedWrite, error: error?.message || "Erneuter Versuch fehlgeschlagen." };
+            blockedWrite = { ...blockedWrite, error: userFacingSyncError(error?.message, error?.status) };
         } finally {
             retryInProgress = false;
             render();
@@ -150,7 +128,7 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
         trackUid(event.detail?.uid);
         blockedWrite = {
             uid: event.detail?.uid,
-            error: event.detail?.error || "Die Änderung wurde nicht angenommen."
+            error: userFacingSyncError(event.detail?.error, event.detail?.status)
         };
         serverUnavailable = true;
         connectionState = "service-error";
@@ -159,8 +137,7 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
     });
     globalThis.addEventListener("portal:sync-diagnostics", event => {
         trackUid(event.detail?.uid);
-        diagnostics = event.detail || null;
-        if (diagnostics && Number.isFinite(diagnostics.pendingCount)) pendingWriteCount = diagnostics.pendingCount;
+        if (Number.isFinite(event.detail?.pendingCount)) pendingWriteCount = event.detail.pendingCount;
         if (pendingWriteCount === 0 && event.detail?.uid === blockedWrite?.uid) blockedWrite = null;
         render();
     });

@@ -134,22 +134,14 @@ test("cached portal data and an offline browser hint alone do not claim the devi
     }
 });
 
-test("shows sanitized synchronization diagnostics and clears them on account switching", () => {
+test("shows only a concise pending status and clears it on account switching", () => {
     const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
     const originalAddEventListener = globalThis.addEventListener;
     const handlers = new Map();
     const banner = { hidden: true, textContent: "", dataset: {} };
-    const details = { hidden: true, open: true };
-    const diagnosticsBody = { textContent: "" };
     Object.defineProperty(globalThis, "document", {
         configurable: true,
-        value: {
-            getElementById: id => ({
-                "offline-status-banner": banner,
-                "offline-sync-diagnostics": details,
-                "offline-sync-diagnostics-body": diagnosticsBody
-            })[id] || null
-        }
+        value: { getElementById: id => id === "offline-status-banner" ? banner : null }
     });
     globalThis.addEventListener = (name, callback) => handlers.set(name, callback);
 
@@ -161,18 +153,15 @@ test("shows sanitized synchronization diagnostics and clears them on account swi
             lastSuccessfulAt: Date.now() - 120_000,
             lastFailure: { module: "Profil/Einstellungen", operationType: "write", attempts: 8, status: 403, errorCategory: "Berechtigung fehlt" }
         } });
-        assert.equal(details.hidden, false);
-        assert.match(diagnosticsBody.textContent, /2 wartend/);
-        assert.match(diagnosticsBody.textContent, /Profil\/Einstellungen/);
-        assert.match(diagnosticsBody.textContent, /Berechtigung fehlt/);
+        assert.equal(banner.hidden, false);
+        assert.match(banner.textContent, /2 Änderungen warten/);
+        assert.doesNotMatch(banner.textContent, /Profil\/Einstellungen|Berechtigung fehlt|Letzter bestätigter Server-Commit/);
 
         handlers.get("portal:sync-diagnostics")({ detail: {
             uid: "user-b", state: "synced", storageAvailable: true, pendingCount: 0,
             syncingCount: 0, failedCount: 0, oldestPendingAt: null, lastSuccessfulAt: null, lastFailure: null
         } });
-        assert.equal(details.hidden, true);
-        assert.equal(details.open, false);
-        assert.equal(diagnosticsBody.textContent, "");
+        assert.equal(banner.hidden, true);
     } finally {
         if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
         else delete globalThis.document;
@@ -244,10 +233,13 @@ test("shows a blocked-write reason and exposes a user retry action", async () =>
                 handlers.get("portal:pending-write-count")({ detail: { uid, count: 0 } });
             }
         });
-        handlers.get("portal:write-blocked")({ detail: { uid: "blocked-user", error: "Berechtigung fehlt" } });
+        handlers.get("portal:write-blocked")({ detail: {
+            uid: "blocked-user", status: 403, error: "Berechtigung fehlt Bearer private-token message-body"
+        } });
 
         assert.equal(retryButton.hidden, false);
-        assert.match(banner.textContent, /Berechtigung fehlt/);
+        assert.match(banner.textContent, /Bitte wende dich an einen Administrator/);
+        assert.doesNotMatch(banner.textContent, /private-token|message-body/);
         await retryHandlers.get("click")();
         assert.deepEqual(retriedUids, ["blocked-user"]);
         assert.equal(retryButton.hidden, true);

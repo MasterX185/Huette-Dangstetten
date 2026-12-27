@@ -13,6 +13,7 @@ const RATE_LIMIT_POLICIES = Object.freeze({
     recaptcha: { limit: 30, windowSeconds: 600, env: "RATE_LIMIT_RECAPTCHA_PER_10_MINUTES" },
     calendarFeed: { limit: 180, windowSeconds: 60, env: "RATE_LIMIT_CALENDAR_FEED_PER_MINUTE" },
     notifications: { limit: 30, windowSeconds: 60, env: "RATE_LIMIT_NOTIFICATIONS_PER_MINUTE" },
+    nativeAuth: { limit: 10, windowSeconds: 60, env: "RATE_LIMIT_NATIVE_AUTH_PER_MINUTE" },
     newsletter: { limit: 10, windowSeconds: 60, env: "RATE_LIMIT_NEWSLETTER_PER_MINUTE" }
 });
 
@@ -51,6 +52,7 @@ export function rateLimitCategoryFor(pathname, method) {
     if (pathname === "/database") return "database";
     if (pathname === "/ai/chat" || pathname === "/ai/achievement-art") return "ai";
     if (pathname === "/notify" || pathname === "/email-settings") return "notifications";
+    if (pathname === "/auth/native-session") return "nativeAuth";
     if (pathname === "/newsletter") return "newsletter";
     return "general";
 }

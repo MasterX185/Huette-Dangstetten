@@ -65,6 +65,23 @@ test("social link markup escapes href data and opens links without opener access
     assert.equal(renderSocialLinksMarkup({ instagram: "javascript:alert(1)" }), "");
 });
 
+test("member profile links show a cached supported avatar with the official app logo fallback", () => {
+    const links = {
+        github: "https://github.com/member",
+        instagram: "https://instagram.com/member",
+        website: "https://member.example.org"
+    };
+    const profileMarkup = renderSocialLinksMarkup(links, "profile-social-links", { includeProfileAvatars: true });
+    const regularMarkup = renderSocialLinksMarkup(links);
+
+    assert.equal((profileMarkup.match(/data-social-avatar=/g) || []).length, 3);
+    assert.match(profileMarkup, /data-social-avatar="github"/);
+    assert.match(profileMarkup, /huettenportal-mark\.svg/);
+    assert.doesNotMatch(profileMarkup, /https:\/\/github\.com\/favicon\.ico|https:\/\/instagram\.com\/favicon\.ico/);
+    assert.doesNotMatch(regularMarkup, /data-social-avatar=/);
+    assert.match(profileMarkup, /data-favicon-candidates=/);
+});
+
 test("repository stores hut links separately from member profile links", async () => {
     const calls = [];
     const db = {};

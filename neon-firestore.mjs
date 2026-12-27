@@ -398,6 +398,10 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
             await updatePendingMutation(uid, mutation.requestId, {
                 status: "sending",
                 attempts,
+                endpoint: mutation.payload?.queueType === "calendar" ? "/calendar-events" :
+                    mutation.payload?.action === "notify" ? "/notify" : "/database",
+                lastAttemptAt: Date.now(),
+                commitConfirmed: false,
                 lastError: "",
                 lastStatus: null
             });
@@ -444,6 +448,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                     uid,
                     requestId: mutation.requestId,
                     error: error.message,
+                    status: Number.isInteger(error?.status) ? error.status : null,
                     retryExhausted
                 });
                 else {
