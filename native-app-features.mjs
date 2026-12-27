@@ -172,6 +172,13 @@ export async function acknowledgeNativeCompletedRequests(uid, requestIds) {
     return true;
 }
 
+export async function acknowledgeNativeSyncedRequests(uid, requestIds) {
+    const plugin = await getOfflineSyncPlugin();
+    if (!plugin || !uid || !requestIds?.length || typeof plugin.acknowledgeSynced !== "function") return false;
+    await plugin.acknowledgeSynced({ uid, requestIds: [...new Set(requestIds)] });
+    return true;
+}
+
 export async function writeTextToClipboard(text) {
     const value = String(text ?? "");
     const { Capacitor } = await import("@capacitor/core");

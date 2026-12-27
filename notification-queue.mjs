@@ -19,11 +19,15 @@ async function postNotification(user, payload) {
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(payload)
     });
-    const result = await response.json();
+    const result = await response.json().catch(() => ({}));
     if (!response.ok) {
         throw Object.assign(new Error(result?.error || "Benachrichtigung konnte nicht verschickt werden."), {
             status: response.status
         });
+    }
+    if (result?.committed !== true || result.operationId !== payload.requestId ||
+        !["committed", "duplicate"].includes(result.status) || !Number.isFinite(Date.parse(result.committedAt))) {
+        throw Object.assign(new Error("Der Server hat die Benachrichtigungszustellung nicht bestätigt."), { status: 502 });
     }
     return result;
 }
@@ -50,15 +54,15 @@ async function queueNotification(user, payload, error) {
     return { queued: true, requestId: payload.requestId, offline: true, reason: error?.message || "Netzwerk nicht verfügbar" };
 }
 
-export async function dispatchNotifications(user, type, recipientUids, title, body, data = {}) {
-    if (!user || !recipientUids?.length) return null;
+export async function dispatchNotifications(user, type, recipientUids, title, body, data = {}, requestId = null) {
+    if (!user || (!recipientUids?.length && type !== "supportTickets")) return null;
     const payload = {
         type,
         recipientUids,
         title,
         body,
         data,
-        requestId: globalThis.crypto.randomUUID()
+        requestId: requestId || globalThis.crypto.randomUUID()
     };
 
     try {

@@ -1,4 +1,6 @@
-export const IMAGE_WORKER_BASE_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev';
+import { IMAGE_WORKER_BASE_URL } from './src/core/worker-config.mjs';
+
+export { IMAGE_WORKER_BASE_URL };
 export const IMAGE_UPLOAD_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/upload`;
 
 const PRIVATE_IMAGE_PATH = /^\/photo\/(?:profile|blog|chat|album|achievement|voucher|static)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/;

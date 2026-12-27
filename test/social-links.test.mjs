@@ -1,8 +1,40 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createSocialLinksRepository } from "../src/shared/repositories/social-links-repository.js";
 import { mountHomeHutSocialLinks } from "../src/tabs/home/hut-social-links.js";
-import { isValidSocialLink, normalizeSocialLinks, renderSocialLinksMarkup } from "../src/shared/social-links.js";
+import { isValidSocialLink, normalizeSocialLinks, renderSocialLinksMarkup, SOCIAL_PLATFORMS } from "../src/shared/social-links.js";
+
+test("supports every requested personal social platform and a custom website", () => {
+    assert.deepEqual(SOCIAL_PLATFORMS.map(({ key }) => key), [
+        "instagram", "tiktok", "x", "facebook", "discord", "reddit", "twitch", "steam",
+        "youtube", "snapchat", "telegram", "linkedin", "spotify", "threads", "github", "website"
+    ]);
+
+    const links = {
+        instagram: "https://www.instagram.com/member",
+        tiktok: "https://www.tiktok.com/@member",
+        x: "https://x.com/member",
+        facebook: "https://www.facebook.com/member",
+        discord: "https://discord.gg/member",
+        reddit: "https://www.reddit.com/user/member",
+        twitch: "https://www.twitch.tv/member",
+        steam: "https://steamcommunity.com/id/member",
+        youtube: "https://www.youtube.com/@member",
+        snapchat: "https://www.snapchat.com/add/member",
+        telegram: "https://t.me/member",
+        linkedin: "https://www.linkedin.com/in/member",
+        spotify: "https://open.spotify.com/user/member",
+        threads: "https://www.threads.net/@member",
+        github: "https://github.com/member",
+        website: "https://member.example.org/"
+    };
+
+    assert.deepEqual(normalizeSocialLinks(links), links);
+    const markup = renderSocialLinksMarkup(links);
+    for (const { key } of SOCIAL_PLATFORMS) assert.match(markup, new RegExp(`data-social-link="${key}"`));
+    assert.match(markup, /class="social-link-mark"/);
+});
 
 test("validates platform domains and requires safe HTTPS URLs", () => {
     assert.equal(isValidSocialLink("instagram", "https://www.instagram.com/huette/"), true);
@@ -11,6 +43,10 @@ test("validates platform domains and requires safe HTTPS URLs", () => {
     assert.equal(isValidSocialLink("website", "http://huette.example.org"), false);
     assert.equal(isValidSocialLink("website", "https://user:pass@huette.example.org"), false);
     assert.equal(isValidSocialLink("website", "https://localhost"), false);
+    assert.equal(isValidSocialLink("website", "https://127.0.0.1"), false);
+    assert.equal(isValidSocialLink("website", "https://2130706433"), false);
+    assert.equal(isValidSocialLink("website", "https://portal.internal"), false);
+    assert.equal(isValidSocialLink("website", "https://member.example.org:8443"), false);
 });
 
 test("normalizes valid links and rejects unknown platforms or unsafe values", () => {
@@ -77,4 +113,15 @@ test("home renders the configured hut social links", async () => {
     assert.match(container.innerHTML, /https:\/\/instagram\.com\/huette/);
     unmount();
     assert.equal(container.innerHTML, "");
+});
+
+test("Hüttensocials are displayed in profile settings but managed only in the admin panel", async () => {
+    const [page, profileModule] = await Promise.all([
+        readFile(new URL("../index.html", import.meta.url), "utf8"),
+        readFile(new URL("../src/tabs/profile/social-links.js", import.meta.url), "utf8")
+    ]);
+
+    assert.match(page, /id="hut-social-links-preview"/);
+    assert.doesNotMatch(page, /id="profile-hut-socials-admin"|id="hut-socials-editor"/);
+    assert.doesNotMatch(profileModule, /mountAdminHutSocials|profile-hut-socials-admin/);
 });

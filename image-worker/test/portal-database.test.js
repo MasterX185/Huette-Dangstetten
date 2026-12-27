@@ -188,6 +188,14 @@ test("database endpoint hides private fields on other users' profiles", async ()
                 accessory: "glasses"
             },
             pushTokens: ["private-token"],
+            pushDevices: {
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+                    installationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    token: "private-device-token",
+                    enabled: true,
+                    registered: true
+                }
+            },
             fcmTokens: ["private-fcm-token"],
             notificationPreferences: { newsletter: true },
             pushPreferences: { pushEnabled: true },
@@ -268,6 +276,13 @@ test("database endpoint rejects user queries against private profile fields", as
     }), {}, member, () => store);
     assert.equal(privateOrder.status, 403);
 
+    const privateDeviceFilter = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "users",
+        filters: [{ field: "pushDevices.aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.token", op: "==", value: "private-device-token" }]
+    }), {}, member, () => store);
+    assert.equal(privateDeviceFilter.status, 403);
+
     const publicQuery = await handlePortalDatabase(request({
         action: "query",
         collectionPath: "users",
@@ -275,6 +290,39 @@ test("database endpoint rejects user queries against private profile fields", as
     }), {}, member, () => store);
     assert.equal(publicQuery.status, 200);
     assert.deepEqual((await publicQuery.json()).documents[1].data, { role: "user", name: "Another Member" });
+});
+
+test("registration requests and owner mappings are private even through generic database access", async () => {
+    const requestId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const store = createStore({
+        "users/member-1": { path: "users/member-1", collectionPath: "users", id: "member-1", data: { role: "user" }, revision: 1 },
+        "users/admin-1": { path: "users/admin-1", collectionPath: "users", id: "admin-1", data: { role: "admin" }, revision: 1 },
+        [`registrationRequests/${requestId}`]: {
+            path: `registrationRequests/${requestId}`,
+            collectionPath: "registrationRequests",
+            id: requestId,
+            data: { uid: "firebase-private-user-id", email: "private@example.test", status: "pending" },
+            revision: 1
+        },
+        "registrationRequestOwners/firebase-private-user-id": {
+            path: "registrationRequestOwners/firebase-private-user-id",
+            collectionPath: "registrationRequestOwners",
+            id: "firebase-private-user-id",
+            data: { requestId },
+            revision: 1
+        }
+    });
+
+    for (const actor of [member, { payload: { sub: "admin-1", email: "admin@example.test" } }]) {
+        for (const path of [`registrationRequests/${requestId}`, "registrationRequestOwners/firebase-private-user-id"]) {
+            const response = await handlePortalDatabase(request({ action: "get", path }), {}, actor, () => store);
+            assert.equal(response.status, 403);
+        }
+        for (const collectionPath of ["registrationRequests", "registrationRequestOwners"]) {
+            const response = await handlePortalDatabase(request({ action: "query", collectionPath }), {}, actor, () => store);
+            assert.equal(response.status, 403);
+        }
+    }
 });
 
 test("database endpoint rejects profile role escalation and commits safe updates", async () => {
@@ -349,8 +397,17 @@ test("database endpoint applies retried offline writes once and rejects reused r
     }), {}, member, () => store);
 
     assert.equal(first.status, 200);
+    const firstResult = await first.clone().json();
+    assert.equal(firstResult.committed, true);
+    assert.equal(firstResult.operationId, mutation.requestId);
+    assert.equal(firstResult.status, "committed");
+    assert.ok(Number.isFinite(Date.parse(firstResult.committedAt)));
     assert.equal(retry.status, 200);
-    assert.equal((await retry.json()).duplicate, true);
+    const retryResult = await retry.json();
+    assert.equal(retryResult.duplicate, true);
+    assert.equal(retryResult.committed, true);
+    assert.equal(retryResult.operationId, mutation.requestId);
+    assert.equal(retryResult.status, "duplicate");
     assert.equal(reusedId.status, 409);
     assert.equal(store.writes.length, 1);
 });

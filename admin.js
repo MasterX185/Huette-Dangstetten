@@ -29,7 +29,7 @@ import {
     refreshCachedReads,
     getDocFromCache
 } from "./neon-firestore.mjs";
-import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
+import { clearOfflineUserCache, getPendingMutationCount, retryPendingMutations } from './offline-data-cache.mjs';
 import { initializeOfflineStatus } from './offline-status.mjs';
 import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import { dispatchNotifications } from "./notifications.js";
@@ -44,7 +44,14 @@ import { isValidProfileAvatarConfig, renderProfileAvatar } from './profile-avata
 import { DEFAULT_DESIGN, applyDesign as applyDesignToRoot } from './src/core/design-system.js';
 import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
 
-initializeOfflineStatus();
+initializeOfflineStatus({
+    onRetryPendingWrites: async uid => {
+        if (!uid || auth.currentUser?.uid !== uid) throw new Error('Das angemeldete Konto stimmt nicht mit den wartenden Änderungen überein.');
+        await retryPendingMutations(uid);
+        if (auth.currentUser?.uid !== uid) throw new Error('Das Konto wurde vor dem erneuten Versuch gewechselt.');
+        await syncPendingWrites(db);
+    }
+});
 initializeCustomSelectMenus();
 const portalPresence = createPortalPresenceService({
     auth,

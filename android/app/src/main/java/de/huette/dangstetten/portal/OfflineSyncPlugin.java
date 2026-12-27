@@ -7,6 +7,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -84,6 +86,24 @@ public class OfflineSyncPlugin extends Plugin {
             call.resolve();
         } catch (Exception error) {
             call.reject("Abgeschlossene Android-Aufträge konnten nicht bestätigt werden.", error);
+        }
+    }
+
+    @PluginMethod
+    public void acknowledgeSynced(PluginCall call) {
+        try {
+            String uid = call.getString("uid", "");
+            FirebaseUser currentUser = FirebaseAuth.getInstance().getCurrentUser();
+            if (currentUser == null || !uid.equals(currentUser.getUid())) {
+                call.reject("Nur das aktuell angemeldete Konto darf seine synchronisierten Aufträge entfernen.");
+                return;
+            }
+            JSArray requestIds = call.getArray("requestIds");
+            if (requestIds == null) requestIds = new JSArray();
+            OfflineSyncQueue.acknowledgeSynced(getContext(), uid, new JSONArray(requestIds.toString()));
+            call.resolve();
+        } catch (Exception error) {
+            call.reject("Bestätigte Android-Aufträge konnten nicht entfernt werden.", error);
         }
     }
 

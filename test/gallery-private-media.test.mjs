@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { IMAGE_WORKER_BASE_URL } from '../src/core/worker-config.mjs';
 
-const privateImagesSource = await readFile(new URL('../private-images.js', import.meta.url), 'utf8');
+const privateImagesSource = (await readFile(new URL('../private-images.js', import.meta.url), 'utf8'))
+    .replace("import { IMAGE_WORKER_BASE_URL } from './src/core/worker-config.mjs';", `const IMAGE_WORKER_BASE_URL = ${JSON.stringify(IMAGE_WORKER_BASE_URL)};`);
 const privateImages = await import(`data:text/javascript;base64,${Buffer.from(privateImagesSource).toString('base64')}`);
 
 test('detaching a Gallery private-image card revokes its object URL after authenticated lazy loading', async () => {

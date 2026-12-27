@@ -17,6 +17,7 @@ import {
 } from "./newsletter-validation.js";
 import {
     ADMIN_NOTIFICATION_TYPES,
+    getPushTokensForDelivery,
     NOTIFICATION_TYPES,
     notificationEmailCategory,
     shouldSendEmailNotification
@@ -29,6 +30,9 @@ import { createPortalStore, documentPathParts } from "./portal-store.js";
 import { createAdminMediaStore } from "./admin-media-store.js";
 import { createChatReportStore } from "./chat-report-store.js";
 import { createContentReportStore } from "./content-report-store.js";
+import { resolveSupportTicketNotificationRecipients } from "./support-ticket-notification.js";
+import { handleRegistrationRequests } from "./registration-requests.js";
+import { fetchSocialFavicon } from "./social-favicon.js";
 import { createWorkerRateLimitStore } from "./rate-limit-store.js";
 import { createWorkerRateLimiter, rateLimitCategoryFor } from "./rate-limiter.js";
 import { migrateMediaBatch } from "./media-migration.js";
@@ -1173,6 +1177,23 @@ async function getGoogleAccessToken(env, additionalScopes = []) {
     return { token: result.access_token, serviceAccount };
 }
 
+async function verifyFirebaseAccountExists(uid, env) {
+    if (!env.FIREBASE_PROJECT_ID) throw Object.assign(new Error("FIREBASE_PROJECT_ID fehlt"), { statusCode: 503 });
+    const { token } = await getGoogleAccessToken(env, ["https://www.googleapis.com/auth/identitytoolkit"]);
+    const response = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/accounts:lookup`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ localId: [uid] })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const code = String(result.error?.message || "");
+        if (response.status === 400 && /USER_NOT_FOUND|EMAIL_NOT_FOUND/.test(code)) return false;
+        throw Object.assign(new Error("Firebase-Konto konnte vor der Freigabe nicht verifiziert werden."), { statusCode: 503 });
+    }
+    return Array.isArray(result.users) && result.users.some(account => account.localId === uid && account.disabled !== true);
+}
+
 function parseCalendarInvitationDateTime(value) {
     const text = typeof value === "string" ? value.trim() : "";
     const match = text.match(/^(?:(\d{1,2})\.(\d{1,2})\.(\d{4})|(\d{4})-(\d{2})-(\d{2}))(?:[ T]+(\d{1,2}):(\d{2}))?$/);
@@ -1657,6 +1678,10 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
     }
     const itemType = payload?.eventType === undefined ? "invitation" : payload.eventType;
     const itemId = itemType === "calendarEvent" ? payload?.eventId : payload?.invitationId;
+    const requestId = payload?.requestId || "";
+    if (requestId && !UUID_PATTERN.test(requestId)) {
+        throw Object.assign(new Error("Ungültige Kalender-Operations-ID."), { statusCode: 400 });
+    }
     if (!["invitation", "calendarEvent"].includes(itemType) ||
         typeof itemId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(itemId)) {
         throw Object.assign(new Error("Die Termin-ID ist ungültig."), { statusCode: 400 });
@@ -1671,7 +1696,12 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
         } catch (error) {
             if (error.googleStatus !== 404) throw error;
         }
-        return { deleted: true };
+        return {
+            deleted: true,
+            operationId: requestId || null,
+            status: "committed",
+            committedAt: new Date().toISOString()
+        };
     }
 
     const event = buildGoogleCalendarEvent(payload);
@@ -1695,7 +1725,12 @@ async function syncInvitationToGoogleCalendar(request, env, user) {
         const error = await googleCalendarApiError(existing, "Der vorhandene Google-Kalendertermin konnte nicht geprüft werden");
         throw Object.assign(error, { statusCode: 502 });
     }
-    return { synced: true };
+    return {
+        synced: true,
+        operationId: requestId || null,
+        status: "committed",
+        committedAt: new Date().toISOString()
+    };
 }
 
 async function getUserDocument(uid, _accessToken, env) {
@@ -1867,15 +1902,19 @@ function getNotificationTargetUrl(type, data) {
         data.roomId.length > 0 && !/[\/\u0000-\u001f]/.test(data.roomId)) {
         url.searchParams.set("tab", "chat");
         url.searchParams.set("roomId", data.roomId);
+    } else if (type === "supportTickets" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.ticketId || ""))) {
+        url.searchParams.set("tab", "help");
+        url.searchParams.set("ticketId", data.ticketId);
     }
     return url.href;
 }
 
 async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) {
-    if (!tokens.length) return { sent: 0, invalidTokens: [], errors: [] };
+    if (!tokens.length) return { sent: 0, sentTokens: [], invalidTokens: [], errors: [] };
     if (!env.FIREBASE_PROJECT_ID) {
         return {
             sent: 0,
+            sentTokens: [],
             invalidTokens: [],
             errors: [{ code: "missing-project-id", message: "FIREBASE_PROJECT_ID fehlt in der Worker-Konfiguration." }]
         };
@@ -1887,6 +1926,7 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
             .map(([key, value]) => [key, String(value)])
     );
     let sent = 0;
+    const sentTokens = [];
     const invalidTokens = [];
     const errors = [];
     for (const token of tokens) {
@@ -1922,6 +1962,7 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
             });
             if (response.ok) {
                 sent += 1;
+                sentTokens.push(token);
             } else {
                 const errData = await response.json().catch(() => null);
                 const errCode = errData?.error?.details?.find(d => d.errorCode)?.errorCode || errData?.error?.status;
@@ -1943,7 +1984,7 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
             });
         }
     }
-    return { sent, invalidTokens, errors };
+    return { sent, sentTokens, invalidTokens, errors };
 }
 
 function base64Utf8(value) {
@@ -1981,7 +2022,19 @@ async function archiveEmail(category, recipients, title, body, context, env, ema
         .slice(0, 120);
     const safeBody = String(body || "").slice(0, 5000);
     const now = new Date();
-    const filename = `${now.toISOString().slice(0, 10)}-${slugify(category)}-${now.getTime()}-${crypto.randomUUID().slice(0, 8)}-${slugify(safeTitle)}.md`;
+    const idempotencyKey = context?.idempotencyKey;
+    if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(idempotencyKey))) {
+        throw new Error("Ungültiger E-Mail-Idempotenzschlüssel");
+    }
+    const filename = idempotencyKey
+        ? `${slugify(category)}-${slugify(safeTitle)}-${slugify(idempotencyKey)}.md`
+        : `${now.toISOString().slice(0, 10)}-${slugify(category)}-${now.getTime()}-${crypto.randomUUID().slice(0, 8)}-${slugify(safeTitle)}.md`;
+    const archivePath = `/contents/issues/${encodeURIComponent(filename)}`;
+    if (idempotencyKey) {
+        const existing = await githubApi(archivePath, { method: "GET" }, env);
+        if (existing.response.ok) return true;
+        if (existing.response.status !== 404) throw new Error("E-Mail-Archiv konnte für die Duplikatprüfung nicht erreicht werden.");
+    }
     const markdownContent = [
         "---",
         `category: ${category}`,
@@ -1994,7 +2047,7 @@ async function archiveEmail(category, recipients, title, body, context, env, ema
         safeBody,
         ""
     ].join("\n");
-    const { response, data: error } = await githubApi(`/contents/issues/${encodeURIComponent(filename)}`, {
+    const { response, data: error } = await githubApi(archivePath, {
         method: "PUT",
         body: JSON.stringify({
             message: `Archive ${category}: ${safeTitle}`,
@@ -2003,10 +2056,66 @@ async function archiveEmail(category, recipients, title, body, context, env, ema
         })
     }, env);
     if (!response.ok) {
+        if (idempotencyKey && [409, 422].includes(response.status)) {
+            const existing = await githubApi(archivePath, { method: "GET" }, env);
+            if (existing.response.ok) return true;
+        }
         console.error("Email-Archiv konnte nicht geschrieben werden:", response.status, error?.message);
         throw new Error("E-Mail-Auftrag konnte nicht im Archiv gespeichert werden.");
     }
     return true;
+}
+
+async function removeInvalidPushTokensForUser(uid, invalidTokens, env) {
+    if (!uid || !Array.isArray(invalidTokens) || !invalidTokens.length) return false;
+    const invalid = new Set(invalidTokens);
+    const store = getPortalStore(env);
+    const document = await store.get(`users/${uid}`);
+    if (!document) return false;
+    const pushDevices = Object.fromEntries(Object.entries(
+        document.data.pushDevices && typeof document.data.pushDevices === "object" && !Array.isArray(document.data.pushDevices)
+            ? document.data.pushDevices
+            : {}
+    ).map(([id, device]) => [
+        id,
+        invalid.has(device?.token) ? { ...device, token: "", registered: false } : device
+    ]));
+    const collectionRevision = await store.getCollectionRevision("users");
+    await store.applyWrites(
+        [{ path: document.path, revision: document.revision }],
+        [{ path: "users", revision: collectionRevision }],
+        [{
+            type: "update",
+            path: document.path,
+            data: {
+                ...document.data,
+                pushTokens: (Array.isArray(document.data.pushTokens) ? document.data.pushTokens : [])
+                    .filter(token => !invalid.has(token)),
+                pushDevices
+            }
+        }]
+    );
+    return true;
+}
+
+async function getNotificationDeliveryReceipt(store, uid, requestId, deliveryKey, requestHash) {
+    if (!requestId || typeof store?.getMutationReceipt !== "function") return null;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${uid}:${requestId}:${deliveryKey}`));
+    const hex = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const receiptId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+    const existingHash = await store.getMutationReceipt(uid, receiptId);
+    if (existingHash && existingHash !== requestHash) {
+        throw Object.assign(new Error("Benachrichtigungs-ID wurde mit anderen Zustelldaten erneut verwendet."), { statusCode: 409 });
+    }
+    return { receiptId, completed: Boolean(existingHash) };
+}
+
+async function commitNotificationDeliveryReceipt(store, uid, receipt, requestHash) {
+    if (!receipt || typeof store?.applyIdempotentWrites !== "function") return;
+    const committed = await store.applyIdempotentWrites(uid, receipt.receiptId, requestHash, [], [], []);
+    if (committed === "conflict" || committed === false) {
+        throw Object.assign(new Error("Benachrichtigungszustellung konnte nicht eindeutig gespeichert werden."), { statusCode: 409 });
+    }
 }
 
 async function sendNotifications(request, env, user) {
@@ -2058,11 +2167,24 @@ async function sendNotifications(request, env, user) {
                     pushTargets: 0,
                     pushErrors: [],
                     emailEnabled: false,
-                    duplicate: true
+                    duplicate: true,
+                    committed: true,
+                    operationId: requestId,
+                    status: "duplicate",
+                    committedAt: new Date().toISOString()
                 };
             }
         }
     }
+    const supportTicketRecipients = payload.type === "supportTickets"
+        ? await resolveSupportTicketNotificationRecipients({
+            store: notificationStore,
+            actorUid: user.payload.sub,
+            actorIsAdmin: await isAdminFromPortal(user.payload.sub, env),
+            data: payload.data,
+            requestId
+        })
+        : null;
     let emailEnabled = false;
     const emailErrors = [];
     if (payload.type !== "test") {
@@ -2076,21 +2198,36 @@ async function sendNotifications(request, env, user) {
     const { token: accessToken } = await getGoogleAccessToken(env);
     const senderUser = await getUserDocument(user.payload.sub, accessToken, env);
     const senderName = senderUser?.name || senderUser?.email || "Dein Hütten-Team";
+    const chatRoomId = payload.type === "chat" ? payload.data?.roomId : null;
+    if (payload.type === "chat" && (
+        typeof chatRoomId !== "string" ||
+        !(await canUserAccessChatRoom(notificationStore, chatRoomId, { uid: user.payload.sub, payload: user.payload }))
+    )) {
+        throw Object.assign(new Error("Du hast keinen Zugriff auf diesen Chat."), { statusCode: 403 });
+    }
 
-    const title = String(payload.title || "HüttenPortal").slice(0, 120);
-    const body = String(payload.body || "Es gibt neue Aktivitäten.").slice(0, 500);
+    const supportEvent = payload.type === "supportTickets" ? payload.data?.eventType : "";
+    const title = payload.type === "supportTickets"
+        ? supportEvent === "opened" ? "Neue Support-Anfrage" : "Neue Support-Antwort"
+        : String(payload.title || "HüttenPortal").slice(0, 120);
+    const body = payload.type === "supportTickets"
+        ? supportEvent === "opened" ? "Ein Mitglied hat eine Support-Anfrage erstellt." : "Es gibt eine neue Antwort zu einem Support-Ticket."
+        : String(payload.body || "Es gibt neue Aktivitäten.").slice(0, 500);
     const recipientUids = payload.type === "test"
         ? [user.payload.sub]
+        : payload.type === "supportTickets"
+            ? supportTicketRecipients
         : ["invitations", "calendarEvents", "taskAssignments", "eventSummary", "achievementAwards"].includes(payload.type)
         ? [...new Set(payload.recipientUids)]
         : [...new Set(payload.recipientUids)].filter(uid => uid !== user.payload.sub);
 
+    const notificationData = payload.type === "chat" ? { roomId: chatRoomId } : (payload.data || {});
     const extraParams = {
-        datetime: payload.data?.datetime || "",
-        mapsUrl: payload.data?.mapsUrl || "",
+        datetime: notificationData.datetime || "",
+        mapsUrl: notificationData.mapsUrl || "",
         sender: senderName,
-        ...(payload.data || {}),
-        url: getNotificationTargetUrl(payload.type, payload.data || {})
+        ...notificationData,
+        url: getNotificationTargetUrl(payload.type, notificationData)
     };
 
     const recipients = [];
@@ -2099,7 +2236,16 @@ async function sendNotifications(request, env, user) {
     let pushEnabledRecipients = 0;
     for (const uid of recipientUids) {
         const recipient = await getUserDocument(uid, accessToken, env);
-        if (!recipient) continue;
+        if (!recipient) {
+            if (payload.type === "chat") throw Object.assign(new Error("Chat-Empfänger wurden nicht gefunden."), { statusCode: 403 });
+            continue;
+        }
+        if (payload.type === "chat" && !(await canUserAccessChatRoom(notificationStore, chatRoomId, {
+            uid,
+            payload: { email: recipient.email || "" }
+        }))) {
+            throw Object.assign(new Error("Mindestens ein Chat-Empfänger hat keinen Zugriff auf diesen Chat."), { statusCode: 403 });
+        }
         const shouldSendEmail = shouldSendEmailNotification(recipient, payload.type);
         const hasEmailOverride = emailOverrideRecipients.has(String(recipient.email || "").trim().toLowerCase());
         if (shouldSendEmail && recipient.email && (emailEnabled || hasEmailOverride)) {
@@ -2110,9 +2256,7 @@ async function sendNotifications(request, env, user) {
             : pushPreference(recipient, payload.type);
         if (shouldSendPush) {
             pushEnabledRecipients += 1;
-            const tokens = Array.isArray(recipient.pushTokens)
-                ? recipient.pushTokens.filter(token => typeof token === "string" && token)
-                : [];
+            const tokens = getPushTokensForDelivery(recipient);
             if (tokens.length) {
                 pushTargets.push({ uid, tokens });
             }
@@ -2121,23 +2265,48 @@ async function sendNotifications(request, env, user) {
 
     let pushSent = 0;
     let pushErrors = [];
+    const pushTitle = payload.type === "chat" ? "HüttenPortal" : title;
+    const pushBody = payload.type === "chat" ? "Du hast eine neue Chatnachricht." : body;
     for (const target of pushTargets) {
-        const pushResult = await sendFcmPushToTokens(target.tokens, title, body, { type: payload.type, ...extraParams }, accessToken, env);
-        pushSent += pushResult.sent;
-        pushErrors = pushErrors.concat(pushResult.errors);
-        if (pushResult.invalidTokens.length) {
-            const remainingTokens = target.tokens.filter(t => !pushResult.invalidTokens.includes(t));
+        const eligibleTokens = [];
+        const deliveryReceipts = new Map();
+        for (const token of target.tokens) {
             try {
-                const store = getPortalStore(env);
-                const document = await store.get(`users/${target.uid}`);
-                if (document) {
-                    const collectionRevision = await store.getCollectionRevision("users");
-                    await store.applyWrites(
-                        [{ path: document.path, revision: document.revision }],
-                        [{ path: "users", revision: collectionRevision }],
-                        [{ type: "update", path: document.path, data: { ...document.data, pushTokens: remainingTokens } }]
-                    );
+                const receipt = await getNotificationDeliveryReceipt(
+                    notificationStore,
+                    user.payload.sub,
+                    requestId,
+                    `push:${target.uid}:${token}`,
+                    requestHash
+                );
+                if (!receipt?.completed) {
+                    eligibleTokens.push(token);
+                    deliveryReceipts.set(token, receipt);
                 }
+            } catch (error) {
+                pushErrors.push({ uid: target.uid, message: String(error?.message || "Push-Zustellung konnte nicht geprüft werden.") });
+            }
+        }
+        if (!eligibleTokens.length) continue;
+        let pushResult;
+        try {
+            pushResult = await sendFcmPushToTokens(eligibleTokens, pushTitle, pushBody, { type: payload.type, ...extraParams }, accessToken, env);
+            pushSent += pushResult.sent;
+            pushErrors = pushErrors.concat(pushResult.errors);
+        } catch (error) {
+            pushErrors.push({ uid: target.uid, message: String(error?.message || "Push konnte nicht zugestellt werden.") });
+            continue;
+        }
+        for (const token of pushResult.sentTokens) {
+            try {
+                await commitNotificationDeliveryReceipt(notificationStore, user.payload.sub, deliveryReceipts.get(token), requestHash);
+            } catch (error) {
+                pushErrors.push({ uid: target.uid, message: String(error?.message || "Push-Zustellung konnte nicht gespeichert werden.") });
+            }
+        }
+        if (pushResult.invalidTokens.length) {
+            try {
+                await removeInvalidPushTokensForUser(target.uid, pushResult.invalidTokens, env);
             } catch {}
         }
     }
@@ -2164,7 +2333,18 @@ async function sendNotifications(request, env, user) {
         };
         let archived = false;
         try {
-            archived = await archiveEmail(category, recipients, title, body, context, env, emailEnabled);
+            const emailKey = `email:${recipients.map(recipient => String(recipient.email).trim().toLowerCase()).sort().join(",")}`;
+            const emailReceipt = await getNotificationDeliveryReceipt(
+                notificationStore,
+                user.payload.sub,
+                requestId,
+                emailKey,
+                requestHash
+            );
+            archived = emailReceipt?.completed || await archiveEmail(category, recipients, title, body, context, env, emailEnabled);
+            if (archived && !emailReceipt?.completed) {
+                await commitNotificationDeliveryReceipt(notificationStore, user.payload.sub, emailReceipt, requestHash);
+            }
         } catch (error) {
             emailErrors.push(String(error?.message || "E-Mail-Auftrag konnte nicht archiviert werden."));
             console.error("E-Mail-Auftrag konnte nicht archiviert werden:", error);
@@ -2190,9 +2370,16 @@ async function sendNotifications(request, env, user) {
             }
             throw error;
         }
-        if (committed === "conflict") {
+        if (committed !== "committed" && committed !== "duplicate") {
             throw Object.assign(new Error("Benachrichtigung konnte nicht eindeutig gespeichert werden."), { statusCode: 409 });
         }
+        return {
+            ...result,
+            committed: true,
+            operationId: requestId,
+            status: committed === "duplicate" ? "duplicate" : "committed",
+            committedAt: new Date().toISOString()
+        };
     }
     return result;
 }
@@ -2659,26 +2846,38 @@ async function getAdminUsers(env) {
 }
 
 async function notifyEventAdmins(eventRequest, accessToken, env) {
+    let admins;
     try {
-        const admins = await getAdminUsers(env);
-        const subject = "Neue Event-Anfrage von {{sender}}";
-        const body = "Hallo {{name}},\n\nes gibt eine neue Event-Anfrage von {{sender}} für den {{datetime}}:\n\n" + (eventRequest.details || "");
-        const extraParams = {
-            datetime: eventRequest.eventDate || "",
-            sender: eventRequest.name || "Gast",
-            name: eventRequest.name || "Gast"
-        };
-        const recipients = admins
-            .filter(admin => admin.email && admin.notificationPreferences?.eventRequests !== false)
-            .map(admin => ({ email: admin.email, name: admin.name || "" }));
+        admins = await getAdminUsers(env);
+    } catch (error) {
+        console.warn("Event-Anfrage-Empfänger konnten nicht geladen werden:", error);
+        return;
+    }
+    const subject = "Neue Event-Anfrage von {{sender}}";
+    const body = "Hallo {{name}},\n\nes gibt eine neue Event-Anfrage von {{sender}} für den {{datetime}}:\n\n" + (eventRequest.details || "");
+    const extraParams = {
+        datetime: eventRequest.eventDate || "",
+        sender: eventRequest.name || "Gast",
+        name: eventRequest.name || "Gast"
+    };
+    const recipients = admins
+        .filter(admin => admin.email && shouldSendEmailNotification(admin, "eventRequests"))
+        .map(admin => ({ email: admin.email, name: admin.name || "" }));
+    try {
         await archiveEmail("Event-Anfrage", recipients, subject, body, extraParams, env);
-        for (const admin of admins) {
-            if (pushPreference(admin, "eventRequests") && Array.isArray(admin.pushTokens) && admin.pushTokens.length) {
-                await sendFcmPushToTokens(admin.pushTokens.filter(t => typeof t === "string" && t), subject, body, { type: "eventRequests", requestId: eventRequest.id }, accessToken, env);
-            }
-        }
     } catch (error) {
         console.warn("E-Mail-Archiv für Event-Anfrage fehlgeschlagen:", error);
+    }
+    for (const admin of admins) {
+        const tokens = getPushTokensForDelivery(admin);
+        if (pushPreference(admin, "eventRequests") && tokens.length) {
+            try {
+                const result = await sendFcmPushToTokens(tokens, subject, body, { type: "eventRequests", requestId: eventRequest.id }, accessToken, env);
+                if (result.invalidTokens.length) await removeInvalidPushTokensForUser(admin.id, result.invalidTokens, env);
+            } catch (error) {
+                console.warn(`Push für Event-Anfrage konnte ${admin.id} nicht erreichen:`, error);
+            }
+        }
     }
 }
 
@@ -2930,7 +3129,17 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
                 const existingHash = await store.getMutationReceipt(uid, requestId);
                 if (existingHash) {
                     if (existingHash !== requestHash) return json({ error: "Request-ID wurde bereits für eine andere Änderung verwendet." }, 409, request, env);
-                    return json({ committed: true, duplicate: true }, 200, request, env);
+                    const retriedWrites = isWrite ? [body.write] : body.writes;
+                    return json({
+                        committed: true,
+                        operationId: requestId,
+                        status: "duplicate",
+                        duplicate: true,
+                        committedAt: new Date().toISOString(),
+                        persistedPaths: Array.isArray(retriedWrites)
+                            ? retriedWrites.map(write => write?.path).filter(path => typeof path === "string")
+                            : []
+                    }, 200, request, env);
                 }
             }
         }
@@ -2989,7 +3198,13 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
             await authorizePortalWrite(policyStore, user, normalized, before, policyWrites, adminCache);
         }
 
-        if (!writes.length) return json({ committed: true }, 200, request, env);
+        if (!writes.length) return json({
+            committed: true,
+            operationId: requestId || null,
+            status: "committed",
+            committedAt: new Date().toISOString(),
+            persistedPaths: []
+        }, 200, request, env);
         for (const [path, revision] of policyReadVersions) {
             if (!expectedDocuments.has(path)) expectedDocuments.set(path, revision);
         }
@@ -3008,7 +3223,13 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
         if (committed !== true && !["committed", "duplicate"].includes(committed)) {
             throw new Error("Datenbank konnte den Schreibstatus nicht bestätigen.");
         }
-        return json({ committed: true }, 200, request, env);
+        return json({
+            committed: true,
+            operationId: requestId || null,
+            status: committed === "duplicate" ? "duplicate" : "committed",
+            committedAt: new Date().toISOString(),
+            persistedPaths: normalizedWrites.map(write => write.path)
+        }, 200, request, env);
     } catch (error) {
         if (body?.requestId && isMissingMutationReceiptMigration(error)) {
             return json({ error: "Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql auf den verwendeten Neon-Branch anwenden." }, 412, request, env);
@@ -3577,27 +3798,89 @@ function safeReportEmailText(value, maxLength) {
 }
 
 async function notifyContentReportAdmins(report, env) {
+    let admins;
     try {
-        const admins = await getAdminUsers(env);
-        const recipients = admins
-            .filter(admin => admin.email && admin.notificationPreferences?.emailEnabled !== false &&
-                admin.notificationPreferences?.contentReports !== false)
-            .map(admin => ({ email: admin.email, name: admin.name || "" }));
-        if (!recipients.length) return false;
-        const targetLabel = safeReportEmailText(report.targetLabel || "Portal-Inhalt", 120);
-        const reason = safeReportEmailText(report.reason || "Kein Grund angegeben", 1000);
-        return await archiveEmail(
-            "Benachrichtigung",
-            recipients,
-            "Neue Meldung im HüttenPortal",
-            `Ein ${targetLabel} wurde zur Prüfung gemeldet.\nMeldungsgrund: ${reason}\nÖffne im Admin-Panel den Bereich „Meldungen“.`,
-            { notificationType: "contentReports", reportId: report.id },
-            env
-        );
+        admins = await getAdminUsers(env);
     } catch (error) {
-        console.warn("E-Mail-Archiv für Inhaltsmeldung fehlgeschlagen:", error);
+        console.warn("Admin-Empfänger für Inhaltsmeldung konnten nicht geladen werden:", error);
         return false;
     }
+    const notificationStore = getPortalStore(env);
+    const reportOwnerUid = report.reporterUid;
+    const requestId = report.id;
+    const requestHash = await sha256(new TextEncoder().encode(JSON.stringify({
+        type: "contentReports",
+        reportId: report.id,
+        targetType: report.targetType
+    })));
+    const targetLabel = safeReportEmailText(report.targetLabel || "Portal-Inhalt", 120);
+    const reason = safeReportEmailText(report.reason || "Kein Grund angegeben", 1000);
+    const emailRecipients = admins
+        .filter(admin => admin.email && shouldSendEmailNotification(admin, "contentReports"))
+        .map(admin => ({ email: admin.email, name: admin.name || "" }));
+    let emailSent = false;
+    if (emailRecipients.length) {
+        try {
+            const emailKey = `content-report-email:${emailRecipients.map(recipient => recipient.email.trim().toLowerCase()).sort().join(",")}`;
+            const receipt = await getNotificationDeliveryReceipt(notificationStore, reportOwnerUid, requestId, emailKey, requestHash);
+            emailSent = receipt?.completed || await archiveEmail(
+                "Benachrichtigung",
+                emailRecipients,
+                "Neue Meldung im HüttenPortal",
+                `Ein ${targetLabel} wurde zur Prüfung gemeldet.\nMeldungsgrund: ${reason}\nÖffne im Admin-Panel den Bereich „Meldungen“.`,
+                { notificationType: "contentReports", reportId: report.id },
+                env
+            );
+            if (emailSent && !receipt?.completed) {
+                await commitNotificationDeliveryReceipt(notificationStore, reportOwnerUid, receipt, requestHash);
+            }
+        } catch (error) {
+            console.warn("E-Mail-Archiv für Inhaltsmeldung fehlgeschlagen:", error);
+        }
+    }
+
+    let accessToken = "";
+    const pushErrors = [];
+    let pushSent = 0;
+    for (const admin of admins) {
+        if (!pushPreference(admin, "contentReports")) continue;
+        const tokens = getPushTokensForDelivery(admin);
+        if (!tokens.length) continue;
+        try {
+            if (!accessToken) accessToken = (await getGoogleAccessToken(env)).token;
+            for (const token of tokens) {
+                const receipt = await getNotificationDeliveryReceipt(
+                    notificationStore,
+                    reportOwnerUid,
+                    requestId,
+                    `content-report-push:${admin.id}:${token}`,
+                    requestHash
+                );
+                if (receipt?.completed) continue;
+                const result = await sendFcmPushToTokens(
+                    [token],
+                    "HüttenPortal",
+                    "Ein Inhalt wurde zur Prüfung gemeldet. Öffne den Bereich Meldungen.",
+                    { type: "contentReports", url: getNotificationTargetUrl("contentReports", {}) },
+                    accessToken,
+                    env
+                );
+                pushSent += result.sent;
+                pushErrors.push(...result.errors);
+                if (result.sentTokens.length) {
+                    await commitNotificationDeliveryReceipt(notificationStore, reportOwnerUid, receipt, requestHash);
+                }
+                if (result.invalidTokens.length) {
+                    await removeInvalidPushTokensForUser(admin.id, result.invalidTokens, env);
+                }
+            }
+        } catch (error) {
+            pushErrors.push({ uid: admin.id, message: String(error?.message || "Push für Inhaltsmeldung fehlgeschlagen.") });
+            console.warn("Push für Inhaltsmeldung fehlgeschlagen:", error);
+        }
+    }
+    if (pushErrors.length) console.warn("Einige Inhaltsmeldung-Pushs konnten nicht zugestellt werden:", pushErrors.slice(0, 5));
+    return emailSent || pushSent > 0;
 }
 
 async function handleContentReports(request, env, authenticatedUser, url) {
@@ -3790,13 +4073,15 @@ export default {
         }
 
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat", achievementArtwork: "/ai/achievement-art" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", registrationRequests: "/registration-requests", socialFavicon: "/social-favicon?hostname=example.org", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat", achievementArtwork: "/ai/achievement-art" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
         const adminMediaRoute = url.pathname === "/admin/media" || url.pathname.startsWith("/admin/media/");
         const chatReportsRoute = url.pathname === "/chat-reports" || url.pathname === "/admin/chat-reports" || url.pathname.startsWith("/admin/chat-reports/");
         const contentReportsRoute = url.pathname === "/content-reports" || url.pathname === "/admin/content-reports" || url.pathname.startsWith("/admin/content-reports/");
+        const registrationRequestsRoute = url.pathname === "/registration-requests";
+        const socialFaviconRoute = url.pathname === "/social-favicon";
         const adminMediaPreviewRoute = /^\/admin\/media-preview\/[0-9a-f-]{36}$/i.test(url.pathname);
         const allowedRoute = contentReportsRoute
             ? (url.pathname === "/content-reports" ? request.method === "POST" : ["GET", "POST", "DELETE"].includes(request.method))
@@ -3808,7 +4093,11 @@ export default {
                 ? request.method === "GET"
                 : photoRoute || mediaRoute
                     ? ["GET", "DELETE"].includes(request.method)
-                    : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
+                    : registrationRequestsRoute
+                        ? ["GET", "POST"].includes(request.method)
+                        : socialFaviconRoute
+                            ? request.method === "GET"
+                        : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
         if (!allowedRoute) {
             return json({ error: "Not found" }, 404, request, env);
         }
@@ -3870,6 +4159,44 @@ export default {
         const rateLimitResponse = await applyWorkerRateLimit(request, env, user.payload.sub);
         if (rateLimitResponse) return rateLimitResponse;
 
+        if (registrationRequestsRoute) {
+            try {
+                const result = await handleRegistrationRequests(request, env, user, {
+                    getStore: getPortalStore,
+                    verifyFirebaseAccount: verifyFirebaseAccountExists,
+                    sendDecisionEmail: async ({ email, decision, requestId }) => {
+                        const accepted = decision === "approved";
+                        let portalUrl = "https://huette-dangstetten.vercel.app";
+                        try {
+                            const configuredUrl = new URL(env.PORTAL_URL || portalUrl);
+                            if (configuredUrl.protocol === "https:" && !configuredUrl.username && !configuredUrl.password) {
+                                portalUrl = configuredUrl.origin;
+                            }
+                        } catch { /* use the official portal URL */ }
+                        const subject = accepted
+                            ? "Deine Registrierung wurde angenommen"
+                            : "Deine Registrierung wurde abgelehnt";
+                        const body = accepted
+                            ? `Hallo,\n\nDeine Registrierung wurde angenommen. Du kannst dich jetzt beim HüttenPortal anmelden und es nutzen.\n\nZum HüttenPortal: ${portalUrl}\n`
+                            : "Hallo,\n\nDeine Registrierung für das HüttenPortal wurde abgelehnt. Bitte wende dich bei Fragen an huette-dangstetten@gmx.de.\n";
+                        return archiveEmail(
+                            "Registrierungsentscheidung",
+                            [{ email }],
+                            subject,
+                            body,
+                            { notificationType: "registrationDecision", idempotencyKey: requestId },
+                            env,
+                            true
+                        );
+                    }
+                });
+                return json(result.body, result.status, request, env, { "Cache-Control": "no-store" });
+            } catch (error) {
+                console.error("Registrierungsanfrage konnte nicht verarbeitet werden:", error.message);
+                return json({ error: error.message || "Registrierungsanfrage konnte nicht verarbeitet werden." }, error.statusCode || 500, request, env, { "Cache-Control": "no-store" });
+            }
+        }
+
         let memberProfile;
         try {
             memberProfile = await getPortalStore(env).get(`users/${user.payload.sub}`);
@@ -3884,6 +4211,20 @@ export default {
                 error: "Dieses Konto ist nicht für das HüttenPortal freigeschaltet.",
                 code: "PORTAL_MEMBERSHIP_REQUIRED"
             }, 403, request, env, { "Cache-Control": "no-store" });
+        }
+
+        if (socialFaviconRoute) {
+            const hostnames = url.searchParams.getAll("hostname");
+            if (hostnames.length !== 1) return json({ error: "Genau ein Website-Hostname ist erforderlich." }, 400, request, env);
+            const favicon = await fetchSocialFavicon(hostnames[0]);
+            return new Response(favicon.body, {
+                status: favicon.status,
+                headers: {
+                    ...Object.fromEntries(favicon.headers),
+                    ...corsHeaders(request, env),
+                    "Cross-Origin-Resource-Policy": "cross-origin"
+                }
+            });
         }
 
         if (url.pathname === "/database") {

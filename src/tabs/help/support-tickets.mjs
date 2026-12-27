@@ -13,6 +13,7 @@ import {
     where,
     writeBatch
 } from "../../../neon-firestore.mjs";
+import { dispatchNotifications } from "../../../notification-queue.mjs";
 
 const STATUS_LABELS = Object.freeze({
     open: "Offen",
@@ -41,6 +42,24 @@ function displayDate(value) {
 
 function displayName(user, profile) {
     return String(profile?.name || user?.displayName || user?.email || "Mitglied").trim().slice(0, 120);
+}
+
+async function notifySupportTicket(user, data, requestId) {
+    try {
+        const result = await dispatchNotifications(
+            user,
+            "supportTickets",
+            [],
+            data.eventType === "opened" ? "Neue Support-Anfrage" : "Neue Support-Antwort",
+            "Es gibt eine neue Aktivität zu einem Support-Ticket.",
+            data,
+            requestId
+        );
+        return result?.queued ? "Benachrichtigung wurde zur Zustellung vorgemerkt." : "";
+    } catch (error) {
+        console.warn("Support-Ticket wurde gespeichert, aber die Benachrichtigung konnte nicht bestätigt werden:", error);
+        return "Benachrichtigung konnte nicht bestätigt werden.";
+    }
 }
 
 export function initializeSupportTickets({ db, auth, getProfile, signal }) {
@@ -234,6 +253,7 @@ export function initializeSupportTickets({ db, auth, getProfile, signal }) {
             if (!user || !text) return;
             sendButton.disabled = true;
             const isAdmin = profile?.role === "admin";
+            const notificationRequestId = globalThis.crypto.randomUUID();
             const batch = writeBatch(db);
             const messageRef = doc(collection(db, `supportTickets/${ticket.id}/messages`));
             batch.set(messageRef, {
@@ -241,6 +261,7 @@ export function initializeSupportTickets({ db, auth, getProfile, signal }) {
                 authorUid: user.uid,
                 authorName: displayName(user, profile),
                 text,
+                notificationRequestId,
                 createdAt: serverTimestamp()
             });
             batch.update(doc(db, `supportTickets/${ticket.id}`), {
@@ -248,8 +269,15 @@ export function initializeSupportTickets({ db, auth, getProfile, signal }) {
                 updatedAt: serverTimestamp()
             });
             try {
-                await batch.commit();
-                setStatus("Antwort wurde gespeichert.", "success");
+                const commitResult = await batch.commit();
+                const notificationStatus = await notifySupportTicket(user, {
+                    eventType: "reply",
+                    ticketId: ticket.id,
+                    messageId: messageRef.id
+                }, notificationRequestId);
+                setStatus(commitResult?.queued
+                    ? "Antwort wurde lokal gespeichert und wartet auf Synchronisierung. " + notificationStatus
+                    : `Antwort wurde gespeichert.${notificationStatus ? ` ${notificationStatus}` : ""}`, "success");
                 await loadTickets(ticket.id);
             } catch (error) {
                 sendButton.disabled = false;
@@ -313,6 +341,7 @@ export function initializeSupportTickets({ db, auth, getProfile, signal }) {
         if (subject.length < 3 || initialMessage.length < 1) return;
         submitButton.disabled = true;
         try {
+            const notificationRequestId = globalThis.crypto.randomUUID();
             const ticket = await addDoc(collection(db, "supportTickets"), {
                 ownerUid: user.uid,
                 ownerName: displayName(user, profile),
@@ -320,11 +349,18 @@ export function initializeSupportTickets({ db, auth, getProfile, signal }) {
                 category,
                 initialMessage,
                 status: "open",
+                notificationRequestId,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp()
             });
             form.reset();
-            setStatus("Support-Ticket wurde erstellt.", "success");
+            const notificationStatus = await notifySupportTicket(user, {
+                eventType: "opened",
+                ticketId: ticket.id
+            }, notificationRequestId);
+            setStatus(ticket.pendingOffline
+                ? `Support-Ticket wurde lokal gespeichert und wartet auf Synchronisierung. ${notificationStatus}`
+                : `Support-Ticket wurde erstellt.${notificationStatus ? ` ${notificationStatus}` : ""}`, "success");
             await loadTickets(ticket.id);
         } catch (error) {
             setStatus(error.message || "Support-Ticket konnte nicht erstellt werden.", "error");

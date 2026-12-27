@@ -106,6 +106,41 @@ final class OfflineSyncQueue {
         writeState(context, state);
     }
 
+    static synchronized void acknowledgeSynced(Context context, String uid, JSONArray requestIds) throws Exception {
+        JSONObject state = readState(context);
+        JSONArray tasks = state.optJSONArray("tasks");
+        JSONArray remainingTasks = new JSONArray();
+        if (tasks != null) {
+            for (int index = 0; index < tasks.length(); index++) {
+                JSONObject task = tasks.getJSONObject(index);
+                if (!uid.equals(task.optString("uid")) || !containsRequestId(requestIds, task.optString("requestId"))) {
+                    remainingTasks.put(task);
+                }
+            }
+        }
+        JSONArray completed = state.optJSONArray("completed");
+        JSONArray remainingCompleted = new JSONArray();
+        if (completed != null) {
+            for (int index = 0; index < completed.length(); index++) {
+                JSONObject item = completed.getJSONObject(index);
+                if (!uid.equals(item.optString("uid")) || !containsRequestId(requestIds, item.optString("requestId"))) {
+                    remainingCompleted.put(item);
+                }
+            }
+        }
+        state.put("tasks", remainingTasks);
+        state.put("completed", remainingCompleted);
+        writeState(context, state);
+    }
+
+    private static boolean containsRequestId(JSONArray requestIds, String requestId) {
+        if (requestIds == null || requestId.isEmpty()) return false;
+        for (int index = 0; index < requestIds.length(); index++) {
+            if (requestId.equals(requestIds.optString(index))) return true;
+        }
+        return false;
+    }
+
     static synchronized void updateRefreshToken(Context context, String uid, String refreshToken) throws Exception {
         JSONObject state = readState(context);
         JSONArray tasks = state.optJSONArray("tasks");
@@ -121,7 +156,7 @@ final class OfflineSyncQueue {
         writeState(context, state);
     }
 
-    static synchronized void complete(Context context, String uid, String requestId) throws Exception {
+    static synchronized void complete(Context context, String uid, String requestId, JSONObject receipt) throws Exception {
         JSONObject state = readState(context);
         JSONArray tasks = state.optJSONArray("tasks");
         JSONArray remaining = new JSONArray();
@@ -133,7 +168,18 @@ final class OfflineSyncQueue {
         }
         JSONArray completed = state.optJSONArray("completed");
         if (completed == null) completed = new JSONArray();
-        completed.put(new JSONObject().put("uid", uid).put("requestId", requestId));
+        JSONObject completion = new JSONObject()
+            .put("uid", uid)
+            .put("requestId", requestId)
+            .put("committed", receipt.optBoolean("committed"))
+            .put("operationId", receipt.optString("operationId"))
+            .put("status", receipt.optString("status"))
+            .put("committedAt", receipt.optString("committedAt"));
+        JSONArray persistedPaths = receipt.optJSONArray("persistedPaths");
+        if (persistedPaths != null) completion.put("persistedPaths", persistedPaths);
+        if (receipt.has("synced")) completion.put("synced", receipt.optBoolean("synced"));
+        if (receipt.has("deleted")) completion.put("deleted", receipt.optBoolean("deleted"));
+        completed.put(completion);
         while (completed.length() > 500) completed.remove(0);
         state.put("tasks", remaining);
         state.put("completed", completed);

@@ -17,6 +17,11 @@
 </head>
 <body>
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
+    <button id="retry-offline-writes-btn" class="offline-sync-retry-btn" type="button" hidden>Fehlerhafte Änderung erneut versuchen</button>
+    <details id="offline-sync-diagnostics" class="offline-sync-diagnostics" hidden>
+        <summary>Synchronisierungsdetails</summary>
+        <p id="offline-sync-diagnostics-body" aria-live="polite"></p>
+    </details>
     <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
         <svg class="app-splash-mark" viewBox="0 0 108 108" aria-hidden="true">
             <path class="app-splash-ring" pathLength="1" d="M54,12 A42,42 0,1 1,53.9 12" />

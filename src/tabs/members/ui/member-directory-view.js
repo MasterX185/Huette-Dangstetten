@@ -1,5 +1,7 @@
 import { selectMemberDirectoryEntries } from '../services/member-directory-service.js';
 import { renderSocialLinksMarkup } from '../../../shared/social-links.js';
+import { initializeSocialLinkIcons } from '../../../shared/social-profile-images.mjs';
+import { auth } from '../../../core/firebase.js';
 
 export function renderMemberDirectory(container, {
     members = [],
@@ -24,4 +26,5 @@ export function renderMemberDirectory(container, {
             </article>
         `).join('')
         : '<p class="home-overview-empty" role="status">Keine Nutzer gefunden.</p>';
+    initializeSocialLinkIcons(container, { getIdToken: () => auth.currentUser?.getIdToken() });
 }

@@ -30,6 +30,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
     const fcmRequests = [];
     const fcmMessages = [];
     const updatedPushTokens = [];
+    let failRetryablePush = true;
     const env = {
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
@@ -56,16 +57,20 @@ test("calendar event notifications are admin-only and archive mail only for opte
                 if (!path.startsWith("users/")) return null;
                 const uid = path.split("/").at(-1);
                 const optedIn = uid === "calendar-subscriber";
+                const retryableSubscriber = uid === "retryable-subscriber";
                 return {
                     path,
                     data: {
                         name: uid,
                         email: optedIn ? "member@example.com" : `${uid}@example.com`,
                         role: uid === "calendar-admin" ? "admin" : "member",
-                        notificationPreferences: { emailEnabled: true, calendarEvents: optedIn },
+                        notificationPreferences: { emailEnabled: true, calendarEvents: optedIn, chat: true },
                         ...(uid === "calendar-subscriber" ? {
                             pushPreferences: { pushEnabled: true, calendarEvents: true },
                             pushTokens: ["valid-fcm-token", "expired-fcm-token"]
+                        } : retryableSubscriber ? {
+                            pushPreferences: { pushEnabled: true, chat: true },
+                            pushTokens: ["retryable-fcm-token"]
                         } : {})
                     },
                     revision: 1
@@ -111,6 +116,10 @@ test("calendar event notifications are admin-only and archive mail only for opte
             if (message.token === "expired-fcm-token") {
                 return new Response(JSON.stringify({ error: { status: "UNREGISTERED", message: "Token is no longer registered." } }), { status: 404 });
             }
+            if (message.token === "retryable-fcm-token" && failRetryablePush) {
+                failRetryablePush = false;
+                return new Response(JSON.stringify({ error: { status: "UNAVAILABLE", message: "Temporarily unavailable." } }), { status: 503 });
+            }
             return new Response(JSON.stringify({ name: `projects/${firebaseProjectId}/messages/test-message` }), { status: 200 });
         }
         if (requestUrl.endsWith("/actions/variables/EMAIL_ENABLED")) {
@@ -148,7 +157,16 @@ test("calendar event notifications are admin-only and archive mail only for opte
         }), env);
 
         assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), {
+        const notificationReceipt = await response.json();
+        assert.deepEqual({
+            email: notificationReceipt.email,
+            emailErrors: notificationReceipt.emailErrors,
+            push: notificationReceipt.push,
+            pushEnabledRecipients: notificationReceipt.pushEnabledRecipients,
+            pushTargets: notificationReceipt.pushTargets,
+            pushErrors: notificationReceipt.pushErrors,
+            emailEnabled: notificationReceipt.emailEnabled
+        }, {
             email: 1,
             emailErrors: [],
             push: 1,
@@ -157,6 +175,10 @@ test("calendar event notifications are admin-only and archive mail only for opte
             pushErrors: [],
             emailEnabled: true
         });
+        assert.equal(notificationReceipt.committed, true);
+        assert.equal(notificationReceipt.operationId, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        assert.equal(notificationReceipt.status, "committed");
+        assert.equal(Number.isFinite(Date.parse(notificationReceipt.committedAt)), true);
         assert.deepEqual(fcmRequests, ["valid-fcm-token", "expired-fcm-token"]);
         assert.equal(fcmMessages[0].notification.title, "Neuer Termin: Helfertreffen");
         assert.match(fcmMessages[0].notification.body, /Treffpunkt an der Hütte/);
@@ -187,6 +209,64 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.equal(archivedRequests.length, 1);
         assert.equal(fcmRequests.length, 2);
 
+        const chatResponse = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                type: "chat",
+                recipientUids: ["calendar-subscriber"],
+                title: "Neue Chatnachricht",
+                body: "Geheimer Text der privaten Nachricht.",
+                data: { roomId: "dm_calendar-admin_calendar-subscriber", preview: "Private body" }
+            })
+        }), env);
+        assert.equal(chatResponse.status, 200);
+        assert.equal(fcmMessages[2].notification.title, "HüttenPortal");
+        assert.equal(fcmMessages[2].notification.body, "Du hast eine neue Chatnachricht.");
+        assert.equal(fcmMessages[3].notification.body, "Du hast eine neue Chatnachricht.");
+        assert.doesNotMatch(JSON.stringify(fcmMessages.slice(2)), /Geheimer Text der privaten Nachricht/);
+        assert.doesNotMatch(JSON.stringify(fcmMessages.slice(2)), /Private body/);
+
+        const unauthorizedChat = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                type: "chat",
+                recipientUids: ["calendar-opted-out"],
+                title: "Unberechtigter Empfänger",
+                body: "Dieser Inhalt darf nicht gesendet werden.",
+                data: { roomId: "dm_calendar-admin_calendar-subscriber" }
+            })
+        }), env);
+        assert.equal(unauthorizedChat.status, 403);
+        assert.equal(fcmRequests.length, 4);
+
+        const partialFailurePayload = {
+            requestId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            type: "chat",
+            recipientUids: ["retryable-subscriber"],
+            title: "Private Nachricht",
+            body: "Vertraulicher Inhalt.",
+            data: { roomId: "dm_calendar-admin_retryable-subscriber" }
+        };
+        const partialFailure = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify(partialFailurePayload)
+        }), env);
+        assert.equal(partialFailure.status, 502);
+        assert.equal(archivedRequests.length, 3);
+
+        const recoveredDelivery = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify(partialFailurePayload)
+        }), env);
+        assert.equal(recoveredDelivery.status, 200);
+        assert.equal(archivedRequests.length, 3);
+        assert.equal(fcmRequests.filter(token => token === "retryable-fcm-token").length, 2);
+
         const conflictingResponse = await worker.fetch(new Request(endpoint, {
             method: "POST",
             headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
@@ -201,7 +281,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
         }), env);
         assert.equal(conflictingResponse.status, 409);
         assert.match((await conflictingResponse.json()).error, /mit anderen Daten/);
-        assert.equal(archivedRequests.length, 1);
+        assert.equal(archivedRequests.length, 3);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;

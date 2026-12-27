@@ -78,6 +78,17 @@ function replaceFetch(replacement) {
     return () => { globalThis.fetch = original; };
 }
 
+function committedWriteResponse(payload, status = "committed") {
+    const writes = payload.action === "write" ? [payload.write] : payload.writes || [];
+    return new Response(JSON.stringify({
+        committed: true,
+        operationId: payload.requestId,
+        status,
+        committedAt: "2026-12-27T20:00:00.000Z",
+        persistedPaths: writes.map(write => write.path)
+    }), { status: 200 });
+}
+
 test("maps Firestore-style queries and decodes timestamp fields", async () => {
     const requests = [];
     const restoreFetch = replaceFetch(async (url, options) => {
@@ -172,7 +183,7 @@ test("retries Firestore transactions after optimistic conflicts", async () => {
         }
         transactionRequests += 1;
         if (transactionRequests === 1) return new Response(JSON.stringify({ conflict: true }), { status: 409 });
-        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+        return committedWriteResponse(body);
     });
 
     try {
@@ -196,7 +207,7 @@ test("write batches use the configured endpoint and send all writes atomically",
     let requestBody;
     const restoreFetch = replaceFetch(async (_url, options) => {
         requestBody = JSON.parse(options.body);
-        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+        return committedWriteResponse(requestBody);
     });
 
     try {
@@ -279,7 +290,7 @@ test("invalidates matching cached reads after a successful write", async () => {
                 data: { message: "Old notice" }
             }], collectionRevision: 1 }), { status: 200 });
         }
-        return new Response(JSON.stringify({ written: true }), { status: 200 });
+        return committedWriteResponse(request);
     });
 
     try {
@@ -326,7 +337,7 @@ test("persists offline writes and replays them with the same idempotency key", a
     const restoreFetch = replaceFetch(async (_url, options) => {
         replayedRequest = JSON.parse(options.body);
         if (offline) throw new TypeError("Failed to fetch");
-        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+        return committedWriteResponse(replayedRequest);
     });
 
     try {
@@ -475,7 +486,7 @@ test("refreshes active snapshot listeners as soon as an offline delete is queued
             }], collectionRevision: deleted ? 2 : 1 }), { status: 200 });
         }
         if (request.action === "write" && request.write.type === "delete") deleted = true;
-        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+        return committedWriteResponse(request);
     });
     let unsubscribe = () => {};
 
@@ -572,8 +583,8 @@ test("keeps snapshot listeners alive across temporary network errors", async () 
 
 test("keeps queued writes retryable after a server error", async () => {
     let serverAvailable = false;
-    const restoreFetch = replaceFetch(async () => serverAvailable
-        ? new Response(JSON.stringify({ committed: true }), { status: 200 })
+    const restoreFetch = replaceFetch(async (_url, options) => serverAvailable
+        ? committedWriteResponse(JSON.parse(options.body))
         : new Response(JSON.stringify({ error: "Datenbankanfrage fehlgeschlagen" }), { status: 500 }));
 
     try {
@@ -599,8 +610,8 @@ test("automatically retries queued writes after the server's Retry-After delay",
     const originalSetTimeout = globalThis.setTimeout;
     const scheduledRetries = [];
     let serverAvailable = false;
-    const restoreFetch = replaceFetch(async () => serverAvailable
-        ? new Response(JSON.stringify({ committed: true }), { status: 200 })
+    const restoreFetch = replaceFetch(async (_url, options) => serverAvailable
+        ? committedWriteResponse(JSON.parse(options.body))
         : new Response(JSON.stringify({ error: "Zu viele Anfragen" }), {
             status: 429,
             headers: { "Retry-After": "17" }
@@ -632,7 +643,7 @@ test("automatically retries queued writes after the server's Retry-After delay",
 });
 
 test("retries legacy blocked queue entries created by a server error", async () => {
-    const restoreFetch = replaceFetch(async () => new Response(JSON.stringify({ committed: true }), { status: 200 }));
+    const restoreFetch = replaceFetch(async (_url, options) => committedWriteResponse(JSON.parse(options.body)));
 
     try {
         const uid = "retry-legacy-server-error-user";
@@ -694,7 +705,15 @@ test("refreshes the pending count after an Android background sync completes", a
         assert.equal(await getPendingMutationCount(uid), 1);
         assert.equal(scheduledRetries[0].delay, 5000);
 
-        completedRequests = [{ requestId }];
+        completedRequests = [{
+            uid,
+            requestId,
+            committed: true,
+            operationId: requestId,
+            status: "committed",
+            committedAt: "2026-12-27T20:00:00.000Z",
+            persistedPaths: ["users/native-sync"]
+        }];
         pendingRequestIds = [];
         await scheduledRetries[0].callback(...scheduledRetries[0].args);
 
@@ -707,9 +726,9 @@ test("refreshes the pending count after an Android background sync completes", a
 
 test("retries queued writes previously blocked by HTTP 429", async () => {
     let attempts = 0;
-    const restoreFetch = replaceFetch(async () => {
+    const restoreFetch = replaceFetch(async (_url, options) => {
         attempts += 1;
-        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+        return committedWriteResponse(JSON.parse(options.body));
     });
 
     try {

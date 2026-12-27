@@ -1,11 +1,7 @@
-export const SOCIAL_PLATFORMS = Object.freeze([
-    { key: "instagram", label: "Instagram", example: "https://www.instagram.com/huette/", hosts: ["instagram.com", "www.instagram.com"] },
-    { key: "facebook", label: "Facebook", example: "https://www.facebook.com/huette", hosts: ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.com"] },
-    { key: "youtube", label: "YouTube", example: "https://www.youtube.com/@huette", hosts: ["youtube.com", "www.youtube.com", "youtu.be", "www.youtu.be"] },
-    { key: "tiktok", label: "TikTok", example: "https://www.tiktok.com/@huette", hosts: ["tiktok.com", "www.tiktok.com"] },
-    { key: "x", label: "X", example: "https://x.com/huette", hosts: ["x.com", "www.x.com", "twitter.com", "www.twitter.com"] },
-    { key: "website", label: "Webseite", example: "https://www.beispiel.de", hosts: null }
-]);
+import { isSafeCustomWebsiteHostname, SOCIAL_PLATFORMS } from "../../social-platforms.mjs";
+import { getSocialFaviconCandidates } from "./social-profile-images.mjs";
+
+export { SOCIAL_PLATFORMS };
 
 const platformByKey = new Map(SOCIAL_PLATFORMS.map(platform => [platform.key, platform]));
 
@@ -17,11 +13,10 @@ export function isValidSocialLink(platformKey, value) {
 
     try {
         const url = new URL(value);
-        if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return false;
+        if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.port) return false;
         const hostname = url.hostname.toLowerCase();
         if (platform.hosts) return platform.hosts.includes(hostname);
-        return hostname.includes(".") && !hostname.endsWith(".") &&
-            hostname !== "localhost" && !hostname.endsWith(".localhost") && !hostname.endsWith(".local");
+        return isSafeCustomWebsiteHostname(hostname);
     } catch {
         return false;
     }
@@ -63,6 +58,15 @@ export function renderSocialLinksMarkup(value, className = "member-social-links"
     }
     const entries = SOCIAL_PLATFORMS
         .filter(({ key }) => links[key])
-        .map(({ key, label }) => `<a href="${escapeHtml(links[key])}" data-social-link="${key}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        .map(platform => {
+            const { key, label, icon } = platform;
+            const candidates = getSocialFaviconCandidates(platform, links[key]);
+            const fallback = `<span class="social-link-mark" aria-hidden="true">${escapeHtml(icon)}</span>`;
+            const imageSource = key === "website" ? "" : candidates[0];
+            const image = candidates.length
+                ? `<img class="social-link-icon-image"${imageSource ? ` src="${escapeHtml(imageSource)}"` : ""} data-social-icon="${escapeHtml(key)}" data-favicon-candidates="${escapeHtml(JSON.stringify(candidates))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+                : "";
+            return `<a href="${escapeHtml(links[key])}" data-social-link="${escapeHtml(key)}" target="_blank" rel="noopener noreferrer"><span class="social-link-icon">${image}${fallback}</span><span>${escapeHtml(label)}</span></a>`;
+        });
     return entries.length ? `<span class="${escapeHtml(className)}">${entries.join("")}</span>` : "";
 }

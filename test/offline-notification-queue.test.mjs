@@ -9,8 +9,8 @@ globalThis.crypto ||= webcrypto;
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
 
 const { dispatchNotifications } = await import('../notification-queue.mjs');
-const { getPendingMutations } = await import('../offline-data-cache.mjs');
-const { getFirestore, syncPendingWrites } = await import('../neon-firestore.mjs');
+const { enqueuePendingMutation, getPendingMutations } = await import('../offline-data-cache.mjs');
+const { doc, getFirestore, syncPendingWrites, updateDoc } = await import('../neon-firestore.mjs');
 
 test('queues notifications offline and sends them after their pending writes resume', async () => {
     const originalFetch = globalThis.fetch;
@@ -24,8 +24,16 @@ test('queues notifications offline and sends them after their pending writes res
 
     globalThis.fetch = async (url, options) => {
         if (navigator.onLine === false) throw new TypeError('Network unavailable');
-        requests.push({ url: String(url), body: JSON.parse(options.body) });
-        return new Response(JSON.stringify({ email: 1, push: 0 }), { status: 200 });
+        const body = JSON.parse(options.body);
+        requests.push({ url: String(url), body });
+        return new Response(JSON.stringify({
+            email: 1,
+            push: 0,
+            committed: true,
+            operationId: body.requestId,
+            status: 'committed',
+            committedAt: '2026-12-27T20:00:00.000Z'
+        }), { status: 200 });
     };
 
     try {
@@ -57,5 +65,82 @@ test('queues notifications offline and sends them after their pending writes res
     } finally {
         globalThis.fetch = originalFetch;
         Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+    }
+});
+
+test('does not execute one account\'s queued write after the active account changes', async () => {
+    const originalFetch = globalThis.fetch;
+    const requestId = crypto.randomUUID();
+    await enqueuePendingMutation('queue-owner', {
+        requestId,
+        action: 'write',
+        write: { type: 'update', path: 'users/queue-owner', data: { name: 'Queued change' } }
+    });
+    const owner = { uid: 'queue-owner', getIdToken: async () => 'owner-token' };
+    const differentAccount = { uid: 'different-account', getIdToken: async () => 'other-token' };
+    let activeUserReads = 0;
+    const auth = {
+        get currentUser() {
+            activeUserReads += 1;
+            return activeUserReads === 1 ? owner : differentAccount;
+        }
+    };
+    const requests = [];
+    globalThis.fetch = async (_url, options) => {
+        requests.push(options.headers.Authorization);
+        return new Response(JSON.stringify({ committed: true }), { status: 200 });
+    };
+
+    try {
+        const database = getFirestore({}, auth, 'https://worker.example/database');
+        await syncPendingWrites(database, {
+            getCompletedRequests: async () => [],
+            getPendingRequestIds: async () => [],
+            acknowledgeCompletedRequests: async () => {}
+        });
+
+        assert.deepEqual(requests, []);
+        const pending = await getPendingMutations('queue-owner');
+        assert.equal(pending.length, 1);
+        assert.equal(pending[0].status, 'pending');
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test('updateDoc exposes that a write was queued instead of server-confirmed', async () => {
+    const originalFetch = globalThis.fetch;
+    const uid = 'offline-device-registration';
+    const user = { uid, getIdToken: async () => 'offline-token' };
+    globalThis.fetch = async () => { throw new TypeError('Network unavailable'); };
+
+    try {
+        const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+        const result = await updateDoc(doc(database, 'users', uid), { pushDevices: {} });
+
+        assert.equal(result.queued, true);
+        assert.equal(result.requestId.length > 0, true);
+        assert.equal((await getPendingMutations(uid)).length, 1);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
+test('does not treat a 2xx notification response without a delivery receipt as completed', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'notification-unconfirmed-user', getIdToken: async () => 'token' };
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+    globalThis.fetch = async () => new Response(JSON.stringify({ accepted: true }), { status: 200 });
+
+    try {
+        const result = await dispatchNotifications(user, 'chat', ['recipient-1'], 'Chat', 'Private text');
+        assert.equal(result.queued, true);
+        const pending = await getPendingMutations(user.uid);
+        assert.equal(pending.length, 1);
+        assert.equal(pending[0].payload.notification.type, 'chat');
+        assert.equal(pending[0].status, 'pending');
+    } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
     }
 });
