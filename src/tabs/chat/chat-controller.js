@@ -9,6 +9,9 @@ import { createVoiceMessageSendGuard } from './services/voice-message-sender.mjs
 import { createSharedChatMessageSendGuard } from './services/chat-message-sender.mjs';
 import { createChatGifSearchService, reportChatGifAnalytics } from './services/chat-gif-search.mjs';
 import { createWebRtcCallService, describeWebRtcCallError } from './services/webrtc-call-service.mjs';
+import { createTurnIceServerProvider } from './services/turn-credentials.mjs';
+import { subscribeToChatRealtimeRefresh } from './services/chat-realtime-refresh.mjs';
+import { createCallPushNotifier } from '../../core/call-push-notifier.mjs';
 
 
 function getTimestampParts(timestamp) {
@@ -135,6 +138,7 @@ export function createChatController(dependencies) {
         renderRooms();
     });
     let activeMessageUnsubscribe = null;
+    let activeRealtimeMessageRefreshUnsubscribe = null;
     let activeReadReceiptsUnsubscribe = null;
     let activePollUnsubscribe = null;
     let activeTypingUnsubscribe = null;
@@ -159,25 +163,25 @@ export function createChatController(dependencies) {
         auth,
         realtimeDb,
         realtime,
-        notifyIncomingCall: async ({ callId, calleeUid, roomId, video }) => {
-            try {
-                const result = await dispatchNotifications(auth.currentUser, 'calls', [calleeUid], '', '', {
-                    callId,
-                    roomId,
-                    video
-                });
+        getIceServers: createTurnIceServerProvider({
+            workerBaseUrl,
+            getCurrentUser: currentUser,
+            fetchImpl
+        }),
+        notifyIncomingCall: createCallPushNotifier({
+            getCurrentUser: () => auth.currentUser,
+            dispatchNotifications,
+            onResult: result => {
                 if (result?.pushErrors?.length) {
                     setStatus(`Anruf läuft, aber der Push konnte nicht zugestellt werden: ${result.pushErrors[0].message}`);
-                } else if (result?.pushEnabledRecipients && !result?.pushTargets) {
+                } else if (result?.pushEnabledRecipients && result.pushTargets === 0) {
                     setStatus('Anruf läuft; beim Empfänger ist kein Push-Gerät registriert.');
                 } else if (result && !result.pushEnabledRecipients) {
                     setStatus('Anruf läuft; Push-Anrufe sind beim Empfänger ausgeschaltet.');
                 }
-            } catch (error) {
-                setStatus(`Anruf läuft, Push-Benachrichtigung fehlgeschlagen: ${error.message}`);
-                throw error;
-            }
-        },
+            },
+            onError: error => setStatus(`Anruf läuft, Push-Benachrichtigung fehlgeschlagen: ${error.message}`)
+        }),
         onIncomingCalls: incomingCalls => {
             if (state.destroyed) return;
             state.incomingCall = incomingCalls[0] || null;
@@ -802,35 +806,36 @@ export function createChatController(dependencies) {
         const reply = state.replyingTo;
         const user = currentUser();
         const profile = state.profile || {};
-        const messageReference = repository.createMessageReference(roomId);
-        const payload = {
-            text,
-            imageUrl,
-            ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
-            ...(messageType === 'voice' ? { messageType, voiceDurationSeconds } : {}),
-            ...(reply ? {
-                replyToMessageId: reply.messageId,
-                replyToSenderName: reply.senderName,
-                replyToText: reply.preview
-            } : {}),
-            createdAt: firestore.serverTimestamp()
-        };
-        const optimisticMessage = {
-            id: messageReference.id,
-            data: {
-                ...payload,
-                senderUid: user.uid,
-                senderEmail: user.email,
-                senderName: profile.name || user.email,
-                createdAt: new Date()
-            },
-            hasPendingWrites: true
-        };
-        state.messages = [...state.messages.filter(message => message.id !== optimisticMessage.id), optimisticMessage]
-            .sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
-        state.latestMessageIds.add(optimisticMessage.id);
-        renderTimeline();
+        let optimisticMessage = null;
         try {
+            const messageReference = repository.createMessageReference(roomId);
+            const payload = {
+                text,
+                imageUrl,
+                ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
+                ...(messageType === 'voice' ? { messageType, voiceDurationSeconds } : {}),
+                ...(reply ? {
+                    replyToMessageId: reply.messageId,
+                    replyToSenderName: reply.senderName,
+                    replyToText: reply.preview
+                } : {}),
+                createdAt: firestore.serverTimestamp()
+            };
+            optimisticMessage = {
+                id: messageReference.id,
+                data: {
+                    ...payload,
+                    senderUid: user.uid,
+                    senderEmail: user.email,
+                    senderName: profile.name || user.email,
+                    createdAt: new Date()
+                },
+                hasPendingWrites: true
+            };
+            state.messages = [...state.messages.filter(message => message.id !== optimisticMessage.id), optimisticMessage]
+                .sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
+            state.latestMessageIds.add(optimisticMessage.id);
+            renderTimeline();
             const result = await service.sendMessage(roomId, payload, messageReference);
             if (state.destroyed) return false;
             if (input) input.value = '';
@@ -862,7 +867,7 @@ export function createChatController(dependencies) {
             }
             return true;
         } catch (error) {
-            if (isCurrentRoom(roomId)) {
+            if (optimisticMessage && isCurrentRoom(roomId)) {
                 state.messages = state.messages.filter(message => message.id !== optimisticMessage.id);
                 state.latestMessageIds.delete(optimisticMessage.id);
                 renderTimeline();
@@ -1788,6 +1793,18 @@ export function createChatController(dependencies) {
         } else {
             showOverview();
         }
+        if (!activeRealtimeMessageRefreshUnsubscribe) {
+            activeRealtimeMessageRefreshUnsubscribe = subscribeToChatRealtimeRefresh({
+                realtimeDb,
+                realtime,
+                uid: currentUser().uid,
+                getCurrentRoom: () => state.roomSelected ? state.currentRoom : '',
+                refreshRoom: roomId => {
+                    if (state.roomSelected && isCurrentRoom(roomId)) subscribeToRoom(roomId);
+                },
+                onError: error => console.warn('Chat-RTDB-Aktualisierung ist nicht verfügbar; Polling bleibt aktiv:', error)
+            });
+        }
         window.portalChat = api;
         window.switchChatRoom = switchRoom;
     }
@@ -1806,6 +1823,7 @@ export function createChatController(dependencies) {
         state.destroyed = true;
         featureAbort.abort();
         activeMessageUnsubscribe?.();
+        activeRealtimeMessageRefreshUnsubscribe?.();
         activeReadReceiptsUnsubscribe?.();
         activePollUnsubscribe?.();
         activeTypingUnsubscribe?.();

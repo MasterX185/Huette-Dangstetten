@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { decodeChatRoomPathSegment, encodeChatRoomPathSegment } from "./chat-room-path.js";
 
 const DOCUMENT_COLUMNS = "document_path, collection_path, document_id, data, revision, updated_at";
 const MAX_DOCUMENT_BYTES = 1_048_576;
@@ -271,14 +272,14 @@ export function createPortalStore(env, createSql = neon) {
             }
 
             const chatMessagesMatch = collectionPath.match(/^chats\/([^/]+)\/messages$/);
-            const canUseChatMessageQuery = chatMessagesMatch && filters.length === 0 && orderBy.length === 1 &&
+            const chatRoomId = chatMessagesMatch ? decodeChatRoomPathSegment(chatMessagesMatch[1]) : null;
+            const canUseChatMessageQuery = chatRoomId !== null && filters.length === 0 && orderBy.length === 1 &&
                 orderBy[0].field === "createdAt" && orderBy[0].direction === "desc" && limit <= 101;
             if (canUseChatMessageQuery) {
                 const collectionRevision = await this.getCollectionRevision(collectionPath);
                 if (Number.isInteger(knownCollectionRevision) && knownCollectionRevision === collectionRevision) {
                     return { notModified: true, collectionRevision };
                 }
-                const roomId = chatMessagesMatch[1];
                 let messageCursor = null;
                 if (cursor) {
                     const createdAt = cursor.data?.createdAt;
@@ -291,7 +292,7 @@ export function createPortalStore(env, createSql = neon) {
                     }
                     messageCursor = { createdAt: cursorDate, id: cursor.id };
                 }
-                const documents = await this.queryChatMessages(roomId, { limit, cursor: messageCursor });
+                const documents = await this.queryChatMessages(chatRoomId, { limit, cursor: messageCursor });
                 return { documents, collectionRevision };
             }
 
@@ -324,7 +325,7 @@ export function createPortalStore(env, createSql = neon) {
 
         async queryChatMessages(roomId, { limit = 51, cursor = null } = {}) {
             if (typeof roomId !== "string" || roomId.length > 512 || !/^(?:global|tag_.{1,120}|dm_.{3,500})$/u.test(roomId) ||
-                /[\u0000-\u001f/]/.test(roomId) || !Number.isInteger(limit) || limit < 1 || limit > 101) {
+                /[\u0000-\u001f]/.test(roomId) || !Number.isInteger(limit) || limit < 1 || limit > 101) {
                 throw new TypeError("Ungültige Chatverlaufsabfrage");
             }
             let cursorDate = null;
@@ -343,7 +344,7 @@ export function createPortalStore(env, createSql = neon) {
                  WHERE collection_path = $1 AND collection_path LIKE 'chats/%/messages'
                     AND ($2::timestamptz IS NULL OR (COALESCE(data->>'createdAt', data->>'timestamp', '1970-01-01T00:00:00Z')::timestamptz, document_id) < ($2::timestamptz, $3::text))
                  ORDER BY COALESCE(data->>'createdAt', data->>'timestamp', '1970-01-01T00:00:00Z')::timestamptz DESC, document_id DESC LIMIT $4`,
-                [`chats/${roomId}/messages`, cursorDate, cursorId, limit]
+                [`chats/${encodeChatRoomPathSegment(roomId)}/messages`, cursorDate, cursorId, limit]
             );
             return rows.map(mapDocument);
         },

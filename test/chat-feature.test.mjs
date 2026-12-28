@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getAccessibleChatRooms, getDMId } from '../src/tabs/chat/chat-rooms.js';
 import { createChatRepository } from '../src/tabs/chat/repositories/chat-repository.js';
+import { collection as neonCollection, doc as neonDoc, getFirestore as getNeonFirestore } from '../neon-firestore.mjs';
 import { createChatService } from '../src/tabs/chat/services/chat-service.js';
 import { createChatPresenceService } from '../src/tabs/chat/services/chat-presence-service.js';
 import { createChatController } from '../src/tabs/chat/chat-controller.js';
@@ -87,6 +88,15 @@ test('message repository reuses its pre-generated reference for the server write
     assert.equal(result.id, reference.id);
     assert.equal(setCall[1], reference);
     assert.equal(setCall[2].text, 'Hello');
+});
+
+test('message repository keeps a slash in a channel name inside one Neon document path segment', () => {
+    const db = getNeonFirestore({}, {}, '/database');
+    const repository = createChatRepository({ db, firestore: { collection: neonCollection, doc: neonDoc } });
+
+    const reference = repository.createMessageReference('tag_Helfer/Schicht 1');
+
+    assert.match(reference.path, /^chats\/tag_Helfer%2FSchicht 1\/messages\/[a-f0-9]{20}$/);
 });
 
 test('chat service queues offline messages without dispatching push or email', async () => {

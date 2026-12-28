@@ -35,3 +35,8 @@ NEON_STORAGE_BUCKET = "uploads"
 # wrangler secret put RECAPTCHA_SECRET_KEY
 # wrangler secret put GEMINI_API_KEY
 # wrangler secret put GIPHY_API_KEY
+# Free plan: store the dashboard credentials as worker secrets.
+# wrangler secret put EXPRESSTURN_USERNAME
+# wrangler secret put EXPRESSTURN_PASSWORD
+# Premium: use shared-secret credentials with a timestamped username.
+# wrangler secret put EXPRESSTURN_SECRET

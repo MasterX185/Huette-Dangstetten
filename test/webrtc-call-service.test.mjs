@@ -71,6 +71,7 @@ function createPeerConnectionFactory() {
         constructor(configuration) {
             this.configuration = configuration;
             this.connectionState = 'new';
+            this.iceConnectionState = 'new';
             this.addedCandidates = [];
             this.addedTracks = [];
             this.closed = false;
@@ -99,16 +100,19 @@ function createPeerConnectionFactory() {
     return { PeerConnectionCtor: FakePeerConnection, connections };
 }
 
-function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {} }) {
+function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, setTimer, clearTimer }) {
     return createWebRtcCallService({
         auth: { currentUser: { uid, email } },
         realtimeDb,
         realtime,
+        getIceServers,
         mediaDevices: createMediaDevices(tracks, constraints),
         PeerConnectionCtor,
         onIncomingCalls,
         onStateChange,
-        notifyIncomingCall
+        notifyIncomingCall,
+        setTimer,
+        clearTimer
     });
 }
 
@@ -147,6 +151,74 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
 
     await alice.destroy();
     await bob.destroy();
+});
+
+test('uses the fetched TURN configuration for both call participants', async () => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const iceServers = [{ urls: 'turn:free.expressturn.com:3478', username: 'short-lived', credential: 'signed' }];
+    const getIceServers = async () => iceServers;
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], getIceServers
+    });
+    let incoming = [];
+    const bob = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], getIceServers,
+        onIncomingCalls: calls => { incoming = calls; }
+    });
+
+    alice.start();
+    bob.start();
+    await alice.startCall({ roomId: 'dm_alice@example.com_bob@example.com', peer: { id: 'bob', email: 'bob@example.com' } });
+    await bob.acceptCall(incoming[0]);
+
+    assert.deepEqual(peers.connections.map(peer => peer.configuration.iceServers), [iceServers, iceServers]);
+    await alice.hangup();
+    await alice.destroy();
+    await bob.destroy();
+});
+
+test('uses ICE state changes to report a successful connection and replaces the connecting message', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const aliceStates = [];
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], onStateChange: state => aliceStates.push(state)
+    });
+    let incoming = [];
+    const bob = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], onIncomingCalls: calls => { incoming = calls; }
+    });
+    t.after(async () => {
+        await alice.hangup();
+        await alice.destroy();
+        await bob.destroy();
+    });
+
+    alice.start();
+    bob.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com' }
+    });
+    await bob.acceptCall(incoming[0]);
+    await new Promise(resolve => setImmediate(resolve));
+
+    const remoteStream = { peer: 'bob' };
+    peers.connections[0].ontrack({ streams: [remoteStream] });
+    assert.equal(alice.getState().phase, 'connecting');
+
+    peers.connections[0].iceConnectionState = 'connected';
+    peers.connections[0].oniceconnectionstatechange();
+
+    assert.equal(alice.getState().phase, 'connected');
+    assert.equal(alice.getState().message, 'Verbunden.');
+    assert.equal(alice.getState().remoteStream, remoteStream);
+    assert.ok(aliceStates.some(state => state.phase === 'connected' && state.message === 'Verbunden.'));
 });
 
 test('video calls negotiate camera tracks for both users and expose video streams in call state', async t => {
@@ -233,6 +305,51 @@ test('outgoing calls notify only the verified peer and continue if push delivery
         video: true
     });
     assert.equal(alice.getState().phase, 'ringing');
+});
+
+test('caller ends an accepted call when ICE stays connecting past the connection timeout', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const aliceTimers = new Map();
+    const aliceStates = [];
+    let nextTimerId = 0;
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [],
+        onStateChange: state => aliceStates.push(state),
+        setTimer: (handler, delay) => {
+            const id = ++nextTimerId;
+            aliceTimers.set(id, { handler, delay });
+            return id;
+        },
+        clearTimer: id => aliceTimers.delete(id)
+    });
+    let incoming = [];
+    const bob = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [],
+        onIncomingCalls: calls => { incoming = calls; }
+    });
+    t.after(async () => {
+        await alice.destroy();
+        await bob.destroy();
+    });
+
+    alice.start();
+    bob.start();
+    await alice.startCall({ roomId: 'dm_alice@example.com_bob@example.com', peer: { id: 'bob', email: 'bob@example.com' } });
+    const callId = incoming[0].id;
+    await bob.acceptCall(incoming[0]);
+    await new Promise(resolve => setImmediate(resolve));
+
+    const connectionTimeout = [...aliceTimers.values()].find(timer => timer.delay === 45_000);
+    assert.ok(connectionTimeout, 'caller should keep a timeout after the callee accepts');
+    connectionTimeout.handler();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(database.root.callInvites.bob[callId].status, 'ended');
+    assert.match(aliceStates.at(-1).message, /TURN-Relay|Netzwerk/);
 });
 
 test('direct call rejects non-direct rooms and only the intended callee can accept or decline', async () => {

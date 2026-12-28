@@ -100,6 +100,9 @@ import {
     getPushOptInPromptAction,
     getOrCreatePushInstallationId
 } from './src/core/push-devices.mjs';
+import { getInitialPortalNavigation } from './src/core/notification-routing.mjs';
+import { createCallPushNotifier } from './src/core/call-push-notifier.mjs';
+import { createPushTokenSyncGuard } from './src/core/push-token-sync-guard.mjs';
 import {
     getNativeProviderConfigurationMessage,
     signInWithPlatformProvider
@@ -183,6 +186,20 @@ function getApplicationCallService() {
                 push,
                 serverTimestamp: realtimeServerTimestamp
             },
+            notifyIncomingCall: createCallPushNotifier({
+                getCurrentUser: () => auth.currentUser,
+                dispatchNotifications,
+                onResult: result => {
+                    if (result?.pushErrors?.length) {
+                        showRsvpToast(`Anruf läuft, aber der Push konnte nicht zugestellt werden: ${result.pushErrors[0].message}`, 'info');
+                    } else if (result?.pushEnabledRecipients && result.pushTargets === 0) {
+                        showRsvpToast('Anruf läuft; beim Empfänger ist kein Push-Gerät registriert.', 'info');
+                    } else if (result && !result.pushEnabledRecipients) {
+                        showRsvpToast('Anruf läuft; Push-Anrufe sind beim Empfänger ausgeschaltet.', 'info');
+                    }
+                },
+                onError: error => showRsvpToast(`Anruf läuft, Push-Benachrichtigung fehlgeschlagen: ${error.message}`, 'info')
+            }),
             onIncomingCalls: incomingCalls => {
                 applicationIncomingCalls = incomingCalls;
                 renderApplicationCallOverlay();
@@ -522,8 +539,9 @@ let leafletModulePromise = null;
 let flatpickrModulePromise = null;
 const initialNotificationParams = new URLSearchParams(globalThis.location?.search || '');
 const supportedInitialTabs = new Set(['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help']);
-const initialNotificationTab = initialNotificationParams.get('tab');
-const initialNotificationRoomId = initialNotificationParams.get('roomId') || '';
+const initialPortalNavigation = getInitialPortalNavigation(globalThis.location?.search || '', null, supportedInitialTabs);
+const initialNotificationTab = initialPortalNavigation.tab;
+const initialNotificationRoomId = initialPortalNavigation.roomId;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let calendarEventsCache = {};
@@ -602,6 +620,8 @@ let nativePushRegistrationPromise = null;
 let nativePushRegistrationUid = null;
 let nativeFcmToken = '';
 let activeWebFcmToken = '';
+const webPushTokenSyncGuard = createPushTokenSyncGuard();
+const nativePushTokenSyncGuard = createPushTokenSyncGuard();
 const nativePushTokenWaiters = new Set();
 let nativePushSigningOutUid = null;
 
@@ -4338,10 +4358,15 @@ function initializeAppHistoryNavigation() {
         appBackNavigationInitialized = true;
     }
     const savedState = history.state;
-    currentAppTab = savedState?.huettenPortal && APP_HISTORY_TABS.includes(savedState.tab)
-        ? savedState.tab
-        : 'home';
+    const initialNavigation = getInitialPortalNavigation(location.search, savedState, supportedInitialTabs);
+    currentAppTab = initialNavigation.tab;
     history.replaceState({ ...(history.state || {}), huettenPortal: true, tab: currentAppTab, overlay: null }, '', location.href);
+    if (initialNotificationParams.has('tab') || initialNotificationParams.has('roomId')) {
+        const cleanUrl = new URL(location.href);
+        cleanUrl.searchParams.delete('tab');
+        cleanUrl.searchParams.delete('roomId');
+        history.replaceState(history.state, '', cleanUrl);
+    }
 }
 
 function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = 'push') {
@@ -5942,6 +5967,10 @@ onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
             if (emailRegistrationInProgress || auth.currentUser?.uid !== user.uid) return;
+            if (observedAuthenticatedUid && observedAuthenticatedUid !== user.uid) {
+                webPushTokenSyncGuard.reset(observedAuthenticatedUid);
+                nativePushTokenSyncGuard.reset(observedAuthenticatedUid);
+            }
             if (applicationCallUid && applicationCallUid !== user.uid) {
                 await applicationCallService?.destroy();
                 applicationCallUid = '';
@@ -6036,6 +6065,10 @@ onAuthStateChanged(auth, async (user) => {
             portalPresence.stop();
             clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
+            if (observedAuthenticatedUid) {
+                webPushTokenSyncGuard.reset(observedAuthenticatedUid);
+                nativePushTokenSyncGuard.reset(observedAuthenticatedUid);
+            }
             observedAuthenticatedUid = null;
             currentUserProfileUid = null;
             nativePushRegistrationUid = null;
@@ -6786,6 +6819,7 @@ async function enableWebPushNotifications() {
             throw new Error('Die aktuelle Installation konnte nicht zuverlässig registriert werden.');
         }
         activeWebFcmToken = fcmToken;
+        webPushTokenSyncGuard.markAttempted(auth.currentUser.uid);
         await initForegroundPushListener();
 
         const masterCheckbox = document.getElementById('notify-push-enabled');
@@ -6954,8 +6988,9 @@ async function emailSettingsApi(action, enabled) {
 async function loadPushConfig() {
     if (!auth.currentUser) return false;
     if (Capacitor.isNativePlatform()) {
-        if (currentUserData?.pushPreferences?.pushEnabled) {
-            await enableNativePushNotifications({ requestPermission: false });
+        const userId = auth.currentUser.uid;
+        if (currentUserData?.pushPreferences?.pushEnabled && nativePushRegistrationUid !== userId) {
+            await nativePushTokenSyncGuard.run(userId, () => enableNativePushNotifications({ requestPermission: false }));
         }
         return true;
     }
@@ -6966,17 +7001,27 @@ async function loadPushConfig() {
         if (input && currentUserData?.role === 'admin' && !input.value) {
             input.value = loadedPushVapidKey;
         }
-        if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted' && getEffectiveVapidKey()) {
-            const registration = await registerPushServiceWorker();
-            if (await isMessagingSupported()) {
-                const fcmToken = await getToken(getPortalMessaging(), {
-                    vapidKey: getEffectiveVapidKey(),
-                    serviceWorkerRegistration: registration
-                });
-                if (fcmToken && auth.currentUser) {
+        const userId = auth.currentUser?.uid;
+        if (userId && currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window &&
+            Notification.permission === 'granted' && getEffectiveVapidKey()) {
+            const device = getCurrentPushDevice();
+            if (getCurrentPushDeviceStatus(device).active && device?.token) {
+                activeWebFcmToken = device.token;
+                webPushTokenSyncGuard.markAttempted(userId);
+            } else {
+                await webPushTokenSyncGuard.run(userId, async () => {
+                    const registration = await registerPushServiceWorker();
+                    if (!(await isMessagingSupported())) return false;
+                    const fcmToken = await getToken(getPortalMessaging(), {
+                        vapidKey: getEffectiveVapidKey(),
+                        serviceWorkerRegistration: registration
+                    });
+                    if (!fcmToken || auth.currentUser?.uid !== userId) return false;
                     activeWebFcmToken = fcmToken;
                     await savePushDeviceRegistration({ token: fcmToken, permissionState: 'granted' });
-                }
+                    await initForegroundPushListener();
+                    return true;
+                });
             }
         }
         return true;
@@ -7314,7 +7359,13 @@ function initApp() {
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
-    void openTab(currentAppTab, { markCurrentChatAsRead: false, historyMode: 'restore' });
+    void openTab(currentAppTab, {
+        markCurrentChatAsRead: false,
+        historyMode: 'restore',
+        initialRoomId: currentAppTab === 'chat'
+            ? initialNotificationRoomId || getRestoredChatRoomId(history.state)
+            : ''
+    });
     warmOfflinePortalData();
     startHomeUnreadRefresh();
 }

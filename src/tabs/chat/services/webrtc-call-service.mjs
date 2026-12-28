@@ -34,6 +34,7 @@ export function createWebRtcCallService({
     auth,
     realtimeDb,
     realtime,
+    getIceServers = async () => WEBRTC_STUN_SERVERS,
     mediaDevices = globalThis.navigator?.mediaDevices,
     PeerConnectionCtor = globalThis.RTCPeerConnection,
     now = () => Date.now(),
@@ -86,6 +87,22 @@ export function createWebRtcCallService({
         clearTimer(call.disconnectTimer);
         call.ringTimer = null;
         call.disconnectTimer = null;
+    }
+
+    function isPeerConnected(peerConnection) {
+        return peerConnection?.connectionState === 'connected' ||
+            ['connected', 'completed'].includes(peerConnection?.iceConnectionState);
+    }
+
+    function scheduleConnectionTimeout(call) {
+        clearTimer(call.ringTimer);
+        call.ringTimer = null;
+        if (isPeerConnected(call.peerConnection)) return;
+        call.ringTimer = setTimer(() => {
+            if (activeCall === call && !isPeerConnected(call.peerConnection)) {
+                void finishCall(call, 'ended', 'Die Verbindung konnte nicht hergestellt werden. Prüfe deine Netzwerkverbindung; in restriktiven Netzwerken ist ein TURN-Relay erforderlich.');
+            }
+        }, RING_TIMEOUT_MS);
     }
 
     async function closePeer(call) {
@@ -166,9 +183,12 @@ export function createWebRtcCallService({
         report({ phase: 'ended', status, message });
     }
 
-    function createPeerConnection(call) {
+    async function createPeerConnection(call) {
         if (!PeerConnectionCtor) throw new Error('WebRTC wird von diesem Gerät nicht unterstützt.');
-        const peerConnection = new PeerConnectionCtor({ iceServers: WEBRTC_STUN_SERVERS });
+        const iceServers = await getIceServers();
+        if (activeCall !== call) throw new Error('Der Anruf wurde abgebrochen.');
+        if (!Array.isArray(iceServers) || iceServers.length === 0) throw new Error('Der TURN-Dienst hat keine gültigen ICE-Server zurückgegeben.');
+        const peerConnection = new PeerConnectionCtor({ iceServers });
         call.peerConnection = peerConnection;
         peerConnection.onicecandidate = event => {
             if (!event.candidate || activeCall !== call) return;
@@ -183,30 +203,46 @@ export function createWebRtcCallService({
         peerConnection.ontrack = event => {
             if (activeCall !== call) return;
             call.remoteStream = event.streams?.[0] || call.remoteStream;
-            report({ phase: 'connected', remoteStream: call.remoteStream || null, connectionState: peerConnection.connectionState });
+            const connected = isPeerConnected(peerConnection);
+            report({
+                ...(connected ? { phase: 'connected', message: 'Verbunden.' } : {}),
+                remoteStream: call.remoteStream || null,
+                connectionState: peerConnection.connectionState,
+                iceConnectionState: peerConnection.iceConnectionState
+            });
         };
-        peerConnection.onconnectionstatechange = () => {
+        const handleConnectionStateChange = () => {
             if (activeCall !== call) return;
-            const connectionState = peerConnection.connectionState || 'connecting';
-            if (connectionState === 'connected') {
+            const connectionState = peerConnection.connectionState || '';
+            const iceConnectionState = peerConnection.iceConnectionState || '';
+            if (isPeerConnected(peerConnection)) {
                 clearTimer(call.ringTimer);
                 call.ringTimer = null;
                 clearTimer(call.disconnectTimer);
                 call.disconnectTimer = null;
-                report({ phase: 'connected', connectionState, remoteStream: call.remoteStream || null });
+                report({
+                    phase: 'connected',
+                    message: 'Verbunden.',
+                    connectionState,
+                    iceConnectionState,
+                    remoteStream: call.remoteStream || null
+                });
                 return;
             }
-            if (connectionState === 'disconnected' || connectionState === 'failed') {
-                report({ phase: 'reconnecting', connectionState, message: 'Verbindung unterbrochen – Wiederverbindung wird versucht …' });
+            if (connectionState === 'closed') return;
+            if (['disconnected', 'failed'].includes(connectionState) || ['disconnected', 'failed'].includes(iceConnectionState)) {
+                report({ phase: 'reconnecting', connectionState, iceConnectionState, message: 'Verbindung unterbrochen – Wiederverbindung wird versucht …' });
                 if (!call.disconnectTimer) {
                     call.disconnectTimer = setTimer(() => {
-                        if (activeCall === call && peerConnection.connectionState !== 'connected') {
+                        if (activeCall === call && !isPeerConnected(peerConnection)) {
                             void finishCall(call, 'ended', 'Die Verbindung konnte nicht wiederhergestellt werden.');
                         }
                     }, DISCONNECT_GRACE_MS);
                 }
             }
         };
+        peerConnection.onconnectionstatechange = handleConnectionStateChange;
+        peerConnection.oniceconnectionstatechange = handleConnectionStateChange;
         return peerConnection;
     }
 
@@ -250,6 +286,7 @@ export function createWebRtcCallService({
                     await flushLocalCandidates(call);
                     watchRemoteCandidates(call, call.calleeUid);
                     report({ phase: 'connecting', status: 'accepted', message: 'Anruf angenommen – Verbindung wird aufgebaut …' });
+                    scheduleConnectionTimeout(call);
                 }).catch(error => {
                     void finishCall(call, 'ended', `Anruf konnte nicht verbunden werden: ${error.message}`);
                 });
@@ -310,7 +347,7 @@ export function createWebRtcCallService({
         activeCall = call;
         report({ phase: 'starting', isVideo: call.video, message: call.video ? 'Mikrofon und Kamera werden vorbereitet …' : 'Mikrofon wird vorbereitet …' });
         try {
-            createPeerConnection(call);
+            await createPeerConnection(call);
             await acquireCallMedia(call);
             if (activeCall !== call) throw new Error('Der Anruf wurde abgebrochen.');
             const offer = await call.peerConnection.createOffer();
@@ -374,7 +411,7 @@ export function createWebRtcCallService({
         activeCall = call;
         report({ phase: 'answering', isVideo: call.video, message: call.video ? 'Mikrofon und Kamera werden vorbereitet …' : 'Mikrofon wird vorbereitet …' });
         try {
-            createPeerConnection(call);
+            await createPeerConnection(call);
             await acquireCallMedia(call);
             await call.peerConnection.setRemoteDescription(invite.data.offer);
             const answer = await call.peerConnection.createAnswer();
@@ -389,11 +426,7 @@ export function createWebRtcCallService({
             await flushLocalCandidates(call);
             listenForCalleeStatus(call);
             report({ phase: 'connecting', status: 'accepted', message: 'Anruf angenommen – Verbindung wird aufgebaut …' });
-            call.ringTimer = setTimer(() => {
-                if (activeCall === call && call.peerConnection?.connectionState !== 'connected') {
-                    void finishCall(call, 'ended', 'Die Verbindung konnte nicht hergestellt werden.');
-                }
-            }, RING_TIMEOUT_MS);
+            scheduleConnectionTimeout(call);
             return { callId: call.callId };
         } catch (error) {
             if (activeCall === call) {

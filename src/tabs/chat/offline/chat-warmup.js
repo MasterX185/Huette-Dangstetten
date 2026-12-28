@@ -1,8 +1,10 @@
+import { getChatRoomPathSegment } from '../chat-rooms.js';
+
 export async function warmChatMessages({ uid, getCurrentUid, rooms, db, firestore }) {
     const { collection, getDocs, limit, orderBy, query } = firestore;
     const warmBatch = async roomsToWarm => {
         await Promise.all(roomsToWarm.map(room => getDocs(query(
-            collection(db, `chats/${room.id}/messages`),
+            collection(db, `chats/${getChatRoomPathSegment(room.id)}/messages`),
             orderBy('createdAt', 'desc'),
             limit(50)
         )).catch(error => {

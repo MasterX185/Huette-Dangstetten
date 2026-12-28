@@ -2,6 +2,11 @@ export function getDMId(email1, email2) {
     return [email1, email2].sort().join('_');
 }
 
+export function getChatRoomPathSegment(roomId) {
+    if (typeof roomId !== 'string' || !roomId) throw new TypeError('Ungültige Chatraum-ID.');
+    return roomId.replaceAll('%', '%25').replaceAll('/', '%2F');
+}
+
 export function getInitialChatRoom(rooms, requestedRoomId) {
     if (!requestedRoomId) return null;
     return rooms.find(room => room.id === requestedRoomId) || null;

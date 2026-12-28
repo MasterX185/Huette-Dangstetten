@@ -1,3 +1,5 @@
+import { getChatRoomPathSegment } from '../chat-rooms.js';
+
 export function createChatRepository({ db, firestore }) {
     const {
         addDoc,
@@ -16,15 +18,16 @@ export function createChatRepository({ db, firestore }) {
         writeBatch
     } = firestore;
 
-    const messages = roomId => collection(db, `chats/${roomId}/messages`);
-    const message = (roomId, messageId) => doc(db, `chats/${roomId}/messages`, messageId);
-    const readReceipts = roomId => collection(db, `chats/${roomId}/readReceipts`);
-    const messageReadBy = (roomId, messageId) => collection(db, `chats/${roomId}/messages/${messageId}/readBy`);
-    const reactions = (roomId, messageId) => collection(db, `chats/${roomId}/messages/${messageId}/reactions`);
-    const polls = roomId => collection(db, `chats/${roomId}/polls`);
-    const poll = (roomId, pollId) => doc(db, `chats/${roomId}/polls`, pollId);
-    const pollVotes = (roomId, pollId) => collection(db, `chats/${roomId}/polls/${pollId}/pollVotes`);
-    const pollVote = (roomId, pollId, uid) => doc(db, `chats/${roomId}/polls/${pollId}/pollVotes`, uid);
+    const roomPath = roomId => `chats/${getChatRoomPathSegment(roomId)}`;
+    const messages = roomId => collection(db, `${roomPath(roomId)}/messages`);
+    const message = (roomId, messageId) => doc(db, `${roomPath(roomId)}/messages`, messageId);
+    const readReceipts = roomId => collection(db, `${roomPath(roomId)}/readReceipts`);
+    const messageReadBy = (roomId, messageId) => collection(db, `${roomPath(roomId)}/messages/${messageId}/readBy`);
+    const reactions = (roomId, messageId) => collection(db, `${roomPath(roomId)}/messages/${messageId}/reactions`);
+    const polls = roomId => collection(db, `${roomPath(roomId)}/polls`);
+    const poll = (roomId, pollId) => doc(db, `${roomPath(roomId)}/polls`, pollId);
+    const pollVotes = (roomId, pollId) => collection(db, `${roomPath(roomId)}/polls/${pollId}/pollVotes`);
+    const pollVote = (roomId, pollId, uid) => doc(db, `${roomPath(roomId)}/polls/${pollId}/pollVotes`, uid);
 
     return {
         subscribeMessages(roomId, onNext, onError) {
@@ -67,16 +70,16 @@ export function createChatRepository({ db, firestore }) {
             return onSnapshot(pollVotes(roomId, pollId), onNext, onError);
         },
         async setReadReceipt(roomId, uid, data) {
-            return setDoc(doc(db, `chats/${roomId}/readReceipts`, uid), data, { merge: true });
+            return setDoc(doc(db, `${roomPath(roomId)}/readReceipts`, uid), data, { merge: true });
         },
         async setMessageReadBy(roomId, messageId, uid, data) {
-            return setDoc(doc(db, `chats/${roomId}/messages/${messageId}/readBy`, uid), data, { merge: true });
+            return setDoc(doc(db, `${roomPath(roomId)}/messages/${messageId}/readBy`, uid), data, { merge: true });
         },
         async setReaction(roomId, messageId, uid, data) {
-            return setDoc(doc(db, `chats/${roomId}/messages/${messageId}/reactions`, uid), data);
+            return setDoc(doc(db, `${roomPath(roomId)}/messages/${messageId}/reactions`, uid), data);
         },
         async deleteReaction(roomId, messageId, uid) {
-            return deleteDoc(doc(db, `chats/${roomId}/messages/${messageId}/reactions`, uid));
+            return deleteDoc(doc(db, `${roomPath(roomId)}/messages/${messageId}/reactions`, uid));
         },
         createPoll(roomId, data) {
             return addDoc(polls(roomId), data);
