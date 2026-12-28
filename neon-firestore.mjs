@@ -713,7 +713,7 @@ function applyPendingWrites(value, details, mutations, filterCompleteCache = fal
     return { value: { ...value, documents: resultDocuments }, hasPendingWrites };
 }
 
-async function readWithCache(firestore, key, readFromServer, cacheDetails) {
+async function readWithCache(firestore, key, readFromServer, cacheDetails, preloadedCache = null) {
     const uid = firestore.auth?.currentUser?.uid;
     let value;
     let fromCache = false;
@@ -730,7 +730,7 @@ async function readWithCache(firestore, key, readFromServer, cacheDetails) {
             networkError: isNetworkRequestError(error)
         });
         if (!uid) throw error;
-        let cached = await getCachedRead(uid, key);
+        let cached = preloadedCache || await getCachedRead(uid, key);
         if (!cached && cacheDetails.kind === "query") {
             const cachedReads = await getCachedReads(uid);
             cached = cachedReads.find(record => record.kind === "query" &&
@@ -789,12 +789,42 @@ function makeQueryPayload(queryRef) {
     };
 }
 
+function canUseConditionalQuery(payload) {
+    const chatMessages = typeof payload.collectionPath === "string" && /^chats\/[^/]+\/messages$/.test(payload.collectionPath);
+    const publicBlogPosts = payload.collectionPath === "blogs";
+    return (chatMessages || publicBlogPosts) && Array.isArray(payload.filters) && payload.filters.length === 0 &&
+        Array.isArray(payload.orderBy) && payload.orderBy.length === 1 &&
+        payload.orderBy[0]?.field === "createdAt" && payload.orderBy[0]?.direction === "desc" &&
+        (payload.limit == null || Number.isInteger(payload.limit) && payload.limit > 0 && payload.limit <= (chatMessages ? 101 : 5000));
+}
+
+function withKnownCollectionRevision(payload, cachedValue) {
+    if (!canUseConditionalQuery(payload) || !Array.isArray(cachedValue?.documents) ||
+        !Number.isInteger(cachedValue.collectionRevision) || cachedValue.collectionRevision < 0) return payload;
+    return { ...payload, knownCollectionRevision: cachedValue.collectionRevision };
+}
+
+function reuseUnchangedQuery(result, cachedValue) {
+    if (!result?.notModified) return result;
+    if (!Array.isArray(cachedValue?.documents) || !Number.isInteger(result.collectionRevision)) {
+        throw new TypeError("Der Server hat eine unveränderte Chatabfrage ohne lokalen Cache bestätigt.");
+    }
+    return { ...cachedValue, collectionRevision: result.collectionRevision };
+}
+
 async function readQuery(queryRef) {
     const payload = makeQueryPayload(queryRef);
+    const cacheKey = `query:${JSON.stringify(payload)}`;
+    const uid = queryRef.firestore.auth?.currentUser?.uid;
+    const cached = uid ? await getCachedRead(uid, cacheKey) : null;
+    const conditionalPayload = withKnownCollectionRevision(payload, cached?.value);
     const { value, fromCache, hasPendingWrites } = await readWithCache(
         queryRef.firestore,
-        `query:${JSON.stringify(payload)}`,
-        () => databaseRequest(queryRef.firestore, payload),
+        cacheKey,
+        async () => reuseUnchangedQuery(
+            await databaseRequest(queryRef.firestore, conditionalPayload),
+            cached?.value
+        ),
         {
             kind: "query",
             collectionPath: queryRef.path,
@@ -802,7 +832,8 @@ async function readQuery(queryRef) {
             orderBy: queryRef.orderBy,
             limit: queryRef.limit,
             cursor: queryRef.cursor
-        }
+        },
+        cached
     );
     return new QuerySnapshot(queryRef.firestore, value, fromCache, hasPendingWrites);
 }
@@ -916,7 +947,12 @@ export async function refreshCachedReads(firestore) {
             }
 
             try {
-                const value = await databaseRequest(config, payload);
+                const cachedValue = record.value;
+                const requestPayload = withKnownCollectionRevision(payload, cachedValue);
+                const value = reuseUnchangedQuery(
+                    await databaseRequest(config, requestPayload),
+                    cachedValue
+                );
                 await setCachedRead(uid, record.cacheKey, value, record);
                 refreshed += 1;
             } catch (error) {

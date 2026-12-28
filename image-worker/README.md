@@ -18,6 +18,7 @@ npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON
 npx wrangler secret put GITHUB_TOKEN
 npx wrangler secret put GITHUB_PHOTOS_TOKEN
 npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put GIPHY_API_KEY
 npx wrangler secret put RECAPTCHA_SECRET_KEY
 openssl rand -hex 32 | npx wrangler secret put MEDIA_SIGNING_SECRET
 ```
@@ -25,6 +26,8 @@ openssl rand -hex 32 | npx wrangler secret put MEDIA_SIGNING_SECRET
 Vor dem Deployment mit dem aktuellen Rate-Limit-Code muss `migrations/0013_worker_rate_limits.sql` über den freigegebenen Migrationsprozess auf genau der Neon-Datenbank ausgeführt sein, auf die `DATABASE_URL` zeigt. `RATE_LIMIT_HASH_SECRET` muss ein eigener zufälliger Wert mit mindestens 32 Zeichen sein und ausschließlich als Cloudflare-Secret gespeichert werden. Fehlt das Secret, die Tabelle oder die Neon-Verbindung, antworten Worker-Endpunkte absichtlich mit HTTP 503. Bei einem bereits erfolgten Deployment zuerst Migration und Secret ergänzen und anschließend den Worker erneut deployen:
 
 Für die Admin-Funktion zum Löschen gemeldeter Chatnachrichten muss zusätzlich `migrations/0014_chat_message_moderation.sql` über den freigegebenen Migrationsprozess auf derselben Neon-Datenbank ausgeführt sein. Die Migration ergänzt einen Nachrichtenbezug im Meldungs-Audit; Nachricht und Audit werden bei einer Löschung gemeinsam geschrieben.
+
+Für die Galerie-Paginierung muss außerdem `migrations/0015_gallery_page_index.sql` auf derselben Neon-Datenbank angewendet werden. Die Migration legt einen partiellen Sortierindex für Galeriefotos mit `createdAt` an.
 
 ```bash
 npx wrangler deploy
@@ -64,7 +67,19 @@ Der Worker akzeptiert Firebase-ID-Tokens und verwendet Firebase Authentication w
 
 `GEMINI_API_KEY` ist ausschließlich ein Cloudflare-Worker-Secret und wird für den authentifizierten Endpunkt `/ai/chat` benötigt. Der Worker verwendet `gemini-3.5-flash-lite` mit einer serverseitigen Anfragegrenze von 25 Sekunden. Der Assistent nutzt passende, begrenzte Hilfe- und Wiki-Auszüge; bei Statistikfragen validiert der Worker persönliche Kennzahlen, anonyme Portal-Gesamtsummen und optional eine nur für Admins erlaubte Top-5-Mitgliederliste. Der Assistent liefert Antworten und erlaubte Aktionsvorschläge, führt aber selbst keine Datenänderungen aus. Der Browser zeigt jede Aktion in einem eigenen Bestätigungsfenster an und schreibt sie anschließend über die authentifizierte Neon-API; `src/portal-policy.js` prüft die Berechtigungen. Admins übermitteln für Lagerfragen den aktuellen Getränkekatalog und Zutatenbestand; der Worker verwendet diese Daten nur als Antwortkontext und weist Schreibaktionen weiterhin getrennt zur Bestätigung aus. Eine Nutzerpräferenz `assistantChatContextEnabled` muss ausdrücklich aktiviert sein, damit höchstens die letzten 12 Textnachrichten des aktuell ausgewählten und für den Nutzer zugänglichen Chatraums sowie zugängliche Einladungen an Gemini übermittelt werden. Ist die Präferenz nicht aktiv, ignoriert der Worker mitgesendeten Chat-Kontext.
 
-Web-Push verwendet den Service Worker `firebase-messaging-sw.js` und den öffentlichen VAPID-Schlüssel aus den Firebase-Projekteinstellungen; Nutzer müssen Push im Browser erlauben und im Profil aktivieren. Native Android-Pushs verwenden dagegen Capacitor `@capacitor/push-notifications` und FCM-Tokens aus `users/{uid}.pushTokens` — keine VAPID-Konfiguration. Der Worker sendet beide Varianten über FCM HTTP v1 mit `FIREBASE_SERVICE_ACCOUNT_JSON`; `FIREBASE_PROJECT_ID` ist als Variable in `wrangler.toml` konfiguriert. Der Firebase-Service-Account benötigt die Berechtigung zum Senden von Firebase-Cloud-Messaging-Nachrichten. Ungültige Tokens werden aus dem jeweiligen Nutzerprofil entfernt. Bei Android müssen die Firebase-App mit Paket-ID `de.huette.dangstetten.portal` und `android/app/google-services.json` eingerichtet sein. Push-Zustellung setzt eine Internetverbindung des empfangenden Geräts voraus.
+## GIF- und Sticker-Suche mit GIPHY
+
+Erstelle oder melde dich im [GIPHY Developer Dashboard](https://developers.giphy.com/dashboard/) an, lege dort eine App für die GIPHY API an und kopiere den zugehörigen API-Schlüssel. Hinterlege ihn interaktiv im Verzeichnis `image-worker` als Cloudflare-Secret und deploye anschließend den Worker:
+
+```bash
+cd image-worker
+npx wrangler secret put GIPHY_API_KEY
+npx wrangler deploy
+```
+
+Der Schlüssel gehört niemals in Frontend-Code, `wrangler.toml`, Git oder Support-Logs. Die authentifizierte Route `/chat-gifs` nutzt den Schlüssel serverseitig; sie fordert maximal 24 Inhalte mit G-Rating an, prüft Medienhosts und cached Providerantworten pro Worker-Instanz fünf Minuten. Das persistente Worker-Limit von 80 Suchanfragen pro Stunde gilt gemeinsam für alle Nutzer und schützt damit den GIPHY-API-Key vor dem Beta-Limit von 100 API-Aufrufen pro Stunde. GIPHY kann Limits, Freigaben und Nutzungsbedingungen ändern; kostenlose Nutzung ist nicht als dauerhaft garantiert oder unbegrenzt zu verstehen. Eine HTTP-429-Antwort bedeutet, dass die App später erneut suchen sollte.
+
+Web-Push verwendet den Service Worker `firebase-messaging-sw.js` und den öffentlichen VAPID-Schlüssel aus den Firebase-Projekteinstellungen; Nutzer müssen Push im Browser erlauben und im Profil aktivieren. Native Android-Pushs verwenden dagegen Capacitor `@capacitor/push-notifications` und FCM-Tokens aus `users/{uid}.pushTokens` — keine VAPID-Konfiguration. Der Worker sendet beide Varianten über FCM HTTP v1 mit `FIREBASE_SERVICE_ACCOUNT_JSON`; `FIREBASE_PROJECT_ID` und `FIREBASE_DATABASE_URL` sind in `wrangler.toml` konfiguriert. Für eingehende Sprach- und Videoanrufe prüft der Worker die noch aktive RTDB-Einladung und sendet ausschließlich Push (kein E-Mail-Auftrag); die FCM-Ablaufzeit entspricht der verbleibenden Anrufzeit (höchstens 45 Sekunden), und abgelaufene Einladungen werden nicht zugestellt oder offline nachgesendet. Der Firebase-Service-Account benötigt FCM-Sendeberechtigung und Leseberechtigung auf die Realtime Database. Ungültige Tokens werden aus dem jeweiligen Nutzerprofil entfernt. Bei Android müssen die Firebase-App mit Paket-ID `de.huette.dangstetten.portal` und `android/app/google-services.json` eingerichtet sein. Push-Zustellung setzt eine Internetverbindung des empfangenden Geräts voraus.
 
 Für den Versand müssen im Mail-Repository die GitHub Actions Secrets `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USER` und `SMTP_PASSWORD` gesetzt sein. `RECIPIENTS` wird nur als Fallback für Archivdateien ohne eigene Empfängerliste benötigt.
 

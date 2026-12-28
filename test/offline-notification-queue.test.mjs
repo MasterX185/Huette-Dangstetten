@@ -108,6 +108,24 @@ test('does not execute one account\'s queued write after the active account chan
     }
 });
 
+test('does not queue expired-prone call push notifications while offline', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'offline-call-user', getIdToken: async () => 'offline-token' };
+    globalThis.fetch = async () => { throw new TypeError('Network unavailable'); };
+
+    try {
+        await assert.rejects(
+            () => dispatchNotifications(user, 'calls', ['call-recipient'], '', '', {
+                callId: 'call-123', roomId: 'dm_caller@example.com_call-recipient@example.com'
+            }),
+            /Offline/
+        );
+        assert.deepEqual(await getPendingMutations(user.uid), []);
+    } finally {
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test('updateDoc exposes that a write was queued instead of server-confirmed', async () => {
     const originalFetch = globalThis.fetch;
     const uid = 'offline-device-registration';

@@ -37,6 +37,11 @@ test("invitation and test email policies respect independent channel preferences
     assert.equal(notificationEmailCategory("eventRequests"), "Event-Anfrage");
 });
 
+test("call notifications are push-only and follow the independent calls preference", () => {
+    assert.ok(NOTIFICATION_TYPES.includes("calls"));
+    assert.equal(shouldSendEmailNotification({ notificationPreferences: { emailEnabled: true, calls: true } }, "calls"), false);
+});
+
 test("push delivery only uses opted-in registered installations and keeps unmanaged legacy devices working", () => {
     const user = {
         pushTokens: ["current-token", "disabled-token", "legacy-token"],

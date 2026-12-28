@@ -15,6 +15,7 @@ export function initializeChatEvents({ root, controller, signal }) {
     listen(root.querySelector('#chat-send-btn'), 'click', () => { void actions.sendMessage(); });
     listen(root.querySelector('#chat-report-btn'), 'click', () => { void actions.reportCurrentChat(); });
     listen(root.querySelector('#chat-call-btn'), 'click', () => { void actions.startDirectCall(); });
+    listen(root.querySelector('#chat-video-call-btn'), 'click', () => { void actions.startVideoDirectCall(); });
     listen(root.querySelector('#chat-call-accept-btn'), 'click', () => { void actions.acceptIncomingCall(); });
     listen(root.querySelector('#chat-call-decline-btn'), 'click', () => { void actions.declineIncomingCall(); });
     listen(root.querySelector('#chat-call-hangup-btn'), 'click', actions.hangupCall);
@@ -77,16 +78,42 @@ export function initializeChatEvents({ root, controller, signal }) {
     });
     listen(root.querySelector('#chat-image-btn'), 'click', () => imageInput?.click());
     listen(imageInput, 'change', event => { void actions.uploadAttachment(event); });
+    listen(root.querySelector('#chat-gif-btn'), 'click', () => actions.openChatMediaPicker('gif'));
+    listen(root.querySelector('#chat-sticker-btn'), 'click', () => actions.openChatMediaPicker('sticker'));
+    listen(root.querySelector('#chat-media-tabs'), 'click', event => {
+        if (!(event.target instanceof Element)) return;
+        const type = event.target.closest('[data-chat-media-type]')?.dataset.chatMediaType;
+        if (type) actions.setChatMediaType(type);
+    });
+    listen(root.querySelector('#chat-media-search'), 'input', event => actions.searchChatMedia(event.target.value));
+    listen(root.querySelector('#chat-media-results'), 'click', event => {
+        if (!(event.target instanceof Element)) return;
+        const id = event.target.closest('[data-chat-media-id]')?.dataset.chatMediaId;
+        if (id) void actions.sendChatMedia(id);
+    });
     listen(root.querySelector('.chat-input-tools-menu'), 'click', event => {
         if (event.target instanceof Element && event.target.closest('button')) chatInputTools.open = false;
     });
     listen(document, 'click', event => {
         if (chatInputTools?.open && !chatInputTools.contains(event.target)) chatInputTools.open = false;
+        const stickerPicker = root.querySelector('#chat-sticker-picker');
+        if (!stickerPicker || stickerPicker.classList.contains('hidden')) return;
+        const path = event.composedPath?.() || [];
+        const isPickerClick = path.includes(stickerPicker) || Boolean(event.target && stickerPicker.contains(event.target));
+        const isPickerTriggerClick = event.target instanceof Element && event.target.closest('#chat-sticker-btn, #chat-gif-btn');
+        if (!isPickerClick && !isPickerTriggerClick) stickerPicker.classList.add('hidden');
     });
     listen(document, 'keydown', event => {
         if (event.key === 'Escape' && chatInputTools?.open) {
             chatInputTools.open = false;
             chatInputTools.querySelector('summary')?.focus();
+        }
+        if (event.key === 'Escape') {
+            const stickerPicker = root.querySelector('#chat-sticker-picker');
+            if (!stickerPicker?.classList.contains('hidden')) {
+                stickerPicker.classList.add('hidden');
+                root.querySelector('#chat-sticker-btn')?.focus();
+            }
         }
         if (event.key === 'Escape' && pollModal && !pollModal.classList.contains('hidden')) actions.closePollModal();
     });
@@ -120,7 +147,7 @@ export function initializeChatEvents({ root, controller, signal }) {
     listen(window, 'pageshow', actions.handlePageShow);
     listen(document, 'click', event => {
         if (typeof Element === 'undefined' || !(event.target instanceof Element)) return;
-        const image = event.target.closest('img.chat-image, img.chat-poll-image');
+        const image = event.target.closest('img.chat-image, img.chat-gif, img.chat-poll-image');
         const source = image?.currentSrc || image?.src;
         if (!image || !source || !imageViewer || !imageViewerImage || imageViewer.open) return;
         event.preventDefault();

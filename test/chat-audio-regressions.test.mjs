@@ -40,6 +40,25 @@ test('voice-message send guard suppresses overlapping sends but allows a retry',
     assert.equal(sendCount, 2);
 });
 
+test('voice-message send guard shares a lock across handlers attached to the same button', async () => {
+    const button = {};
+    let sendCount = 0;
+    let releaseSend;
+    const send = async () => {
+        sendCount += 1;
+        await new Promise(resolve => { releaseSend = resolve; });
+        return true;
+    };
+    const firstHandler = voiceSender.createVoiceMessageSendGuard(send, () => button);
+    const duplicateHandler = voiceSender.createVoiceMessageSendGuard(send, () => button);
+
+    const first = firstHandler();
+    assert.equal(await duplicateHandler(), false);
+    assert.equal(sendCount, 1);
+    releaseSend();
+    assert.equal(await first, true);
+});
+
 test('call failures distinguish microphone permission from Realtime Database rules', () => {
     assert.equal(typeof callService.describeWebRtcCallError, 'function');
 

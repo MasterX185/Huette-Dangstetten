@@ -6,6 +6,8 @@ import { createChatReportService } from './services/chat-report-service.js';
 import { createChatView } from './ui/chat-view.js';
 import { createVoiceMessageRecorder } from './services/voice-message-recorder.mjs';
 import { createVoiceMessageSendGuard } from './services/voice-message-sender.mjs';
+import { createSharedChatMessageSendGuard } from './services/chat-message-sender.mjs';
+import { createChatGifSearchService, reportChatGifAnalytics } from './services/chat-gif-search.mjs';
 import { createWebRtcCallService, describeWebRtcCallError } from './services/webrtc-call-service.mjs';
 
 
@@ -79,6 +81,11 @@ export function createChatController(dependencies) {
         getCurrentUser: () => auth.currentUser,
         fetchImpl
     });
+    const chatGifSearchService = createChatGifSearchService({
+        workerBaseUrl,
+        getCurrentUser: () => auth.currentUser,
+        fetchImpl
+    });
     const root = dependencies.root || document.getElementById('tab-chat-content');
     const getElement = selector => root?.querySelector(selector) || document.querySelector(selector);
     const state = {
@@ -140,6 +147,11 @@ export function createChatController(dependencies) {
     let voiceRecordingTimer = null;
     let voiceDraft = null;
     let voicePreviewUrl = '';
+    let activeChatMediaType = 'gif';
+    let activeChatMediaItems = new Map();
+    let activeChatMediaSearchAbort = null;
+    let activeChatMediaRequest = 0;
+    let chatMediaSearchTimer = null;
     let previousSwitchChatRoom = window.switchChatRoom;
     let previousPortalChat = window.portalChat;
     const ownsCallService = !dependencies.callService;
@@ -147,6 +159,25 @@ export function createChatController(dependencies) {
         auth,
         realtimeDb,
         realtime,
+        notifyIncomingCall: async ({ callId, calleeUid, roomId, video }) => {
+            try {
+                const result = await dispatchNotifications(auth.currentUser, 'calls', [calleeUid], '', '', {
+                    callId,
+                    roomId,
+                    video
+                });
+                if (result?.pushErrors?.length) {
+                    setStatus(`Anruf läuft, aber der Push konnte nicht zugestellt werden: ${result.pushErrors[0].message}`);
+                } else if (result?.pushEnabledRecipients && !result?.pushTargets) {
+                    setStatus('Anruf läuft; beim Empfänger ist kein Push-Gerät registriert.');
+                } else if (result && !result.pushEnabledRecipients) {
+                    setStatus('Anruf läuft; Push-Anrufe sind beim Empfänger ausgeschaltet.');
+                }
+            } catch (error) {
+                setStatus(`Anruf läuft, Push-Benachrichtigung fehlgeschlagen: ${error.message}`);
+                throw error;
+            }
+        },
         onIncomingCalls: incomingCalls => {
             if (state.destroyed) return;
             state.incomingCall = incomingCalls[0] || null;
@@ -187,12 +218,20 @@ export function createChatController(dependencies) {
     }
 
     function renderCallControls() {
-        const button = root.querySelector('#chat-call-btn');
-        if (!button) return null;
+        const audioButton = root.querySelector('#chat-call-btn');
+        const videoButton = root.querySelector('#chat-video-call-btn');
+        if (!audioButton && !videoButton) return null;
         const peer = getDirectCallPeer();
-        button.classList.toggle('hidden', !peer || !state.roomSelected);
-        button.disabled = !peer || ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'].includes(state.callState.phase);
-        if (peer) button.setAttribute('aria-label', `Privaten Sprachanruf mit ${peer.name || peer.email} starten`);
+        const disabled = !peer || ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'].includes(state.callState.phase);
+        for (const button of [audioButton, videoButton].filter(Boolean)) {
+            button.classList.toggle('hidden', !peer || !state.roomSelected);
+            button.disabled = disabled;
+        }
+        if (peer) {
+            const name = peer.name || peer.email;
+            audioButton?.setAttribute('aria-label', `Privaten Sprachanruf mit ${name} starten`);
+            videoButton?.setAttribute('aria-label', `Privaten Videoanruf mit ${name} starten`);
+        }
         return peer;
     }
 
@@ -207,7 +246,9 @@ export function createChatController(dependencies) {
         const title = root.querySelector('#chat-incoming-call-title');
         const subtitle = root.querySelector('#chat-incoming-call-subtitle');
         if (title) title.textContent = `${name} ruft an`;
-        if (subtitle) subtitle.textContent = 'Privater Sprachanruf';
+        if (subtitle) subtitle.textContent = /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || ''))
+            ? 'Privater Videoanruf'
+            : 'Privater Sprachanruf';
     }
 
     function renderCallState() {
@@ -215,20 +256,33 @@ export function createChatController(dependencies) {
         const status = root.querySelector('#chat-call-status');
         const title = root.querySelector('#chat-call-status-title');
         const audio = root.querySelector('#chat-call-remote-audio');
+        const videoWrap = root.querySelector('#chat-call-panel .chat-call-video-wrap');
+        const remoteVideo = root.querySelector('#chat-call-remote-video');
+        const localVideo = root.querySelector('#chat-call-local-video');
         const callState = state.callState || {};
         const activePhases = ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'];
+        const isVideo = callState.isVideo === true;
         panel?.classList.toggle('hidden', !activePhases.includes(callState.phase));
         if (status) status.textContent = callState.message || (callState.phase === 'connected' ? 'Verbunden' : '');
-        if (title) title.textContent = callState.phase === 'connected' ? 'Sprachanruf verbunden' : 'Sprachanruf';
-        if (audio) {
-            const stream = callState.remoteStream || null;
-            if (audio.srcObject !== stream) {
-                audio.pause();
-                audio.srcObject = stream;
-                if (stream) void audio.play().catch(() => {
-                    if (!state.destroyed) setStatus('Tippe auf Wiedergabe, um den Anrufton zu hören.');
-                });
-            }
+        if (title) title.textContent = `${isVideo ? 'Videoanruf' : 'Sprachanruf'}${callState.phase === 'connected' ? ' verbunden' : ''}`;
+        audio?.classList.toggle('hidden', isVideo);
+        videoWrap?.classList.toggle('hidden', !isVideo);
+        remoteVideo?.classList.toggle('hidden', !isVideo);
+        localVideo?.classList.toggle('hidden', !isVideo);
+        const mediaElements = [
+            [audio, isVideo ? null : callState.remoteStream || null],
+            [remoteVideo, isVideo ? callState.remoteStream || null : null],
+            [localVideo, isVideo ? callState.localStream || null : null]
+        ];
+        for (const [element, stream] of mediaElements) {
+            if (!element || element.srcObject === stream) continue;
+            element.pause();
+            element.srcObject = stream;
+            if (stream) void element.play().catch(() => {
+                if (!state.destroyed) setStatus(isVideo
+                    ? 'Tippe auf das Videobild, um die Wiedergabe zu starten.'
+                    : 'Tippe auf Wiedergabe, um den Anrufton zu hören.');
+            });
         }
         if (callState.phase === 'error' || callState.phase === 'ended') {
             if (callState.message) setStatus(callState.message);
@@ -739,7 +793,7 @@ export function createChatController(dependencies) {
         }
     }
 
-    async function sendMessage({ imageUrl = '', mediaUrl = '', mediaName = '', mediaType = '', messageType = '', voiceDurationSeconds = null } = {}) {
+    async function sendMessageOnce({ imageUrl = '', mediaUrl = '', mediaName = '', mediaType = '', messageType = '', voiceDurationSeconds = null } = {}) {
         if (state.destroyed) return false;
         const input = root.querySelector('#chat-input');
         const text = input?.value.trim() || '';
@@ -819,6 +873,8 @@ export function createChatController(dependencies) {
             return false;
         }
     }
+
+    const sendMessage = createSharedChatMessageSendGuard(sendMessageOnce, root);
 
     async function deleteMessage(messageId) {
         if (!currentUser() || !service.canDeleteMessage() || !messageId) return;
@@ -1185,6 +1241,104 @@ export function createChatController(dependencies) {
         }
     }
 
+    function renderChatMediaResults(items) {
+        const results = root.querySelector('#chat-media-results');
+        if (!results) return;
+        activeChatMediaItems = new Map(items.map(item => [item.id, item]));
+        results.replaceChildren();
+        for (const item of items) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'chat-media-result';
+            button.dataset.chatMediaId = item.id;
+            button.setAttribute('aria-label', `${activeChatMediaType === 'gif' ? 'GIF' : 'Sticker'} senden: ${item.title}`);
+            const image = document.createElement('img');
+            image.src = item.previewUrl;
+            image.alt = item.title;
+            image.loading = 'lazy';
+            image.referrerPolicy = 'no-referrer';
+            image.addEventListener('load', () => reportChatGifAnalytics(item.analytics?.onload, fetchImpl), { once: true });
+            image.addEventListener('error', () => image.classList.add('chat-media-preview-error'), { once: true });
+            button.addEventListener('click', () => reportChatGifAnalytics(item.analytics?.onclick, fetchImpl), { once: true });
+            button.appendChild(image);
+            results.appendChild(button);
+        }
+    }
+
+    async function loadChatMedia(query = '') {
+        if (state.destroyed || !currentUser()) return;
+        activeChatMediaSearchAbort?.abort();
+        const abortController = new AbortController();
+        activeChatMediaSearchAbort = abortController;
+        const requestId = ++activeChatMediaRequest;
+        const status = root.querySelector('#chat-media-status');
+        const results = root.querySelector('#chat-media-results');
+        if (status) status.textContent = query.trim() ? 'Suche läuft …' : 'Beliebte Inhalte werden geladen …';
+        if (results) results.replaceChildren();
+        try {
+            const items = await chatGifSearchService.search({
+                type: activeChatMediaType,
+                query,
+                signal: abortController.signal
+            });
+            if (state.destroyed || abortController.signal.aborted || requestId !== activeChatMediaRequest) return;
+            renderChatMediaResults(items);
+            if (status) status.textContent = items.length ? '' : 'Keine Treffer. Versuche einen anderen Suchbegriff.';
+        } catch (error) {
+            if (state.destroyed || abortController.signal.aborted || requestId !== activeChatMediaRequest) return;
+            if (status) status.textContent = error.message || 'GIFs und Sticker konnten nicht geladen werden.';
+        }
+    }
+
+    function openChatMediaPicker(type = 'gif') {
+        if (!['gif', 'sticker'].includes(type)) return;
+        const picker = root.querySelector('#chat-sticker-picker');
+        if (!picker || !state.roomSelected) return;
+        if (!picker.classList.contains('hidden') && activeChatMediaType === type) {
+            picker.classList.add('hidden');
+            activeChatMediaSearchAbort?.abort();
+            return;
+        }
+        activeChatMediaType = type;
+        picker.classList.remove('hidden');
+        for (const button of picker.querySelectorAll('[data-chat-media-type]')) {
+            button.setAttribute('aria-pressed', String(button.dataset.chatMediaType === type));
+        }
+        const search = picker.querySelector('#chat-media-search');
+        if (search) search.setAttribute('aria-label', type === 'gif' ? 'GIFs suchen' : 'Sticker suchen');
+        void loadChatMedia(search?.value || '');
+    }
+
+    function setChatMediaType(type) {
+        if (!['gif', 'sticker'].includes(type)) return;
+        activeChatMediaType = type;
+        const picker = root.querySelector('#chat-sticker-picker');
+        if (!picker) return;
+        for (const button of picker.querySelectorAll('[data-chat-media-type]')) {
+            button.setAttribute('aria-pressed', String(button.dataset.chatMediaType === type));
+        }
+        const search = picker.querySelector('#chat-media-search');
+        if (search) search.setAttribute('aria-label', type === 'gif' ? 'GIFs suchen' : 'Sticker suchen');
+        void loadChatMedia(search?.value || '');
+    }
+
+    function searchChatMedia(query) {
+        clearTimeout(chatMediaSearchTimer);
+        chatMediaSearchTimer = setTimeout(() => void loadChatMedia(query), 600);
+    }
+
+    async function sendChatMedia(id) {
+        const item = activeChatMediaItems.get(id);
+        const roomId = state.currentRoom;
+        if (!item || !currentUser() || !isCurrentRoom(roomId)) return;
+        const sent = await sendMessage({ imageUrl: item.url });
+        if (sent && isCurrentRoom(roomId)) {
+            reportChatGifAnalytics(item.analytics?.onsent, fetchImpl);
+            root.querySelector('#chat-sticker-picker')?.classList.add('hidden');
+            setStatus(`${activeChatMediaType === 'gif' ? 'GIF' : 'Sticker'} gesendet.`);
+        }
+    }
+
     function formatVoiceDuration(seconds) {
         const total = Math.max(0, Math.floor(Number(seconds) || 0));
         return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
@@ -1307,13 +1461,17 @@ export function createChatController(dependencies) {
         }
     }
 
-    const sendVoiceDraft = createVoiceMessageSendGuard(sendVoiceDraftOnce);
+    const sendVoiceDraft = createVoiceMessageSendGuard(
+        sendVoiceDraftOnce,
+        () => root.querySelector('#chat-voice-send-btn')
+    );
 
-    async function startDirectCall() {
+
+    async function startDirectCall(video = false) {
         const peer = renderCallControls();
         if (!peer) return;
         try {
-            await calls.startCall({ roomId: state.currentRoom, peer });
+            await calls.startCall({ roomId: state.currentRoom, peer, video });
         } catch (error) {
             if (!state.destroyed) setStatus(describeWebRtcCallError(error));
         }
@@ -1662,11 +1820,14 @@ export function createChatController(dependencies) {
         activeVoiceRecorder?.cancel?.().catch(() => {});
         activeVoiceRecorder = null;
         clearVoiceDraft();
+        clearTimeout(chatMediaSearchTimer);
+        activeChatMediaSearchAbort?.abort();
         if (ownsCallService) void calls.destroy();
         else {
-            const callAudio = root.querySelector('#chat-call-remote-audio');
-            callAudio?.pause();
-            if (callAudio) callAudio.srcObject = null;
+            root.querySelectorAll('#chat-call-remote-audio, #chat-call-remote-video, #chat-call-local-video').forEach(media => {
+                media.pause();
+                media.srcObject = null;
+            });
         }
         timers.forEach(timer => clearTimeout(timer));
         timers.clear();
@@ -1732,8 +1893,13 @@ export function createChatController(dependencies) {
         hangupCall: () => { void calls.hangup(); },
         sendVoiceDraft,
         sendMessage,
+        openChatMediaPicker,
+        sendChatMedia,
+        searchChatMedia,
+        setChatMediaType,
         startSpeechRecognition,
         startDirectCall,
+        startVideoDirectCall: () => startDirectCall(true),
         startVoiceRecording,
         stopVoiceRecording,
         submitPoll,

@@ -15,7 +15,10 @@ function createStore(initialDocuments = {}, { conflict = false } = {}) {
         async get(path) {
             return documents.get(path) || null;
         },
-        async query(collectionPath, { filters = [], limit = 5000 } = {}) {
+        async query(collectionPath, { filters = [], limit = 5000, knownCollectionRevision = null } = {}) {
+            if (collectionPath === "blogs" && knownCollectionRevision === 4) {
+                return { notModified: true, collectionRevision: 4 };
+            }
             const matches = [...documents.values()]
                 .filter(document => document.collectionPath === collectionPath)
                 .filter(document => filters.every(filter => filter.op === "==" && document.data[filter.field] === filter.value));
@@ -83,6 +86,28 @@ test("database endpoint denies private reads and returns allowed documents", asy
     assert.equal(denied.status, 403);
     const missingPrivate = await handlePortalDatabase(request({ action: "get", path: "cashGuests/missing" }), {}, member, () => store);
     assert.equal(missingPrivate.status, 403);
+});
+
+test("database endpoint confirms unchanged public blog lists without returning post data", async () => {
+    const store = createStore({
+        "blogs/post-1": {
+            path: "blogs/post-1",
+            collectionPath: "blogs",
+            id: "post-1",
+            data: { title: "News", createdAt: "2026-12-01T10:00:00.000Z" },
+            revision: 1
+        }
+    });
+    const response = await handlePortalDatabase(request({
+        action: "query",
+        collectionPath: "blogs",
+        filters: [],
+        orderBy: [{ field: "createdAt", direction: "desc" }],
+        knownCollectionRevision: 4
+    }), {}, member, () => store);
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { notModified: true, collectionRevision: 4 });
 });
 
 test("database endpoint allows guest renames and deletes guest profiles without deleting booking history", async () => {

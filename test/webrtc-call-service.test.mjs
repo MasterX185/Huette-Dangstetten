@@ -46,10 +46,23 @@ function createRealtimeMock() {
     };
 }
 
-function createMediaDevices(tracks) {
-    const track = { stopped: false, stop() { this.stopped = true; } };
-    tracks.push(track);
-    return { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) };
+function createMediaDevices(tracks, constraints = []) {
+    return {
+        getUserMedia: async constraint => {
+            constraints.push(constraint);
+            const audioTrack = { kind: 'audio', stopped: false, stop() { this.stopped = true; } };
+            const videoTracks = constraint.video
+                ? [{ kind: 'video', stopped: false, stop() { this.stopped = true; } }]
+                : [];
+            tracks.push(audioTrack, ...videoTracks);
+            const streamTracks = [audioTrack, ...videoTracks];
+            return {
+                getTracks: () => streamTracks,
+                getAudioTracks: () => [audioTrack],
+                getVideoTracks: () => videoTracks
+            };
+        }
+    };
 }
 
 function createPeerConnectionFactory() {
@@ -59,12 +72,16 @@ function createPeerConnectionFactory() {
             this.configuration = configuration;
             this.connectionState = 'new';
             this.addedCandidates = [];
+            this.addedTracks = [];
             this.closed = false;
             this.id = connections.length + 1;
             connections.push(this);
         }
-        addTrack() {}
-        async createOffer() { return { type: 'offer', sdp: `offer-sdp-${this.id}` }; }
+        addTrack(track) { this.addedTracks.push(track); }
+        async createOffer() {
+            const videoMediaLine = this.addedTracks.some(track => track.kind === 'video') ? '\r\nm=video 9 UDP/TLS/RTP/SAVPF 96' : '';
+            return { type: 'offer', sdp: `m=audio 9 UDP/TLS/RTP/SAVPF 111${videoMediaLine}` };
+        }
         async createAnswer() { return { type: 'answer', sdp: `answer-sdp-${this.id}` }; }
         async setLocalDescription(description) {
             this.localDescription = description;
@@ -82,15 +99,16 @@ function createPeerConnectionFactory() {
     return { PeerConnectionCtor: FakePeerConnection, connections };
 }
 
-function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, onIncomingCalls = () => {}, onStateChange = () => {} }) {
+function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {} }) {
     return createWebRtcCallService({
         auth: { currentUser: { uid, email } },
         realtimeDb,
         realtime,
-        mediaDevices: createMediaDevices(tracks),
+        mediaDevices: createMediaDevices(tracks, constraints),
         PeerConnectionCtor,
         onIncomingCalls,
-        onStateChange
+        onStateChange,
+        notifyIncomingCall
     });
 }
 
@@ -129,6 +147,92 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
 
     await alice.destroy();
     await bob.destroy();
+});
+
+test('video calls negotiate camera tracks for both users and expose video streams in call state', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const aliceTracks = [];
+    const bobTracks = [];
+    const aliceConstraints = [];
+    const bobConstraints = [];
+    const aliceStates = [];
+    const bobStates = [];
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: aliceTracks, constraints: aliceConstraints,
+        onStateChange: state => aliceStates.push(state)
+    });
+    let incoming = [];
+    const bob = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: bobTracks, constraints: bobConstraints,
+        onIncomingCalls: calls => { incoming = calls; }, onStateChange: state => bobStates.push(state)
+    });
+    t.after(async () => {
+        await alice.hangup();
+        await alice.destroy();
+        await bob.destroy();
+    });
+
+    alice.start();
+    bob.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+        video: true
+    });
+    assert.match(incoming[0].data.offer.sdp, /m=video/);
+    await bob.acceptCall(incoming[0]);
+    const remoteStreams = [{ peer: 'alice' }, { peer: 'bob' }];
+    peers.connections[0].ontrack({ streams: [remoteStreams[1]] });
+    peers.connections[1].ontrack({ streams: [remoteStreams[0]] });
+
+    assert.deepEqual(aliceConstraints[0].video, { facingMode: 'user' });
+    assert.deepEqual(bobConstraints[0].video, { facingMode: 'user' });
+    assert.ok(aliceStates.some(state => state.isVideo && state.localStream && state.remoteStream === remoteStreams[1]));
+    assert.ok(bobStates.some(state => state.isVideo && state.localStream && state.remoteStream === remoteStreams[0]));
+    assert.ok(aliceTracks.some(track => track.kind === 'video'));
+    assert.ok(bobTracks.some(track => track.kind === 'video'));
+
+});
+
+test('outgoing calls notify only the verified peer and continue if push delivery fails', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const notifications = [];
+    let resolveNotification;
+    const notificationAttempt = new Promise(resolve => { resolveNotification = resolve; });
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [],
+        notifyIncomingCall: async notification => {
+            notifications.push(notification);
+            resolveNotification();
+            throw new Error('push worker unavailable');
+        }
+    });
+    t.after(async () => {
+        await alice.hangup();
+        await alice.destroy();
+    });
+
+    alice.start();
+    const { callId } = await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+        video: true
+    });
+    await notificationAttempt;
+    assert.equal(notifications.length, 1);
+    assert.deepEqual(notifications[0], {
+        callId,
+        callerUid: 'alice',
+        calleeUid: 'bob',
+        roomId: 'dm_alice@example.com_bob@example.com',
+        video: true
+    });
+    assert.equal(alice.getState().phase, 'ringing');
 });
 
 test('direct call rejects non-direct rooms and only the intended callee can accept or decline', async () => {

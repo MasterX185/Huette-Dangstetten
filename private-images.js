@@ -163,6 +163,8 @@ export function initializePrivateImageLoader(getIdToken) {
             if (isVideoOrAudioElement(element)) {
                 element.src = signedUrl;
                 element.load();
+            } else if (element instanceof HTMLImageElement) {
+                element.src = signedUrl;
             } else {
                 element.href = signedUrl;
                 element.removeAttribute('aria-disabled');
@@ -222,6 +224,8 @@ export function initializePrivateImageLoader(getIdToken) {
         if (!(node instanceof Element)) return;
         if (node.matches('img[data-private-image]')) observeImage(node);
         node.querySelectorAll('img[data-private-image]').forEach(observeImage);
+        if (node.matches('img[data-private-media]')) observeMedia(node);
+        node.querySelectorAll('img[data-private-media]').forEach(observeMedia);
         if (node.matches('video[data-private-media]')) observeMedia(node);
         node.querySelectorAll('video[data-private-media]').forEach(observeMedia);
         if (node.matches('audio[data-private-media]')) observeMedia(node);
@@ -272,7 +276,7 @@ export function initializePrivateImageLoader(getIdToken) {
             entries.forEach(entry => {
                 if (!entry.isIntersecting) return;
                 intersectionObserver.unobserve(entry.target);
-                if (entry.target instanceof HTMLImageElement) void loadImage(entry.target);
+                if (entry.target instanceof HTMLImageElement && entry.target.dataset.privateImage) void loadImage(entry.target);
                 else void loadMedia(entry.target);
             });
         }, { rootMargin: '250px' });

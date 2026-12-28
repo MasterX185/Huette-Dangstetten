@@ -132,21 +132,38 @@ function renderApplicationCallOverlay() {
         const title = document.getElementById('portal-incoming-call-title');
         const subtitle = document.getElementById('portal-incoming-call-subtitle');
         if (title) title.textContent = `${incoming.data.callerEmail || 'Ein Mitglied'} ruft an`;
-        if (subtitle) subtitle.textContent = 'Privater Sprachanruf';
+        if (subtitle) subtitle.textContent = /(?:^|\r?\n)m=video\s/i.test(String(incoming.data.offer?.sdp || ''))
+            ? 'Privater Videoanruf'
+            : 'Privater Sprachanruf';
     }
     const status = document.getElementById('portal-call-status');
     if (status) status.textContent = applicationCallState.message || (applicationCallState.phase === 'connected' ? 'Verbunden' : '');
+    const isVideo = showActive && applicationCallState.isVideo === true;
+    const callTitle = document.getElementById('portal-call-title');
+    if (callTitle) callTitle.textContent = `${isVideo ? 'Videoanruf' : 'Sprachanruf'}${applicationCallState.phase === 'connected' ? ' verbunden' : ''}`;
     const audio = document.getElementById('portal-call-remote-audio');
-    if (audio) {
-        const stream = showActive ? applicationCallState.remoteStream || null : null;
-        if (audio.srcObject !== stream) {
-            audio.pause();
-            audio.srcObject = stream;
-            if (stream) void audio.play().catch(() => {
-                const callStatus = document.getElementById('portal-call-status');
-                if (callStatus) callStatus.textContent = 'Tippe auf Wiedergabe, um den Anrufton zu hören.';
-            });
-        }
+    const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
+    const remoteVideo = document.getElementById('portal-call-remote-video');
+    const localVideo = document.getElementById('portal-call-local-video');
+    audio?.classList.toggle('hidden', isVideo);
+    videoWrap?.classList.toggle('hidden', !isVideo);
+    remoteVideo?.classList.toggle('hidden', !isVideo);
+    localVideo?.classList.toggle('hidden', !isVideo);
+    const mediaElements = [
+        [audio, isVideo ? null : showActive ? applicationCallState.remoteStream || null : null],
+        [remoteVideo, isVideo ? applicationCallState.remoteStream || null : null],
+        [localVideo, isVideo ? applicationCallState.localStream || null : null]
+    ];
+    for (const [element, stream] of mediaElements) {
+        if (!element || element.srcObject === stream) continue;
+        element.pause();
+        element.srcObject = stream;
+        if (stream) void element.play().catch(() => {
+            const callStatus = document.getElementById('portal-call-status');
+            if (callStatus) callStatus.textContent = isVideo
+                ? 'Tippe auf das Videobild, um die Wiedergabe zu starten.'
+                : 'Tippe auf Wiedergabe, um den Anrufton zu hören.';
+        });
     }
     window.dispatchEvent(new CustomEvent('portal:call-state', { detail: applicationCallState }));
     window.dispatchEvent(new CustomEvent('portal:incoming-calls', { detail: applicationIncomingCalls }));
@@ -569,6 +586,7 @@ const DEFAULT_PUSH_PREFERENCES = {
     calendarEvents: true,
     blog: true,
     chat: true,
+    calls: true,
     invitations: true,
     taskAssignments: true,
     eventSummary: true,
@@ -1031,6 +1049,9 @@ function renderPrivateMediaAttachment(url, name, type, className = '', contextPa
     }
     if (String(type || '').startsWith('audio/')) {
         return `<audio${classAttribute} ${mediaSourceAttribute(url, contextPath)} controls preload="none" aria-label="${safeName}"></audio>`;
+    }
+    if (String(type || '').startsWith('image/')) {
+        return `<img${classAttribute} ${mediaSourceAttribute(url, contextPath)} alt="${safeName}" loading="lazy">`;
     }
     return `<a${classAttribute} data-private-media-link="${escapeHtml(url)}"${contextAttribute} href="#" aria-disabled="true" rel="noopener">${safeName}</a>`;
 }
@@ -6497,6 +6518,7 @@ const pushPreferenceFields = {
     calendarEvents: 'notify-push-calendar-events',
     blog: 'notify-push-blog',
     chat: 'notify-push-chat',
+    calls: 'notify-push-calls',
     invitations: 'notify-push-invitations',
     taskAssignments: 'notify-push-task-assignments',
     eventSummary: 'notify-push-event-summary',
@@ -6594,7 +6616,7 @@ function setPushNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-push-support-tickets', 'notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests', 'notify-push-content-reports'].forEach(id => {
+    ['notify-push-support-tickets', 'notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-calls', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests', 'notify-push-content-reports'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });

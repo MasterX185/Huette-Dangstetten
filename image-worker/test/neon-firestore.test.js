@@ -18,6 +18,7 @@ import {
     getRateLimitRetryDelayMs,
     getSnapshotPollDelayMs,
     increment,
+    limit,
     orderBy,
     query,
     refreshCachedReads,
@@ -118,6 +119,69 @@ test("maps Firestore-style queries and decodes timestamp fields", async () => {
             orderBy: [],
             cursor: null
         });
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("sends collection revisions and reuses cached documents for unchanged reads", async () => {
+    const requests = [];
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        const payload = JSON.parse(options.body);
+        requests.push(payload);
+        if (payload.knownCollectionRevision === 11) {
+            return new Response(JSON.stringify({ notModified: true, collectionRevision: 11 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ documents: [{
+            path: "chats/room/messages/one",
+            id: "one",
+            revision: 3,
+            data: { text: "Wichtig", createdAt: "2026-12-01T10:00:00.000Z" }
+        }], collectionRevision: 11 }), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("conditional-read-user");
+        const chatMessages = query(collection(db, "chats/room/messages"), orderBy("createdAt", "desc"), limit(50));
+        const first = await getDocs(chatMessages);
+        const second = await getDocs(chatMessages);
+        assert.equal(first.docs[0].data().text, "Wichtig");
+        assert.equal(second.docs[0].data().text, "Wichtig");
+        assert.equal(second.collectionRevision, 11);
+        assert.equal(requests.length, 2);
+        assert.equal(requests[0].knownCollectionRevision, undefined);
+        assert.equal(requests[1].knownCollectionRevision, 11);
+        assert.equal(requests[1].collectionPath, "chats/room/messages");
+    } finally {
+        restoreFetch();
+    }
+});
+
+test("reuses cached public blog documents while the collection revision is unchanged", async () => {
+    const requests = [];
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        const payload = JSON.parse(options.body);
+        requests.push(payload);
+        const result = payload.knownCollectionRevision === 4
+            ? { notModified: true, collectionRevision: 4 }
+            : { documents: [{
+                path: "blogs/post-1",
+                id: "post-1",
+                revision: 1,
+                data: { title: "News", createdAt: "2026-12-01T10:00:00.000Z" }
+            }], collectionRevision: 4 };
+        return new Response(JSON.stringify(result), { status: 200 });
+    });
+
+    try {
+        const db = makeFirestore("conditional-blog-user");
+        const blogQuery = query(collection(db, "blogs"), orderBy("createdAt", "desc"));
+        const first = await getDocs(blogQuery);
+        const second = await getDocs(blogQuery);
+        assert.equal(first.docs[0].data().title, "News");
+        assert.equal(second.docs[0].data().title, "News");
+        assert.equal(requests.length, 2);
+        assert.equal(requests[1].knownCollectionRevision, 4);
     } finally {
         restoreFetch();
     }

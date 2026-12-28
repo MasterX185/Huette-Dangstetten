@@ -162,8 +162,12 @@
                 </div>
             </div>
             <div id="portal-active-call" class="chat-call-panel hidden">
-                <div><strong>Sprachanruf</strong><span id="portal-call-status"></span></div>
+                <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span></div>
                 <audio id="portal-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                <div class="chat-call-video-wrap hidden">
+                    <video id="portal-call-remote-video" class="chat-call-video hidden" autoplay controls playsinline aria-label="Video der anderen Person"></video>
+                    <video id="portal-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
+                </div>
                 <button id="portal-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
             </div>
         </section>
@@ -724,7 +728,7 @@
 </div>
 <div id="chat-main" class="chat-main">
     <div class="chat-header-bar">
-        <div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
+        <div class="chat-header-info">
             <button id="mobile-back-btn" class="small-btn btn-secondary" type="button" aria-label="Zurück zur Chatübersicht" style="padding: 6px 10px;" title="Zurück zur Übersicht">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
@@ -736,14 +740,20 @@
                 <div id="chat-typing-status" aria-live="polite"></div>
             </div>
         </div>
-        <button id="chat-report-btn" class="small-btn btn-secondary hidden" type="button" title="Diesen Chat melden">Chat melden</button>
-        <button id="chat-call-btn" class="small-btn btn-secondary hidden" type="button" title="Privaten Sprachanruf starten" aria-label="Privaten Sprachanruf starten">
-            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 11.19 18a19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 3.18 2 2 0 0 1 4.07 1h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.05 8.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.58 2.8.7A2 2 0 0 1 22 16.92z"/></svg>
-            Anrufen
-        </button>
-        <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
-            <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        <div class="chat-header-actions">
+            <button id="chat-report-btn" class="small-btn btn-secondary hidden" type="button" title="Diesen Chat melden">Chat melden</button>
+            <button id="chat-call-btn" class="small-btn btn-secondary hidden" type="button" title="Privaten Sprachanruf starten" aria-label="Privaten Sprachanruf starten">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 11.19 18a19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 3.18 2 2 0 0 1 4.07 1h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.05 8.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.58 2.8.7A2 2 0 0 1 22 16.92z"/></svg>
+                Anrufen
+            </button>
+            <button id="chat-video-call-btn" class="small-btn btn-secondary hidden" type="button" title="Privaten Videoanruf starten" aria-label="Privaten Videoanruf starten">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+                Video
+            </button>
+            <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+        </div>
     </div>
 
                     <!-- Chat Settings Dropdown / Panel -->
@@ -764,6 +774,10 @@
                     <section id="chat-call-panel" class="chat-call-panel hidden" aria-live="polite">
                         <div><strong id="chat-call-status-title">Sprachanruf</strong><span id="chat-call-status"></span></div>
                         <audio id="chat-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                        <div class="chat-call-video-wrap hidden">
+                            <video id="chat-call-remote-video" class="chat-call-video hidden" autoplay controls playsinline aria-label="Video der anderen Person"></video>
+                            <video id="chat-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
+                        </div>
                         <button id="chat-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
                     </section>
                     <div id="chat-reply-preview" class="chat-reply-preview hidden" role="status" aria-live="polite">
@@ -782,9 +796,22 @@
                                 <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild, Video oder Datei hochladen" aria-label="Bild, Video oder Datei hochladen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></button>
                                 <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
                                 <button id="chat-voice-record-btn" class="chat-tool-btn" type="button" title="Sprachnachricht aufnehmen" aria-label="Sprachnachricht aufnehmen"><svg class="icon" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-13v6m4-9v12"/></svg></button>
+                                <button id="chat-sticker-btn" class="chat-tool-btn" type="button" title="Sticker suchen" aria-label="Sticker suchen">☺</button>
+                                <button id="chat-gif-btn" class="chat-tool-btn chat-gif-tool-btn" type="button" title="GIF suchen" aria-label="GIF suchen">GIF</button>
                                 <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
                             </div>
                         </details>
+                        <div id="chat-sticker-picker" class="chat-sticker-picker hidden" role="dialog" aria-label="GIFs und Sticker">
+                            <div id="chat-media-tabs" class="chat-sticker-categories" role="group" aria-label="Medientyp auswählen">
+                                <button class="chat-sticker-category" type="button" data-chat-media-type="gif" aria-pressed="true">GIFs</button>
+                                <button class="chat-sticker-category" type="button" data-chat-media-type="sticker" aria-pressed="false">Sticker</button>
+                            </div>
+                            <label class="chat-media-search-label" for="chat-media-search">Suchen</label>
+                            <input id="chat-media-search" type="search" maxlength="50" autocomplete="off" placeholder="GIFs oder Sticker suchen">
+                            <p id="chat-media-status" class="chat-media-status" role="status" aria-live="polite"></p>
+                            <div id="chat-media-results" class="chat-media-results" role="group" aria-label="GIF- und Sticker-Ergebnisse"></div>
+                            <p class="chat-giphy-attribution">Powered by <a href="https://giphy.com" target="_blank" rel="noopener noreferrer">GIPHY</a></p>
+                        </div>
                         <div id="chat-voice-recording" class="chat-voice-recording hidden" role="status" aria-live="polite">
                             <span id="chat-voice-recording-time">00:00</span>
                             <button id="chat-voice-stop-btn" class="small-btn btn-secondary" type="button">Aufnahme stoppen</button>
@@ -1395,6 +1422,7 @@
                         <label class="notification-option"><input type="checkbox" id="notify-push-calendar-events"><span>Neue allgemeine Kalendertermine</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-chat"><span>Neue Chatnachrichten</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-calls"><span>Eingehende Sprach- und Videoanrufe</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-invitations"><span>Neue und geänderte Einladungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-task-assignments"><span>Neue Aufgaben-Zuweisungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-event-summary"><span>Hüttenfest-Abschlussbericht</span></label>

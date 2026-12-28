@@ -1,6 +1,7 @@
 export const NOTIFICATION_TYPES = Object.freeze([
     "blog",
     "chat",
+    "calls",
     "invitations",
     "calendarEvents",
     "taskAssignments",
@@ -33,7 +34,7 @@ const EMAIL_CATEGORY_BY_TYPE = Object.freeze({
 });
 
 export function shouldSendEmailNotification(user, type) {
-    if (type === "test") return false;
+    if (type === "test" || type === "calls") return false;
     const preferences = user?.notificationPreferences || {};
     return preferences[type] !== false && preferences.emailEnabled !== false;
 }

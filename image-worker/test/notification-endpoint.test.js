@@ -16,7 +16,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
     const firebaseJwk = { ...(await exportJWK(firebasePublicKey)), kid: "calendar-notification-test-key", use: "sig", alg: "RS256" };
     const { privateKey: servicePrivateKey } = await generateKeyPair("RS256");
     const servicePrivateKeyPem = await exportPKCS8(servicePrivateKey);
-    const tokenFor = uid => new SignJWT({})
+    const tokenFor = uid => new SignJWT({ email: uid === "calendar-admin" ? "alice@example.com" : `${uid}@example.com` })
         .setProtectedHeader({ alg: "RS256", kid: firebaseJwk.kid })
         .setIssuer(`https://securetoken.google.com/${firebaseProjectId}`)
         .setAudience(firebaseProjectId)
@@ -30,10 +30,23 @@ test("calendar event notifications are admin-only and archive mail only for opte
     const fcmRequests = [];
     const fcmMessages = [];
     const updatedPushTokens = [];
+    const callRoomId = "dm_alice@example.com_bob@example.com";
+    const callInvitation = {
+        callerUid: "calendar-admin",
+        callerEmail: "alice@example.com",
+        calleeUid: "call-subscriber",
+        calleeEmail: "bob@example.com",
+        roomId: callRoomId,
+        offer: { type: "offer", sdp: "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96" },
+        status: "ringing",
+        expiresAt: Date.now() + 45_000,
+        video: true
+    };
     let failRetryablePush = true;
     const env = {
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
+        FIREBASE_DATABASE_URL: "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app",
         FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
             client_email: "calendar-writer@example.iam.gserviceaccount.com",
             private_key: servicePrivateKeyPem
@@ -58,11 +71,14 @@ test("calendar event notifications are admin-only and archive mail only for opte
                 const uid = path.split("/").at(-1);
                 const optedIn = uid === "calendar-subscriber";
                 const retryableSubscriber = uid === "retryable-subscriber";
+                const callSubscriber = uid === "call-subscriber";
                 return {
                     path,
                     data: {
-                        name: uid,
-                        email: optedIn ? "member@example.com" : `${uid}@example.com`,
+                        name: callSubscriber ? "Bob" : uid === "calendar-admin" ? "Alice" : uid,
+                        email: uid === "calendar-admin" ? "alice@example.com" :
+                            callSubscriber ? "bob@example.com" :
+                                optedIn ? "member@example.com" : `${uid}@example.com`,
                         role: uid === "calendar-admin" ? "admin" : "member",
                         notificationPreferences: { emailEnabled: true, calendarEvents: optedIn, chat: true },
                         ...(uid === "calendar-subscriber" ? {
@@ -71,6 +87,9 @@ test("calendar event notifications are admin-only and archive mail only for opte
                         } : retryableSubscriber ? {
                             pushPreferences: { pushEnabled: true, chat: true },
                             pushTokens: ["retryable-fcm-token"]
+                        } : callSubscriber ? {
+                            pushPreferences: { pushEnabled: true, calls: true },
+                            pushTokens: ["call-fcm-token"]
                         } : {})
                     },
                     revision: 1
@@ -107,6 +126,12 @@ test("calendar event notifications are admin-only and archive mail only for opte
         const requestUrl = String(url);
         if (requestUrl === "https://oauth2.googleapis.com/token") {
             return new Response(JSON.stringify({ access_token: "google-access-token" }), { status: 200 });
+        }
+        if (requestUrl.startsWith(`${env.FIREBASE_DATABASE_URL}/callInvites/call-subscriber/call-test-1.json`)) {
+            return new Response(JSON.stringify(callInvitation), { status: 200 });
+        }
+        if (requestUrl.startsWith(`${env.FIREBASE_DATABASE_URL}/callInvites/`)) {
+            return new Response("null", { status: 200 });
         }
         if (requestUrl.startsWith(`https://fcm.googleapis.com/v1/projects/${firebaseProjectId}/messages:send`)) {
             const message = JSON.parse(options.body).message;
@@ -282,6 +307,50 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.equal(conflictingResponse.status, 409);
         assert.match((await conflictingResponse.json()).error, /mit anderen Daten/);
         assert.equal(archivedRequests.length, 3);
+
+        const callResponse = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                requestId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                type: "calls",
+                recipientUids: ["call-subscriber"],
+                title: "Untrusted title must be ignored",
+                body: "Untrusted private call data must be ignored",
+                data: { callId: "call-test-1", roomId: callRoomId }
+            })
+        }), env);
+        assert.equal(callResponse.status, 200);
+        const callReceipt = await callResponse.json();
+        assert.equal(callReceipt.email, 0);
+        assert.equal(callReceipt.push, 1);
+        assert.equal(callReceipt.emailEnabled, false);
+        assert.equal(archivedRequests.length, 3);
+        const callMessage = fcmMessages.at(-1);
+        assert.equal(callMessage.notification.title, "Eingehender Videoanruf");
+        assert.equal(callMessage.notification.body, "Alice ruft dich an.");
+        assert.equal(callMessage.android.priority, "high");
+        const callTtlSeconds = Number(callMessage.webpush.headers.TTL);
+        assert.ok(callTtlSeconds > 0 && callTtlSeconds <= 45);
+        assert.equal(callMessage.android.ttl, `${callTtlSeconds}s`);
+        assert.equal(callMessage.data.type, "calls");
+        assert.equal(callMessage.data.callId, "call-test-1");
+        assert.equal(callMessage.data.roomId, callRoomId);
+        assert.equal(callMessage.data.video, "true");
+        assert.match(callMessage.data.url, /\?tab=chat&roomId=dm_alice%40example.com_bob%40example.com$/);
+
+        const unverifiedCall = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                type: "calls",
+                recipientUids: ["call-subscriber"],
+                data: { callId: "missing-call", roomId: callRoomId }
+            })
+        }), env);
+        assert.equal(unverifiedCall.status, 403);
+        assert.equal(fcmRequests.at(-1), "call-fcm-token");
+        assert.equal(fcmRequests.filter(token => token === "call-fcm-token").length, 1);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;

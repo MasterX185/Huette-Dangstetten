@@ -68,7 +68,7 @@ export async function dispatchNotifications(user, type, recipientUids, title, bo
     try {
         return await postNotification(user, payload);
     } catch (error) {
-        if (type !== "test" && isRetryableNotificationFailure(error)) {
+        if (type !== "test" && type !== "calls" && isRetryableNotificationFailure(error)) {
             return queueNotification(user, payload, error);
         }
         throw error;

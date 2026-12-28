@@ -36,6 +36,7 @@ import { fetchSocialFavicon } from "./social-favicon.js";
 import { createWorkerRateLimitStore } from "./rate-limit-store.js";
 import { createWorkerRateLimiter, rateLimitCategoryFor } from "./rate-limiter.js";
 import { migrateMediaBatch } from "./media-migration.js";
+import { searchChatGifProvider } from "./chat-gif-provider.js";
 import {
     beginMediaDeletion,
     completeMediaDeletion,
@@ -1912,6 +1913,11 @@ function getNotificationTargetUrl(type, data) {
         data.roomId.length > 0 && !/[\/\u0000-\u001f]/.test(data.roomId)) {
         url.searchParams.set("tab", "chat");
         url.searchParams.set("roomId", data.roomId);
+    } else if (type === "calls" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.callId || "")) &&
+        typeof data?.roomId === "string" && data.roomId.length <= 128 &&
+        data.roomId.length > 0 && !/[\/\u0000-\u001f]/.test(data.roomId)) {
+        url.searchParams.set("tab", "chat");
+        url.searchParams.set("roomId", data.roomId);
     } else if (type === "supportTickets" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.ticketId || ""))) {
         url.searchParams.set("tab", "help");
         url.searchParams.set("ticketId", data.ticketId);
@@ -1919,7 +1925,39 @@ function getNotificationTargetUrl(type, data) {
     return url.href;
 }
 
-async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) {
+async function getFirebaseCallInvite(env, accessToken, calleeUid, callId) {
+    let databaseUrl;
+    try {
+        databaseUrl = new URL(env.FIREBASE_DATABASE_URL);
+    } catch {
+        throw Object.assign(new Error("FIREBASE_DATABASE_URL fehlt oder ist ungültig."), { statusCode: 503 });
+    }
+    if (databaseUrl.protocol !== "https:" || !/\.firebasedatabase\.app$|\.firebaseio\.com$/i.test(databaseUrl.hostname)) {
+        throw Object.assign(new Error("FIREBASE_DATABASE_URL muss auf eine HTTPS-Firebase-Realtime-Database zeigen."), { statusCode: 503 });
+    }
+    const inviteUrl = new URL(
+        `callInvites/${encodeURIComponent(calleeUid)}/${encodeURIComponent(callId)}.json`,
+        `${databaseUrl.href.replace(/\/$/, "")}/`
+    );
+    const response = await fetch(inviteUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (response.status === 404) return null;
+    if (!response.ok) {
+        throw Object.assign(new Error("Firebase-Anrufeinladung konnte nicht verifiziert werden."), { statusCode: 502 });
+    }
+    return response.json().catch(() => null);
+}
+
+function isValidCallInviteForPush(invite, { callerUid, callerEmail, calleeUid, calleeEmail, callId, roomId }) {
+    const expectedRoomId = `dm_${[String(callerEmail || "").trim().toLowerCase(), String(calleeEmail || "").trim().toLowerCase()].sort().join("_")}`;
+    return Boolean(invite && invite.status === "ringing" && invite.callerUid === callerUid &&
+        invite.calleeUid === calleeUid && String(invite.callerEmail || "").trim().toLowerCase() === String(callerEmail || "").trim().toLowerCase() &&
+        String(invite.calleeEmail || "").trim().toLowerCase() === String(calleeEmail || "").trim().toLowerCase() &&
+        invite.roomId === roomId && roomId === expectedRoomId && Number.isFinite(invite.expiresAt) &&
+        invite.expiresAt > Date.now() && invite.expiresAt <= Date.now() + 120_000 &&
+        typeof invite.offer?.sdp === "string" && invite.offer.sdp.length > 0 && invite.offer.sdp.length <= 20_000);
+}
+
+async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env, expiresAt = null) {
     if (!tokens.length) return { sent: 0, sentTokens: [], invalidTokens: [], errors: [] };
     if (!env.FIREBASE_PROJECT_ID) {
         return {
@@ -1935,6 +1973,12 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
             .filter(([, value]) => value !== undefined && value !== null)
             .map(([key, value]) => [key, String(value)])
     );
+    const ttlSeconds = Number.isFinite(expiresAt)
+        ? Math.min(86_400, Math.floor((expiresAt - Date.now()) / 1000))
+        : stringData.type === "calls" ? 45 : 86_400;
+    if (ttlSeconds < 1) {
+        return { sent: 0, sentTokens: [], invalidTokens: [], errors: [{ code: "call-expired", message: "Der Anruf ist bereits abgelaufen." }] };
+    }
     let sent = 0;
     const sentTokens = [];
     const invalidTokens = [];
@@ -1952,10 +1996,14 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env) 
                         token,
                         notification: { title, body },
                         data: { title, body, ...stringData },
+                        android: {
+                            priority: "high",
+                            ttl: `${ttlSeconds}s`
+                        },
                         webpush: {
                             headers: {
                                 Urgency: "high",
-                                TTL: "86400"
+                                TTL: String(ttlSeconds)
                             },
                             fcm_options: {
                                 link: getWebPushLink(stringData.url)
@@ -2138,6 +2186,16 @@ async function sendNotifications(request, env, user) {
     if (!NOTIFICATION_TYPES.includes(payload.type) || !Array.isArray(payload.recipientUids) || payload.recipientUids.length > 100) {
         throw new Error("Ungültige Benachrichtigungsdaten");
     }
+    if (payload.type === "calls" && (
+        payload.recipientUids.length !== 1 || typeof payload.recipientUids[0] !== "string" ||
+        payload.recipientUids[0] === user.payload.sub || !payload.data || typeof payload.data !== "object" ||
+        Array.isArray(payload.data) || Object.keys(payload.data).some(key => !["callId", "roomId", "video"].includes(key)) ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(String(payload.data.callId || "")) ||
+        typeof payload.data.roomId !== "string" || payload.data.roomId.length > 512 ||
+        /[\u0000-\u001f/]/.test(payload.data.roomId)
+    )) {
+        throw Object.assign(new Error("Ungültige Anrufbenachrichtigung."), { statusCode: 400 });
+    }
     if (ADMIN_NOTIFICATION_TYPES.includes(payload.type) &&
         !(await isAdminFromPortal(user.payload.sub, env))) {
         throw new Error("Nur Admins dürfen diese Benachrichtigungen auslösen");
@@ -2197,7 +2255,7 @@ async function sendNotifications(request, env, user) {
         : null;
     let emailEnabled = false;
     const emailErrors = [];
-    if (payload.type !== "test") {
+    if (!["test", "calls"].includes(payload.type)) {
         try {
             emailEnabled = await getEmailEnabled(env);
         } catch (error) {
@@ -2205,7 +2263,9 @@ async function sendNotifications(request, env, user) {
             console.warn("E-Mail-Einstellung konnte nicht geladen werden:", error);
         }
     }
-    const { token: accessToken } = await getGoogleAccessToken(env);
+    const { token: accessToken } = await getGoogleAccessToken(env, payload.type === "calls"
+        ? ["https://www.googleapis.com/auth/firebase.database"]
+        : []);
     const senderUser = await getUserDocument(user.payload.sub, accessToken, env);
     const senderName = senderUser?.name || senderUser?.email || "Dein Hütten-Team";
     const chatRoomId = payload.type === "chat" ? payload.data?.roomId : null;
@@ -2216,11 +2276,46 @@ async function sendNotifications(request, env, user) {
         throw Object.assign(new Error("Du hast keinen Zugriff auf diesen Chat."), { statusCode: 403 });
     }
 
+    let callRecipient = null;
+    let callInvite = null;
+    let callVideo = false;
+    const callId = payload.type === "calls" ? payload.data.callId : "";
+    const callRoomId = payload.type === "calls" ? payload.data.roomId : "";
+    if (payload.type === "calls") {
+        const calleeUid = payload.recipientUids[0];
+        const verifiedCallerEmail = String(user.payload.email || "").trim().toLowerCase();
+        callRecipient = await getUserDocument(calleeUid, accessToken, env);
+        callInvite = await getFirebaseCallInvite(env, accessToken, calleeUid, callId);
+        const callerCanAccess = Boolean(verifiedCallerEmail) && await canUserAccessChatRoom(notificationStore, callRoomId, {
+            uid: user.payload.sub,
+            payload: { email: verifiedCallerEmail }
+        });
+        const calleeCanAccess = Boolean(callRecipient?.email) && await canUserAccessChatRoom(notificationStore, callRoomId, {
+            uid: calleeUid,
+            payload: { email: callRecipient.email }
+        });
+        if (!isValidCallInviteForPush(callInvite, {
+            callerUid: user.payload.sub,
+            callerEmail: verifiedCallerEmail,
+            calleeUid,
+            calleeEmail: callRecipient?.email,
+            callId,
+            roomId: callRoomId
+        }) || !callerCanAccess || !calleeCanAccess) {
+            throw Object.assign(new Error("Der aktive Anruf oder der Zugriff auf diesen Direktchat konnte nicht verifiziert werden."), { statusCode: 403 });
+        }
+        callVideo = /(?:^|\r?\n)m=video\s/i.test(callInvite.offer.sdp);
+    }
+
     const supportEvent = payload.type === "supportTickets" ? payload.data?.eventType : "";
-    const title = payload.type === "supportTickets"
+    const title = payload.type === "calls"
+        ? callVideo ? "Eingehender Videoanruf" : "Eingehender Sprachanruf"
+        : payload.type === "supportTickets"
         ? supportEvent === "opened" ? "Neue Support-Anfrage" : "Neue Support-Antwort"
         : String(payload.title || "HüttenPortal").slice(0, 120);
-    const body = payload.type === "supportTickets"
+    const body = payload.type === "calls"
+        ? `${senderName} ruft dich an.`
+        : payload.type === "supportTickets"
         ? supportEvent === "opened" ? "Ein Mitglied hat eine Support-Anfrage erstellt." : "Es gibt eine neue Antwort zu einem Support-Ticket."
         : String(payload.body || "Es gibt neue Aktivitäten.").slice(0, 500);
     const recipientUids = payload.type === "test"
@@ -2231,7 +2326,8 @@ async function sendNotifications(request, env, user) {
         ? [...new Set(payload.recipientUids)]
         : [...new Set(payload.recipientUids)].filter(uid => uid !== user.payload.sub);
 
-    const notificationData = payload.type === "chat" ? { roomId: chatRoomId } : (payload.data || {});
+    const notificationData = payload.type === "chat" ? { roomId: chatRoomId } :
+        payload.type === "calls" ? { callId, roomId: callRoomId, video: callVideo } : (payload.data || {});
     const extraParams = {
         datetime: notificationData.datetime || "",
         mapsUrl: notificationData.mapsUrl || "",
@@ -2245,7 +2341,7 @@ async function sendNotifications(request, env, user) {
     const pushTargets = [];
     let pushEnabledRecipients = 0;
     for (const uid of recipientUids) {
-        const recipient = await getUserDocument(uid, accessToken, env);
+        const recipient = payload.type === "calls" ? callRecipient : await getUserDocument(uid, accessToken, env);
         if (!recipient) {
             if (payload.type === "chat") throw Object.assign(new Error("Chat-Empfänger wurden nicht gefunden."), { statusCode: 403 });
             continue;
@@ -2300,7 +2396,15 @@ async function sendNotifications(request, env, user) {
         if (!eligibleTokens.length) continue;
         let pushResult;
         try {
-            pushResult = await sendFcmPushToTokens(eligibleTokens, pushTitle, pushBody, { type: payload.type, ...extraParams }, accessToken, env);
+            pushResult = await sendFcmPushToTokens(
+                eligibleTokens,
+                pushTitle,
+                pushBody,
+                { type: payload.type, ...extraParams },
+                accessToken,
+                env,
+                payload.type === "calls" ? callInvite?.expiresAt : null
+            );
             pushSent += pushResult.sent;
             pushErrors = pushErrors.concat(pushResult.errors);
         } catch (error) {
@@ -3103,12 +3207,30 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
                     return json({ error: "Keine Berechtigung für diesen Datenbankzugriff." }, 403, request, env);
                 }
             }
+            const chatMessageMatch = typeof body.collectionPath === "string"
+                ? body.collectionPath.match(/^chats\/([^/]+)\/messages$/)
+                : null;
+            const conditionalChatQuery = Boolean(chatMessageMatch) && Array.isArray(filters) && filters.length === 0 &&
+                Array.isArray(orderBy) && orderBy.length === 1 && orderBy[0]?.field === "createdAt" &&
+                orderBy[0]?.direction === "desc" && Number.isInteger(body.limit) && body.limit > 0 && body.limit <= 101;
+            if (conditionalChatQuery && !(await canUserAccessChatRoom(store, chatMessageMatch[1], user))) {
+                return json({ error: "Keine Berechtigung für diesen Chat." }, 403, request, env);
+            }
+            const conditionalBlogQuery = body.collectionPath === "blogs" && Array.isArray(filters) && filters.length === 0 &&
+                Array.isArray(orderBy) && orderBy.length === 1 && orderBy[0]?.field === "createdAt" &&
+                orderBy[0]?.direction === "desc" &&
+                (body.limit == null || Number.isInteger(body.limit) && body.limit > 0 && body.limit <= 5000);
+            const conditionalCollectionQuery = conditionalChatQuery || conditionalBlogQuery;
             const result = await store.query(body.collectionPath, {
                 filters,
                 orderBy,
                 limit: body.limit,
-                cursor: body.cursor || null
+                cursor: body.cursor || null,
+                knownCollectionRevision: conditionalCollectionQuery ? body.knownCollectionRevision : null
             });
+            if (result.notModified === true && conditionalCollectionQuery) {
+                return json({ notModified: true, collectionRevision: result.collectionRevision }, 200, request, env);
+            }
             const documents = [];
             for (const document of result.documents) {
                 if (!(await canReadPortalDocument(policyStore, document.path, document, user, adminCache))) {
@@ -4092,6 +4214,7 @@ export default {
         const contentReportsRoute = url.pathname === "/content-reports" || url.pathname === "/admin/content-reports" || url.pathname.startsWith("/admin/content-reports/");
         const registrationRequestsRoute = url.pathname === "/registration-requests";
         const socialFaviconRoute = url.pathname === "/social-favicon";
+        const chatGifsRoute = url.pathname === "/chat-gifs";
         const adminMediaPreviewRoute = /^\/admin\/media-preview\/[0-9a-f-]{36}$/i.test(url.pathname);
         const allowedRoute = contentReportsRoute
             ? (url.pathname === "/content-reports" ? request.method === "POST" : ["GET", "POST", "DELETE"].includes(request.method))
@@ -4107,9 +4230,11 @@ export default {
                         ? ["GET", "POST"].includes(request.method)
                         : socialFaviconRoute
                             ? request.method === "GET"
-                            : url.pathname === "/auth/native-session"
-                                ? request.method === "POST"
-                                : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
+                            : chatGifsRoute
+                                ? request.method === "GET"
+                                : url.pathname === "/auth/native-session"
+                                    ? request.method === "POST"
+                                    : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
         if (!allowedRoute) {
             return json({ error: "Not found" }, 404, request, env);
         }
@@ -4248,6 +4373,28 @@ export default {
                     "Cross-Origin-Resource-Policy": "cross-origin"
                 }
             });
+        }
+
+        if (chatGifsRoute) {
+            const providerRateLimitResponse = await applyWorkerRateLimit(request, env, "shared-giphy-api-key", "chatGifs");
+            if (providerRateLimitResponse) return providerRateLimitResponse;
+            try {
+                const types = url.searchParams.getAll("type");
+                const queries = url.searchParams.getAll("q");
+                if (types.length !== 1 || queries.length > 1 || (queries[0] || "").length > 50) {
+                    return json({ error: "Ungültige GIF-Suchanfrage." }, 400, request, env);
+                }
+                const result = await searchChatGifProvider({
+                    type: types[0],
+                    query: queries[0] || "",
+                    countryCode: request.headers.get("CF-IPCountry") || "",
+                    env,
+                    signal: request.signal
+                });
+                return json(result, 200, request, env, { "Cache-Control": "private, no-store" });
+            } catch (error) {
+                return json({ error: error.message || "GIF-Suche fehlgeschlagen." }, error.statusCode || 502, request, env, { "Cache-Control": "no-store" });
+            }
         }
 
         if (url.pathname === "/database") {

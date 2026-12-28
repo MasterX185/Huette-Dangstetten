@@ -210,7 +210,7 @@ export function createPortalStore(env, createSql = neon) {
             return Number(rows[0]?.revision || 0);
         },
 
-        async query(collectionPath, { filters = [], orderBy = [], limit = MAX_COLLECTION_SIZE, cursor = null } = {}) {
+        async query(collectionPath, { filters = [], orderBy = [], limit = MAX_COLLECTION_SIZE, cursor = null, knownCollectionRevision = null } = {}) {
             normalizeCollectionPath(collectionPath);
             if (!Number.isInteger(limit) || limit < 1 || limit > MAX_COLLECTION_SIZE) {
                 throw new RangeError(`limit muss zwischen 1 und ${MAX_COLLECTION_SIZE} liegen`);
@@ -230,6 +230,69 @@ export function createPortalStore(env, createSql = neon) {
             }
             if (cursor && (typeof cursor.path !== "string" || typeof cursor.id !== "string")) {
                 throw new TypeError("Ungültiger Firestore-Cursor");
+            }
+
+            const isPublicBlogQuery = collectionPath === "blogs" && filters.length === 0 && orderBy.length === 1 &&
+                orderBy[0].field === "createdAt" && orderBy[0].direction === "desc";
+            if (isPublicBlogQuery) {
+                const collectionRevision = await this.getCollectionRevision(collectionPath);
+                if (Number.isInteger(knownCollectionRevision) && knownCollectionRevision === collectionRevision) {
+                    return { notModified: true, collectionRevision };
+                }
+                const documents = (await this.list(collectionPath, MAX_COLLECTION_SIZE))
+                    .filter(document => orderBy.every(order => valueAtPath(document, order.field) !== undefined))
+                    .sort((left, right) => compareDocuments(left, right, orderBy))
+                    .filter(document => !cursor || isAfterCursor(document, cursor, orderBy))
+                    .slice(0, limit);
+                return { documents, collectionRevision };
+            }
+
+            const isGalleryPageQuery = collectionPath === "galleryPhotos" && filters.length === 0 && orderBy.length === 1 &&
+                orderBy[0].field === "createdAt" && orderBy[0].direction === "desc" && limit <= 100;
+            if (isGalleryPageQuery) {
+                let cursorCreatedAt = null;
+                if (cursor) {
+                    const createdAt = cursor.data?.createdAt;
+                    cursorCreatedAt = typeof createdAt === "string" && createdAt.length <= 64 ? createdAt : null;
+                    if (!cursorCreatedAt || !/^[A-Za-z0-9_-]{1,128}$/.test(cursor.id) ||
+                        cursor.path !== `${collectionPath}/${cursor.id}`) {
+                        throw new TypeError("Ungültiger Galerie-Cursor");
+                    }
+                }
+                const rows = await sql.query(
+                    `SELECT ${DOCUMENT_COLUMNS} FROM portal_documents
+                     WHERE collection_path = $1 AND data ? 'createdAt'
+                        AND ($2::text IS NULL OR data->>'createdAt' < $2::text OR
+                            (data->>'createdAt' = $2::text AND document_id > $3))
+                     ORDER BY data->>'createdAt' DESC, document_id ASC LIMIT $4`,
+                    [collectionPath, cursorCreatedAt, cursor?.id || "", limit]
+                );
+                return { documents: rows.map(mapDocument) };
+            }
+
+            const chatMessagesMatch = collectionPath.match(/^chats\/([^/]+)\/messages$/);
+            const canUseChatMessageQuery = chatMessagesMatch && filters.length === 0 && orderBy.length === 1 &&
+                orderBy[0].field === "createdAt" && orderBy[0].direction === "desc" && limit <= 101;
+            if (canUseChatMessageQuery) {
+                const collectionRevision = await this.getCollectionRevision(collectionPath);
+                if (Number.isInteger(knownCollectionRevision) && knownCollectionRevision === collectionRevision) {
+                    return { notModified: true, collectionRevision };
+                }
+                const roomId = chatMessagesMatch[1];
+                let messageCursor = null;
+                if (cursor) {
+                    const createdAt = cursor.data?.createdAt;
+                    const cursorDate = typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt))
+                        ? new Date(createdAt).toISOString()
+                        : null;
+                    if (!cursorDate || !/^[A-Za-z0-9_-]{1,128}$/.test(cursor.id) ||
+                        cursor.path !== `${collectionPath}/${cursor.id}`) {
+                        throw new TypeError("Ungültiger Chatverlauf-Cursor");
+                    }
+                    messageCursor = { createdAt: cursorDate, id: cursor.id };
+                }
+                const documents = await this.queryChatMessages(roomId, { limit, cursor: messageCursor });
+                return { documents, collectionRevision };
             }
 
             if (collectionPath === "drinkEntries" && filters.length === 1 && filters[0].field === "userId" &&
