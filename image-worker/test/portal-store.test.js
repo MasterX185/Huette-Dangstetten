@@ -129,6 +129,90 @@ test("admin chat history queries use bounded descending keyset pagination", asyn
     assert.equal(calls.length, 1);
 });
 
+test("chat room queries use SQL-side keyset pagination and can return unchanged collection revisions", async () => {
+    const calls = [];
+    const row = {
+        document_path: "chats/dm_a@example.com_b@example.com/messages/message-1",
+        collection_path: "chats/dm_a@example.com_b@example.com/messages",
+        document_id: "message-1",
+        data: { text: "hello", createdAt: "2026-12-01T10:00:00.000Z" },
+        revision: "1"
+    };
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            if (statement.includes("FROM portal_collection_versions")) return [{ revision: "7" }];
+            return [row];
+        }
+    }));
+
+    const page = await store.query("chats/dm_a@example.com_b@example.com/messages", {
+        orderBy: [{ field: "createdAt", direction: "desc" }], limit: 50
+    });
+    assert.equal(page.collectionRevision, 7);
+    assert.equal(page.documents[0].id, "message-1");
+    const messageQuery = calls.find(call => call.statement.includes("ORDER BY COALESCE(data->>'createdAt'"));
+    assert.ok(messageQuery);
+    assert.match(messageQuery.statement, /document_id DESC LIMIT \$4/);
+    assert.deepEqual(messageQuery.parameters, ["chats/dm_a@example.com_b@example.com/messages", null, "", 50]);
+
+    calls.length = 0;
+    const unchanged = await store.query("chats/dm_a@example.com_b@example.com/messages", {
+        orderBy: [{ field: "createdAt", direction: "desc" }], limit: 50, knownCollectionRevision: 7
+    });
+    assert.deepEqual(unchanged, { notModified: true, collectionRevision: 7 });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].statement, /FROM portal_collection_versions/);
+});
+
+test("public blog queries use collection revisions and gallery pages are bounded in SQL", async () => {
+    const calls = [];
+    const blogRow = {
+        document_path: "blogs/post-1",
+        collection_path: "blogs",
+        document_id: "post-1",
+        data: { title: "News", createdAt: "2026-12-01T10:00:00.000Z" },
+        revision: "1"
+    };
+    const galleryRow = {
+        document_path: "galleryPhotos/photo-1",
+        collection_path: "galleryPhotos",
+        document_id: "photo-1",
+        data: { createdAt: "2026-12-01T10:00:00.000Z", uploadStatus: "ready" },
+        revision: "1"
+    };
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            if (statement.includes("FROM portal_collection_versions")) return [{ revision: "9" }];
+            if (statement.includes("ORDER BY document_id ASC LIMIT $2")) return [blogRow];
+            return [galleryRow];
+        }
+    }));
+
+    const blogs = await store.query("blogs", { orderBy: [{ field: "createdAt", direction: "desc" }], limit: 50 });
+    assert.equal(blogs.collectionRevision, 9);
+    assert.equal(blogs.documents[0].id, "post-1");
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].parameters, ["blogs", 5000]);
+
+    calls.length = 0;
+    const unchangedBlogs = await store.query("blogs", {
+        orderBy: [{ field: "createdAt", direction: "desc" }], limit: 50, knownCollectionRevision: 9
+    });
+    assert.deepEqual(unchangedBlogs, { notModified: true, collectionRevision: 9 });
+    assert.equal(calls.length, 1);
+
+    calls.length = 0;
+    const gallery = await store.query("galleryPhotos", {
+        orderBy: [{ field: "createdAt", direction: "desc" }], limit: 30
+    });
+    assert.equal(gallery.documents[0].id, "photo-1");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].statement, /ORDER BY data->>'createdAt' DESC, document_id ASC LIMIT \$4/);
+    assert.deepEqual(calls[0].parameters, ["galleryPhotos", null, "", 30]);
+});
+
 test("requires a worker DATABASE_URL", () => {
     assert.throws(() => createPortalStore({}), /DATABASE_URL/);
 });

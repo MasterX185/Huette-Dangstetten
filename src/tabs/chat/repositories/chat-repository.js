@@ -40,8 +40,13 @@ export function createChatRepository({ db, firestore }) {
         getMessage(roomId, messageId) {
             return getDoc(message(roomId, messageId));
         },
-        addMessage(roomId, data) {
-            return addDoc(messages(roomId), data);
+        createMessageReference(roomId) {
+            return doc(messages(roomId));
+        },
+        async addMessage(roomId, data, reference) {
+            const target = reference || doc(messages(roomId));
+            const result = await setDoc(target, data);
+            return { ...(result || {}), id: target.id, ref: target };
         },
         deleteMessage(roomId, messageId) {
             return deleteDoc(message(roomId, messageId));

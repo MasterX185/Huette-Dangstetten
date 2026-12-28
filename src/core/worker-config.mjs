@@ -1,0 +1,1 @@
+export const IMAGE_WORKER_BASE_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev';

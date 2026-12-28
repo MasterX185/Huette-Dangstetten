@@ -39,6 +39,15 @@ export async function syncNativeAppIcon(logoDesign) {
     return setNativeAppIcon(nativeAppBrandingPlugin, logoDesign);
 }
 
+let nativeGithubAuthPlugin;
+
+export async function getNativeGithubAuthPlugin() {
+    const { Capacitor, registerPlugin } = await import('@capacitor/core');
+    if (Capacitor.getPlatform() !== 'android') return null;
+    nativeGithubAuthPlugin ||= registerPlugin('NativeGithubAuth');
+    return nativeGithubAuthPlugin;
+}
+
 export function isNativePushDisabledForBuild(environment = {}) {
     return environment.VITE_DISABLE_NATIVE_PUSH === 'true';
 }
@@ -169,6 +178,13 @@ export async function acknowledgeNativeCompletedRequests(uid, requestIds) {
     const plugin = await getOfflineSyncPlugin();
     if (!plugin || !uid || !requestIds?.length) return false;
     await plugin.acknowledgeCompleted({ uid, requestIds });
+    return true;
+}
+
+export async function acknowledgeNativeSyncedRequests(uid, requestIds) {
+    const plugin = await getOfflineSyncPlugin();
+    if (!plugin || !uid || !requestIds?.length || typeof plugin.acknowledgeSynced !== "function") return false;
+    await plugin.acknowledgeSynced({ uid, requestIds: [...new Set(requestIds)] });
     return true;
 }
 

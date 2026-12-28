@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { IMAGE_WORKER_BASE_URL } from '../src/core/worker-config.mjs';
 
-const privateImagesSource = await readFile(new URL('../private-images.js', import.meta.url), 'utf8');
+const privateImagesSource = (await readFile(new URL('../private-images.js', import.meta.url), 'utf8'))
+    .replace("import { IMAGE_WORKER_BASE_URL } from './src/core/worker-config.mjs';", `const IMAGE_WORKER_BASE_URL = ${JSON.stringify(IMAGE_WORKER_BASE_URL)};`);
 const privateImages = await import(`data:text/javascript;base64,${Buffer.from(privateImagesSource).toString('base64')}`);
 
 test('detaching a Gallery private-image card revokes its object URL after authenticated lazy loading', async () => {
@@ -20,7 +22,8 @@ test('detaching a Gallery private-image card revokes its object URL after authen
         }
 
         matches(selector) {
-            return selector === 'img[data-private-image]' && this instanceof TestImage;
+            return (selector === 'img[data-private-image]' && this instanceof TestImage && this.dataset.privateImage) ||
+                (selector === 'img[data-private-media]' && this instanceof TestImage && this.dataset.privateMedia);
         }
 
         querySelectorAll(selector) {
@@ -28,6 +31,9 @@ test('detaching a Gallery private-image card revokes its object URL after authen
                 return this.children.filter(child => child instanceof TestImage && (
                     !selector.includes('object-url') || child.dataset.privateImageObjectUrl
                 ));
+            }
+            if (selector === 'img[data-private-media]') {
+                return this.children.filter(child => child instanceof TestImage && child.dataset.privateMedia);
             }
             if (selector === 'a[data-private-media-link]') {
                 return this.children.filter(child => child instanceof TestAnchor);
@@ -37,9 +43,10 @@ test('detaching a Gallery private-image card revokes its object URL after authen
     }
 
     class TestImage extends TestElement {
-        constructor(url) {
+        constructor(url, type = 'image') {
             super();
-            this.dataset.privateImage = url;
+            if (type === 'media') this.dataset.privateMedia = url;
+            else this.dataset.privateImage = url;
             this.alt = '';
         }
 
@@ -91,8 +98,9 @@ test('detaching a Gallery private-image card revokes its object URL after authen
     const image = new TestImage(`${privateImages.IMAGE_WORKER_BASE_URL}/photo/album/gallery-photo.jpg`);
     const privateMediaUrl = `${privateImages.IMAGE_WORKER_BASE_URL}/media/album/a7e70944-2e96-4360-b177-bbdcff441e67`;
     const signedMediaUrl = `${privateMediaUrl}?expires=1900000000&signature=worker-signature`;
+    const privateMediaImage = new TestImage(privateMediaUrl, 'media');
     const fileLink = new TestAnchor(privateMediaUrl);
-    const body = new TestElement([image, fileLink]);
+    const body = new TestElement([image, privateMediaImage, fileLink]);
     const listeners = new Map();
     const globals = ['Element', 'HTMLImageElement', 'HTMLVideoElement', 'HTMLAnchorElement', 'MutationObserver', 'IntersectionObserver', 'document', 'window', 'fetch'];
     const originalGlobals = new Map(globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -130,16 +138,18 @@ test('detaching a Gallery private-image card revokes its object URL after authen
         beforeUnload = listeners.get('beforeunload');
         intersectionObserver.callback([
             { target: image, isIntersecting: true },
+            { target: privateMediaImage, isIntersecting: true },
             { target: fileLink, isIntersecting: true }
         ]);
         await new Promise(resolve => setImmediate(resolve));
 
-        assert.deepEqual(authorizationHeaders, ['Bearer firebase-id-token', 'Bearer firebase-id-token']);
+        assert.deepEqual(authorizationHeaders, ['Bearer firebase-id-token', 'Bearer firebase-id-token', 'Bearer firebase-id-token']);
         assert.equal(image.src, 'blob:gallery-private-image');
+        assert.equal(privateMediaImage.src, signedMediaUrl);
         assert.equal(fileLink.href, signedMediaUrl);
         assert.equal(fileLink.getAttribute('aria-disabled'), null);
         assert.equal(mutationObserver instanceof TestMutationObserver, true);
-        mutationObserver.callback([{ addedNodes: [], removedNodes: [image, fileLink] }]);
+        mutationObserver.callback([{ addedNodes: [], removedNodes: [image, privateMediaImage, fileLink] }]);
         assert.deepEqual(revokedObjectUrls, ['blob:gallery-private-image']);
         assert.equal(image.dataset.privateImageObjectUrl, undefined);
         beforeUnload?.();

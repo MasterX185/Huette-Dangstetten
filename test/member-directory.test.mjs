@@ -3,7 +3,7 @@ import test from 'node:test';
 import { renderMemberDirectory, selectMemberDirectoryEntries } from '../src/tabs/members/index.js';
 
 const members = [
-    { id: 'b', name: 'Änne', tags: ['team'] },
+    { id: 'b', name: 'Änne', tags: ['team'], socialLinks: { github: 'https://github.com/member' } },
     { id: 'a', displayName: 'Zora', tags: ['missing'] },
     { id: 'c', name: '<img src=x>', tags: [] }
 ];
@@ -49,6 +49,7 @@ test('member cards escape identity and labels while reusing the supplied avatar 
     assert.doesNotMatch(container.innerHTML, /<strong><img/);
     assert.match(container.innerHTML, /Vorstand/);
     assert.match(container.innerHTML, /2 Getränke · 2 Auszeichnungen/);
+    assert.doesNotMatch(container.innerHTML, /member-social-links/);
 });
 
 test('member directory displays the existing empty state when no search results match', () => {

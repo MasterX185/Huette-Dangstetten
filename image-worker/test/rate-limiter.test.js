@@ -29,6 +29,7 @@ test("worker paths map to dedicated rate-limit categories", () => {
     assert.equal(rateLimitCategoryFor("/content-reports", "POST"), "reports");
     assert.equal(rateLimitCategoryFor("/event-request", "POST"), "eventRequests");
     assert.equal(rateLimitCategoryFor("/recaptcha/verify-registration", "POST"), "recaptcha");
+    assert.equal(rateLimitCategoryFor("/chat-gifs", "GET"), "chatGifs");
 });
 
 test("authenticated requests are allowed within limits and return retry time after the limit", async () => {
@@ -48,6 +49,20 @@ test("authenticated requests are allowed within limits and return retry time aft
 
     now = 120_000;
     assert.equal((await limiter.consume(options)).allowed, true);
+});
+
+test("GIPHY provider rate limit is a shared hourly budget", async () => {
+    const limiter = createWorkerRateLimiter({ store: createMemoryStore(), now: () => 3_600_000 });
+    const options = {
+        principal: "uid:shared-giphy-api-key",
+        category: "chatGifs",
+        env: { RATE_LIMIT_CHAT_GIFS_PER_HOUR: "2", RATE_LIMIT_HASH_SECRET: TEST_RATE_LIMIT_HASH_SECRET }
+    };
+    assert.equal((await limiter.consume(options)).allowed, true);
+    assert.equal((await limiter.consume(options)).allowed, true);
+    const blocked = await limiter.consume(options);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.retryAfter, 3600);
 });
 
 test("other categories continue to enforce the general limit", async () => {

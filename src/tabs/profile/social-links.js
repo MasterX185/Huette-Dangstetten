@@ -3,6 +3,7 @@ import { getState, updateState } from "../../core/app-state.js";
 import { mountSocialLinksEditor } from "../../shared/components/social-links-editor.js";
 import { createSocialLinksRepository } from "../../shared/repositories/social-links-repository.js";
 import { renderSocialLinksMarkup } from "../../shared/social-links.js";
+import { initializeSocialLinkAvatars } from "../../shared/components/social-link-avatar.mjs";
 import { doc, getDoc, setDoc, updateDoc } from "../../../neon-firestore.mjs";
 
 const repository = createSocialLinksRepository({
@@ -10,9 +11,10 @@ const repository = createSocialLinksRepository({
     firestore: { doc, getDoc, setDoc, updateDoc }
 });
 
-function renderLinks(container, links, emptyText) {
+function renderLinks(container, links, emptyText, { personal = false } = {}) {
     if (!container) return;
-    container.innerHTML = renderSocialLinksMarkup(links, "profile-social-links");
+    container.innerHTML = renderSocialLinksMarkup(links, "profile-social-links", { includeProfileAvatars: personal });
+    if (personal) initializeSocialLinkAvatars(container);
     if (!container.firstElementChild) container.textContent = emptyText;
 }
 
@@ -23,9 +25,8 @@ export function mountProfileSocialLinks() {
     const user = auth.currentUser;
     const profile = getState().profile || {};
     let active = true;
-    let hutAdminEditor = null;
 
-    renderLinks(memberPreview, profile.socialLinks, "Du hast noch keine Social-Links hinterlegt.");
+    renderLinks(memberPreview, profile.socialLinks, "Du hast noch keine Social-Links hinterlegt.", { personal: true });
     const editor = user && editorContainer
         ? mountSocialLinksEditor(editorContainer, {
             title: "Deine Social-Links",
@@ -36,7 +37,7 @@ export function mountProfileSocialLinks() {
                 const savedLinks = await repository.saveMemberLinks(user.uid, links);
                 if (!active || auth.currentUser?.uid !== user.uid) return;
                 updateState({ settings: { socialLinks: savedLinks } });
-                renderLinks(memberPreview, savedLinks, "Du hast noch keine Social-Links hinterlegt.");
+                renderLinks(memberPreview, savedLinks, "Du hast noch keine Social-Links hinterlegt.", { personal: true });
                 window.dispatchEvent(new CustomEvent("portal:social-links-updated", {
                     detail: { uid: user.uid, links: savedLinks }
                 }));
@@ -44,31 +45,14 @@ export function mountProfileSocialLinks() {
         })
         : null;
 
-    if (profile.role !== "admin") {
-        repository.getHutLinks().then(links => {
-            if (active) renderLinks(hutPreview, links, "Die Hütte hat noch keine Social-Links hinterlegt.");
-        }).catch(() => {
-            if (active && hutPreview) hutPreview.textContent = "Hüttensocials konnten gerade nicht geladen werden.";
-        });
-    }
-
-    const adminEditorContainer = document.getElementById("profile-hut-socials-admin");
-    if (profile.role === "admin" && adminEditorContainer) {
-        hutPreview?.parentElement?.classList.add("hidden");
-        adminEditorContainer.classList.remove("hidden");
-        import("../../admin/hut-social-links.js").then(({ mountAdminHutSocials }) => {
-            if (!active) return;
-            hutAdminEditor = mountAdminHutSocials({ container: adminEditorContainer });
-        }).catch(error => {
-            const status = adminEditorContainer.querySelector("#hut-socials-status");
-            if (active && status) status.textContent = `Hüttensocials konnten nicht geladen werden: ${error?.message || "Unbekannter Fehler"}`;
-        });
-    }
+    repository.getHutLinks().then(links => {
+        if (active) renderLinks(hutPreview, links, "Die Hütte hat noch keine Social-Links hinterlegt.");
+    }).catch(() => {
+        if (active && hutPreview) hutPreview.textContent = "Hüttensocials konnten gerade nicht geladen werden.";
+    });
 
     return () => {
         active = false;
         editor?.destroy();
-        hutAdminEditor?.destroy();
-        hutAdminEditor = null;
     };
 }

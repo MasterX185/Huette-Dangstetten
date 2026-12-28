@@ -1,11 +1,8 @@
-export const SOCIAL_PLATFORMS = Object.freeze([
-    { key: "instagram", label: "Instagram", example: "https://www.instagram.com/huette/", hosts: ["instagram.com", "www.instagram.com"] },
-    { key: "facebook", label: "Facebook", example: "https://www.facebook.com/huette", hosts: ["facebook.com", "www.facebook.com", "m.facebook.com", "fb.com"] },
-    { key: "youtube", label: "YouTube", example: "https://www.youtube.com/@huette", hosts: ["youtube.com", "www.youtube.com", "youtu.be", "www.youtu.be"] },
-    { key: "tiktok", label: "TikTok", example: "https://www.tiktok.com/@huette", hosts: ["tiktok.com", "www.tiktok.com"] },
-    { key: "x", label: "X", example: "https://x.com/huette", hosts: ["x.com", "www.x.com", "twitter.com", "www.twitter.com"] },
-    { key: "website", label: "Webseite", example: "https://www.beispiel.de", hosts: null }
-]);
+import { isSafeCustomWebsiteHostname, SOCIAL_PLATFORMS } from "../../social-platforms.mjs";
+import { renderSocialLinkAvatarMarkup } from "./components/social-link-avatar.mjs";
+import { renderSocialPlatformIconMarkup } from "./social-platform-icons.mjs";
+
+export { SOCIAL_PLATFORMS };
 
 const platformByKey = new Map(SOCIAL_PLATFORMS.map(platform => [platform.key, platform]));
 
@@ -17,11 +14,10 @@ export function isValidSocialLink(platformKey, value) {
 
     try {
         const url = new URL(value);
-        if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return false;
+        if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.port) return false;
         const hostname = url.hostname.toLowerCase();
         if (platform.hosts) return platform.hosts.includes(hostname);
-        return hostname.includes(".") && !hostname.endsWith(".") &&
-            hostname !== "localhost" && !hostname.endsWith(".localhost") && !hostname.endsWith(".local");
+        return isSafeCustomWebsiteHostname(hostname);
     } catch {
         return false;
     }
@@ -54,7 +50,7 @@ function escapeHtml(value) {
     })[character]);
 }
 
-export function renderSocialLinksMarkup(value, className = "member-social-links") {
+export function renderSocialLinksMarkup(value, className = "member-social-links", { includeProfileAvatars = false } = {}) {
     let links;
     try {
         links = normalizeSocialLinks(value);
@@ -63,6 +59,10 @@ export function renderSocialLinksMarkup(value, className = "member-social-links"
     }
     const entries = SOCIAL_PLATFORMS
         .filter(({ key }) => links[key])
-        .map(({ key, label }) => `<a href="${escapeHtml(links[key])}" data-social-link="${key}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        .map(platform => {
+            const { key, label } = platform;
+            const avatar = includeProfileAvatars ? renderSocialLinkAvatarMarkup(key) : "";
+            return `<a href="${escapeHtml(links[key])}" data-social-link="${escapeHtml(key)}" target="_blank" rel="noopener noreferrer">${avatar}<span class="social-link-icon">${renderSocialPlatformIconMarkup(key)}</span><span>${escapeHtml(label)}</span></a>`;
+        });
     return entries.length ? `<span class="${escapeHtml(className)}">${entries.join("")}</span>` : "";
 }

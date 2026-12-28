@@ -2,10 +2,12 @@ import {
     enqueuePendingMutation,
     getCachedRead,
     getCachedReads,
+    getOfflineSyncDiagnostics,
     getPendingMutationCount,
     getPendingMutations,
     invalidateCachedReads,
     removePendingMutation,
+    recordOfflineSyncSuccess,
     setCachedRead,
     updatePendingMutation
 } from "./offline-data-cache.mjs";
@@ -15,7 +17,8 @@ import {
     acknowledgeNativeCompletedRequests,
     enqueueNativeBackgroundRequest,
     getNativeCompletedRequests,
-    getNativePendingRequestIds
+    getNativePendingRequestIds,
+    acknowledgeNativeSyncedRequests
 } from "./native-app-features.mjs";
 
 const DEFAULT_DATABASE_ENDPOINT = "https://huettenportal-image-worker.j-s-schulze.workers.dev/database";
@@ -24,11 +27,14 @@ const NATIVE_SYNC_STATUS_POLL_INTERVAL_MS = 5000;
 const SNAPSHOT_REQUESTS_PER_MINUTE = 60;
 const DEFAULT_RATE_LIMIT_RETRY_MS = 30_000;
 const MAX_RATE_LIMIT_RETRY_MS = 300_000;
+const MAX_SNAPSHOT_ERROR_RETRY_MS = 300_000;
+const MAX_AUTOMATIC_MUTATION_ATTEMPTS = 8;
 const pendingSyncUids = new Set();
 const pendingWriteRetryTimers = new Map();
 const pendingWriteRetryCounts = new Map();
 const knownFirestoreByUid = new Map();
 const activeSnapshotCacheKeys = new Map();
+const activeSnapshotRefreshers = new Map();
 const portalWriteEvents = new EventTarget();
 
 export function getSnapshotPollDelayMs(activeSubscriptions, retryAfterMs = 0) {
@@ -45,6 +51,13 @@ export function getRateLimitRetryDelayMs(retryAfterMs, retryCount = 0) {
     if (retryDelay > 0) return retryDelay;
     const attempts = Number.isSafeInteger(retryCount) ? Math.min(Math.max(0, retryCount), 4) : 0;
     return Math.min(MAX_RATE_LIMIT_RETRY_MS, DEFAULT_RATE_LIMIT_RETRY_MS * 2 ** attempts);
+}
+
+export function refreshActiveSnapshots() {
+    const refreshers = [...activeSnapshotRefreshers.values()];
+    const staggerMs = Math.max(1_000, Math.ceil(refreshers.length * 1_000 / SNAPSHOT_REQUESTS_PER_MINUTE));
+    refreshers.forEach((scheduleRead, index) => scheduleRead(index * staggerMs));
+    return refreshers.length;
 }
 
 class NeonTimestamp {
@@ -179,6 +192,27 @@ function mutationPaths(payload) {
     return mutationWrites(payload).map(write => write?.path).filter(path => typeof path === "string" && path);
 }
 
+function hasConfirmedMutationCommit(result, payload) {
+    if (result?.committed !== true || result.operationId !== payload?.requestId ||
+        !["committed", "duplicate"].includes(result.status) || !Number.isFinite(Date.parse(result.committedAt)) ||
+        !Array.isArray(result.persistedPaths)) return false;
+    const persistedPaths = new Set(result.persistedPaths);
+    return mutationPaths(payload).every(path => persistedPaths.has(path));
+}
+
+function hasConfirmedQueuedOperation(result, mutation, requestId) {
+    if (result?.committed !== true || result.operationId !== requestId ||
+        !["committed", "duplicate"].includes(result.status) || !Number.isFinite(Date.parse(result.committedAt))) return false;
+    if (mutation?.payload?.action === "write" || ["batch", "transaction"].includes(mutation?.payload?.action)) {
+        return hasConfirmedMutationCommit(result, mutation.payload);
+    }
+    if (mutation?.payload?.action === "notify") return true;
+    if (mutation?.payload?.queueType === "calendar") {
+        return result.status === "committed" && (mutation.payload.action === "delete" ? result.deleted === true : result.synced === true);
+    }
+    return false;
+}
+
 function dispatchPortalEvent(eventName, detail = {}) {
     if (typeof globalThis.Event === "function") {
         const internalEvent = new Event(eventName);
@@ -215,15 +249,21 @@ async function queueMutation(uid, payload, error) {
     }
     const count = await getPendingMutationCount(uid);
     const paths = mutationPaths(payload);
-    dispatchPortalEvent("portal:pending-write-count", { uid, count, requestId: payload.requestId });
-    dispatchPortalEvent("portal:write-queued", { uid, requestId: payload.requestId, paths, error: error?.message || "" });
+    if (knownFirestoreByUid.get(uid)?.auth?.currentUser?.uid === uid) {
+        dispatchPortalEvent("portal:pending-write-count", { uid, count, requestId: payload.requestId });
+        dispatchPortalEvent("portal:sync-diagnostics", { uid, state: "queued", ...(await getOfflineSyncDiagnostics(uid)) });
+        dispatchPortalEvent("portal:write-queued", { uid, requestId: payload.requestId, paths, error: error?.message || "" });
+    }
     return { queued: true, requestId: payload.requestId };
 }
 
-async function databaseRequest(firestore, payload, { allowQueue = true } = {}) {
+async function databaseRequest(firestore, payload, { allowQueue = true, expectedUid = null } = {}) {
     const currentUser = firestore.auth?.currentUser;
     if (!currentUser || typeof currentUser.getIdToken !== "function") {
         throw Object.assign(new Error("Du musst angemeldet sein."), { code: "firestore/unauthenticated" });
+    }
+    if (expectedUid && currentUser.uid !== expectedUid) {
+        throw Object.assign(new Error("Das Konto wurde während der Synchronisierung gewechselt."), { code: "firestore/account-changed" });
     }
     const requestPayload = isMutationPayload(payload)
         ? { ...payload, requestId: payload.requestId || globalThis.crypto.randomUUID() }
@@ -233,6 +273,9 @@ async function databaseRequest(firestore, payload, { allowQueue = true } = {}) {
     let response;
     try {
         const token = await currentUser.getIdToken();
+        if (expectedUid && firestore.auth?.currentUser?.uid !== expectedUid) {
+            throw Object.assign(new Error("Das Konto wurde während der Synchronisierung gewechselt."), { code: "firestore/account-changed" });
+        }
         response = await fetch(firestore.endpoint, {
             method: "POST",
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -275,6 +318,21 @@ async function databaseRequest(firestore, payload, { allowQueue = true } = {}) {
         throw error;
     }
 
+    if (isMutationPayload(requestPayload)) {
+        if (expectedUid && firestore.auth?.currentUser?.uid !== expectedUid) {
+            throw Object.assign(new Error("Das Konto wurde während der Synchronisierung gewechselt."), { code: "firestore/account-changed" });
+        }
+        if (!hasConfirmedMutationCommit(result, requestPayload)) {
+            const error = Object.assign(new Error("Der Server hat den Datenbank-Commit für diese Operation nicht bestätigt."), {
+                status: 502,
+                code: "firestore/unavailable"
+            });
+            if (allowQueue && uid && isMutationPayload(requestPayload)) return queueMutation(uid, requestPayload, error);
+            throw error;
+        }
+        recordOfflineSyncSuccess(uid, result.committedAt);
+    }
+
     if (["write", "batch", "transaction"].includes(requestPayload.action)) {
         const paths = mutationPaths(requestPayload);
         await invalidateCachedReads(currentUser.uid, paths);
@@ -298,20 +356,29 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
     }
     let synced = 0;
     let shouldRetry = false;
+    let accountChanged = false;
     let hasNativePendingRequests = false;
     let retryAfterMs = 0;
     try {
+        dispatchPortalEvent("portal:sync-diagnostics", { uid, state: "syncing", ...(await getOfflineSyncDiagnostics(uid)) });
         const getCompletedRequests = nativeSyncAdapters.getCompletedRequests || getNativeCompletedRequests;
         const getPendingRequestIds = nativeSyncAdapters.getPendingRequestIds || getNativePendingRequestIds;
         const acknowledgeCompletedRequests = nativeSyncAdapters.acknowledgeCompletedRequests || acknowledgeNativeCompletedRequests;
         const completedInBackground = await getCompletedRequests(uid).catch(() => []);
         const acknowledgedRequestIds = [];
+        const serverConfirmedRequestIds = [];
         const localMutations = await getPendingMutations(uid);
         for (const completed of completedInBackground) {
             if (!completed?.requestId) continue;
-            const mutation = localMutations.find(item => item.requestId === completed.requestId);
-            await removePendingMutation(uid, completed.requestId);
+            if (completed.uid && completed.uid !== uid) continue;
             acknowledgedRequestIds.push(completed.requestId);
+            const mutation = localMutations.find(item => item.requestId === completed.requestId);
+            if (!hasConfirmedQueuedOperation(completed, mutation, completed.requestId)) continue;
+            if (!await removePendingMutation(uid, completed.requestId)) {
+                throw Object.assign(new Error("Server hat den Auftrag bestätigt, aber lokale Warteschlange bleibt gespeichert."), { status: 503 });
+            }
+            recordOfflineSyncSuccess(uid, completed.committedAt);
+            serverConfirmedRequestIds.push(completed.requestId);
             dispatchPortalEvent("portal:write-synced", {
                 uid,
                 requestId: completed.requestId,
@@ -324,29 +391,42 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
         hasNativePendingRequests = backgroundRequestIds.size > 0;
         const pending = (await getPendingMutations(uid)).filter(mutation => !backgroundRequestIds.has(mutation.requestId));
         for (const mutation of pending) {
-            const retryableBlocked = mutation.status === "blocked" && (
+            if (config.auth?.currentUser?.uid !== uid) {
+                accountChanged = true;
+                break;
+            }
+            const retryableBlocked = mutation.status === "blocked" && mutation.retryExhausted !== true && (
                 mutation.lastStatus >= 500 ||
                 [408, 429].includes(mutation.lastStatus) ||
                 mutation.lastError === "Datenbankanfrage fehlgeschlagen" ||
-                /\(HTTP 5\d\d\)/.test(mutation.lastError || "") ||
-                mutation.lastError?.includes("0007_offline_mutation_receipts.sql")
+                /\(HTTP 5\d\d\)/.test(mutation.lastError || "")
             );
             if (!["pending", "sending"].includes(mutation.status) && !retryableBlocked) continue;
+            const attempts = (mutation.attempts || 0) + 1;
             await updatePendingMutation(uid, mutation.requestId, {
                 status: "sending",
-                attempts: (mutation.attempts || 0) + 1,
+                attempts,
+                endpoint: mutation.payload?.queueType === "calendar" ? "/calendar-events" :
+                    mutation.payload?.action === "notify" ? "/notify" : "/database",
+                lastAttemptAt: Date.now(),
+                commitConfirmed: false,
                 lastError: "",
                 lastStatus: null
             });
             try {
+                let receipt;
                 if (mutation.payload?.action === "notify") {
-                    await syncQueuedNotification(currentUser, mutation.payload);
+                    receipt = await syncQueuedNotification(currentUser, mutation.payload);
                 } else if (mutation.payload?.queueType === "calendar") {
-                    await syncQueuedCalendarEventRequest(currentUser, mutation.payload);
+                    receipt = await syncQueuedCalendarEventRequest(currentUser, mutation.payload);
                 } else {
-                    await databaseRequest(config, mutation.payload, { allowQueue: false });
+                    receipt = await databaseRequest(config, mutation.payload, { allowQueue: false, expectedUid: uid });
                 }
-                await removePendingMutation(uid, mutation.requestId);
+                if (!await removePendingMutation(uid, mutation.requestId)) {
+                    throw Object.assign(new Error("Server hat den Auftrag bestätigt, aber lokale Warteschlange bleibt gespeichert."), { status: 503 });
+                }
+                recordOfflineSyncSuccess(uid, receipt?.committedAt);
+                serverConfirmedRequestIds.push(mutation.requestId);
                 synced += 1;
                 dispatchPortalEvent("portal:write-synced", {
                     uid,
@@ -354,13 +434,31 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                     paths: mutationPaths(mutation.payload)
                 });
             } catch (error) {
+                if (error?.code === "firestore/account-changed") {
+                    accountChanged = true;
+                    await updatePendingMutation(uid, mutation.requestId, {
+                        status: "pending",
+                        attempts: mutation.attempts || 0,
+                        lastError: mutation.lastError || "",
+                        lastStatus: mutation.lastStatus ?? null
+                    });
+                    break;
+                }
                 const blocked = error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
+                const retryExhausted = !blocked && attempts >= MAX_AUTOMATIC_MUTATION_ATTEMPTS;
                 await updatePendingMutation(uid, mutation.requestId, {
-                    status: blocked ? "blocked" : "pending",
+                    status: blocked || retryExhausted ? "blocked" : "pending",
                     lastError: error.message || "Synchronisierung fehlgeschlagen",
-                    lastStatus: Number.isInteger(error?.status) ? error.status : null
+                    lastStatus: Number.isInteger(error?.status) ? error.status : null,
+                    retryExhausted
                 });
-                if (blocked) dispatchPortalEvent("portal:write-blocked", { uid, requestId: mutation.requestId, error: error.message });
+                if (blocked || retryExhausted) dispatchPortalEvent("portal:write-blocked", {
+                    uid,
+                    requestId: mutation.requestId,
+                    error: error.message,
+                    status: Number.isInteger(error?.status) ? error.status : null,
+                    retryExhausted
+                });
                 else {
                     shouldRetry = true;
                     retryAfterMs = Number(error?.retryAfterMs) || 0;
@@ -368,16 +466,25 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 break;
             }
         }
+        await acknowledgeNativeSyncedRequests(uid, serverConfirmedRequestIds).catch(error => {
+            console.warn("Bestätigte Android-Aufträge konnten nicht entfernt werden:", error);
+        });
     } finally {
         pendingSyncUids.delete(uid);
-        const pendingCount = await getPendingMutationCount(uid);
-        dispatchPortalEvent("portal:pending-write-count", {
-            uid,
-            count: pendingCount
-        });
+        const diagnostics = await getOfflineSyncDiagnostics(uid);
+        const pendingCount = diagnostics.pendingCount;
+        const isCurrentUser = config.auth?.currentUser?.uid === uid;
+        if (isCurrentUser) {
+            dispatchPortalEvent("portal:sync-diagnostics", {
+                uid,
+                state: accountChanged ? "account-changed" : shouldRetry ? "retry-wait" : pendingCount ? "pending" : "synced",
+                ...diagnostics
+            });
+            dispatchPortalEvent("portal:pending-write-count", { uid, count: pendingCount });
+        }
         if (pendingCount === 0) {
             pendingWriteRetryCounts.delete(uid);
-        } else if ((shouldRetry || hasNativePendingRequests) && globalThis.navigator?.onLine !== false) {
+        } else if (isCurrentUser && !accountChanged && (shouldRetry || hasNativePendingRequests) && globalThis.navigator?.onLine !== false) {
             const retryCount = pendingWriteRetryCounts.get(uid) || 0;
             const delay = shouldRetry
                 ? getRateLimitRetryDelayMs(retryAfterMs, retryCount)
@@ -392,7 +499,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
             pendingWriteRetryTimers.set(uid, timer);
         }
     }
-    if (synced) dispatchReadStatus("portal:server-data");
+    if (synced && config.auth?.currentUser?.uid === uid) dispatchReadStatus("portal:server-data");
     return synced;
 }
 
@@ -606,7 +713,7 @@ function applyPendingWrites(value, details, mutations, filterCompleteCache = fal
     return { value: { ...value, documents: resultDocuments }, hasPendingWrites };
 }
 
-async function readWithCache(firestore, key, readFromServer, cacheDetails) {
+async function readWithCache(firestore, key, readFromServer, cacheDetails, preloadedCache = null) {
     const uid = firestore.auth?.currentUser?.uid;
     let value;
     let fromCache = false;
@@ -623,7 +730,7 @@ async function readWithCache(firestore, key, readFromServer, cacheDetails) {
             networkError: isNetworkRequestError(error)
         });
         if (!uid) throw error;
-        let cached = await getCachedRead(uid, key);
+        let cached = preloadedCache || await getCachedRead(uid, key);
         if (!cached && cacheDetails.kind === "query") {
             const cachedReads = await getCachedReads(uid);
             cached = cachedReads.find(record => record.kind === "query" &&
@@ -682,12 +789,42 @@ function makeQueryPayload(queryRef) {
     };
 }
 
+function canUseConditionalQuery(payload) {
+    const chatMessages = typeof payload.collectionPath === "string" && /^chats\/[^/]+\/messages$/.test(payload.collectionPath);
+    const publicBlogPosts = payload.collectionPath === "blogs";
+    return (chatMessages || publicBlogPosts) && Array.isArray(payload.filters) && payload.filters.length === 0 &&
+        Array.isArray(payload.orderBy) && payload.orderBy.length === 1 &&
+        payload.orderBy[0]?.field === "createdAt" && payload.orderBy[0]?.direction === "desc" &&
+        (payload.limit == null || Number.isInteger(payload.limit) && payload.limit > 0 && payload.limit <= (chatMessages ? 101 : 5000));
+}
+
+function withKnownCollectionRevision(payload, cachedValue) {
+    if (!canUseConditionalQuery(payload) || !Array.isArray(cachedValue?.documents) ||
+        !Number.isInteger(cachedValue.collectionRevision) || cachedValue.collectionRevision < 0) return payload;
+    return { ...payload, knownCollectionRevision: cachedValue.collectionRevision };
+}
+
+function reuseUnchangedQuery(result, cachedValue) {
+    if (!result?.notModified) return result;
+    if (!Array.isArray(cachedValue?.documents) || !Number.isInteger(result.collectionRevision)) {
+        throw new TypeError("Der Server hat eine unveränderte Chatabfrage ohne lokalen Cache bestätigt.");
+    }
+    return { ...cachedValue, collectionRevision: result.collectionRevision };
+}
+
 async function readQuery(queryRef) {
     const payload = makeQueryPayload(queryRef);
+    const cacheKey = `query:${JSON.stringify(payload)}`;
+    const uid = queryRef.firestore.auth?.currentUser?.uid;
+    const cached = uid ? await getCachedRead(uid, cacheKey) : null;
+    const conditionalPayload = withKnownCollectionRevision(payload, cached?.value);
     const { value, fromCache, hasPendingWrites } = await readWithCache(
         queryRef.firestore,
-        `query:${JSON.stringify(payload)}`,
-        () => databaseRequest(queryRef.firestore, payload),
+        cacheKey,
+        async () => reuseUnchangedQuery(
+            await databaseRequest(queryRef.firestore, conditionalPayload),
+            cached?.value
+        ),
         {
             kind: "query",
             collectionPath: queryRef.path,
@@ -695,7 +832,8 @@ async function readQuery(queryRef) {
             orderBy: queryRef.orderBy,
             limit: queryRef.limit,
             cursor: queryRef.cursor
-        }
+        },
+        cached
     );
     return new QuerySnapshot(queryRef.firestore, value, fromCache, hasPendingWrites);
 }
@@ -749,7 +887,7 @@ export async function setDoc(documentRef, data, options = {}) {
 }
 
 export async function updateDoc(documentRef, data) {
-    await databaseRequest(documentRef.firestore, {
+    return databaseRequest(documentRef.firestore, {
         action: "write",
         write: { type: "update", path: documentRef.path, data: serializeValue(data) }
     });
@@ -809,7 +947,12 @@ export async function refreshCachedReads(firestore) {
             }
 
             try {
-                const value = await databaseRequest(config, payload);
+                const cachedValue = record.value;
+                const requestPayload = withKnownCollectionRevision(payload, cachedValue);
+                const value = reuseUnchangedQuery(
+                    await databaseRequest(config, requestPayload),
+                    cachedValue
+                );
                 await setCachedRead(uid, record.cacheKey, value, record);
                 refreshed += 1;
             } catch (error) {
@@ -832,6 +975,7 @@ export function onSnapshot(referenceValue, next, error) {
     let retryAfterMs = 0;
     let rateLimitRetryCount = 0;
     let rateLimitRetryAt = 0;
+    let consecutiveReadErrors = 0;
     const cacheKey = snapshotCacheKey(referenceValue);
     activeSnapshotCacheKeys.set(cacheKey, (activeSnapshotCacheKeys.get(cacheKey) || 0) + 1);
 
@@ -844,6 +988,8 @@ export function onSnapshot(referenceValue, next, error) {
     const activeSubscriptionCount = () =>
         [...activeSnapshotCacheKeys.values()].reduce((total, count) => total + count, 0);
 
+    const subscriptionId = Symbol(cacheKey);
+
     const scheduleRead = delayMs => {
         if (!active) return;
         if (pollTimer !== null) clearTimeout(pollTimer);
@@ -852,6 +998,11 @@ export function onSnapshot(referenceValue, next, error) {
             void read();
         }, Math.max(0, delayMs));
     };
+
+    activeSnapshotRefreshers.set(subscriptionId, delayMs => {
+        const cooldownRemaining = Math.max(retryAfterMs, rateLimitRetryAt - Date.now());
+        scheduleRead(Math.max(delayMs, cooldownRemaining));
+    });
 
     const onLocalWrite = event => {
         if (!active || !writeAffectsSnapshot(referenceValue, event.detail?.paths)) return;
@@ -885,6 +1036,7 @@ export function onSnapshot(referenceValue, next, error) {
             retryAfterMs = 0;
             rateLimitRetryCount = 0;
             rateLimitRetryAt = 0;
+            consecutiveReadErrors = 0;
             const fingerprint = JSON.stringify(snapshot instanceof DocumentSnapshot
                 ? { exists: snapshot.exists(), data: snapshot.data(), revision: snapshot.revision, fromCache: snapshot.metadata.fromCache }
                 : {
@@ -903,13 +1055,19 @@ export function onSnapshot(referenceValue, next, error) {
                 next(snapshot);
             }
         } catch (caught) {
+            consecutiveReadErrors += 1;
             if (caught?.status === 429) {
                 retryAfterMs = getRateLimitRetryDelayMs(caught.retryAfterMs, rateLimitRetryCount);
                 rateLimitRetryCount += 1;
                 rateLimitRetryAt = Date.now() + retryAfterMs;
-            } else {
+            } else if (canUseCachedRead(caught) && caught?.status < 500) {
                 retryAfterMs = 0;
                 rateLimitRetryCount = 0;
+                rateLimitRetryAt = 0;
+            } else {
+                const exponent = Math.min(consecutiveReadErrors - 1, 4);
+                const initialDelay = caught?.status >= 500 ? 30_000 : POLL_INTERVAL_MS;
+                retryAfterMs = Math.min(MAX_SNAPSHOT_ERROR_RETRY_MS, initialDelay * 2 ** exponent);
                 rateLimitRetryAt = 0;
             }
             if (active) {
@@ -917,13 +1075,6 @@ export function onSnapshot(referenceValue, next, error) {
                 if (signature !== lastErrorSignature) {
                     lastErrorSignature = signature;
                     error?.(caught);
-                }
-                if (!canUseCachedRead(caught)) {
-                    active = false;
-                    releaseSnapshotKey();
-                    portalWriteEvents.removeEventListener("portal:write-queued", onLocalWrite);
-                    portalWriteEvents.removeEventListener("portal:write-committed", onLocalWrite);
-                    portalWriteEvents.removeEventListener("portal:write-synced", onLocalWrite);
                 }
             }
         } finally {
@@ -949,6 +1100,7 @@ export function onSnapshot(referenceValue, next, error) {
         if (pollTimer !== null) clearTimeout(pollTimer);
         pollTimer = null;
         releaseSnapshotKey();
+        activeSnapshotRefreshers.delete(subscriptionId);
         portalWriteEvents.removeEventListener("portal:write-queued", onLocalWrite);
         portalWriteEvents.removeEventListener("portal:write-committed", onLocalWrite);
         portalWriteEvents.removeEventListener("portal:write-synced", onLocalWrite);
@@ -982,7 +1134,7 @@ export function writeBatch(firestore) {
             return this;
         },
         async commit() {
-            await databaseRequest(config, { action: "batch", writes });
+            return databaseRequest(config, { action: "batch", writes });
         }
     };
 }

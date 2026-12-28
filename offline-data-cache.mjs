@@ -2,6 +2,7 @@ const DATABASE_NAME = "huettenportal-offline-data";
 const DATABASE_VERSION = 2;
 const STORE_NAME = "records";
 const MUTATION_STORE_NAME = "mutations";
+const LAST_SYNC_KEY_PREFIX = "portal-offline-sync:";
 const USER_INDEX = "byUser";
 const MAX_CACHE_RECORDS = 500;
 const MAX_CACHE_RECORD_BYTES = 8 * 1024 * 1024;
@@ -217,6 +218,7 @@ export async function enqueuePendingMutation(uid, payload) {
         let transaction;
         try {
             transaction = database.transaction(MUTATION_STORE_NAME, "readwrite");
+            const createdAt = Date.now();
             transaction.objectStore(MUTATION_STORE_NAME).put({
                 id,
                 uid,
@@ -224,8 +226,11 @@ export async function enqueuePendingMutation(uid, payload) {
                 payload,
                 status: "pending",
                 attempts: 0,
-                createdAt: Date.now(),
-                updatedAt: Date.now()
+                endpoint: diagnosticEndpointForMutation(payload),
+                lastAttemptAt: null,
+                commitConfirmed: false,
+                createdAt,
+                updatedAt: createdAt
             });
             transaction.oncomplete = () => resolve(true);
             transaction.onerror = () => reject(transaction.error || new Error("Offlineänderung konnte nicht gespeichert werden."));
@@ -258,6 +263,116 @@ export async function getPendingMutations(uid) {
 
 export async function getPendingMutationCount(uid) {
     return (await getPendingMutations(uid)).length;
+}
+
+export async function getOfflineSyncDiagnostics(uid) {
+    if (!uid) return { storageAvailable: false, pendingCount: 0, syncingCount: 0, failedCount: 0, oldestPendingAt: null, lastFailure: null, lastSuccessfulAt: null };
+    const database = await openDatabase();
+    if (!database) return { storageAvailable: false, pendingCount: 0, syncingCount: 0, failedCount: 0, oldestPendingAt: null, lastFailure: null, lastSuccessfulAt: getOfflineLastSuccessfulAt(uid) };
+
+    const mutations = await new Promise(resolve => {
+        try {
+            const transaction = database.transaction(MUTATION_STORE_NAME, "readonly");
+            const request = transaction.objectStore(MUTATION_STORE_NAME).index(USER_INDEX).getAll(uid);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => resolve(null);
+            transaction.onabort = () => resolve(null);
+        } catch {
+            resolve(null);
+        }
+    });
+    if (!Array.isArray(mutations)) return { storageAvailable: false, pendingCount: 0, syncingCount: 0, failedCount: 0, oldestPendingAt: null, lastFailure: null, lastSuccessfulAt: getOfflineLastSuccessfulAt(uid) };
+
+    const pending = mutations.filter(mutation => mutation.status !== "completed");
+    const failed = pending.filter(mutation => mutation.status === "blocked");
+    const latestFailure = failed.slice().sort((left, right) => (right.updatedAt || right.createdAt) - (left.updatedAt || left.createdAt))[0];
+    const oldestPending = pending.slice().sort((left, right) => (left.createdAt || 0) - (right.createdAt || 0))[0];
+    return {
+        storageAvailable: true,
+        pendingCount: pending.length,
+        syncingCount: pending.filter(mutation => mutation.status === "sending").length,
+        failedCount: failed.length,
+        oldestPendingAt: pending.length ? Math.min(...pending.map(mutation => mutation.createdAt || Date.now())) : null,
+        oldestPendingOperation: oldestPending ? mutationDiagnosticSummary(oldestPending) : null,
+        lastFailure: latestFailure ? {
+            ...mutationDiagnosticSummary(latestFailure),
+            operationType: latestFailure.payload?.action || "unknown",
+            module: diagnosticModuleForMutation(latestFailure.payload),
+            attempts: Number.isSafeInteger(latestFailure.attempts) ? latestFailure.attempts : 0,
+            status: Number.isInteger(latestFailure.lastStatus) ? latestFailure.lastStatus : null,
+            errorCategory: diagnosticErrorCategory(latestFailure),
+            lastError: diagnosticErrorMessage(latestFailure)
+        } : null,
+        lastSuccessfulAt: getOfflineLastSuccessfulAt(uid)
+    };
+}
+
+function mutationDiagnosticSummary(mutation) {
+    return {
+        operationId: mutation.requestId || "",
+        category: diagnosticModuleForMutation(mutation.payload),
+        createdAt: Number.isFinite(mutation.createdAt) ? mutation.createdAt : null,
+        lastAttemptAt: Number.isFinite(mutation.lastAttemptAt) ? mutation.lastAttemptAt : null,
+        status: mutation.status || "pending",
+        endpoint: mutation.endpoint || diagnosticEndpointForMutation(mutation.payload),
+        commitConfirmed: mutation.commitConfirmed === true
+    };
+}
+
+function diagnosticEndpointForMutation(payload) {
+    if (payload?.queueType === "calendar") return "/calendar-events";
+    if (payload?.action === "notify") return "/notify";
+    if (["write", "batch", "transaction"].includes(payload?.action)) return "/database";
+    return "unbekannt";
+}
+
+function diagnosticModuleForMutation(payload) {
+    const paths = payload?.write?.path ? [payload.write.path] : Array.isArray(payload?.writes) ? payload.writes.map(write => write?.path) : [];
+    if (paths.some(path => /^users\//.test(path || ""))) return "Profil/Einstellungen";
+    if (paths.some(path => /^(?:chatRooms|chatMessages|chatPolls|chatReactions|messages)\//.test(path || ""))) return "Chat";
+    if (paths.some(path => /^(?:eventRequests|events|invitations)\//.test(path || ""))) return "Events";
+    if (paths.some(path => /^supportTickets\//.test(path || ""))) return "Support";
+    if (payload?.queueType === "calendar") return "Kalender";
+    if (payload?.action === "notify") return "Benachrichtigungen";
+    return "Portal-Daten";
+}
+
+function diagnosticErrorCategory(mutation) {
+    if (mutation.lastStatus === 401) return "Anmeldung erneuern";
+    if (mutation.lastStatus === 403) return "Berechtigung fehlt";
+    if (mutation.lastStatus === 409) return "Datenkonflikt";
+    if (mutation.lastStatus === 429) return "Anfragelimit erreicht";
+    if (mutation.lastStatus === 412 && mutation.lastError?.includes("0007_offline_mutation_receipts.sql")) return "Datenbankmigration fehlt";
+    if (mutation.lastStatus >= 500) return "Portaldienst vorübergehend nicht verfügbar";
+    if (mutation.retryExhausted) return "Automatische Wiederholung ausgeschöpft";
+    return "Änderung konnte nicht bestätigt werden";
+}
+
+function diagnosticErrorMessage(mutation) {
+    if (mutation.lastStatus === 412 && mutation.lastError?.includes("0007_offline_mutation_receipts.sql")) {
+        return "Erforderliche Datenbankmigration 0007 fehlt.";
+    }
+    return diagnosticErrorCategory(mutation);
+}
+
+function getOfflineLastSuccessfulAt(uid) {
+    try {
+        const value = Number(globalThis.localStorage?.getItem(`${LAST_SYNC_KEY_PREFIX}${uid}`));
+        return Number.isFinite(value) && value > 0 ? value : null;
+    } catch {
+        return null;
+    }
+}
+
+export function recordOfflineSyncSuccess(uid, committedAt) {
+    if (!uid || !Number.isFinite(Date.parse(committedAt))) return false;
+    try {
+        if (!globalThis.localStorage) return false;
+        globalThis.localStorage.setItem(`${LAST_SYNC_KEY_PREFIX}${uid}`, String(Date.parse(committedAt)));
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 export async function updatePendingMutation(uid, requestId, changes) {
@@ -306,7 +421,10 @@ export async function retryPendingMutations(uid) {
     const mutations = await getPendingMutations(uid);
     await Promise.all(mutations.map(mutation => updatePendingMutation(uid, mutation.requestId, {
         status: "pending",
-        lastError: ""
+        attempts: 0,
+        lastError: "",
+        lastStatus: null,
+        retryExhausted: false
     })));
     return mutations.length;
 }

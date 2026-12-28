@@ -19,3 +19,17 @@ test('typing writes are owner-only and true-valued; room membership read isolati
     assert.equal(typing.$roomId.$uid['.write'], 'auth != null && auth.uid === $uid');
     assert.equal(typing.$roomId.$uid['.validate'], 'newData.val() === true');
 });
+
+test('call invites and ICE signals are scoped to their authenticated participants and call lifecycle', () => {
+    const invites = databaseRules.callInvites;
+    const signals = databaseRules.callSignals;
+    assert.equal(invites.$calleeUid['.read'], 'auth != null && auth.uid === $calleeUid');
+    assert.match(invites.$calleeUid.$callId['.read'], /auth\.uid === \$calleeUid \|\| data\.child\('callerUid'\)\.val\(\) === auth\.uid/);
+    assert.match(invites.$calleeUid.$callId['.write'], /auth\.uid === newData\.child\('callerUid'\)\.val\(\)/);
+    assert.match(invites.$calleeUid.$callId['.write'], /newData\.child\('status'\)\.val\(\) === 'ringing'/);
+    assert.equal(invites.$calleeUid.$callId.$other['.validate'], false);
+    assert.match(signals.$calleeUid.$callId['.read'], /status'\)\.val\(\) === 'accepted'/);
+    assert.match(signals.$calleeUid.$callId.$senderUid.$candidateId['.write'], /auth\.uid === \$senderUid/);
+    assert.equal(signals.$calleeUid.$callId.$senderUid.$candidateId.$other['.validate'], false);
+    assert.doesNotMatch(JSON.stringify(databaseRules), /getChildren\(\)|"\.read":\s*true|"\.write":\s*true/);
+});

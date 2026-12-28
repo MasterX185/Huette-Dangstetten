@@ -11,6 +11,12 @@ const endpoint = "https://worker.example/calendar-events";
 const origin = "https://portal.example.com";
 const firebaseProjectId = "huette-dangstetten-3a737";
 
+function assertCalendarReceipt(receipt, operationId = null) {
+    assert.equal(receipt.committedAt !== "" && Number.isFinite(Date.parse(receipt.committedAt)), true);
+    assert.equal(receipt.status, "committed");
+    assert.equal(receipt.operationId, operationId);
+}
+
 test("calendar endpoint writes admin invitations to the shared calendar", async () => {
     const { privateKey: firebasePrivateKey, publicKey: firebasePublicKey } = await generateKeyPair("RS256");
     const firebaseJwk = { ...(await exportJWK(firebasePublicKey)), kid: "calendar-test-key", use: "sig", alg: "RS256" };
@@ -100,6 +106,7 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             method: "POST",
             headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
             body: JSON.stringify({
+                requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
                 invitationId: "invitation-123",
                 datetime: "21.06.2027 18:30",
                 subject: "Sommerfest",
@@ -109,7 +116,9 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
         }), env);
 
         assert.equal(response.status, 200);
-        assert.deepEqual(await response.json(), { synced: true });
+        const responseReceipt = await response.json();
+        assert.equal(responseReceipt.synced, true);
+        assertCalendarReceipt(responseReceipt, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
         assert.equal(calendarRequests.length, 2);
         assert.equal(calendarRequests[0].options.method, "GET");
         assert.match(calendarRequests[0].url, /huttenfest%40example\.group\.calendar\.google\.com\/events\//);
@@ -201,7 +210,9 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             body: JSON.stringify({ action: "delete", invitationId: "invitation-123" })
         }), env);
         assert.equal(deleted.status, 200);
-        assert.deepEqual(await deleted.json(), { deleted: true });
+        const deletedReceipt = await deleted.json();
+        assert.equal(deletedReceipt.deleted, true);
+        assertCalendarReceipt(deletedReceipt);
         assert.equal(calendarRequests.at(-1).options.method, "DELETE");
         assert.equal(storedEvents.has(googleEvent.id), false);
 
@@ -211,7 +222,9 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             body: JSON.stringify({ action: "delete", invitationId: "invitation-123" })
         }), env);
         assert.equal(repeatedDelete.status, 200);
-        assert.deepEqual(await repeatedDelete.json(), { deleted: true });
+        const repeatedDeleteReceipt = await repeatedDelete.json();
+        assert.equal(repeatedDeleteReceipt.deleted, true);
+        assertCalendarReceipt(repeatedDeleteReceipt);
 
         failCalendarInsert = false;
         const independentEvent = await worker.fetch(new Request(endpoint, {
@@ -228,7 +241,9 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             })
         }), env);
         assert.equal(independentEvent.status, 200);
-        assert.deepEqual(await independentEvent.json(), { synced: true });
+        const independentReceipt = await independentEvent.json();
+        assert.equal(independentReceipt.synced, true);
+        assertCalendarReceipt(independentReceipt);
         const standaloneEvent = [...storedEvents.values()].find(event => event.extendedProperties?.private?.calendarEventId === "calendar-event-123");
         assert.ok(standaloneEvent);
         assert.equal(standaloneEvent.summary, "Helfertreffen");
@@ -257,7 +272,9 @@ test("calendar endpoint writes admin invitations to the shared calendar", async 
             body: JSON.stringify({ action: "delete", eventType: "calendarEvent", eventId: "calendar-event-123" })
         }), env);
         assert.equal(deletedIndependentEvent.status, 200);
-        assert.deepEqual(await deletedIndependentEvent.json(), { deleted: true });
+        const independentDeleteReceipt = await deletedIndependentEvent.json();
+        assert.equal(independentDeleteReceipt.deleted, true);
+        assertCalendarReceipt(independentDeleteReceipt);
         assert.equal(storedEvents.has(standaloneEvent.id), false);
     } finally {
         globalThis.fetch = originalFetch;

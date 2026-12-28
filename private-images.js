@@ -1,4 +1,6 @@
-export const IMAGE_WORKER_BASE_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev';
+import { IMAGE_WORKER_BASE_URL } from './src/core/worker-config.mjs';
+
+export { IMAGE_WORKER_BASE_URL };
 export const IMAGE_UPLOAD_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/upload`;
 
 const PRIVATE_IMAGE_PATH = /^\/photo\/(?:profile|blog|chat|album|achievement|voucher|static)\/[A-Za-z0-9-]+\.(?:jpg|png|webp|gif|avif)$/;
@@ -58,6 +60,11 @@ export function mediaSourceAttribute(value, contextPath = '') {
         "'": '&#39;'
     })[character]);
     return `data-private-media="${escaped}"${contextPath ? ` data-private-media-context="${escapedContext}"` : ''}`;
+}
+
+function isVideoOrAudioElement(element) {
+    return element instanceof HTMLVideoElement ||
+        (typeof HTMLAudioElement !== 'undefined' && element instanceof HTMLAudioElement);
 }
 
 export function initializePrivateImageLoader(getIdToken) {
@@ -153,9 +160,11 @@ export function initializePrivateImageLoader(getIdToken) {
         try {
             const signedUrl = await getSignedMediaUrl(mediaUrl, element.dataset.privateMediaContext || '');
             if (!element.isConnected || deletedMediaPaths.has(pathFor(mediaUrl))) return;
-            if (element instanceof HTMLVideoElement) {
+            if (isVideoOrAudioElement(element)) {
                 element.src = signedUrl;
                 element.load();
+            } else if (element instanceof HTMLImageElement) {
+                element.src = signedUrl;
             } else {
                 element.href = signedUrl;
                 element.removeAttribute('aria-disabled');
@@ -215,8 +224,12 @@ export function initializePrivateImageLoader(getIdToken) {
         if (!(node instanceof Element)) return;
         if (node.matches('img[data-private-image]')) observeImage(node);
         node.querySelectorAll('img[data-private-image]').forEach(observeImage);
+        if (node.matches('img[data-private-media]')) observeMedia(node);
+        node.querySelectorAll('img[data-private-media]').forEach(observeMedia);
         if (node.matches('video[data-private-media]')) observeMedia(node);
         node.querySelectorAll('video[data-private-media]').forEach(observeMedia);
+        if (node.matches('audio[data-private-media]')) observeMedia(node);
+        node.querySelectorAll('audio[data-private-media]').forEach(observeMedia);
         if (node.matches('a[data-private-media-link]')) {
             prepareMediaLink(node);
             void loadMedia(node);
@@ -245,7 +258,7 @@ export function initializePrivateImageLoader(getIdToken) {
                     link.removeAttribute('href');
                     link.removeAttribute('data-private-image-link');
                 }
-            } else if (element instanceof HTMLVideoElement) {
+            } else if (isVideoOrAudioElement(element)) {
                 element.pause();
                 element.removeAttribute('src');
                 element.load();
@@ -263,7 +276,7 @@ export function initializePrivateImageLoader(getIdToken) {
             entries.forEach(entry => {
                 if (!entry.isIntersecting) return;
                 intersectionObserver.unobserve(entry.target);
-                if (entry.target instanceof HTMLImageElement) void loadImage(entry.target);
+                if (entry.target instanceof HTMLImageElement && entry.target.dataset.privateImage) void loadImage(entry.target);
                 else void loadMedia(entry.target);
             });
         }, { rootMargin: '250px' });

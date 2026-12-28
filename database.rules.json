@@ -27,6 +27,55 @@
           ".validate": "newData.val() === true"
         }
       }
+    },
+    "callInvites": {
+      "$calleeUid": {
+        ".read": "auth != null && auth.uid === $calleeUid",
+        "$callId": {
+          ".read": "auth != null && (auth.uid === $calleeUid || data.child('callerUid').val() === auth.uid)",
+          ".write": "auth != null && ((!data.exists() && auth.uid === newData.child('callerUid').val() && newData.child('calleeUid').val() === $calleeUid && newData.child('callerUid').val() !== $calleeUid && newData.child('callerEmail').val() === auth.token.email && newData.child('roomId').val() === ('dm_' + (newData.child('callerEmail').val() < newData.child('calleeEmail').val() ? newData.child('callerEmail').val() + '_' + newData.child('calleeEmail').val() : newData.child('calleeEmail').val() + '_' + newData.child('callerEmail').val())) && newData.child('status').val() === 'ringing' && newData.child('expiresAt').val() > now && newData.child('expiresAt').val() <= now + 60000) || (data.exists() && !newData.exists() && auth.uid === $calleeUid && (data.child('status').val() === 'rejected' || data.child('status').val() === 'cancelled' || data.child('status').val() === 'ended' || data.child('status').val() === 'expired') && data.child('updatedAt').val() < now - 86400000) || (data.exists() && newData.exists() && data.child('callerUid').val() === newData.child('callerUid').val() && data.child('callerEmail').val() === newData.child('callerEmail').val() && data.child('calleeUid').val() === newData.child('calleeUid').val() && data.child('calleeEmail').val() === newData.child('calleeEmail').val() && data.child('roomId').val() === newData.child('roomId').val() && data.child('offer').child('type').val() === newData.child('offer').child('type').val() && data.child('offer').child('sdp').val() === newData.child('offer').child('sdp').val() && data.child('createdAt').val() === newData.child('createdAt').val() && data.child('expiresAt').val() === newData.child('expiresAt').val() && ((auth.uid === $calleeUid && data.child('status').val() === 'ringing' && ((newData.child('status').val() === 'accepted' && !data.child('answer').exists() && newData.child('answer').hasChildren(['type', 'sdp'])) || ((newData.child('status').val() === 'rejected' || newData.child('status').val() === 'expired') && !newData.child('answer').exists() && (newData.child('status').val() === 'rejected' || now >= data.child('expiresAt').val())))) || (auth.uid === data.child('callerUid').val() && ((data.child('status').val() === 'ringing' && !newData.child('answer').exists() && (newData.child('status').val() === 'cancelled' || (newData.child('status').val() === 'expired' && now >= data.child('expiresAt').val()))) || (data.child('status').val() === 'accepted' && newData.child('status').val() === 'ended' && data.child('answer').child('type').val() === newData.child('answer').child('type').val() && data.child('answer').child('sdp').val() === newData.child('answer').child('sdp').val()))))))",
+          ".validate": "newData.hasChildren(['callerUid', 'callerEmail', 'calleeUid', 'calleeEmail', 'roomId', 'offer', 'status', 'createdAt', 'expiresAt']) && newData.getPriority() === null && newData.child('callerUid').isString() && newData.child('callerEmail').isString() && newData.child('calleeUid').isString() && newData.child('calleeEmail').isString() && newData.child('roomId').isString() && newData.child('offer').child('type').val() === 'offer' && newData.child('offer').child('sdp').isString() && newData.child('offer').child('sdp').val().length <= 20000 && (newData.child('status').val() === 'ringing' || newData.child('status').val() === 'accepted' || newData.child('status').val() === 'rejected' || newData.child('status').val() === 'cancelled' || newData.child('status').val() === 'ended' || newData.child('status').val() === 'expired') && newData.child('createdAt').isNumber() && newData.child('expiresAt').isNumber() && (!newData.child('answer').exists() || (newData.child('answer').child('type').val() === 'answer' && newData.child('answer').child('sdp').isString() && newData.child('answer').child('sdp').val().length <= 20000)) && (!newData.child('updatedAt').exists() || newData.child('updatedAt').isNumber())",
+          "callerUid": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128" },
+          "callerEmail": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 254" },
+          "calleeUid": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128" },
+          "calleeEmail": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 254" },
+          "roomId": { ".validate": "newData.isString() && newData.val().length <= 520" },
+          "offer": {
+            "type": { ".validate": "newData.val() === 'offer'" },
+            "sdp": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 20000" },
+            "$other": { ".validate": false }
+          },
+          "answer": {
+            "type": { ".validate": "newData.val() === 'answer'" },
+            "sdp": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 20000" },
+            "$other": { ".validate": false }
+          },
+          "status": { ".validate": "newData.val() === 'ringing' || newData.val() === 'accepted' || newData.val() === 'rejected' || newData.val() === 'cancelled' || newData.val() === 'ended' || newData.val() === 'expired'" },
+          "createdAt": { ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now" },
+          "expiresAt": { ".validate": "newData.isNumber()" },
+          "updatedAt": { ".validate": "newData.isNumber() && newData.val() >= now - 120000 && newData.val() <= now" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+    "callSignals": {
+      "$calleeUid": {
+        "$callId": {
+          ".read": "auth != null && root.child('callInvites').child($calleeUid).child($callId).exists() && root.child('callInvites').child($calleeUid).child($callId).child('status').val() === 'accepted' && (auth.uid === root.child('callInvites').child($calleeUid).child($callId).child('callerUid').val() || auth.uid === $calleeUid)",
+          "$senderUid": {
+            ".write": "auth != null && root.child('callInvites').child($calleeUid).child($callId).exists() && (root.child('callInvites').child($calleeUid).child($callId).child('status').val() === 'rejected' || root.child('callInvites').child($calleeUid).child($callId).child('status').val() === 'cancelled' || root.child('callInvites').child($calleeUid).child($callId).child('status').val() === 'ended' || root.child('callInvites').child($calleeUid).child($callId).child('status').val() === 'expired') && data.exists() && !newData.exists() && ((auth.uid === $senderUid && (root.child('callInvites').child($calleeUid).child($callId).child('callerUid').val() === $senderUid || $calleeUid === $senderUid)) || (auth.uid === $calleeUid && root.child('callInvites').child($calleeUid).child($callId).child('updatedAt').val() < now - 86400000))",
+            "$candidateId": {
+              ".write": "auth != null && auth.uid === $senderUid && !data.exists() && newData.exists() && root.child('callInvites').child($calleeUid).child($callId).child('status').val() === 'accepted' && (root.child('callInvites').child($calleeUid).child($callId).child('callerUid').val() === $senderUid || $calleeUid === $senderUid)",
+              ".validate": "newData.hasChildren(['candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt']) && newData.child('candidate').isString() && newData.child('candidate').val().length > 0 && newData.child('candidate').val().length <= 2048 && newData.child('sdpMid').isString() && newData.child('sdpMid').val().length <= 128 && newData.child('sdpMLineIndex').isNumber() && newData.child('sdpMLineIndex').val() >= 0 && newData.child('createdAt').isNumber() && newData.child('createdAt').val() >= now - 60000 && newData.child('createdAt').val() <= now",
+              "candidate": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2048" },
+              "sdpMid": { ".validate": "newData.isString() && newData.val().length <= 128" },
+              "sdpMLineIndex": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+              "createdAt": { ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      }
     }
   }
 }

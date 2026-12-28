@@ -1,4 +1,6 @@
 import { isValidSocialLink, normalizeSocialLinks, SOCIAL_PLATFORMS } from "../social-links.js";
+import { SOCIAL_LINK_GROUPS } from "../../../social-platforms.mjs";
+import { renderSocialPlatformIconMarkup } from "../social-platform-icons.mjs";
 
 export function mountSocialLinksEditor(container, {
     title,
@@ -30,22 +32,44 @@ export function mountSocialLinksEditor(container, {
     const form = document.createElement("form");
     form.className = "social-links-form";
     const inputs = new Map();
-    for (const platform of SOCIAL_PLATFORMS) {
-        const label = document.createElement("label");
-        label.className = "admin-field";
-        const labelText = document.createElement("span");
-        labelText.textContent = platform.label;
-        const input = document.createElement("input");
-        input.type = "url";
-        input.inputMode = "url";
-        input.autocomplete = "url";
-        input.maxLength = 300;
-        input.placeholder = platform.example;
-        input.value = initialLinks[platform.key] || "";
-        input.setAttribute("data-social-platform", platform.key);
-        label.append(labelText, input);
-        form.append(label);
-        inputs.set(platform.key, input);
+    for (const group of SOCIAL_LINK_GROUPS) {
+        const platforms = SOCIAL_PLATFORMS.filter(platform => platform.group === group.key);
+        if (!platforms.length) continue;
+
+        const disclosure = document.createElement("details");
+        disclosure.className = "social-links-group";
+        disclosure.open = group.key === "community" || platforms.some(platform => initialLinks[platform.key]);
+        const summary = document.createElement("summary");
+        summary.textContent = group.label;
+        const fields = document.createElement("div");
+        fields.className = "social-links-group-fields";
+
+        for (const platform of platforms) {
+            const label = document.createElement("label");
+            label.className = "admin-field social-link-field";
+            const labelText = document.createElement("span");
+            const icon = document.createElement("span");
+            icon.className = "social-link-icon";
+            icon.setAttribute("aria-hidden", "true");
+            icon.innerHTML = renderSocialPlatformIconMarkup(platform.key);
+            const name = document.createElement("span");
+            name.textContent = platform.label;
+            labelText.append(icon, name);
+            const input = document.createElement("input");
+            input.type = "url";
+            input.inputMode = "url";
+            input.autocomplete = "url";
+            input.maxLength = 300;
+            input.placeholder = platform.example;
+            input.value = initialLinks[platform.key] || "";
+            input.setAttribute("data-social-platform", platform.key);
+            label.append(labelText, input);
+            fields.append(label);
+            inputs.set(platform.key, input);
+        }
+
+        disclosure.append(summary, fields);
+        form.append(disclosure);
     }
 
     const actions = document.createElement("div");

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import 'fake-indexeddb/auto';
+import { enqueuePendingMutation, removePendingMutation } from '../offline-data-cache.mjs';
 import { createMediaLifecycleService } from '../src/shared/media/media-lifecycle-service.js';
 import { findPrivateMediaReferences, getRemovedMediaReferences } from '../src/shared/media/media-reference-manager.js';
 
@@ -94,6 +96,48 @@ test('failed network deletion is persisted per user and retried after reconnect'
         await service.flushPendingDeletions();
         assert.equal(values.get('huettenportal:media-deletion:owner-2'), '[]');
         assert.equal(attempts, 2);
+    } finally {
+        if (originalLocalStorage === undefined) delete globalThis.localStorage;
+        else Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: originalLocalStorage });
+    }
+});
+
+test('deferred orphan cleanup waits for the matching queued database operation to commit', async () => {
+    const originalLocalStorage = globalThis.localStorage;
+    const values = new Map();
+    const uid = `media-owner-${crypto.randomUUID()}`;
+    const requestId = crypto.randomUUID();
+    const calls = [];
+    Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: {
+            getItem: key => values.get(key) || null,
+            setItem: (key, value) => values.set(key, value)
+        }
+    });
+    await enqueuePendingMutation(uid, {
+        action: 'write', requestId,
+        write: { path: `chats/global/messages/message-${requestId}`, type: 'delete' }
+    });
+    const service = createMediaLifecycleService({
+        getCurrentUser: () => ({ uid, getIdToken: async () => 'token' }),
+        fetchImpl: async (url, options) => {
+            calls.push([url, options]);
+            return new Response(JSON.stringify({ deleted: false, retained: true }), { status: 200 });
+        },
+        cacheManager: { invalidate: async () => {} }
+    });
+    try {
+        await service.deferOrphanCleanup(uid, requestId, [newUrl]);
+        await service.flushDeferredOrphanCleanups(requestId);
+        assert.equal(calls.length, 0);
+        assert.equal(JSON.parse(values.get(`huettenportal:media-deletion-after-write:${uid}`)).length, 1);
+
+        await removePendingMutation(uid, requestId);
+        await service.flushDeferredOrphanCleanups(requestId);
+        assert.equal(calls.length, 1);
+        assert.match(calls[0][0], /media\/chat\/123e4567-e89b-12d3-a456-426614174001\?scope=orphan$/);
+        assert.deepEqual(JSON.parse(values.get(`huettenportal:media-deletion-after-write:${uid}`)), []);
     } finally {
         if (originalLocalStorage === undefined) delete globalThis.localStorage;
         else Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: originalLocalStorage });

@@ -5,7 +5,7 @@ import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import test from "node:test";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
 import { createTestRateLimitStore, TEST_RATE_LIMIT_HASH_SECRET } from "../rate-limit-test-helper.js";
 
 const FIREBASE_PROJECT_ID = "media-storage-test";
@@ -664,6 +664,54 @@ test("chat attachments use Backblaze B2 and are downloaded only through a signed
     });
 });
 
+test("voice messages use private audio storage and signed inline playback", async () => {
+    const documents = new Map();
+    const { env, objects, metadata } = makeEnvironment({ documents });
+    const token = await tokenFor("member-1");
+    const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02]);
+
+    await withFetch(async () => { throw new Error("Unexpected outbound request"); }, async () => {
+        const upload = await worker.fetch(new Request("https://worker.example/media-upload", {
+            method: "POST",
+            headers: authHeaders(token, {
+                "Content-Type": "audio/webm;codecs=opus",
+                "X-Media-Purpose": "chat",
+                "X-Media-Name": encodeURIComponent("sprachnachricht.weba"),
+                "X-Media-Length": String(bytes.byteLength)
+            }),
+            body: bytes
+        }), env);
+        assert.equal(upload.status, 200, await upload.clone().text());
+        const uploaded = await upload.json();
+        const legacyPath = new URL(uploaded.url).pathname;
+        assert.equal(uploaded.mediaType, "audio/webm");
+        assert.equal(metadata.get(legacyPath).mimeType, "audio/webm");
+        assert.equal(objects.b2.size, 1);
+
+        const contextPath = "chats/global/messages/voice-message-1";
+        documents.set(contextPath, { data: {
+            senderUid: "member-1",
+            mediaUrl: uploaded.url,
+            mediaName: uploaded.name,
+            mediaType: uploaded.mediaType,
+            messageType: "voice",
+            voiceDurationSeconds: 8
+        } });
+        const signedResponse = await worker.fetch(new Request("https://worker.example/media-url", {
+            method: "POST",
+            headers: authHeaders(token, { "Content-Type": "application/json" }),
+            body: JSON.stringify({ path: legacyPath, contextPath })
+        }), env);
+        assert.equal(signedResponse.status, 200);
+        const signed = await signedResponse.json();
+        const download = await worker.fetch(new Request(signed.url), env);
+        assert.equal(download.status, 200);
+        assert.equal(download.headers.get("Content-Type"), "audio/webm");
+        assert.match(download.headers.get("Content-Disposition"), /^inline; filename\*=UTF-8''sprachnachricht\.weba$/);
+        assert.deepEqual(new Uint8Array(await download.arrayBuffer()), bytes);
+    });
+});
+
 test("chat images require a readable message context on each Worker download", async () => {
     const documents = new Map();
     const { env, objects, portalReads } = makeEnvironment({ documents });
@@ -727,6 +775,18 @@ test("media uploads fail closed for missing authentication, bad types, size limi
             body: new Uint8Array([1])
         }), env);
         assert.equal(oversizedVideo.status, 413);
+
+        const oversizedAudio = await worker.fetch(new Request("https://worker.example/media-upload", {
+            method: "POST",
+            headers: authHeaders(token, {
+                "Content-Type": "audio/webm",
+                "X-Media-Purpose": "chat",
+                "X-Media-Name": "voice.weba",
+                "X-Media-Length": String(10 * 1024 * 1024 + 1)
+            }),
+            body: new Uint8Array([1])
+        }), env);
+        assert.equal(oversizedAudio.status, 413);
 
         const deniedBlogUpload = await worker.fetch(new Request("https://worker.example/upload", {
             method: "POST",
@@ -1208,27 +1268,62 @@ test("content reports resolve trusted Blog data, honor admin email preferences, 
         ["blogs/post-1", {
             path: "blogs/post-1",
             data: { title: "Portal-Beitrag", author: "Mitglied", content: "Der echte Beitragstext", createdAt: "2026-12-01T10:00:00.000Z" }
+        }],
+        ["blogs/post-2", {
+            path: "blogs/post-2",
+            data: { title: "Zweiter Beitrag", author: "Mitglied", content: "Zweiter Inhalt", createdAt: "2026-12-02T10:00:00.000Z" }
         }]
     ]);
+    const { privateKey: servicePrivateKey } = await generateKeyPair("RS256");
     const { env, contentReports, contentReportAudits } = makeEnvironment({
         adminUids: ["admin-on", "admin-off"],
         adminProfiles: {
-            "admin-on": { email: "reports@example.test", name: "Admin aktiv", notificationPreferences: { emailEnabled: true, contentReports: true } },
+            "admin-on": {
+                email: "reports@example.test",
+                name: "Admin aktiv",
+                notificationPreferences: { emailEnabled: true, contentReports: true },
+                pushPreferences: { pushEnabled: true, contentReports: true },
+                pushDevices: {
+                    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+                        token: "admin-device-token",
+                        permissionState: "granted",
+                        enabled: true,
+                        registered: true
+                    }
+                }
+            },
             "admin-off": { email: "muted@example.test", name: "Admin stumm", notificationPreferences: { emailEnabled: true, contentReports: false } }
         },
         documents
     });
     env.GITHUB_TOKEN = "isolated-test-token";
+    env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+        client_email: "worker@example.test",
+        private_key: await exportPKCS8(servicePrivateKey)
+    });
     const memberToken = await tokenFor("member-1");
     const strangerToken = await tokenFor("stranger");
     const adminToken = await tokenFor("admin-on");
     const archivedEmails = [];
+    const pushMessages = [];
+    let failEmailArchive = false;
 
     await withFetch(async (url, options = {}) => {
+        if (url === "https://oauth2.googleapis.com/token") {
+            return new Response(JSON.stringify({ access_token: "google-access-token" }), { status: 200 });
+        }
+        if (url.startsWith(`https://fcm.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/messages:send`)) {
+            pushMessages.push(JSON.parse(options.body).message);
+            return new Response(JSON.stringify({ name: "projects/media-storage-test/messages/test-message" }), { status: 200 });
+        }
         if (url.endsWith("/actions/variables/EMAIL_ENABLED")) {
             return new Response(JSON.stringify({ value: "true" }), { status: 200 });
         }
         if (url.includes("/contents/issues/") && options.method === "PUT") {
+            if (failEmailArchive) {
+                failEmailArchive = false;
+                return new Response("archive unavailable", { status: 503 });
+            }
             archivedEmails.push(JSON.parse(options.body));
             return new Response(JSON.stringify({ content: { path: "issues/report.md" } }), { status: 201 });
         }
@@ -1255,6 +1350,9 @@ test("content reports resolve trusted Blog data, honor admin email preferences, 
         assert.match(emailArchive, /reports@example\.test/);
         assert.doesNotMatch(emailArchive, /muted@example\.test/);
         assert.match(emailArchive, /notification_type: contentReports/);
+        assert.equal(pushMessages.length, 1);
+        assert.equal(pushMessages[0].notification.body, "Ein Inhalt wurde zur Prüfung gemeldet. Öffne den Bereich Meldungen.");
+        assert.doesNotMatch(JSON.stringify(pushMessages[0]), /Bitte prüfen|Der echte Beitragstext/);
 
         const denied = await worker.fetch(new Request("https://worker.example/admin/content-reports", {
             headers: authHeaders(strangerToken)
@@ -1295,6 +1393,17 @@ test("content reports resolve trusted Blog data, honor admin email preferences, 
         assert.equal(removed.status, 200);
         assert.equal(contentReports.has(stored.id), false);
         assert.ok(contentReportAudits.some(entry => entry.action === "report_deleted" && entry.reportId === stored.id));
+
+        failEmailArchive = true;
+        const secondSubmission = await worker.fetch(new Request("https://worker.example/content-reports", {
+            method: "POST",
+            headers: authHeaders(memberToken, { "Content-Type": "application/json" }),
+            body: JSON.stringify({ targetType: "blog_post", targetId: "post-2", reason: "Zweite Prüfung" })
+        }), env);
+        assert.equal(secondSubmission.status, 201, await secondSubmission.clone().text());
+        assert.equal((await secondSubmission.json()).notificationQueued, true);
+        assert.equal(archivedEmails.length, 1);
+        assert.equal(pushMessages.length, 2);
     });
 });
 

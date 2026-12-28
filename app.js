@@ -5,13 +5,13 @@ import {
     signInWithEmailAndPassword,
     createUserWithEmailAndPassword,
     signOut, onAuthStateChanged, updateEmail, GoogleAuthProvider, GithubAuthProvider,
-    signInWithPopup, signInWithCredential, signInWithRedirect, getRedirectResult,
-    linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail,
+    signInWithPopup, signInWithCredential, signInWithCustomToken, signInWithRedirect, getRedirectResult,
+    linkWithPopup, linkWithCredential, fetchSignInMethodsForEmail, getAdditionalUserInfo,
     sendPasswordResetEmail, sendEmailVerification, verifyBeforeUpdateEmail,
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "firebase/auth";
-import { ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
+import { ref, set, update, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
 import { getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
 import { auth, db, firebaseApp as app, getPortalMessaging, realtimeDb } from "./src/core/firebase.js";
 import { clearState, updateState } from "./src/core/app-state.js";
@@ -36,13 +36,13 @@ import { getRestoredChatRoomId } from './src/tabs/chat/chat-history.js';
 import { reauthenticateWithMfaChallenge } from './mfa-reauthentication.mjs';
 import { escapeHtml, renderMarkdownToHtml } from './src/shared/utilities/markdown-renderer.js';
 import { checkForNativeAppUpdate, LATEST_APK_DOWNLOAD_URL } from './app-updates.mjs';
-import { clearOfflineUserCache, getPendingMutationCount } from './offline-data-cache.mjs';
+import { clearOfflineUserCache, getPendingMutationCount, retryPendingMutations } from './offline-data-cache.mjs';
 import { initializeOfflineStatus } from './offline-status.mjs';
 import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
-    runTransaction, syncPendingWrites, refreshCachedReads
+    runTransaction, syncPendingWrites, refreshCachedReads, refreshActiveSnapshots
 } from "./neon-firestore.mjs";
 import { dispatchNotifications } from "./notifications.js";
 import { syncCalendarEventRequest } from "./calendar-sync-queue.mjs";
@@ -52,8 +52,8 @@ import {
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
     isNativePushDisabledForBuild,
-    mergePushTokenForUser,
     registerNativePushNotifications,
+    getNativeGithubAuthPlugin,
     removePushToken,
     syncNativeAppIcon,
     shouldRegisterNativePushForUser,
@@ -86,12 +86,146 @@ import { initializeCustomSelectMenus } from './src/core/custom-select-menus.js';
 import { createPortalPresenceService } from './src/core/presence-service.js';
 import { createMemberAccessService } from './src/admin/member-access.js';
 import { registerEmailAuthAccount } from './src/core/email-registration.js';
+import { sendRegistrationRequest } from './src/core/registration-requests.js';
+import {
+    downloadGitHubAvatarFile,
+    fetchGitHubProfileAvatar,
+    getGitHubUsername
+} from './src/shared/social-profile-images.mjs';
+import { initializeSocialLinkAvatars } from './src/shared/components/social-link-avatar.mjs';
+import { renderSocialLinksMarkup } from './src/shared/social-links.js';
+import {
+    createPushDeviceRecord,
+    getCurrentPushDeviceStatus,
+    getPushOptInPromptAction,
+    getOrCreatePushInstallationId
+} from './src/core/push-devices.mjs';
 import {
     getNativeProviderConfigurationMessage,
     signInWithPlatformProvider
 } from './src/core/native-provider-auth.mjs';
+import { completeNativeGithubAuth, completeNativeGithubReauthentication } from './src/core/native-github-auth.mjs';
+import { clearTotpQrCode, renderTotpQrCode } from './src/core/totp-qr.mjs';
+import { createWebRtcCallService } from './src/tabs/chat/services/webrtc-call-service.mjs';
 
 initializeCustomSelectMenus();
+const ACTIVE_PORTAL_CALL_PHASES = new Set(['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting']);
+let applicationCallService = null;
+let applicationCallUid = '';
+let applicationIncomingCalls = [];
+let applicationCallState = { phase: 'idle' };
+
+function renderApplicationCallOverlay() {
+    const overlay = document.getElementById('portal-call-overlay');
+    const incomingPanel = document.getElementById('portal-incoming-call');
+    const activePanel = document.getElementById('portal-active-call');
+    const incoming = applicationIncomingCalls[0];
+    const active = ACTIVE_PORTAL_CALL_PHASES.has(applicationCallState.phase);
+    const showCallState = active || (applicationCallState.phase === 'error' && applicationCallState.message);
+    const inChat = currentAppTab === 'chat';
+    const showIncoming = Boolean(incoming && !active && !inChat);
+    const showActive = Boolean(showCallState && !inChat);
+    incomingPanel?.classList.toggle('hidden', !showIncoming);
+    activePanel?.classList.toggle('hidden', !showActive);
+    overlay?.classList.toggle('hidden', !showIncoming && !showActive);
+    if (showIncoming && incoming) {
+        const title = document.getElementById('portal-incoming-call-title');
+        const subtitle = document.getElementById('portal-incoming-call-subtitle');
+        if (title) title.textContent = `${incoming.data.callerEmail || 'Ein Mitglied'} ruft an`;
+        if (subtitle) subtitle.textContent = /(?:^|\r?\n)m=video\s/i.test(String(incoming.data.offer?.sdp || ''))
+            ? 'Privater Videoanruf'
+            : 'Privater Sprachanruf';
+    }
+    const status = document.getElementById('portal-call-status');
+    if (status) status.textContent = applicationCallState.message || (applicationCallState.phase === 'connected' ? 'Verbunden' : '');
+    const isVideo = showActive && applicationCallState.isVideo === true;
+    const callTitle = document.getElementById('portal-call-title');
+    if (callTitle) callTitle.textContent = `${isVideo ? 'Videoanruf' : 'Sprachanruf'}${applicationCallState.phase === 'connected' ? ' verbunden' : ''}`;
+    const audio = document.getElementById('portal-call-remote-audio');
+    const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
+    const remoteVideo = document.getElementById('portal-call-remote-video');
+    const localVideo = document.getElementById('portal-call-local-video');
+    audio?.classList.toggle('hidden', isVideo);
+    videoWrap?.classList.toggle('hidden', !isVideo);
+    remoteVideo?.classList.toggle('hidden', !isVideo);
+    localVideo?.classList.toggle('hidden', !isVideo);
+    const mediaElements = [
+        [audio, isVideo ? null : showActive ? applicationCallState.remoteStream || null : null],
+        [remoteVideo, isVideo ? applicationCallState.remoteStream || null : null],
+        [localVideo, isVideo ? applicationCallState.localStream || null : null]
+    ];
+    for (const [element, stream] of mediaElements) {
+        if (!element || element.srcObject === stream) continue;
+        element.pause();
+        element.srcObject = stream;
+        if (stream) void element.play().catch(() => {
+            const callStatus = document.getElementById('portal-call-status');
+            if (callStatus) callStatus.textContent = isVideo
+                ? 'Tippe auf das Videobild, um die Wiedergabe zu starten.'
+                : 'Tippe auf Wiedergabe, um den Anrufton zu hören.';
+        });
+    }
+    window.dispatchEvent(new CustomEvent('portal:call-state', { detail: applicationCallState }));
+    window.dispatchEvent(new CustomEvent('portal:incoming-calls', { detail: applicationIncomingCalls }));
+}
+
+function getApplicationCallService() {
+    if (!applicationCallService) {
+        applicationCallService = createWebRtcCallService({
+            auth,
+            realtimeDb,
+            realtime: {
+                ref,
+                set,
+                update,
+                remove,
+                onValue,
+                push,
+                serverTimestamp: realtimeServerTimestamp
+            },
+            onIncomingCalls: incomingCalls => {
+                applicationIncomingCalls = incomingCalls;
+                renderApplicationCallOverlay();
+            },
+            onStateChange: callState => {
+                applicationCallState = callState;
+                renderApplicationCallOverlay();
+            }
+        });
+    }
+    return applicationCallService;
+}
+
+document.getElementById('portal-call-accept-btn')?.addEventListener('click', async () => {
+    const incoming = applicationIncomingCalls[0];
+    if (!incoming || !applicationCallService) return;
+    try {
+        await applicationCallService.acceptCall(incoming);
+        applicationIncomingCalls = [];
+        renderApplicationCallOverlay();
+    } catch (error) {
+        applicationCallState = { phase: 'error', message: error.message || 'Anruf konnte nicht angenommen werden.' };
+        renderApplicationCallOverlay();
+    }
+});
+
+document.getElementById('portal-call-decline-btn')?.addEventListener('click', async () => {
+    const incoming = applicationIncomingCalls[0];
+    if (!incoming || !applicationCallService) return;
+    try {
+        await applicationCallService.declineCall(incoming);
+        applicationIncomingCalls = [];
+        renderApplicationCallOverlay();
+    } catch (error) {
+        applicationCallState = { phase: 'error', message: error.message || 'Anruf konnte nicht abgelehnt werden.' };
+        renderApplicationCallOverlay();
+    }
+});
+
+document.getElementById('portal-call-hangup-btn')?.addEventListener('click', () => {
+    void applicationCallService?.hangup();
+});
+
 const portalPresence = createPortalPresenceService({
     auth,
     realtimeDb,
@@ -107,39 +241,108 @@ const portalPresence = createPortalPresenceService({
 let portalMemberAccessFormBound = false;
 
 function initializePortalMemberAccess() {
-    const form = document.getElementById('portal-member-access-form');
-    if (!form || portalMemberAccessFormBound) return;
+    const requestList = document.getElementById('portal-registration-requests');
+    const refreshButton = document.getElementById('portal-member-access-refresh');
+    if (!requestList || portalMemberAccessFormBound) return;
     portalMemberAccessFormBound = true;
     const service = createMemberAccessService({
-        db,
-        firestore: { doc, runTransaction },
-        getProfile: () => currentUserData
+        getProfile: () => currentUserData,
+        getCurrentUser: () => auth.currentUser,
+        workerBaseUrl: IMAGE_WORKER_BASE_URL
     });
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
+
+    const renderRequests = async () => {
         const status = document.getElementById('portal-member-access-status');
-        const submit = form.querySelector('button[type="submit"]');
-        const fields = new FormData(form);
+        requestList.replaceChildren();
         if (currentUserData?.role !== 'admin') {
-            if (status) status.textContent = 'Nur Administratoren können Portalzugänge freischalten.';
+            if (status) status.textContent = 'Nur Administratoren dürfen Registrierungen verwalten.';
             return;
         }
-        if (submit) submit.disabled = true;
-        if (status) status.textContent = 'Portalzugang wird geprüft …';
+        if (status) status.textContent = 'Registrierungsanfragen werden geladen …';
         try {
-            const member = await service.approveMember({
-                uid: fields.get('uid'),
-                name: fields.get('name'),
-                email: fields.get('email')
-            });
-            form.reset();
-            if (status) status.textContent = `${member.name} wurde als Mitglied freigeschaltet. Das Firebase-Konto kann sich jetzt anmelden.`;
+            const requests = await service.listRegistrationRequests();
+            const actionable = requests.filter(request => request.status === 'pending' ||
+                (['approved', 'rejected'].includes(request.status) && ['failed', 'pending'].includes(request.notificationEmailStatus)));
+            if (!actionable.length) {
+                const empty = document.createElement('p');
+                empty.className = 'settings-hint';
+                empty.textContent = 'Keine offenen Registrierungsanfragen oder fehlgeschlagenen Entscheidungs-E-Mails.';
+                requestList.append(empty);
+            }
+            for (const request of actionable) {
+                const card = document.createElement('article');
+                card.className = 'registration-request-card';
+                const details = document.createElement('div');
+                details.className = 'registration-request-details';
+                const name = document.createElement('strong');
+                name.textContent = request.name || 'Name nicht angegeben';
+                const email = document.createElement('span');
+                email.textContent = request.email || 'E-Mail nicht angegeben';
+                const date = document.createElement('span');
+                const parsedDate = new Date(request.submittedAt);
+                date.textContent = `Registriert: ${Number.isNaN(parsedDate.getTime()) ? 'unbekannt' : parsedDate.toLocaleString('de-DE')}`;
+                const verification = document.createElement('span');
+                verification.textContent = request.emailVerified ? 'E-Mail bestätigt' : 'E-Mail noch nicht bestätigt';
+                details.append(name, email, date, verification);
+                const actions = document.createElement('div');
+                actions.className = 'registration-request-actions';
+                if (request.status === 'pending') {
+                    const accept = document.createElement('button');
+                    accept.type = 'button';
+                    accept.className = 'small-btn';
+                    accept.textContent = 'Akzeptieren';
+                    accept.addEventListener('click', () => decideRegistration(request, 'approve', accept, reject));
+                    const reject = document.createElement('button');
+                    reject.type = 'button';
+                    reject.className = 'small-btn btn-secondary';
+                    reject.textContent = 'Ablehnen';
+                    reject.addEventListener('click', () => decideRegistration(request, 'reject', accept, reject));
+                    actions.append(accept, reject);
+                } else {
+                    const failed = document.createElement('span');
+                    failed.className = 'registration-request-email-error';
+                    failed.textContent = request.notificationEmailStatus === 'failed'
+                        ? `Entscheidung gespeichert, E-Mail fehlgeschlagen: ${request.notificationEmailError || 'Versand nicht bestätigt.'}`
+                        : 'Entscheidung gespeichert, E-Mail-Versandstatus noch nicht bestätigt.';
+                    const retry = document.createElement('button');
+                    retry.type = 'button';
+                    retry.className = 'small-btn btn-secondary';
+                    retry.textContent = 'E-Mail erneut senden';
+                    retry.addEventListener('click', () => decideRegistration(request, 'retryEmail', retry));
+                    actions.append(failed, retry);
+                }
+                card.append(details, actions);
+                requestList.append(card);
+            }
+            if (status) status.textContent = `Registrierungsanfragen: ${requests.filter(request => request.status === 'pending').length} offen.`;
         } catch (error) {
-            if (status) status.textContent = error.message || 'Portalzugang konnte nicht freigeschaltet werden.';
-        } finally {
-            if (submit) submit.disabled = false;
+            if (status) status.textContent = error.message || 'Registrierungsanfragen konnten nicht geladen werden.';
         }
-    });
+    };
+
+    const decideRegistration = async (request, action, ...buttons) => {
+        const status = document.getElementById('portal-member-access-status');
+        if (currentUserData?.role !== 'admin') {
+            if (status) status.textContent = 'Nur Administratoren dürfen Registrierungen verwalten.';
+            return;
+        }
+        if (action === 'reject' && !await showAppConfirmDialog(`Die Registrierung von ${request.name || request.email} ablehnen?`)) return;
+        buttons.forEach(button => { if (button) button.disabled = true; });
+        if (status) status.textContent = action === 'approve' ? 'Freigabe wird gespeichert …' : action === 'reject' ? 'Ablehnung wird gespeichert …' : 'E-Mail wird erneut eingereiht …';
+        try {
+            const result = await service.decideRegistrationRequest(request.id, action);
+            if (status) status.textContent = result.emailQueued
+                ? (action === 'approve' ? 'Benutzer akzeptiert; die E-Mail wurde in den Versand eingereiht.' : action === 'reject' ? 'Benutzer abgelehnt; die E-Mail wurde in den Versand eingereiht.' : 'Entscheidungs-E-Mail erneut eingereiht.')
+                : `${result.status === 'approved' ? 'Freigabe' : 'Entscheidung'} gespeichert, aber die E-Mail konnte nicht eingereiht werden. ${result.emailError || ''}`;
+            await renderRequests();
+        } catch (error) {
+            if (status) status.textContent = error.message || 'Entscheidung konnte nicht gespeichert werden.';
+            buttons.forEach(button => { if (button) button.disabled = false; });
+        }
+    };
+
+    refreshButton?.addEventListener('click', renderRequests);
+    void renderRequests();
 }
 
 function showAppConfirmDialog(message) {
@@ -192,7 +395,14 @@ function showAppConfirmDialog(message) {
     });
 }
 
-initializeOfflineStatus();
+initializeOfflineStatus({
+    onRetryPendingWrites: async uid => {
+        if (!uid || auth.currentUser?.uid !== uid) throw new Error('Das angemeldete Konto stimmt nicht mit den wartenden Änderungen überein.');
+        await retryPendingMutations(uid);
+        if (auth.currentUser?.uid !== uid) throw new Error('Das Konto wurde vor dem erneuten Versuch gewechselt.');
+        await syncPendingWrites(db);
+    }
+});
 void checkForNativeAppUpdate({
     installedVersion: __HUETTENPORTAL_APP_VERSION__,
     confirmUpdate: showAppConfirmDialog
@@ -346,9 +556,11 @@ let portalTourIndex = 0;
 let portalTourRenderSequence = 0;
 let portalTourHighlightedElement = null;
 const HOME_INVITATION_RESPONSE_CACHE_MS = 60000;
+const HOME_UNREAD_REFRESH_INTERVAL_MS = 60_000;
 const homeUnreadCounts = new Map();
 const homeUnreadErrors = new Map();
 let homeUnreadHasLoaded = false;
+let homeUnreadRefreshTimer = null;
 let chatUnreadServicePromise = null;
 let chatWarmupServicePromise = null;
 const homeInvitationResponsesCache = new Map();
@@ -374,11 +586,13 @@ const DEFAULT_PUSH_PREFERENCES = {
     calendarEvents: true,
     blog: true,
     chat: true,
+    calls: true,
     invitations: true,
     taskAssignments: true,
     eventSummary: true,
     achievementAwards: true,
-    eventRequests: true
+    eventRequests: true,
+    contentReports: true
 };
 const FCM_VAPID_KEY = window.FCM_VAPID_KEY || '';
 let loadedPushVapidKey = '';
@@ -387,6 +601,8 @@ let foregroundPushInitialized = false;
 let nativePushRegistrationPromise = null;
 let nativePushRegistrationUid = null;
 let nativeFcmToken = '';
+let activeWebFcmToken = '';
+const nativePushTokenWaiters = new Set();
 let nativePushSigningOutUid = null;
 
 function getEffectiveVapidKey() {
@@ -831,6 +1047,12 @@ function renderPrivateMediaAttachment(url, name, type, className = '', contextPa
     if (String(type || '').startsWith('video/')) {
         return `<video${classAttribute} ${mediaSourceAttribute(url, contextPath)} controls playsinline preload="none" aria-label="${safeName}"></video>`;
     }
+    if (String(type || '').startsWith('audio/')) {
+        return `<audio${classAttribute} ${mediaSourceAttribute(url, contextPath)} controls preload="none" aria-label="${safeName}"></audio>`;
+    }
+    if (String(type || '').startsWith('image/')) {
+        return `<img${classAttribute} ${mediaSourceAttribute(url, contextPath)} alt="${safeName}" loading="lazy">`;
+    }
     return `<a${classAttribute} data-private-media-link="${escapeHtml(url)}"${contextAttribute} href="#" aria-disabled="true" rel="noopener">${safeName}</a>`;
 }
 
@@ -1255,7 +1477,11 @@ document.getElementById('resend-verification-btn')?.addEventListener('click', as
 });
 
 getRedirectResult(auth).then(async (result) => {
-    if (result && result.user) await ensureUserDocument(result.user);
+    if (result && result.user) {
+        if (getAdditionalUserInfo(result)?.isNewUser) setPushOptInChoice(result.user.uid, 'pending');
+        await ensureUserDocument(result.user);
+        void showPushOptInPromptIfNeeded(result.user.uid);
+    }
 }).catch((error) => {
     if (handleMfaSignInRequired(error)) return;
     const authMessage = document.getElementById('auth-message');
@@ -1263,6 +1489,8 @@ getRedirectResult(auth).then(async (result) => {
 });
 
 async function stopAllListeners() {
+    if (homeUnreadRefreshTimer) clearInterval(homeUnreadRefreshTimer);
+    homeUnreadRefreshTimer = null;
     activeUnsubscribes.forEach(unsub => {
         if (typeof unsub === 'function') unsub();
     });
@@ -1605,6 +1833,8 @@ const authForm = document.getElementById('auth-form');
 const authTitle = document.getElementById('auth-title');
 const authEmail = document.getElementById('auth-email');
 const authPassword = document.getElementById('auth-password');
+const authDisplayName = document.getElementById('auth-display-name');
+const authDisplayNameGroup = document.getElementById('auth-display-name-group');
 const authPasswordConfirm = document.getElementById('auth-password-confirm');
 const authPasswordConfirmGroup = document.getElementById('auth-password-confirm-group');
 const authSubmitBtn = document.getElementById('auth-submit-btn');
@@ -4143,6 +4373,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
         }
     }
     currentAppTab = tabName;
+    renderApplicationCallOverlay();
     switchTab(target[0], target[1]);
     if (tabName === 'home') renderHomeOverview();
     if (['invite', 'chat', 'members', 'leaderboard'].includes(tabName)) {
@@ -4254,6 +4485,7 @@ function getChatFeatureDependencies(context = {}) {
         auth,
         db,
         realtimeDb,
+        callService: getApplicationCallService(),
         presenceService: portalPresence,
         firestore: {
             addDoc,
@@ -4276,6 +4508,8 @@ function getChatFeatureDependencies(context = {}) {
             onValue,
             ref,
             remove,
+            update,
+            push,
             serverTimestamp: realtimeServerTimestamp,
             set
         },
@@ -4724,6 +4958,8 @@ function setEmailAuthMode(mode, { preserveMessage = false } = {}) {
     authTitle.textContent = registering ? 'Konto erstellen' : 'Anmelden';
     authSubmitBtn.textContent = registering ? 'Konto erstellen' : 'Anmelden';
     authRegisterBtn.textContent = registering ? 'Zur Anmeldung zurück' : 'Noch kein Konto? E-Mail registrieren';
+    authDisplayNameGroup?.classList.toggle('hidden', !registering);
+    if (authDisplayName) authDisplayName.required = registering;
     authPasswordConfirmGroup.classList.toggle('hidden', !registering);
     authPasswordConfirm.required = registering;
     authPasswordConfirm.value = '';
@@ -4736,7 +4972,7 @@ function setEmailAuthMode(mode, { preserveMessage = false } = {}) {
 
 authRegisterBtn?.addEventListener('click', () => {
     setEmailAuthMode(emailAuthMode === 'register' ? 'login' : 'register');
-    if (emailAuthMode === 'register') authPasswordConfirm.focus();
+    if (emailAuthMode === 'register') authDisplayName?.focus();
 });
 
 authForm?.addEventListener('submit', async event => {
@@ -4752,6 +4988,12 @@ authForm?.addEventListener('submit', async event => {
     }
 
     if (emailAuthMode === 'register') {
+        const displayName = authDisplayName?.value.trim() || '';
+        if (displayName.length < 1 || displayName.length > 120 || /[\u0000-\u001f]/.test(displayName)) {
+            authMessage.textContent = 'Bitte gib einen gültigen Namen mit höchstens 120 Zeichen ein.';
+            authDisplayName?.focus();
+            return;
+        }
         if (!authEmail.checkValidity()) {
             authMessage.textContent = 'Bitte gib eine gültige E-Mail-Adresse ein.';
             authEmail.focus();
@@ -4776,10 +5018,17 @@ authForm?.addEventListener('submit', async event => {
                 auth,
                 email,
                 password,
+                displayName,
                 createUser: createUserWithEmailAndPassword,
                 sendVerification: sendEmailVerification,
+                submitRequest: (user, name) => sendRegistrationRequest({
+                    user,
+                    workerBaseUrl: IMAGE_WORKER_BASE_URL,
+                    payload: { action: 'submit', name }
+                }),
                 signOut
             });
+            if (result?.credential?.user?.uid) setPushOptInChoice(result.credential.user.uid, 'pending');
             let signOutError = result.signOutError;
             if (signOutError) {
                 try {
@@ -4789,14 +5038,16 @@ authForm?.addEventListener('submit', async event => {
                     signOutError = error;
                 }
             }
-            authMessage.style.color = signOutError ? 'var(--danger)' : 'var(--success)';
+            const requestFailed = !result.requestSubmitted;
+            authMessage.style.color = signOutError || requestFailed ? 'var(--danger)' : 'var(--success)';
             authMessage.textContent = signOutError
                 ? 'Das Firebase-Konto wurde angelegt, aber die Sitzung konnte nicht beendet werden. Bitte lade die Seite neu; Portalzugriff besteht weiterhin erst nach Adminfreigabe.'
-                : `Firebase-Konto erstellt.${result.verificationSent ? ' Eine Bestätigungsmail wurde versendet.' : ' Die Bestätigungsmail konnte nicht versendet werden; bitte wende dich an den Support.'} Der Portalzugang wird erst nach Adminfreigabe aktiviert.`;
+                : `Firebase-Konto erstellt.${result.verificationSent ? ' Eine Bestätigungsmail wurde versendet.' : ' Die Bestätigungsmail konnte nicht versendet werden; bitte wende dich an den Support.'} ${result.requestSubmitted ? 'Deine Freigabeanfrage wurde an die Administratoren gesendet.' : 'Die Freigabeanfrage konnte noch nicht übermittelt werden. Melde dich später erneut an, damit sie erneut gesendet wird.'}`;
             authPassword.value = '';
             authPasswordConfirm.value = '';
             setEmailAuthMode('login', { preserveMessage: true });
             if (result.verificationError) console.warn('E-Mail-Bestätigung konnte nicht versendet werden:', result.verificationError);
+            if (result.requestError) console.error('Registrierungsanfrage konnte nicht gespeichert werden:', result.requestError);
             if (signOutError) console.error('Sitzung nach E-Mail-Registrierung konnte nicht beendet werden:', signOutError);
         } catch (error) {
             const registrationErrors = {
@@ -4823,7 +5074,7 @@ authForm?.addEventListener('submit', async event => {
     } catch (error) {
         if (handleMfaSignInRequired(error)) return;
         if (isPortalMembershipError(error)) {
-            authMessage.innerText = 'Dieses Konto ist nicht für das HüttenPortal freigeschaltet. Bitte wende dich an einen Administrator.';
+            authMessage.innerText = 'Dieses Konto ist noch nicht freigeschaltet. Deine Registrierungsanfrage wird automatisch an die Administratoren übermittelt.';
             return;
         }
         const authErrors = {
@@ -4872,17 +5123,28 @@ googleLoginBtn?.addEventListener('click', () => {
     signInWithProvider(provider, 'Google', 'google.com');
 });
 
-githubLoginBtn?.addEventListener('click', () => {
+githubLoginBtn?.addEventListener('click', async event => {
+    event.preventDefault();
+    if (githubLoginBtn.disabled) return;
+    githubLoginBtn.disabled = true;
+    githubLoginBtn.setAttribute('aria-busy', 'true');
     const provider = new GithubAuthProvider();
     provider.addScope('user:email');
-    signInWithProvider(provider, 'GitHub', 'github.com');
+    try {
+        await signInWithProvider(provider, 'GitHub', 'github.com');
+    } finally {
+        githubLoginBtn.disabled = false;
+        githubLoginBtn.removeAttribute('aria-busy');
+    }
 });
 
 let pendingGithubCredential = null;
 let pendingTotpSecret = null;
+let pendingTotpUid = null;
 let pendingMfaResolver = null;
 let pendingMfaHints = [];
 let pendingMfaActionCompletion = null;
+let pendingNativeMfaChallenge = null;
 
 function setAuthStatusText(message, isSuccess = false) {
     if (authMessage) {
@@ -4901,12 +5163,24 @@ function setMfaStatus(message, isSuccess = false) {
     status.style.color = isSuccess ? 'var(--success)' : 'var(--text-muted)';
 }
 
-function showMfaChallenge(resolver, reauthentication = false) {
-    pendingMfaResolver = resolver;
-    pendingMfaHints = resolver.hints.filter(hint =>
-        hint.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+function clearPendingTotpEnrollment() {
+    pendingTotpSecret = null;
+    pendingTotpUid = null;
+    const panel = document.getElementById('mfa-enrollment-panel');
+    panel?.classList.add('hidden');
+    const secret = document.getElementById('mfa-secret-key');
+    if (secret) secret.textContent = '';
+    const uri = document.getElementById('mfa-otpauth-uri');
+    if (uri) uri.value = '';
+    const code = document.getElementById('mfa-enrollment-code');
+    if (code) code.value = '';
+    clearTotpQrCode(document.getElementById('mfa-qr-code'));
+}
+
+function showMfaChallengeHints(hints, reauthentication = false) {
+    pendingMfaHints = (Array.isArray(hints) ? hints : []).filter(hint =>
+        hint?.factorId === TotpMultiFactorGenerator.FACTOR_ID && typeof hint.uid === 'string');
     if (!pendingMfaHints.length) {
-        pendingMfaResolver = null;
         pendingMfaHints = [];
         return false;
     }
@@ -4932,8 +5206,38 @@ function showMfaChallenge(resolver, reauthentication = false) {
     return true;
 }
 
+function showMfaChallenge(resolver, reauthentication = false) {
+    pendingMfaResolver = resolver;
+    if (showMfaChallengeHints(resolver?.hints, reauthentication)) return true;
+    pendingMfaResolver = null;
+    return false;
+}
+
+function requestNativeMfaChallenge(hints, plugin, reauthentication = false) {
+    return new Promise((resolve, reject) => {
+        pendingMfaResolver = null;
+        const supportedHints = (Array.isArray(hints) ? hints : []).filter(hint =>
+            hint?.factorId === TotpMultiFactorGenerator.FACTOR_ID && typeof hint.uid === 'string');
+        if (!supportedHints.length) {
+            void Promise.resolve(plugin.cancelMfaChallenge?.()).catch(() => {});
+            reject(new Error('Für dieses Konto ist kein unterstützter TOTP-Authenticator eingerichtet.'));
+            return;
+        }
+        pendingNativeMfaChallenge = { plugin, resolve, reject };
+        if (!showMfaChallengeHints(supportedHints, reauthentication)) {
+            pendingNativeMfaChallenge = null;
+            void Promise.resolve(plugin.cancelMfaChallenge?.()).catch(() => {});
+            reject(new Error('Der native TOTP-Dialog konnte nicht geöffnet werden.'));
+        }
+    });
+}
+
 function handleMfaSignInRequired(error) {
-    if (error.code !== 'auth/multi-factor-auth-required') return false;
+    if (error?.code === 'auth/mfa-required' && Capacitor.getPlatform() === 'android') {
+        setAuthStatusText('Die native Zwei-Faktor-Anfrage konnte nicht fortgesetzt werden. Starte die GitHub-Anmeldung erneut; MFA wurde nicht umgangen.');
+        return true;
+    }
+    if (error?.code !== 'auth/multi-factor-auth-required') return false;
     try {
         const resolver = getMultiFactorResolver(auth, error);
         if (!showMfaChallenge(resolver)) {
@@ -5008,9 +5312,25 @@ async function reauthenticateForMfa(user) {
         } else if (providerId === 'github.com') {
             const provider = new GithubAuthProvider();
             provider.addScope('user:email');
-            credential = await reauthenticateWithPopup(user, provider);
+            if (Capacitor.getPlatform() === 'android') {
+                const plugin = await getNativeGithubAuthPlugin();
+                credential = await completeNativeGithubReauthentication({
+                    plugin,
+                    auth,
+                    expectedUid: user.uid,
+                    requestTotpCode: hints => requestNativeMfaChallenge(hints, plugin, true),
+                    exchangeIdToken: exchangeNativeGithubIdToken,
+                    signInWithCustomToken,
+                    signOut
+                });
+            } else {
+                credential = await reauthenticateWithPopup(user, provider);
+            }
         } else {
             throw new Error('Die gewählte Anmeldeart wird für die Bestätigung nicht unterstützt.');
+        }
+        if (credential?.user?.uid !== user.uid || auth.currentUser?.uid !== user.uid) {
+            throw new Error('Die erneute Bestätigung hat nicht dieselbe Portal-Sitzung wiederhergestellt.');
         }
         return credential.user;
     };
@@ -5035,15 +5355,26 @@ async function beginMfaEnrollment() {
     const user = auth.currentUser;
     if (!user) throw new Error('Melde dich zuerst an.');
     if (!user.emailVerified) throw new Error('Bestätige zuerst deine E-Mail-Adresse.');
+    clearPendingTotpEnrollment();
     const reauthenticatedUser = await reauthenticateForMfa(user);
+    if (auth.currentUser?.uid !== user.uid || reauthenticatedUser.uid !== user.uid) {
+        throw new Error('Die Konto-Sitzung hat sich geändert. Starte die Authenticator-Einrichtung erneut.');
+    }
     const session = await multiFactor(reauthenticatedUser).getSession();
     pendingTotpSecret = await TotpMultiFactorGenerator.generateSecret(session);
-    document.getElementById('mfa-secret-key').textContent = pendingTotpSecret.secretKey;
-    document.getElementById('mfa-otpauth-uri').value =
-        pendingTotpSecret.generateQrCodeUrl(reauthenticatedUser.email || 'Nutzer', 'HüttenPortal Dangstetten');
-    document.getElementById('mfa-enrollment-code').value = '';
-    document.getElementById('mfa-enrollment-panel').classList.remove('hidden');
-    document.getElementById('mfa-enrollment-code').focus();
+    pendingTotpUid = user.uid;
+    const otpAuthUri = pendingTotpSecret.generateQrCodeUrl(reauthenticatedUser.email || 'Nutzer', 'HüttenPortal Dangstetten');
+    try {
+        await renderTotpQrCode(document.getElementById('mfa-qr-code'), otpAuthUri);
+        document.getElementById('mfa-secret-key').textContent = pendingTotpSecret.secretKey;
+        document.getElementById('mfa-otpauth-uri').value = otpAuthUri;
+        document.getElementById('mfa-enrollment-code').value = '';
+        document.getElementById('mfa-enrollment-panel').classList.remove('hidden');
+        document.getElementById('mfa-enrollment-code').focus();
+    } catch (error) {
+        clearPendingTotpEnrollment();
+        throw error;
+    }
     setMfaStatus('Scanne oder übertrage den Schlüssel in deine Authenticator-App und bestätige anschließend einen aktuellen Code.');
 }
 
@@ -5051,12 +5382,14 @@ async function confirmMfaEnrollment() {
     const code = document.getElementById('mfa-enrollment-code').value.trim();
     if (!pendingTotpSecret) throw new Error('Starte zuerst die Einrichtung des Authenticators.');
     if (!/^\d{6}$/.test(code)) throw new Error('Gib einen sechsstelligen Code ein.');
+    const user = auth.currentUser;
+    if (!user || user.uid !== pendingTotpUid) {
+        clearPendingTotpEnrollment();
+        throw new Error('Die Konto-Sitzung hat sich geändert. Starte die Einrichtung erneut.');
+    }
     const assertion = TotpMultiFactorGenerator.assertionForEnrollment(pendingTotpSecret, code);
-    await multiFactor(auth.currentUser).enroll(assertion, 'Authenticator-App');
-    pendingTotpSecret = null;
-    document.getElementById('mfa-enrollment-panel').classList.add('hidden');
-    document.getElementById('mfa-secret-key').textContent = '';
-    document.getElementById('mfa-otpauth-uri').value = '';
+    await multiFactor(user).enroll(assertion, 'Authenticator-App');
+    clearPendingTotpEnrollment();
     document.getElementById('mfa-reauth-password').value = '';
     renderMfaSettings();
     setMfaStatus('Authenticator wurde aktiviert. Ab der nächsten Anmeldung benötigst du den aktuellen Code.', true);
@@ -5098,6 +5431,11 @@ document.getElementById('mfa-confirm-enrollment-button')?.addEventListener('clic
     }
 });
 
+document.getElementById('mfa-cancel-enrollment-button')?.addEventListener('click', () => {
+    clearPendingTotpEnrollment();
+    setMfaStatus('Authenticator-Einrichtung abgebrochen. Es wurde kein zweiter Faktor aktiviert.');
+});
+
 document.getElementById('mfa-factor-list')?.addEventListener('click', async event => {
     const button = event.target.closest('[data-mfa-unenroll]');
     if (!button) return;
@@ -5111,7 +5449,7 @@ document.getElementById('mfa-factor-list')?.addEventListener('click', async even
 
 document.getElementById('mfa-signin-form')?.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!pendingMfaResolver) return;
+    if (!pendingMfaResolver && !pendingNativeMfaChallenge) return;
     const code = document.getElementById('mfa-signin-code').value.trim();
     if (!/^\d{6}$/.test(code)) {
         document.getElementById('mfa-signin-status').textContent = 'Gib einen sechsstelligen Code ein.';
@@ -5123,6 +5461,18 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
         return;
     }
     try {
+        if (pendingNativeMfaChallenge) {
+            const challenge = pendingNativeMfaChallenge;
+            const result = await challenge.plugin.resolveTotpChallenge({ factorUid: hint.uid, code });
+            if (pendingNativeMfaChallenge !== challenge) return;
+            pendingNativeMfaChallenge = null;
+            pendingMfaHints = [];
+            document.getElementById('mfa-signin-modal').classList.add('hidden');
+            document.getElementById('mfa-signin-title').textContent = 'Zwei-Faktor-Code eingeben';
+            document.querySelector('#mfa-signin-form button[type="submit"]').textContent = 'Anmeldung bestätigen';
+            challenge.resolve(result);
+            return;
+        }
         const assertion = TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code);
         const userCredential = await pendingMfaResolver.resolveSignIn(assertion);
         const completion = pendingMfaActionCompletion;
@@ -5136,7 +5486,7 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
     } catch (error) {
         console.error('Zwei-Faktor-Anmeldung fehlgeschlagen:', error);
         document.getElementById('mfa-signin-status').textContent =
-            error.code === 'auth/invalid-verification-code'
+            error.code === 'auth/invalid-verification-code' || pendingNativeMfaChallenge
                 ? 'Der Code ist ungültig oder abgelaufen. Bitte versuche es mit dem aktuellen Code erneut.'
                 : `Anmeldung fehlgeschlagen: ${error.message}`;
     }
@@ -5144,13 +5494,20 @@ document.getElementById('mfa-signin-form')?.addEventListener('submit', async eve
 
 document.getElementById('mfa-signin-cancel')?.addEventListener('click', () => {
     const completion = pendingMfaActionCompletion;
+    const nativeChallenge = pendingNativeMfaChallenge;
     pendingMfaActionCompletion = null;
+    pendingNativeMfaChallenge = null;
     pendingMfaResolver = null;
     pendingMfaHints = [];
     document.getElementById('mfa-signin-modal').classList.add('hidden');
     document.getElementById('mfa-signin-title').textContent = 'Zwei-Faktor-Code eingeben';
     document.querySelector('#mfa-signin-form button[type="submit"]').textContent = 'Anmeldung bestätigen';
-    completion?.reject(new Error('Erneute Anmeldung wurde abgebrochen.'));
+    if (nativeChallenge) {
+        void Promise.resolve(nativeChallenge.plugin.cancelMfaChallenge?.()).catch(() => {});
+        nativeChallenge.reject(new Error('Die GitHub-Anmeldung wurde abgebrochen.'));
+    } else {
+        completion?.reject(new Error('Erneute Anmeldung wurde abgebrochen.'));
+    }
 });
 
 async function consumePendingGithubCredential(user = auth.currentUser) {
@@ -5205,34 +5562,67 @@ async function linkGithubToCurrentUser() {
     }
 }
 
+async function exchangeNativeGithubIdToken(idToken) {
+    const workerUrl = `${IMAGE_WORKER_BASE_URL.replace(/\/$/, '')}/auth/native-session`;
+    const response = await fetch(workerUrl, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json'
+        }
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.customToken !== 'string' || !result.customToken) {
+        const error = new Error(result.error || `Sichere Firebase-Sitzungsübergabe fehlgeschlagen (HTTP ${response.status}).`);
+        error.status = response.status;
+        throw error;
+    }
+    return result.customToken;
+}
+
 async function signInWithProvider(provider, providerName, providerId) {
     if (authMessage) authMessage.innerText = '';
     let nativeGithubCredential = null;
     try {
-        const result = await signInWithPlatformProvider({
-            auth,
-            provider,
-            providerId,
-            isNativePlatform: () => Capacitor.getPlatform() === 'android',
-            signInWithPopup,
-            signInWithCredential,
-            signInNativeProvider: nativeProviderId => nativeProviderId === 'google.com'
-                ? FirebaseAuthentication.signInWithGoogle()
-                : FirebaseAuthentication.signInWithGithub({ scopes: ['user:email'] }),
-            createCredential: (nativeProviderId, nativeCredential) => {
-                if (nativeProviderId === 'google.com') {
-                    if (!nativeCredential?.idToken) throw new Error('Google hat kein ID-Token zurückgegeben.');
-                    return GoogleAuthProvider.credential(nativeCredential.idToken, nativeCredential.accessToken);
+        let result;
+        if (providerId === 'github.com' && Capacitor.getPlatform() === 'android') {
+            const plugin = await getNativeGithubAuthPlugin();
+            result = await completeNativeGithubAuth({
+                plugin,
+                auth,
+                requestTotpCode: hints => requestNativeMfaChallenge(hints, plugin),
+                exchangeIdToken: exchangeNativeGithubIdToken,
+                signInWithCustomToken,
+                signOut
+            });
+        } else {
+            result = await signInWithPlatformProvider({
+                auth,
+                provider,
+                providerId,
+                isNativePlatform: () => Capacitor.getPlatform() === 'android',
+                signInWithPopup,
+                signInWithCredential,
+                signInNativeProvider: nativeProviderId => nativeProviderId === 'google.com'
+                    ? FirebaseAuthentication.signInWithGoogle()
+                    : FirebaseAuthentication.signInWithGithub({ scopes: ['user:email'] }),
+                createCredential: (nativeProviderId, nativeCredential) => {
+                    if (nativeProviderId === 'google.com') {
+                        if (!nativeCredential?.idToken) throw new Error('Google hat kein ID-Token zurückgegeben.');
+                        return GoogleAuthProvider.credential(nativeCredential.idToken, nativeCredential.accessToken);
+                    }
+                    if (nativeProviderId === 'github.com') {
+                        if (!nativeCredential?.accessToken) throw new Error('GitHub hat kein Zugriffstoken zurückgegeben.');
+                        nativeGithubCredential = GithubAuthProvider.credential(nativeCredential.accessToken);
+                        return nativeGithubCredential;
+                    }
+                    throw new Error('Dieser Anmeldeanbieter wird auf Android nicht unterstützt.');
                 }
-                if (nativeProviderId === 'github.com') {
-                    if (!nativeCredential?.accessToken) throw new Error('GitHub hat kein Zugriffstoken zurückgegeben.');
-                    nativeGithubCredential = GithubAuthProvider.credential(nativeCredential.accessToken);
-                    return nativeGithubCredential;
-                }
-                throw new Error('Dieser Anmeldeanbieter wird auf Android nicht unterstützt.');
-            }
-        });
+            });
+        }
+        if (result.nativeIsNewUser || getAdditionalUserInfo(result)?.isNewUser) setPushOptInChoice(result.user.uid, 'pending');
         await ensureUserDocument(result.user);
+        void showPushOptInPromptIfNeeded(result.user.uid);
         await consumePendingGithubCredential(result.user);
     } catch (error) {
         if (handleMfaSignInRequired(error)) return;
@@ -5532,6 +5922,10 @@ function resumeOfflinePortalSync() {
     void syncPendingWrites(db)
         .then(() => refreshCachedReads(db))
         .catch(error => console.warn('Offline-Daten konnten beim Fortsetzen nicht synchronisiert werden:', error));
+    refreshActiveSnapshots();
+    refreshHomeChatSubscriptions({ force: true });
+    void refreshPushDeviceState();
+    void loadPushConfig();
 }
 
 window.addEventListener('pageshow', resumeOfflinePortalSync);
@@ -5541,9 +5935,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 onAuthStateChanged(auth, async (user) => {
+    if (pendingTotpUid && user?.uid !== pendingTotpUid) {
+        clearPendingTotpEnrollment();
+        setMfaStatus('Die Konto-Sitzung wurde gewechselt; die unbestätigte Authenticator-Einrichtung wurde verworfen.');
+    }
     try {
         if (user) {
             if (emailRegistrationInProgress || auth.currentUser?.uid !== user.uid) return;
+            if (applicationCallUid && applicationCallUid !== user.uid) {
+                await applicationCallService?.destroy();
+                applicationCallUid = '';
+            }
             updateState({ user });
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
@@ -5557,8 +5959,24 @@ onAuthStateChanged(auth, async (user) => {
                     currentUserData = null;
                     currentUserProfileUid = null;
                     portalPresence.stop();
+                    let requestSent = false;
+                    if (user.email) {
+                        try {
+                            const inferredName = String(user.displayName || user.email.split('@')[0] || '').trim().slice(0, 120);
+                            await sendRegistrationRequest({
+                                user,
+                                workerBaseUrl: IMAGE_WORKER_BASE_URL,
+                                payload: { action: 'submit', name: inferredName || 'Neues Mitglied' }
+                            });
+                            requestSent = true;
+                        } catch (requestError) {
+                            console.warn('Freigabeanfrage konnte bei der Anmeldung nicht übermittelt werden:', requestError);
+                        }
+                    }
                     authMessage.style.color = 'var(--danger)';
-                    authMessage.textContent = 'Dieses Konto ist noch nicht freigeschaltet. Bitte gib einem Administrator die E-Mail-Adresse dieses Anmeldekontos; er findet die Firebase-UID unter Authentication → Users und legt dein Portalprofil unter Einstellungen → Verwaltung → Nutzer & Rollen an.';
+                    authMessage.textContent = requestSent
+                        ? 'Dieses Konto ist noch nicht freigeschaltet. Deine Anfrage wurde an die Administratoren gesendet; du erhältst nach der Entscheidung eine E-Mail.'
+                        : 'Dieses Konto ist noch nicht freigeschaltet und die Anfrage konnte nicht übermittelt werden. Bitte prüfe die Verbindung und versuche es erneut oder wende dich an huette-dangstetten@gmx.de.';
                     authSection.classList.remove('hidden');
                     appSection.classList.add('hidden');
                     await clearOfflineUserCache(user.uid).catch(() => {});
@@ -5582,6 +6000,12 @@ onAuthStateChanged(auth, async (user) => {
             }
             if (auth.currentUser?.uid !== user.uid) return;
             portalPresence.start(user);
+            try {
+                applicationCallUid = user.uid;
+                getApplicationCallService().start();
+            } catch (error) {
+                console.error('Eingehende Anrufe konnten nicht aktiviert werden:', error);
+            }
             updateState({ profile: currentUserData });
             void getPendingMutationCount(user.uid).then(count => {
                 window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
@@ -5596,11 +6020,19 @@ onAuthStateChanged(auth, async (user) => {
             authSection.classList.add('hidden');
             appSection.classList.remove('hidden');
             updateUIForCurrentUser();
+            void showPushOptInPromptIfNeeded(user.uid);
             initApp();
             void syncPendingWrites(db).then(() => refreshCachedReads(db));
             await handleRSVPFromURL();
             maybeStartPortalTour();
         } else {
+            if (applicationCallService) {
+                await applicationCallService.destroy();
+                applicationCallUid = '';
+                applicationIncomingCalls = [];
+                applicationCallState = { phase: 'idle' };
+                renderApplicationCallOverlay();
+            }
             portalPresence.stop();
             clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
@@ -5608,6 +6040,9 @@ onAuthStateChanged(auth, async (user) => {
             currentUserProfileUid = null;
             nativePushRegistrationUid = null;
             nativePushSigningOutUid = null;
+            nativeFcmToken = '';
+            activeWebFcmToken = '';
+            for (const waiter of [...nativePushTokenWaiters]) waiter(false);
             if (guestRequestSession) return;
             currentUserData = null;
             applyBrandDesign(DEFAULT_BRAND_DESIGN);
@@ -5761,6 +6196,7 @@ const notificationPreferenceFields = {
 };
 
 const adminOnlyNotificationPreferences = new Set(['contentReports']);
+const adminOnlyPushPreferences = new Set(['eventRequests', 'contentReports']);
 let notificationPreferencesSaveQueue = Promise.resolve();
 let pushPreferencesSaveQueue = Promise.resolve();
 let adminEmailSettingsLoadSequence = 0;
@@ -5783,46 +6219,354 @@ function persistPushPreferenceChanges(userRef, preferences) {
     return save;
 }
 
+function getPushInstallationId() {
+    return getOrCreatePushInstallationId();
+}
+
+function getCurrentPushDevice() {
+    const installationId = getPushInstallationId();
+    return currentUserData?.pushDevices?.[installationId] || null;
+}
+
+function getPushPlatform() {
+    const platform = Capacitor.getPlatform();
+    return ['android', 'ios', 'web'].includes(platform) ? platform : 'unknown';
+}
+
+async function savePushDeviceRegistration({ token, permissionState, enabled } = {}) {
+    const uid = auth.currentUser?.uid;
+    if (!uid || currentUserProfileUid !== uid || !currentUserData) return false;
+    const installationId = getPushInstallationId();
+    const existing = currentUserData.pushDevices?.[installationId] || null;
+    const legacyTokenMatch = !existing && typeof token === 'string' &&
+        Array.isArray(currentUserData.pushTokens) && currentUserData.pushTokens.includes(token);
+    const record = createPushDeviceRecord({
+        existing,
+        installationId,
+        platform: getPushPlatform(),
+        token: typeof token === 'string' ? token : (existing?.token || ''),
+        permissionState: permissionState || existing?.permissionState || 'unknown',
+        enabled: typeof enabled === 'boolean' ? enabled : (existing ? existing.enabled === true : legacyTokenMatch),
+        appVersion: import.meta.env.VITE_APP_VERSION || ''
+    });
+    const lastSeenAt = Date.parse(existing?.lastSeenAt || '');
+    const unchanged = existing && record.platform === existing.platform && record.token === existing.token &&
+        record.permissionState === existing.permissionState && record.enabled === existing.enabled &&
+        record.registered === existing.registered && (record.appVersion || '') === (existing.appVersion || '') &&
+        Number.isFinite(lastSeenAt) && Date.now() - lastSeenAt < 6 * 60 * 60 * 1000;
+    if (unchanged) return existing;
+    const writeResult = await updateDoc(doc(db, 'users', uid), { [`pushDevices.${installationId}`]: record });
+    if (writeResult?.queued) {
+        const error = new Error('Die Geräte-Registrierung wurde vorgemerkt und wartet auf die Synchronisierung.');
+        error.code = 'firestore/queued';
+        throw error;
+    }
+    if (auth.currentUser?.uid !== uid || currentUserProfileUid !== uid) return false;
+    currentUserData.pushDevices = { ...(currentUserData.pushDevices || {}), [installationId]: record };
+    renderPushDeviceList();
+    updatePushPermissionUI();
+    return record;
+}
+
+async function setPushDeviceEnabled(installationId, enabled) {
+    const uid = auth.currentUser?.uid;
+    const device = currentUserData?.pushDevices?.[installationId];
+    if (!uid || currentUserProfileUid !== uid || !device || typeof enabled !== 'boolean') return false;
+    const next = { ...device, enabled, lastSeenAt: new Date().toISOString() };
+    const writeResult = await updateDoc(doc(db, 'users', uid), { [`pushDevices.${installationId}`]: next });
+    if (writeResult?.queued) throw new Error('Die Geräteänderung wurde vorgemerkt und wartet auf die Synchronisierung.');
+    if (auth.currentUser?.uid !== uid || currentUserProfileUid !== uid) return false;
+    currentUserData.pushDevices = { ...(currentUserData.pushDevices || {}), [installationId]: next };
+    renderPushDeviceList();
+    updatePushPermissionUI();
+    return true;
+}
+
+async function getCurrentPushPermissionState() {
+    if (Capacitor.isNativePlatform()) {
+        if (isNativePushDisabledForBuild(import.meta.env)) return 'unsupported';
+        try {
+            const { PushNotifications } = await import('@capacitor/push-notifications');
+            const result = await PushNotifications.checkPermissions();
+            return ['granted', 'denied', 'prompt'].includes(result?.receive) ? result.receive : 'unknown';
+        } catch {
+            return 'unsupported';
+        }
+    }
+    if (!('Notification' in window)) return 'unsupported';
+    if (!('serviceWorker' in navigator) || !(await isMessagingSupported())) return 'unsupported';
+    return ['granted', 'denied', 'default'].includes(Notification.permission)
+        ? (Notification.permission === 'default' ? 'prompt' : Notification.permission)
+        : 'unknown';
+}
+
+async function refreshPushDeviceState() {
+    const uid = auth.currentUser?.uid;
+    if (!uid || currentUserProfileUid !== uid || !currentUserData) return;
+    try {
+        const permissionState = await getCurrentPushPermissionState();
+        if (auth.currentUser?.uid !== uid || currentUserProfileUid !== uid) return;
+        const installationId = getPushInstallationId();
+        const device = currentUserData.pushDevices?.[installationId];
+        if (device && device.permissionState !== permissionState) {
+            await savePushDeviceRegistration({
+                token: device.token || '',
+                permissionState,
+                enabled: device.enabled === true
+            });
+        }
+        updatePushPermissionUI(permissionState);
+    } catch (error) {
+        const status = document.getElementById('push-notification-status');
+        if (status) status.innerText = `Gerätestatus konnte nicht aktualisiert werden: ${error.message}`;
+    }
+}
+
+function renderPushDeviceList() {
+    const container = document.getElementById('push-device-list');
+    if (!container) return;
+    container.replaceChildren();
+    const devices = currentUserData?.pushDevices && typeof currentUserData.pushDevices === 'object'
+        ? Object.entries(currentUserData.pushDevices)
+        : [];
+    const managedTokens = new Set(devices.map(([, device]) => device?.token).filter(Boolean));
+    const legacyTokens = Array.isArray(currentUserData?.pushTokens)
+        ? currentUserData.pushTokens.filter(token => token && !managedTokens.has(token))
+        : [];
+    if (!devices.length && !legacyTokens.length) {
+        const empty = document.createElement('p');
+        empty.className = 'settings-hint';
+        empty.textContent = 'Noch keine Push-Geräte registriert.';
+        container.append(empty);
+        return;
+    }
+
+    let currentInstallationId = '';
+    try {
+        currentInstallationId = getPushInstallationId();
+    } catch {
+        // A missing persistent ID is reported in the registration status.
+    }
+    for (const [installationId, device] of devices.sort((left, right) =>
+        String(right[1]?.lastSeenAt || '').localeCompare(String(left[1]?.lastSeenAt || '')))) {
+        const row = document.createElement('div');
+        row.className = 'push-device-row';
+        const details = document.createElement('div');
+        const heading = document.createElement('strong');
+        const isCurrent = installationId === currentInstallationId;
+        const platformName = { android: 'Android', ios: 'iOS', web: 'Web' }[device?.platform] || 'Gerät';
+        heading.textContent = `${isCurrent ? 'Dieses Gerät' : platformName}${isCurrent ? ` · ${platformName}` : ''}`;
+        const state = document.createElement('span');
+        state.className = 'settings-hint';
+        const deviceStatus = getCurrentPushDeviceStatus(device);
+        state.textContent = deviceStatus.active
+            ? currentUserData?.pushPreferences?.pushEnabled === true
+                ? 'Berechtigung, Geräte-Opt-in und Registrierung aktiv'
+                : 'Gerät registriert; Push ist in den Kontoeinstellungen ausgeschaltet'
+            : !deviceStatus.permissionGranted
+                ? `Systemberechtigung: ${device?.permissionState || 'unbekannt'}`
+                : !deviceStatus.optedIn
+                    ? 'Für dieses Gerät nicht aktiviert'
+                    : 'Nicht registriert';
+        if (!isCurrent) heading.textContent += ` · ${installationId.slice(0, 8)}`;
+        const lastSeenAt = Date.parse(device?.lastSeenAt || '');
+        if (Number.isFinite(lastSeenAt)) state.textContent += ` · Zuletzt aktiv: ${new Date(lastSeenAt).toLocaleString()}`;
+        details.append(heading, state);
+        row.append(details);
+        if (device?.enabled) {
+            const deactivate = document.createElement('button');
+            deactivate.type = 'button';
+            deactivate.className = 'small-btn btn-secondary';
+            deactivate.textContent = 'Deaktivieren';
+            deactivate.addEventListener('click', async () => {
+                deactivate.disabled = true;
+                try {
+                    await setPushDeviceEnabled(installationId, false);
+                } catch (error) {
+                    deactivate.disabled = false;
+                    const status = document.getElementById('push-notification-status');
+                    if (status) status.innerText = `Gerät konnte nicht deaktiviert werden: ${error.message}`;
+                }
+            });
+            row.append(deactivate);
+        } else if (isCurrent) {
+            const activate = document.createElement('button');
+            activate.type = 'button';
+            activate.className = 'small-btn';
+            activate.textContent = 'Auf diesem Gerät aktivieren';
+            activate.addEventListener('click', () => void enablePushNotifications());
+            row.append(activate);
+        }
+        container.append(row);
+    }
+    for (const [index] of legacyTokens.entries()) {
+        const row = document.createElement('div');
+        row.className = 'push-device-row';
+        const label = document.createElement('span');
+        label.textContent = 'Ältere Geräte-Registrierung (Gerätedetails nicht verfügbar)';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'small-btn btn-secondary';
+        remove.textContent = 'Entfernen';
+        remove.addEventListener('click', async () => {
+            const token = legacyTokens[index];
+            const nextTokens = removePushToken(currentUserData?.pushTokens, token);
+            const uid = auth.currentUser?.uid;
+            if (!uid || currentUserProfileUid !== uid) return;
+            remove.disabled = true;
+            try {
+                await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
+                if (auth.currentUser?.uid === uid && currentUserProfileUid === uid) {
+                    currentUserData.pushTokens = nextTokens;
+                    renderPushDeviceList();
+                }
+            } catch (error) {
+                remove.disabled = false;
+                const status = document.getElementById('push-notification-status');
+                if (status) status.innerText = `Registrierung konnte nicht entfernt werden: ${error.message}`;
+            }
+        });
+        row.append(label, remove);
+        container.append(row);
+    }
+}
+
+function pushOptInChoiceKey(uid) {
+    if (!uid) throw new TypeError('Nutzer fehlt für die Push-Auswahl.');
+    return `huettenportal-push-opt-in-v1:${getPushInstallationId()}:${uid}`;
+}
+
+function setPushOptInChoice(uid, choice) {
+    if (!['pending', 'later', 'enabled', 'permission-granted', 'dismissed'].includes(choice)) return false;
+    try {
+        localStorage.setItem(pushOptInChoiceKey(uid), choice);
+        return true;
+    } catch (error) {
+        console.warn('Push-Auswahl konnte nicht auf diesem Gerät gespeichert werden:', error);
+        return false;
+    }
+}
+
+async function showPushOptInPromptIfNeeded(uid = auth.currentUser?.uid) {
+    const dialog = document.getElementById('push-opt-in-dialog');
+    if (!dialog || !uid || auth.currentUser?.uid !== uid || currentUserProfileUid !== uid) return;
+    let choice;
+    try { choice = localStorage.getItem(pushOptInChoiceKey(uid)); } catch { return; }
+    if (choice !== 'pending') return;
+
+    const status = getCurrentPushDeviceStatus(currentUserData?.pushDevices?.[getPushInstallationId()]);
+    const permissionState = await getCurrentPushPermissionState();
+    const action = getPushOptInPromptAction(choice, status, permissionState);
+    if (action === 'enabled') {
+        setPushOptInChoice(uid, 'enabled');
+        return;
+    }
+    if (auth.currentUser?.uid !== uid || currentUserProfileUid !== uid) return;
+    if (action === 'permission-granted') {
+        setPushOptInChoice(uid, 'permission-granted');
+        return;
+    }
+    if (action === 'dismissed') {
+        setPushOptInChoice(uid, 'dismissed');
+        return;
+    }
+    if (action === 'prompt' && !dialog.open) dialog.showModal();
+}
+
+const pushOptInDialog = document.getElementById('push-opt-in-dialog');
+document.getElementById('push-opt-in-later')?.addEventListener('click', () => {
+    const uid = auth.currentUser?.uid;
+    if (uid) setPushOptInChoice(uid, 'later');
+    pushOptInDialog?.close();
+});
+document.getElementById('push-opt-in-enable')?.addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const status = document.getElementById('push-opt-in-status');
+    const uid = auth.currentUser?.uid;
+    if (!uid || currentUserProfileUid !== uid) return;
+    button.disabled = true;
+    if (status) status.textContent = 'Die Systemberechtigung wird angefragt; anschließend wird dieses Gerät bei Firebase registriert.';
+    try {
+        const enabled = await enablePushNotifications();
+        if (!enabled || auth.currentUser?.uid !== uid) {
+            setPushOptInChoice(uid, 'dismissed');
+            if (status) status.textContent = 'Push konnte nicht aktiviert werden. Du kannst es später in den Einstellungen erneut versuchen.';
+            return;
+        }
+        setPushOptInChoice(uid, 'enabled');
+        pushOptInDialog?.close();
+    } finally {
+        button.disabled = false;
+    }
+});
+pushOptInDialog?.addEventListener('cancel', event => {
+    event.preventDefault();
+    const uid = auth.currentUser?.uid;
+    if (uid) setPushOptInChoice(uid, 'later');
+    pushOptInDialog.close();
+});
+pushOptInDialog?.addEventListener('click', event => {
+    if (event.target !== pushOptInDialog) return;
+    const uid = auth.currentUser?.uid;
+    if (uid) setPushOptInChoice(uid, 'later');
+    pushOptInDialog.close();
+});
+
 const pushPreferenceFields = {
     pushEnabled: 'notify-push-enabled',
     supportTickets: 'notify-push-support-tickets',
     calendarEvents: 'notify-push-calendar-events',
     blog: 'notify-push-blog',
     chat: 'notify-push-chat',
+    calls: 'notify-push-calls',
     invitations: 'notify-push-invitations',
     taskAssignments: 'notify-push-task-assignments',
     eventSummary: 'notify-push-event-summary',
     achievementAwards: 'notify-push-achievement-awards',
-    eventRequests: 'notify-push-event-requests'
+    eventRequests: 'notify-push-event-requests',
+    contentReports: 'notify-push-content-reports'
 };
 
-function updatePushPermissionUI() {
+function updatePushPermissionUI(permissionState = null) {
     const statusEl = document.getElementById('push-permission-status');
     const enableBtn = document.getElementById('enable-push-btn');
-    if (!statusEl) return;
-    if (Capacitor.isNativePlatform()) {
-        statusEl.style.color = 'var(--text-muted)';
-        statusEl.innerText = currentUserData?.pushPreferences?.pushEnabled
-            ? 'Native Android-Push ist aktiviert.'
-            : 'Push kann in der Android-App über die Systemberechtigung aktiviert werden.';
-        if (enableBtn) enableBtn.disabled = false;
-        return;
+    let device = null;
+    try {
+        device = getCurrentPushDevice();
+    } catch {
+        // The user can still inspect the permission status if local storage is unavailable.
     }
-    if (!('Notification' in window)) {
-        statusEl.innerText = 'Dieser Browser unterstützt keine Push-Benachrichtigungen.';
-        if (enableBtn) enableBtn.disabled = true;
-        return;
+    const state = getCurrentPushDeviceStatus(device);
+    let actualPermission = permissionState;
+    if (!actualPermission) {
+        if (Capacitor.isNativePlatform()) actualPermission = device?.permissionState || 'unknown';
+        else if (!('Notification' in window)) actualPermission = 'unsupported';
+        else actualPermission = Notification.permission === 'default' ? 'prompt' : Notification.permission;
     }
-    if (Notification.permission === 'granted') {
-        statusEl.style.color = 'var(--success)';
-        statusEl.innerText = 'Browser-Berechtigung erteilt ✓';
-    } else if (Notification.permission === 'denied') {
-        statusEl.style.color = 'var(--danger)';
-        statusEl.innerText = 'In Browser-Einstellungen blockiert';
-    } else {
-        statusEl.style.color = 'var(--text-muted)';
-        statusEl.innerText = 'Noch nicht aktiviert';
+    const permissionLabels = {
+        granted: 'Systemberechtigung erteilt',
+        denied: 'Systemberechtigung verweigert; in Geräteeinstellungen ändern',
+        prompt: 'Systemberechtigung noch nicht erteilt',
+        unsupported: 'Push wird auf diesem Gerät nicht unterstützt',
+        unknown: 'Systemberechtigung konnte nicht geprüft werden'
+    };
+    if (statusEl) {
+        statusEl.style.color = actualPermission === 'granted' ? 'var(--success)' :
+            actualPermission === 'denied' ? 'var(--danger)' : 'var(--text-muted)';
+        statusEl.innerText = permissionLabels[actualPermission] || permissionLabels.unknown;
     }
+    if (enableBtn) enableBtn.disabled = actualPermission === 'unsupported';
+
+    const status = document.getElementById('push-notification-status');
+    if (status && currentUserData) {
+        const accountPushEnabled = currentUserData.pushPreferences?.pushEnabled === true;
+        if (!accountPushEnabled) status.innerText = 'Push ist in den Kontoeinstellungen ausgeschaltet.';
+        else if (actualPermission !== 'granted') status.innerText = 'Push ist auf diesem Gerät wegen der Systemberechtigung nicht verfügbar.';
+        else if (!state.optedIn) status.innerText = 'Push wurde für dieses Gerät nicht aktiviert.';
+        else if (!state.registered) status.innerText = 'Dieses Gerät ist noch nicht bei Firebase registriert.';
+        else status.innerText = 'Push ist auf diesem Gerät aktiviert und bei Firebase registriert.';
+    }
+    renderPushDeviceList();
 }
 
 function renderNotificationSettings() {
@@ -5839,13 +6583,19 @@ function renderNotificationSettings() {
     });
     setEmailNotificationOptionsEnabled(preferences.emailEnabled);
 
+    document.querySelectorAll('[data-admin-push-notification]').forEach(option => {
+        option.classList.toggle('hidden', !isAdmin);
+    });
     const pushPrefs = { ...DEFAULT_PUSH_PREFERENCES, ...(currentUserData?.pushPreferences || {}) };
     Object.entries(pushPreferenceFields).forEach(([key, id]) => {
         const checkbox = document.getElementById(id);
-        if (checkbox) checkbox.checked = Boolean(pushPrefs[key]);
+        if (checkbox) checkbox.checked = isAdmin || !adminOnlyPushPreferences.has(key)
+            ? Boolean(pushPrefs[key])
+            : false;
     });
     setPushNotificationOptionsEnabled(pushPrefs.pushEnabled);
     updatePushPermissionUI();
+    void refreshPushDeviceState();
 }
 
 function setEmailNotificationOptionsEnabled(enabled) {
@@ -5866,7 +6616,7 @@ function setPushNotificationOptionsEnabled(enabled) {
         options.classList.toggle('notification-options-disabled', !enabled);
         options.setAttribute('aria-disabled', String(!enabled));
     }
-    ['notify-push-support-tickets', 'notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests'].forEach(id => {
+    ['notify-push-support-tickets', 'notify-push-calendar-events', 'notify-push-blog', 'notify-push-chat', 'notify-push-calls', 'notify-push-invitations', 'notify-push-task-assignments', 'notify-push-event-summary', 'notify-push-achievement-awards', 'notify-push-event-requests', 'notify-push-content-reports'].forEach(id => {
         const checkbox = document.getElementById(id);
         if (checkbox) checkbox.disabled = !enabled;
     });
@@ -5904,11 +6654,16 @@ async function savePushPreferences({ showSuccess = true } = {}) {
     const userRef = doc(db, 'users', userId);
     const pushPreferences = {};
     Object.entries(pushPreferenceFields).forEach(([key, id]) => {
+        if (adminOnlyPushPreferences.has(key) && currentUserData?.role !== 'admin') return;
         pushPreferences[key] = Boolean(document.getElementById(id)?.checked);
     });
     const status = document.getElementById('push-notification-status');
     try {
-        await persistPushPreferenceChanges(userRef, pushPreferences);
+        const writeResult = await persistPushPreferenceChanges(userRef, pushPreferences);
+        if (writeResult?.queued) {
+            if (status) status.innerText = 'Push-Einstellungen wurden vorgemerkt und warten auf Synchronisierung.';
+            return false;
+        }
         if (auth.currentUser?.uid === userId && currentUserData) {
             currentUserData.pushPreferences = {
                 ...(currentUserData.pushPreferences || {}),
@@ -5916,9 +6671,11 @@ async function savePushPreferences({ showSuccess = true } = {}) {
             };
         }
         if (status && showSuccess) status.innerText = 'Push-Einstellungen gespeichert.';
+        return true;
     } catch (error) {
         if (status) status.innerText = `Push-Einstellungen konnten nicht gespeichert werden: ${error.message}`;
         console.error('Push-Benachrichtigungen konnten nicht gespeichert werden:', error);
+        return false;
     }
 }
 
@@ -5983,7 +6740,17 @@ async function enableWebPushNotifications() {
     }
     try {
         const permission = await Notification.requestPermission();
-        updatePushPermissionUI();
+        const existingDevice = (() => {
+            try { return getCurrentPushDevice(); } catch { return null; }
+        })();
+        if (existingDevice) {
+            await savePushDeviceRegistration({
+                token: existingDevice.token || '',
+                permissionState: permission === 'default' ? 'prompt' : permission,
+                enabled: existingDevice.enabled === true
+            });
+        }
+        updatePushPermissionUI(permission === 'default' ? 'prompt' : permission);
         if (permission !== 'granted') {
             if (status) status.innerText = 'Push-Berechtigung wurde nicht erteilt.';
             const masterCheckbox = document.getElementById('notify-push-enabled');
@@ -6014,19 +6781,22 @@ async function enableWebPushNotifications() {
         if (!fcmToken || !auth.currentUser) {
             throw new Error('Firebase hat keinen Geräte-Token zurückgegeben.');
         }
-        const existingTokens = Array.isArray(currentUserData?.pushTokens) ? currentUserData.pushTokens : [];
-        const nextTokens = Array.from(new Set([fcmToken, ...existingTokens])).slice(0, 10);
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushTokens: nextTokens });
-        currentUserData.pushTokens = nextTokens;
+        const device = await savePushDeviceRegistration({ token: fcmToken, permissionState: 'granted', enabled: true });
+        if (!device || !getCurrentPushDeviceStatus(device).active) {
+            throw new Error('Die aktuelle Installation konnte nicht zuverlässig registriert werden.');
+        }
+        activeWebFcmToken = fcmToken;
         await initForegroundPushListener();
 
         const masterCheckbox = document.getElementById('notify-push-enabled');
         if (masterCheckbox) masterCheckbox.checked = true;
         setPushNotificationOptionsEnabled(true);
-        await savePushPreferences();
+        if (!(await savePushPreferences({ showSuccess: false }))) {
+            throw new Error('Das Gerät wurde registriert, aber die Push-Einstellung konnte nicht gespeichert werden.');
+        }
 
         if (status) {
-            status.innerText = 'Push aktiviert. Geräte-Token wurde gespeichert.';
+            status.innerText = 'Push ist auf diesem Gerät aktiviert und bei Firebase registriert.';
         }
         return true;
     } catch (error) {
@@ -6036,21 +6806,37 @@ async function enableWebPushNotifications() {
     }
 }
 
-async function saveNativePushToken(token) {
+function waitForNativePushDevice(timeoutMs = 20000) {
+    return new Promise((resolve, reject) => {
+        const waiter = record => {
+            clearTimeout(timeout);
+            nativePushTokenWaiters.delete(waiter);
+            resolve(record);
+        };
+        const timeout = setTimeout(() => {
+            nativePushTokenWaiters.delete(waiter);
+            reject(new Error('Firebase hat die Registrierung dieses Geräts nicht bestätigt.'));
+        }, timeoutMs);
+        nativePushTokenWaiters.add(waiter);
+    });
+}
+
+async function saveNativePushToken(token, { enabled } = {}) {
     if (typeof token?.value === 'string' && token.value) nativeFcmToken = token.value;
     const uid = auth.currentUser?.uid;
-    if (!nativeFcmToken || !uid || currentUserProfileUid !== uid || nativePushSigningOutUid === uid) return;
-    const nextTokens = mergePushTokenForUser(uid, currentUserProfileUid, currentUserData?.pushTokens, nativeFcmToken);
-    if (!nextTokens) return;
+    if (!nativeFcmToken || !uid || currentUserProfileUid !== uid || nativePushSigningOutUid === uid) return false;
     try {
-        await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
-        if (auth.currentUser?.uid === uid && currentUserProfileUid === uid && currentUserData) currentUserData.pushTokens = nextTokens;
-        const status = document.getElementById('push-notification-status');
-        if (status) status.innerText = 'Native Push ist auf diesem Gerät registriert.';
+        const permissionState = await getCurrentPushPermissionState();
+        const record = await savePushDeviceRegistration({ token: nativeFcmToken, permissionState, enabled });
+        if (record) {
+            for (const waiter of [...nativePushTokenWaiters]) waiter(record);
+        }
+        return record;
     } catch (error) {
         console.error('Native Push-Token konnte nicht gespeichert werden:', error);
         const status = document.getElementById('push-notification-status');
         if (status) status.innerText = `Push-Token konnte nicht gespeichert werden: ${error.message}`;
+        return false;
     }
 }
 
@@ -6070,7 +6856,7 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
             nativePushRegistrationPromise = registerNativePushNotifications(PushNotifications, {
                 registration: token => {
                     if (token?.value) nativeFcmToken = token.value;
-                    return saveNativePushToken(token);
+                    return saveNativePushToken(token, { enabled: requestPermission ? true : undefined });
                 },
                 registrationError: error => {
                     console.error('Native FCM-Registrierung fehlgeschlagen:', error);
@@ -6098,14 +6884,26 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
             await PushNotifications.register();
         }
         nativePushRegistrationUid = userUid;
-        if (nativeFcmToken) await saveNativePushToken({ value: nativeFcmToken });
         if (requestPermission) {
+            let record = nativeFcmToken
+                ? await saveNativePushToken({ value: nativeFcmToken }, { enabled: true })
+                : false;
+            if (!getCurrentPushDeviceStatus(record).active) record = await waitForNativePushDevice();
+            if (!getCurrentPushDeviceStatus(record).active) {
+                throw new Error('Das Gerät wurde nicht mit erteilter Berechtigung und gültigem FCM-Token registriert.');
+            }
             const masterCheckbox = document.getElementById('notify-push-enabled');
             if (masterCheckbox) masterCheckbox.checked = true;
             setPushNotificationOptionsEnabled(true);
-            await savePushPreferences({ showSuccess: false });
+            if (!(await savePushPreferences({ showSuccess: false }))) {
+                throw new Error('Das Gerät wurde registriert, aber die Push-Einstellung konnte nicht gespeichert werden.');
+            }
+        } else if (nativeFcmToken) {
+            await saveNativePushToken({ value: nativeFcmToken });
         }
-        if (status) status.innerText = 'Push aktiviert. Gerät wird bei Firebase registriert …';
+        if (status) status.innerText = requestPermission
+            ? 'Push ist auf diesem Gerät aktiviert und bei Firebase registriert.'
+            : 'Push-Gerätestatus wurde mit Firebase abgeglichen.';
         return true;
     } catch (error) {
         console.error('Native Push-Aktivierung fehlgeschlagen:', error);
@@ -6114,12 +6912,24 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
     }
 }
 
-async function removeNativePushTokenForUser(uid) {
-    if (!uid || currentUserProfileUid !== uid || !nativeFcmToken || !Array.isArray(currentUserData?.pushTokens)) return;
-    const nextTokens = removePushToken(currentUserData.pushTokens, nativeFcmToken);
-    if (nextTokens.length === currentUserData.pushTokens.length) return;
-    await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
-    if (auth.currentUser?.uid === uid && currentUserProfileUid === uid) currentUserData.pushTokens = nextTokens;
+async function deactivateCurrentPushDeviceForUser(uid) {
+    if (!uid || currentUserProfileUid !== uid || !currentUserData) return;
+    let installationId = '';
+    try { installationId = getPushInstallationId(); } catch { /* Legacy token cleanup remains available. */ }
+    const device = installationId ? currentUserData.pushDevices?.[installationId] : null;
+    if (device) {
+        await updateDoc(doc(db, 'users', uid), {
+            [`pushDevices.${installationId}`]: { ...device, registered: false, lastSeenAt: new Date().toISOString() }
+        });
+        return;
+    }
+    const token = Capacitor.isNativePlatform() ? nativeFcmToken : activeWebFcmToken;
+    if (token && Array.isArray(currentUserData.pushTokens)) {
+        const nextTokens = removePushToken(currentUserData.pushTokens, token);
+        if (nextTokens.length !== currentUserData.pushTokens.length) {
+            await updateDoc(doc(db, 'users', uid), { pushTokens: nextTokens });
+        }
+    }
 }
 
 async function enablePushNotifications() {
@@ -6163,10 +6973,9 @@ async function loadPushConfig() {
                     vapidKey: getEffectiveVapidKey(),
                     serviceWorkerRegistration: registration
                 });
-                if (fcmToken && auth.currentUser && !(currentUserData?.pushTokens || []).includes(fcmToken)) {
-                    const nextTokens = Array.from(new Set([fcmToken, ...(currentUserData?.pushTokens || [])])).slice(0, 10);
-                    await updateDoc(doc(db, 'users', auth.currentUser.uid), { pushTokens: nextTokens });
-                    currentUserData.pushTokens = nextTokens;
+                if (fcmToken && auth.currentUser) {
+                    activeWebFcmToken = fcmToken;
+                    await savePushDeviceRegistration({ token: fcmToken, permissionState: 'granted' });
                 }
             }
         }
@@ -6340,47 +7149,37 @@ document.getElementById('logout-btn')?.addEventListener('click', async () => {
         await nativePushRegistrationPromise?.catch(() => {});
         if (uid) {
             try {
-                await removeNativePushTokenForUser(uid);
+                await deactivateCurrentPushDeviceForUser(uid);
             } catch (error) {
-                console.warn('Native FCM-Token konnte vor dem Abmelden nicht entfernt werden:', error);
+                console.warn('Push-Gerät konnte vor dem Abmelden nicht deaktiviert werden:', error);
             }
         }
         await clearPresenceAndTypingBeforeSignOut();
         nativePushRegistrationUid = null;
+        nativeFcmToken = '';
+        activeWebFcmToken = '';
         await signOut(auth);
     } finally {
         if (auth.currentUser?.uid === uid) nativePushSigningOutUid = null;
     }
 });
 
-document.getElementById('upload-profile-image-btn')?.addEventListener('click', async () => {
-    const fileInput = document.getElementById('profile-image-file-input');
-    const file = fileInput?.files?.[0];
-    if (!file || !auth.currentUser) {
-        alert('Bitte ein Bild oder unterstütztes Video auswählen.');
-        return;
-    }
-    if (isSupportedImageFile(file) && file.size > 10 * 1024 * 1024) {
-        alert('Profilbilder dürfen höchstens 10 MB groß sein.');
-        return;
-    }
-    if (isSupportedVideoFile(file) && file.size > 50 * 1024 * 1024) {
-        alert('Profilvideos dürfen höchstens 50 MB groß sein.');
-        return;
-    }
-    if (!isSupportedImageFile(file) && !isSupportedVideoFile(file)) {
-        alert('Erlaubt sind JPEG, PNG, WebP, GIF, AVIF sowie MP4, WebM, MOV und M4V.');
-        return;
-    }
+async function saveProfileImageFile(file, { statusElement } = {}) {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Bitte melde dich erneut an, um ein Profilbild zu speichern.');
+    if (isSupportedImageFile(file) && file.size > 10 * 1024 * 1024) throw new Error('Profilbilder dürfen höchstens 10 MB groß sein.');
+    if (isSupportedVideoFile(file) && file.size > 50 * 1024 * 1024) throw new Error('Profilvideos dürfen höchstens 50 MB groß sein.');
+    if (!isSupportedImageFile(file) && !isSupportedVideoFile(file)) throw new Error('Erlaubt sind JPEG, PNG, WebP, GIF, AVIF sowie MP4, WebM, MOV und M4V.');
 
     const previousPhotoUrl = currentUserData?.photoURL || '';
     let uploadedMediaUrl = '';
+    if (statusElement) statusElement.textContent = 'Profilbild wird über den geschützten Medien-Worker hochgeladen …';
     try {
         const result = isSupportedImageFile(file)
             ? await uploadImageToWorker(file, 'profile')
             : await uploadPrivateMedia(file, 'profile');
         uploadedMediaUrl = result.url;
-        const user = auth.currentUser;
+        if (auth.currentUser?.uid !== user.uid) throw new Error('Das angemeldete Konto hat sich während des Uploads geändert.');
         const replacement = await sharedMediaLifecycle.replaceReference(previousPhotoUrl, result.url, () =>
             updateDoc(doc(db, 'users', user.uid), { photoURL: result.url, avatarConfig: null })
         );
@@ -6391,21 +7190,109 @@ document.getElementById('upload-profile-image-btn')?.addEventListener('click', a
         updateUIForCurrentUser();
         updateChatRoomsList();
         renderUserDirectory();
-        fileInput.value = '';
-        const cleanupError = replacement.cleanupError;
-        alert(cleanupError
-            ? `Profilbild gespeichert. Die alte Datei ist zur erneuten Bereinigung vorgemerkt: ${cleanupError.message}`
-            : 'Profilbild erfolgreich gespeichert.');
-    } catch (err) {
-        if (uploadedMediaUrl && currentUserData?.photoURL !== uploadedMediaUrl) {
+        const fileInput = document.getElementById('profile-image-file-input');
+        if (fileInput) fileInput.value = '';
+        if (statusElement) statusElement.textContent = replacement.cleanupError
+            ? `Profilbild gespeichert. Die vorherige Datei ist zur Bereinigung vorgemerkt: ${replacement.cleanupError.message}`
+            : 'Profilbild gespeichert.';
+        return replacement;
+    } catch (error) {
+        if (uploadedMediaUrl && currentUserData?.photoURL !== uploadedMediaUrl && auth.currentUser?.uid === user.uid) {
             try {
-                await (await getMediaLifecycleService()).deleteAsset(uploadedMediaUrl);
+                await (await getMediaLifecycleService()).deleteIfUnreferenced(uploadedMediaUrl);
             } catch (cleanupError) {
-                err.message += ` Die neue, nicht zugewiesene Datei ist zur Bereinigung vorgemerkt: ${cleanupError.message}`;
+                error.message += ` Die nicht zugewiesene Datei ist zur Bereinigung vorgemerkt: ${cleanupError.message}`;
             }
         }
-        alert('Fehler beim Speichern des Profilbilds: ' + err.message);
+        throw error;
     }
+}
+
+document.getElementById('upload-profile-image-btn')?.addEventListener('click', async () => {
+    const file = document.getElementById('profile-image-file-input')?.files?.[0];
+    if (!file) {
+        alert('Bitte ein Bild oder unterstütztes Video auswählen.');
+        return;
+    }
+    try {
+        const result = await saveProfileImageFile(file);
+        alert(result.cleanupError
+            ? `Profilbild gespeichert. Die alte Datei ist zur erneuten Bereinigung vorgemerkt: ${result.cleanupError.message}`
+            : 'Profilbild erfolgreich gespeichert.');
+    } catch (error) {
+        alert('Fehler beim Speichern des Profilbilds: ' + error.message);
+    }
+});
+
+const socialAvatarSyncButton = document.getElementById('sync-social-profile-image-btn');
+const socialAvatarPreview = document.getElementById('social-profile-image-preview');
+const socialAvatarPreviewImage = document.getElementById('social-profile-image-preview-img');
+const socialAvatarStatus = document.getElementById('social-profile-image-status');
+let pendingSocialAvatar = null;
+
+function clearSocialAvatarPreview(message = '') {
+    pendingSocialAvatar = null;
+    if (socialAvatarPreviewImage) {
+        socialAvatarPreviewImage.removeAttribute('src');
+        socialAvatarPreviewImage.onerror = null;
+    }
+    socialAvatarPreview?.setAttribute('hidden', '');
+    if (socialAvatarStatus) socialAvatarStatus.textContent = message;
+}
+
+socialAvatarSyncButton?.addEventListener('click', async () => {
+    const user = auth.currentUser;
+    const profileUrl = currentUserData?.socialLinks?.github || '';
+    const username = getGitHubUsername(profileUrl);
+    if (!user || !username) {
+        clearSocialAvatarPreview('Füge zuerst deinen öffentlichen GitHub-Profillink unter „Deine Social-Links“ hinzu.');
+        return;
+    }
+    socialAvatarSyncButton.disabled = true;
+    if (socialAvatarStatus) socialAvatarStatus.textContent = `Öffentliches GitHub-Profilbild für @${username} wird gesucht …`;
+    try {
+        const avatarUrl = await fetchGitHubProfileAvatar(username);
+        if (!avatarUrl) throw new Error('GitHub stellt für diesen Namen gerade kein öffentliches Profilbild bereit.');
+        if (auth.currentUser?.uid !== user.uid || currentUserData?.socialLinks?.github !== profileUrl) {
+            throw new Error('Konto oder GitHub-Link hat sich geändert. Bitte versuche es erneut.');
+        }
+        pendingSocialAvatar = { avatarUrl, profileUrl, uid: user.uid, username };
+        socialAvatarPreviewImage.src = avatarUrl;
+        socialAvatarPreviewImage.onerror = () => clearSocialAvatarPreview('Die Profilbild-Vorschau konnte nicht geladen werden.');
+        socialAvatarPreview?.removeAttribute('hidden');
+        if (socialAvatarStatus) socialAvatarStatus.textContent = `Vorschau von @${username}. Dein aktuelles Profilbild bleibt unverändert, bis du „Dieses Bild als Profilbild verwenden“ auswählst.`;
+    } catch (error) {
+        clearSocialAvatarPreview(error.message || 'GitHub-Profilbild konnte nicht geladen werden.');
+    } finally {
+        socialAvatarSyncButton.disabled = false;
+    }
+});
+
+document.getElementById('use-social-profile-image-btn')?.addEventListener('click', async () => {
+    const pending = pendingSocialAvatar;
+    if (!pending || auth.currentUser?.uid !== pending.uid || currentUserData?.socialLinks?.github !== pending.profileUrl) {
+        clearSocialAvatarPreview('Die GitHub-Profilverknüpfung hat sich geändert. Bitte die Vorschau neu laden.');
+        return;
+    }
+    const replacesExisting = Boolean(currentUserData?.photoURL);
+    if (!await showAppConfirmDialog(replacesExisting
+        ? 'Das öffentliche GitHub-Bild wird durch die geschützte Profilbilddatei ersetzt. Fortfahren?'
+        : 'Dieses öffentliche GitHub-Bild als dein Profilbild importieren?')) return;
+    const confirmButton = document.getElementById('use-social-profile-image-btn');
+    if (confirmButton) confirmButton.disabled = true;
+    try {
+        const file = await downloadGitHubAvatarFile(pending.avatarUrl);
+        await saveProfileImageFile(file, { statusElement: socialAvatarStatus });
+        clearSocialAvatarPreview(`Profilbild von @${pending.username} wurde über den Medien-Worker importiert.`);
+    } catch (error) {
+        if (socialAvatarStatus) socialAvatarStatus.textContent = `Profilbild konnte nicht importiert werden: ${error.message}`;
+    } finally {
+        if (confirmButton) confirmButton.disabled = false;
+    }
+});
+
+document.getElementById('cancel-social-profile-image-btn')?.addEventListener('click', () => {
+    clearSocialAvatarPreview('Synchronisierung abgebrochen. Dein aktuelles Profilbild wurde nicht geändert.');
 });
 
 function initApp() {
@@ -6429,6 +7316,7 @@ function initApp() {
     }
     void openTab(currentAppTab, { markCurrentChatAsRead: false, historyMode: 'restore' });
     warmOfflinePortalData();
+    startHomeUnreadRefresh();
 }
 
 function warmBlogOfflineData() {
@@ -6597,7 +7485,7 @@ function loadUsers() {
         updateChatRoomsList();
         renderChatPresence();
         preloadOfflineChatMessages();
-        if (currentAppTab === 'chat' && tagsDataLoaded) refreshHomeChatSubscriptions();
+        if (tagsDataLoaded) refreshHomeChatSubscriptions();
         renderHomeOverview();
     });
     activeUnsubscribes.push(unsub);
@@ -6617,7 +7505,7 @@ function loadTags() {
         if (currentAppTab === 'profile') renderProfileTags();
         updateChatRoomsList();
         preloadOfflineChatMessages();
-        if (currentAppTab === 'chat' && usersDataLoaded) refreshHomeChatSubscriptions();
+        if (usersDataLoaded) refreshHomeChatSubscriptions();
     });
     activeUnsubscribes.push(unsub);
 }
@@ -7973,6 +8861,14 @@ function renderUserProfile(user) {
     const stats = getUserCashStatistics(user.id);
     const header = document.getElementById('user-profile-header');
     header.innerHTML = `${userAvatarMarkup(user, true)}<div><h3>${escapeHtml(user.name || user.displayName || 'Nutzer')}</h3><span>${user.role === 'admin' ? 'Administrator' : 'Mitglied'}</span></div>`;
+    const socialSection = document.getElementById('user-profile-social-section');
+    const socialLinks = document.getElementById('user-profile-social-links');
+    const socialMarkup = renderSocialLinksMarkup(user.socialLinks, 'profile-social-links', { includeProfileAvatars: true });
+    socialSection?.classList.toggle('hidden', !socialMarkup);
+    if (socialLinks) {
+        socialLinks.innerHTML = socialMarkup;
+        initializeSocialLinkAvatars(socialLinks);
+    }
 
     const values = [
         ['Ausgaben nach Rabatten', formatEuro(stats.spentCents)],
@@ -9663,10 +10559,17 @@ function preloadOfflineChatMessages() {
         .catch(error => console.warn('Chatverlauf konnte nicht offline vorgeladen werden:', error));
 }
 
-function refreshHomeChatSubscriptions() {
+function refreshHomeChatSubscriptions({ force = false } = {}) {
     if (!auth.currentUser || !currentUserData) return;
-    void getChatUnreadService().then(service => service.refresh())
+    void getChatUnreadService().then(service => service.refresh({ force }))
         .catch(error => console.error('Ungelesene Chatnachrichten konnten nicht aktualisiert werden:', error));
+}
+
+function startHomeUnreadRefresh() {
+    if (homeUnreadRefreshTimer) clearInterval(homeUnreadRefreshTimer);
+    homeUnreadRefreshTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') refreshHomeChatSubscriptions({ force: true });
+    }, HOME_UNREAD_REFRESH_INTERVAL_MS);
 }
 
 function markChatRoomRead(roomId, readAt) {
@@ -9776,7 +10679,9 @@ function renderHomeOverview() {
             .filter(([, count]) => count > 0)
             .sort((a, b) => b[1] - a[1]);
         unreadList.innerHTML = !homeUnreadHasLoaded
-            ? '<span class="home-overview-empty">Öffne den Chat, um ungelesene Nachrichten zu aktualisieren.</span>'
+            ? '<span class="home-overview-empty">Ungelesene Nachrichten werden geladen …</span>'
+            : homeUnreadErrors.size
+                ? '<span class="home-overview-empty">Nachrichten konnten nicht vollständig aktualisiert werden.</span>'
             : unreadRooms.length
             ? unreadRooms.slice(0, 3).map(([roomId, count]) => {
                 const room = roomsById.get(roomId);

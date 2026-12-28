@@ -1,18 +1,15 @@
 import { isValidAchievementRewardAsset } from "./achievement-art.js";
+import { isSafeCustomWebsiteHostname, SOCIAL_PLATFORMS } from "../../social-platforms.mjs";
 
 const USER_UPDATE_FIELDS = new Set([
-    "name", "email", "notificationPreferences", "pushPreferences", "pushTokens",
+    "name", "email", "notificationPreferences", "pushPreferences", "pushTokens", "pushDevices",
     "photoURL", "avatarConfig", "design", "logoDesign", "logoAchievementId", "bottomNavigation", "bottomNavigationItems",
     "assistantChatContextEnabled", "assistantPortalContextEnabled", "onboardingCompleted", "socialLinks"
 ]);
-const SOCIAL_LINK_HOSTS = Object.freeze({
-    instagram: new Set(["instagram.com", "www.instagram.com"]),
-    facebook: new Set(["facebook.com", "www.facebook.com", "m.facebook.com", "fb.com"]),
-    youtube: new Set(["youtube.com", "www.youtube.com", "youtu.be", "www.youtu.be"]),
-    tiktok: new Set(["tiktok.com", "www.tiktok.com"]),
-    x: new Set(["x.com", "www.x.com", "twitter.com", "www.twitter.com"]),
-    website: null
-});
+const SOCIAL_LINK_HOSTS = Object.freeze(Object.fromEntries(SOCIAL_PLATFORMS.map(({ key, hosts }) => [
+    key,
+    hosts ? new Set(hosts) : null
+])));
 
 const NAVIGATION_ITEMS = new Set([
     "home", "invite", "chat", "blog", "leaderboard", "members", "profile",
@@ -32,6 +29,7 @@ const BRAND_DESIGNS = new Set([
     "acorn", "waypoint", "sprout"
 ]);
 const ACHIEVEMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const SUPPORT_NOTIFICATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const PROFILE_AVATAR_CONFIG_OPTIONS = Object.freeze({
     skinTone: new Set(["fair", "warm", "olive", "deep", "dark"]),
@@ -126,14 +124,33 @@ function validSocialLinks(links) {
         if (!value) return true;
         try {
             const url = new URL(value);
-            if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return false;
+            if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.port) return false;
             const hostname = url.hostname.toLowerCase();
             if (SOCIAL_LINK_HOSTS[platform]) return SOCIAL_LINK_HOSTS[platform].has(hostname);
-            return hostname.includes(".") && !hostname.endsWith(".") && hostname !== "localhost" &&
-                !hostname.endsWith(".localhost") && !hostname.endsWith(".local");
+            return isSafeCustomWebsiteHostname(hostname);
         } catch {
             return false;
         }
+    });
+}
+
+function validPushDevices(devices) {
+    if (!isObject(devices) || Object.keys(devices).length > 20) return false;
+    return Object.entries(devices).every(([installationId, device]) => {
+        const allowed = new Set([
+            "installationId", "platform", "token", "permissionState", "enabled", "registered",
+            "createdAt", "lastRegisteredAt", "lastSeenAt", "appVersion"
+        ]);
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(installationId) ||
+            !hasOnlyKeys(device, allowed) || device.installationId !== installationId ||
+            !["android", "ios", "web", "unknown"].includes(device.platform) ||
+            !validString(device.token, 0, 4096) ||
+            !["granted", "denied", "prompt", "unsupported", "unknown"].includes(device.permissionState) ||
+            typeof device.enabled !== "boolean" || typeof device.registered !== "boolean" ||
+            !isTimestamp(device.createdAt) || !isTimestamp(device.lastSeenAt) ||
+            (device.lastRegisteredAt !== null && !isTimestamp(device.lastRegisteredAt)) ||
+            (Object.hasOwn(device, "appVersion") && !validString(device.appVersion, 1, 32))) return false;
+        return !device.registered || (device.token.length > 0 && device.permissionState === "granted");
     });
 }
 
@@ -143,17 +160,19 @@ function validHutSocialLinks(data) {
 
 function validSupportTicket(data) {
     return hasOnlyKeys(data, new Set([
-        "ownerUid", "ownerName", "subject", "category", "initialMessage", "status", "createdAt", "updatedAt"
+        "ownerUid", "ownerName", "subject", "category", "initialMessage", "status", "createdAt", "updatedAt", "notificationRequestId"
     ])) && validString(data.ownerUid, 1, 128) && validString(data.ownerName, 1, 120) &&
         validString(data.subject, 3, 120) && ["bug", "question", "idea", "other"].includes(data.category) &&
         validString(data.initialMessage, 1, 3000) && ["open", "answered", "closed"].includes(data.status) &&
-        isTimestamp(data.createdAt) && isTimestamp(data.updatedAt);
+        isTimestamp(data.createdAt) && isTimestamp(data.updatedAt) &&
+        (!Object.hasOwn(data, "notificationRequestId") || SUPPORT_NOTIFICATION_ID_PATTERN.test(data.notificationRequestId));
 }
 
 function validSupportMessage(data) {
-    return hasOnlyKeys(data, new Set(["ownerUid", "authorUid", "authorName", "text", "createdAt"])) &&
+    return hasOnlyKeys(data, new Set(["ownerUid", "authorUid", "authorName", "text", "createdAt", "notificationRequestId"])) &&
         validString(data.ownerUid, 1, 128) && validString(data.authorUid, 1, 128) &&
-        validString(data.authorName, 1, 120) && validString(data.text, 1, 3000) && isTimestamp(data.createdAt);
+        validString(data.authorName, 1, 120) && validString(data.text, 1, 3000) && isTimestamp(data.createdAt) &&
+        (!Object.hasOwn(data, "notificationRequestId") || SUPPORT_NOTIFICATION_ID_PATTERN.test(data.notificationRequestId));
 }
 
 function hasSupportReply(writes, ticketId, userId, commitTime) {
@@ -518,6 +537,16 @@ function validMediaFields(data, purpose) {
         /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(data.mediaType);
 }
 
+function validChatMessageMedia(data) {
+    if (!validMediaFields(data, "chat")) return false;
+    if (data.messageType === "voice") {
+        return !data.imageUrl && typeof data.voiceDurationSeconds === "number" && Number.isInteger(data.voiceDurationSeconds) &&
+            data.voiceDurationSeconds >= 1 && data.voiceDurationSeconds <= 120 &&
+            ["audio/webm", "audio/ogg", "audio/mp4"].includes(data.mediaType);
+    }
+    return !Object.hasOwn(data, "voiceDurationSeconds");
+}
+
 function recipientOfInvitation(data, user) {
     const recipients = Array.isArray(data?.recipients) ? data.recipients : [];
     const recipientIds = Array.isArray(data?.recipientIds) ? data.recipientIds : [];
@@ -661,6 +690,7 @@ function validProfileUpdate(userId, before, after, user, admin) {
     if (changed.includes("photoURL") && !validProfileImageUrl(after.photoURL)) return false;
     if (changed.includes("avatarConfig") && after.avatarConfig !== null && !isValidProfileAvatarConfig(after.avatarConfig)) return false;
     if (changed.includes("socialLinks") && !validSocialLinks(after.socialLinks)) return false;
+    if (changed.includes("pushDevices") && !validPushDevices(after.pushDevices)) return false;
     return true;
 }
 
@@ -850,7 +880,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         const roomId = parts[1];
         if (parts[2] === "messages" && parts.length === 4) {
             if (isDelete) return admin || deny();
-            return isCreate && await canAccessChatRoom(store, roomId, user, admins) && validMediaFields(data, "chat") || deny();
+            return isCreate && await canAccessChatRoom(store, roomId, user, admins) && validChatMessageMedia(data) || deny();
         }
         if (parts[2] === "messages" && parts.length === 6 && parts[4] === "readBy") {
             return !isDelete && await canAccessChatRoom(store, roomId, user, admins) && parts[5] === user.uid &&

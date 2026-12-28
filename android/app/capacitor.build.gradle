@@ -8,10 +8,10 @@ android {
 }
 
 dependencies {
+    implementation project(':capacitor-firebase-authentication')
     implementation project(':capacitor-browser')
     implementation project(':capacitor-clipboard')
     implementation project(':capacitor-push-notifications')
-    implementation project(':capacitor-firebase-authentication')
     implementation project(':capgo-capacitor-speech-recognition')
 
 }

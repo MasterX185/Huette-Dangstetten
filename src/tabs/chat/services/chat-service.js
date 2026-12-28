@@ -50,7 +50,7 @@ export function createChatService({
             }));
     }
 
-    async function sendMessage(roomId, payload) {
+    async function sendMessage(roomId, payload, messageReference) {
         const currentUser = getCurrentUser();
         if (!currentUser || !canAccessRoom(roomId)) throw new Error('Für diesen Chatraum besteht kein Zugriff.');
         const profile = getProfile();
@@ -60,27 +60,24 @@ export function createChatService({
             senderEmail: currentUser.email,
             senderName: profile?.name || currentUser.email,
             createdAt: payload.createdAt
-        });
+        }, messageReference);
 
-        if (result?.pendingOffline) return { reference: result, pendingOffline: true };
+        if (result?.pendingOffline || result?.queued) return { reference: result, pendingOffline: true };
 
         const preview = payload.text || (payload.mediaUrl
             ? `hat ${String(payload.mediaType || '').startsWith('video/') ? 'ein Video' : 'eine Datei'} geteilt.`
             : 'hat ein Bild geteilt.');
         const body = `${profile?.name || currentUser.email}: ${preview}`;
-        try {
-            const notification = await dispatchNotifications(
+        const notificationPromise = Promise.resolve().then(() => dispatchNotifications(
                 currentUser,
                 'chat',
                 getRecipients(roomId),
                 'Neue Chatnachricht',
                 body,
                 { roomId }
-            );
-            return { reference: result, pendingOffline: false, notification };
-        } catch (notificationError) {
-            return { reference: result, pendingOffline: false, notificationError };
-        }
+            )).then(notification => ({ notification }))
+            .catch(notificationError => ({ notificationError }));
+        return { reference: result, pendingOffline: false, notificationPromise };
     }
 
     async function dispatchPollNotification(roomId, question) {
@@ -97,12 +94,23 @@ export function createChatService({
     }
 
     async function deleteMessage(roomId, message) {
-        if (!getCurrentUser() || !canDeleteMessage() || !canAccessRoom(roomId)) {
+        const currentUser = getCurrentUser();
+        if (!currentUser || !canDeleteMessage() || !canAccessRoom(roomId)) {
             throw new Error('Du darfst diese Nachricht nicht löschen.');
         }
         const mediaUrls = findPrivateMediaReferences(message);
         const result = await repository.deleteMessage(roomId, message.id);
         const cleanupErrors = [];
+        if (result?.pendingOffline || result?.queued) {
+            if (result.requestId && mediaUrls.length) {
+                try {
+                    await mediaLifecycle?.deferOrphanCleanup?.(currentUser.uid, result.requestId, mediaUrls);
+                } catch (error) {
+                    cleanupErrors.push(error);
+                }
+            }
+            return { result, cleanupErrors, cleanupDeferred: true };
+        }
         for (const mediaUrl of mediaUrls) {
             try {
                 await mediaLifecycle?.deleteIfUnreferenced?.(mediaUrl);

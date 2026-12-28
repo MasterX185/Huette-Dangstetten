@@ -26,6 +26,7 @@ import java.util.Set;
 public class OfflineSyncWorker extends Worker {
     private static final String UNIQUE_WORK_NAME = "huettenportal-offline-sync";
     private static final int NETWORK_TIMEOUT_MS = 20000;
+    private static final int MAX_AUTOMATIC_ATTEMPTS = 8;
 
     public OfflineSyncWorker(@NonNull Context context, @NonNull WorkerParameters parameters) {
         super(context, parameters);
@@ -62,11 +63,27 @@ public class OfflineSyncWorker extends Worker {
                 try {
                     String accessToken = refreshAccessToken(task);
                     JSONObject requestBody = new JSONObject(task.getString("body"));
-                    int responseCode = sendRequest(task.getString("endpoint"), accessToken, requestBody);
+                    String endpoint = task.getString("endpoint");
+                    HttpResult response = sendRequest(endpoint, accessToken, requestBody);
+                    int responseCode = response.status;
                     if (responseCode >= 200 && responseCode < 300) {
-                        OfflineSyncQueue.complete(getApplicationContext(), uid, task.getString("requestId"));
+                        JSONObject receipt;
+                        try {
+                            receipt = new JSONObject(response.body);
+                        } catch (Exception error) {
+                            receipt = new JSONObject();
+                        }
+                        if (!hasConfirmedOperation(endpoint, requestBody, receipt)) {
+                            if (canRetryAutomatically()) return Result.retry();
+                            OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), 502);
+                            blockedUsers.add(uid);
+                            continue;
+                        }
+                        OfflineSyncQueue.complete(getApplicationContext(), uid, task.getString("requestId"), receipt);
                     } else if (responseCode == 408 || responseCode == 429 || responseCode >= 500) {
-                        return Result.retry();
+                        if (canRetryAutomatically()) return Result.retry();
+                        OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);
+                        blockedUsers.add(uid);
                     } else {
                         OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);
                         blockedUsers.add(uid);
@@ -75,13 +92,54 @@ public class OfflineSyncWorker extends Worker {
                     OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), error.statusCode);
                     blockedUsers.add(uid);
                 } catch (IOException error) {
-                    return Result.retry();
+                    if (canRetryAutomatically()) return Result.retry();
+                    OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), 503);
+                    blockedUsers.add(uid);
                 }
             }
             return Result.success();
         } catch (Exception error) {
-            return Result.retry();
+            return canRetryAutomatically() ? Result.retry() : Result.failure();
         }
+    }
+
+    private boolean canRetryAutomatically() {
+        return getRunAttemptCount() + 1 < MAX_AUTOMATIC_ATTEMPTS;
+    }
+
+    private boolean hasConfirmedOperation(String endpoint, JSONObject requestBody, JSONObject receipt) {
+        String requestId = requestBody.optString("requestId");
+        if (!receipt.optBoolean("committed") || requestId.isEmpty() || !requestId.equals(receipt.optString("operationId")) ||
+            !("committed".equals(receipt.optString("status")) || "duplicate".equals(receipt.optString("status"))) ||
+            receipt.optString("committedAt").isEmpty()) return false;
+        String path = Uri.parse(endpoint).getPath();
+        if ("/database".equals(path)) {
+            JSONArray persistedPaths = receipt.optJSONArray("persistedPaths");
+            if (persistedPaths == null) return false;
+            JSONArray writes = "write".equals(requestBody.optString("action"))
+                ? new JSONArray().put(requestBody.optJSONObject("write"))
+                : requestBody.optJSONArray("writes");
+            if (writes == null) return false;
+            for (int index = 0; index < writes.length(); index++) {
+                JSONObject write = writes.optJSONObject(index);
+                if (write == null || !containsPath(persistedPaths, write.optString("path"))) return false;
+            }
+            return true;
+        }
+        if ("/notify".equals(path)) return true;
+        if ("/calendar-events".equals(path)) {
+            return "committed".equals(receipt.optString("status")) &&
+                ("delete".equals(requestBody.optString("action")) ? receipt.optBoolean("deleted") : receipt.optBoolean("synced"));
+        }
+        return false;
+    }
+
+    private boolean containsPath(JSONArray paths, String expected) {
+        if (expected.isEmpty()) return false;
+        for (int index = 0; index < paths.length(); index++) {
+            if (expected.equals(paths.optString(index))) return true;
+        }
+        return false;
     }
 
     private String refreshAccessToken(JSONObject task) throws IOException, PermanentSyncException {
@@ -114,14 +172,14 @@ public class OfflineSyncWorker extends Worker {
         return idToken;
     }
 
-    private int sendRequest(String endpoint, String accessToken, JSONObject requestBody) throws IOException, PermanentSyncException {
+    private HttpResult sendRequest(String endpoint, String accessToken, JSONObject requestBody) throws IOException, PermanentSyncException {
         Uri uri = Uri.parse(endpoint);
         if (!"https".equals(uri.getScheme()) || !"huettenportal-image-worker.j-s-schulze.workers.dev".equals(uri.getHost()) ||
             !("/database".equals(uri.getPath()) || "/notify".equals(uri.getPath()) || "/calendar-events".equals(uri.getPath()))) {
             throw new PermanentSyncException(400);
         }
         HttpResult response = request(endpoint, "application/json", requestBody.toString(), accessToken);
-        return response.status;
+        return response;
     }
 
     private HttpResult request(String endpoint, String contentType, String body, String accessToken) throws IOException {

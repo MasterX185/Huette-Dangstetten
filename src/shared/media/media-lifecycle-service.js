@@ -5,6 +5,7 @@ import {
     isPrivateImageUrl,
     isPrivateMediaUrl
 } from './private-media-identity.js';
+import { getPendingMutations } from '../../../offline-data-cache.mjs';
 
 export function createMediaLifecycleService({
     getCurrentUser,
@@ -25,6 +26,10 @@ export function createMediaLifecycleService({
         return `huettenportal:media-deletion:${uid}`;
     }
 
+    function deferredCleanupKey(uid) {
+        return `huettenportal:media-deletion-after-write:${uid}`;
+    }
+
     function readQueue(uid) {
         try {
             const value = JSON.parse(globalThis.localStorage?.getItem(queueKey(uid)) || '[]');
@@ -43,6 +48,26 @@ export function createMediaLifecycleService({
             globalThis.localStorage?.setItem(queueKey(uid), JSON.stringify(queue));
         } catch (error) {
             console.warn('Medienlöschauftrag konnte nicht lokal gespeichert werden:', error);
+        }
+    }
+
+    function readDeferredCleanups(uid) {
+        try {
+            const value = JSON.parse(globalThis.localStorage?.getItem(deferredCleanupKey(uid)) || '[]');
+            return Array.isArray(value) ? value.filter(item =>
+                typeof item?.requestId === 'string' && typeof item?.path === 'string' && item.path.startsWith('/') &&
+                getCanonicalMediaIdentity(`${workerBaseUrl}${item.path}`, workerBaseUrl)?.path === item.path
+            ) : [];
+        } catch {
+            return [];
+        }
+    }
+
+    function writeDeferredCleanups(uid, cleanups) {
+        try {
+            globalThis.localStorage?.setItem(deferredCleanupKey(uid), JSON.stringify(cleanups));
+        } catch (error) {
+            console.warn('Vorgemerkte Medienbereinigung konnte nicht lokal gespeichert werden:', error);
         }
     }
 
@@ -77,7 +102,7 @@ export function createMediaLifecycleService({
         } catch {
             result = null;
         }
-        if (!response.ok || result?.deleted !== true) {
+        if (!response.ok || (result?.deleted !== true && result?.retained !== true)) {
             if (shouldQueue && response.status >= 500) {
                 enqueue(user.uid, identity.path, scope);
                 if (scope === 'global') await resolvedCacheManager.invalidate(identity.path);
@@ -85,8 +110,47 @@ export function createMediaLifecycleService({
             throw new Error(result?.error || 'Private Datei konnte nicht sicher gelöscht werden.');
         }
         dequeue(user.uid, identity.path, scope);
-        if (!result.retained) await resolvedCacheManager.invalidate(identity.path);
+        if (result.deleted === true && !result.retained) await resolvedCacheManager.invalidate(identity.path);
         return { ...result, identity };
+    }
+
+    async function deferOrphanCleanup(uid, requestId, mediaUrls) {
+        const user = requireUser();
+        if (user.uid !== uid || typeof requestId !== 'string' || !requestId) {
+            throw new Error('Die Medienbereinigung gehört nicht zur aktuellen Anmeldung.');
+        }
+        const queue = readDeferredCleanups(uid);
+        for (const mediaUrl of mediaUrls || []) {
+            const identity = getCanonicalMediaIdentity(mediaUrl, workerBaseUrl);
+            if (!identity || queue.some(item => item.requestId === requestId && item.path === identity.path)) continue;
+            queue.push({ requestId, path: identity.path, queuedAt: Date.now() });
+        }
+        writeDeferredCleanups(uid, queue);
+    }
+
+    async function flushDeferredOrphanCleanups(requestId = null) {
+        const user = getCurrentUser?.();
+        if (!user?.uid) return;
+        const deferred = readDeferredCleanups(user.uid);
+        if (!deferred.length) return;
+        const pending = await getPendingMutations(user.uid).catch(() => []);
+        const pendingRequestIds = new Set(pending.map(item => item.requestId));
+        const remaining = [];
+        for (const item of deferred) {
+            if ((requestId && item.requestId !== requestId) || pendingRequestIds.has(item.requestId)) {
+                remaining.push(item);
+                continue;
+            }
+            if (getCurrentUser?.()?.uid !== user.uid) return;
+            try {
+                await sendDeletion({ path: item.path }, 'orphan', user, undefined);
+            } catch (error) {
+                const persistedForRetry = readQueue(user.uid).some(queued => queued.path === item.path && queued.scope === 'orphan');
+                if (!persistedForRetry) remaining.push(item);
+                console.warn('Vorgemerkte Chat-Medienbereinigung bleibt bestehen:', item.path, error);
+            }
+        }
+        writeDeferredCleanups(user.uid, remaining);
     }
 
     async function requestDeletion(mediaUrl, scope, { signal } = {}) {
@@ -116,8 +180,17 @@ export function createMediaLifecycleService({
         }
     }
 
-    globalThis.window?.addEventListener('online', flushPendingDeletions);
+    globalThis.window?.addEventListener('online', () => {
+        void flushPendingDeletions();
+        void flushDeferredOrphanCleanups();
+    });
+    globalThis.addEventListener?.('portal:write-synced', event => {
+        if (event.detail?.uid === getCurrentUser?.()?.uid) {
+            void flushDeferredOrphanCleanups(event.detail.requestId);
+        }
+    });
     void flushPendingDeletions();
+    void flushDeferredOrphanCleanups();
 
     function registerUploadedMedia(result) {
         const url = result?.url;
@@ -144,6 +217,8 @@ export function createMediaLifecycleService({
     }
 
     return {
+        deferOrphanCleanup,
+        flushDeferredOrphanCleanups,
         deleteAsset(mediaUrl, options) {
             return requestDeletion(mediaUrl, 'global', options);
         },

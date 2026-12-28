@@ -27,7 +27,8 @@ async function postCalendarEventRequest(user, payload) {
         });
     }
     const successField = payload.action === "delete" ? "deleted" : "synced";
-    if (result?.[successField] !== true) {
+    if (result?.[successField] !== true || result.operationId !== payload.requestId || result.status !== "committed" ||
+        !Number.isFinite(Date.parse(result.committedAt))) {
         throw Object.assign(new Error(result?.error || "Google Kalender hat die Terminänderung nicht bestätigt."), {
             status: 502
         });

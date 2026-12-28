@@ -40,6 +40,7 @@
 </head>
 <body>
     <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
+    <button id="retry-offline-writes-btn" class="offline-sync-retry-btn" type="button" hidden>Erneut versuchen</button>
 
     <!-- Ladebildschirm -->
     <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
@@ -67,6 +68,10 @@
                     <label for="auth-password">Passwort</label>
                     <input type="password" id="auth-password" autocomplete="current-password" placeholder="••••••••" required>
                 </div>
+                <div id="auth-display-name-group" class="form-group hidden">
+                    <label for="auth-display-name">Dein Name</label>
+                    <input type="text" id="auth-display-name" autocomplete="name" maxlength="120" placeholder="Vor- und Nachname">
+                </div>
                 <div id="auth-password-confirm-group" class="form-group hidden">
                     <label for="auth-password-confirm">Passwort wiederholen</label>
                     <input type="password" id="auth-password-confirm" autocomplete="new-password" placeholder="Passwort erneut eingeben">
@@ -79,7 +84,7 @@
                 <button id="auth-submit-btn" class="btn-primary" type="submit" style="margin-bottom: 10px;">Anmelden</button>
                 <button id="auth-register-btn" class="btn-secondary auth-provider-btn" type="button">Noch kein Konto? E-Mail registrieren</button>
             </form>
-            <p class="settings-hint" style="margin: 0 0 14px; text-align: center;">Ein neues Firebase-Konto erhält erst nach Adminfreigabe Portalzugriff. Nach der Registrierung wird eine Bestätigungsmail versendet; teile dem Administrator deine registrierte E-Mail-Adresse mit, damit er das Profil unter Einstellungen → Verwaltung → Nutzer &amp; Rollen freischalten kann.</p>
+            <p class="settings-hint" style="margin: 0 0 14px; text-align: center;">Nach der Registrierung wird deine Freigabeanfrage automatisch an die Administratoren gesendet. Du erhältst eine E-Mail, sobald über die Anfrage entschieden wurde.</p>
             <div class="auth-divider">oder anmelden mit</div>
             <button id="google-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit Google anmelden</button>
             <button id="github-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit GitHub anmelden</button>
@@ -147,6 +152,25 @@
 
     <!-- App Bereich -->
     <div id="app-section" class="hidden">
+
+        <section id="portal-call-overlay" class="portal-call-overlay hidden" aria-live="assertive">
+            <div id="portal-incoming-call" class="chat-incoming-call hidden" role="alert">
+                <div><strong id="portal-incoming-call-title">Eingehender Anruf</strong><span id="portal-incoming-call-subtitle">Privater Sprachanruf</span></div>
+                <div class="chat-call-actions">
+                    <button id="portal-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
+                    <button id="portal-call-decline-btn" class="small-btn btn-secondary" type="button">Ablehnen</button>
+                </div>
+            </div>
+            <div id="portal-active-call" class="chat-call-panel hidden">
+                <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span></div>
+                <audio id="portal-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                <div class="chat-call-video-wrap hidden">
+                    <video id="portal-call-remote-video" class="chat-call-video hidden" autoplay controls playsinline aria-label="Video der anderen Person"></video>
+                    <video id="portal-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
+                </div>
+                <button id="portal-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
+            </div>
+        </section>
 
         <div id="menu-scrim" class="menu-scrim hidden"></div>
         <aside id="app-menu" class="app-menu" aria-label="App-Menü">
@@ -704,7 +728,7 @@
 </div>
 <div id="chat-main" class="chat-main">
     <div class="chat-header-bar">
-        <div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
+        <div class="chat-header-info">
             <button id="mobile-back-btn" class="small-btn btn-secondary" type="button" aria-label="Zurück zur Chatübersicht" style="padding: 6px 10px;" title="Zurück zur Übersicht">
                 <svg class="icon icon-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
             </button>
@@ -716,10 +740,20 @@
                 <div id="chat-typing-status" aria-live="polite"></div>
             </div>
         </div>
-        <button id="chat-report-btn" class="small-btn btn-secondary hidden" type="button" title="Diesen Chat melden">Chat melden</button>
-        <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
-            <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        <div class="chat-header-actions">
+            <button id="chat-report-btn" class="small-btn btn-secondary hidden" type="button" title="Diesen Chat melden">Chat melden</button>
+            <button id="chat-call-btn" class="small-btn btn-secondary hidden" type="button" title="Privaten Sprachanruf starten" aria-label="Privaten Sprachanruf starten">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 11.19 18a19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 3.18 2 2 0 0 1 4.07 1h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.05 8.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.58 2.8.7A2 2 0 0 1 22 16.92z"/></svg>
+                Anrufen
+            </button>
+            <button id="chat-video-call-btn" class="small-btn btn-secondary hidden" type="button" title="Privaten Videoanruf starten" aria-label="Privaten Videoanruf starten">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+                Video
+            </button>
+            <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+        </div>
     </div>
 
                     <!-- Chat Settings Dropdown / Panel -->
@@ -730,6 +764,22 @@
                     <div id="chat-messages" class="chat-messages"></div>
                     <button id="chat-scroll-to-bottom" class="chat-scroll-to-bottom hidden" type="button" aria-label="Zum Ende des Chats springen" title="Zum Ende des Chats springen">↓ Zum Chat-Ende</button>
                     <div id="chat-typing-banner" class="chat-typing-banner hidden" aria-live="polite"></div>
+                    <section id="chat-incoming-call" class="chat-incoming-call hidden" role="alert" aria-live="assertive">
+                        <div><strong id="chat-incoming-call-title">Eingehender Anruf</strong><span id="chat-incoming-call-subtitle"></span></div>
+                        <div class="chat-call-actions">
+                            <button id="chat-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
+                            <button id="chat-call-decline-btn" class="small-btn btn-secondary" type="button">Ablehnen</button>
+                        </div>
+                    </section>
+                    <section id="chat-call-panel" class="chat-call-panel hidden" aria-live="polite">
+                        <div><strong id="chat-call-status-title">Sprachanruf</strong><span id="chat-call-status"></span></div>
+                        <audio id="chat-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                        <div class="chat-call-video-wrap hidden">
+                            <video id="chat-call-remote-video" class="chat-call-video hidden" autoplay controls playsinline aria-label="Video der anderen Person"></video>
+                            <video id="chat-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
+                        </div>
+                        <button id="chat-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
+                    </section>
                     <div id="chat-reply-preview" class="chat-reply-preview hidden" role="status" aria-live="polite">
                         <div class="chat-reply-preview-content">
                             <strong id="chat-reply-preview-sender"></strong>
@@ -745,9 +795,33 @@
                             <div class="chat-input-tools-menu" role="group" aria-label="Weitere Chat-Aktionen">
                                 <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild, Video oder Datei hochladen" aria-label="Bild, Video oder Datei hochladen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></button>
                                 <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
+                                <button id="chat-voice-record-btn" class="chat-tool-btn" type="button" title="Sprachnachricht aufnehmen" aria-label="Sprachnachricht aufnehmen"><svg class="icon" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-13v6m4-9v12"/></svg></button>
+                                <button id="chat-sticker-btn" class="chat-tool-btn" type="button" title="Sticker suchen" aria-label="Sticker suchen">☺</button>
+                                <button id="chat-gif-btn" class="chat-tool-btn chat-gif-tool-btn" type="button" title="GIF suchen" aria-label="GIF suchen">GIF</button>
                                 <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
                             </div>
                         </details>
+                        <div id="chat-sticker-picker" class="chat-sticker-picker hidden" role="dialog" aria-label="GIFs und Sticker">
+                            <div id="chat-media-tabs" class="chat-sticker-categories" role="group" aria-label="Medientyp auswählen">
+                                <button class="chat-sticker-category" type="button" data-chat-media-type="gif" aria-pressed="true">GIFs</button>
+                                <button class="chat-sticker-category" type="button" data-chat-media-type="sticker" aria-pressed="false">Sticker</button>
+                            </div>
+                            <label class="chat-media-search-label" for="chat-media-search">Suchen</label>
+                            <input id="chat-media-search" type="search" maxlength="50" autocomplete="off" placeholder="GIFs oder Sticker suchen">
+                            <p id="chat-media-status" class="chat-media-status" role="status" aria-live="polite"></p>
+                            <div id="chat-media-results" class="chat-media-results" role="group" aria-label="GIF- und Sticker-Ergebnisse"></div>
+                            <p class="chat-giphy-attribution">Powered by <a href="https://giphy.com" target="_blank" rel="noopener noreferrer">GIPHY</a></p>
+                        </div>
+                        <div id="chat-voice-recording" class="chat-voice-recording hidden" role="status" aria-live="polite">
+                            <span id="chat-voice-recording-time">00:00</span>
+                            <button id="chat-voice-stop-btn" class="small-btn btn-secondary" type="button">Aufnahme stoppen</button>
+                            <button id="chat-voice-cancel-btn" class="small-btn btn-secondary" type="button">Verwerfen</button>
+                        </div>
+                        <div id="chat-voice-preview" class="chat-voice-preview hidden" aria-label="Sprachnachricht-Vorschau">
+                            <audio id="chat-voice-preview-audio" controls preload="metadata" aria-label="Aufnahme anhören"></audio>
+                            <button id="chat-voice-send-btn" class="small-btn btn-primary" type="button">Senden</button>
+                            <button id="chat-voice-rerecord-btn" class="small-btn btn-secondary" type="button">Erneut aufnehmen</button>
+                        </div>
                         <input type="text" id="chat-input" aria-label="Chatnachricht" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
                         <button id="chat-send-btn" class="btn-primary" type="button" aria-label="Nachricht senden" title="Nachricht senden" style="width: auto; border-radius: 20px; padding: 10px 18px;">
                             <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
@@ -816,6 +890,10 @@
             <section id="user-profile-panel" class="hidden">
                 <button id="user-profile-back" type="button" class="small-btn btn-secondary">← Alle Nutzer</button>
                 <div id="user-profile-header" class="card user-profile-heading"></div>
+                <section id="user-profile-social-section" class="card member-profile-social-section hidden" aria-labelledby="user-profile-social-title">
+                    <h3 id="user-profile-social-title">Social Links</h3>
+                    <div id="user-profile-social-links" class="profile-social-links" aria-live="polite"></div>
+                </section>
                 <section class="card">
                     <h3>Gesamtstatistik</h3>
                     <div id="user-profile-statistics" class="user-statistics-grid"></div>
@@ -1061,6 +1139,18 @@
                     <input type="file" id="profile-image-file-input" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,video/mp4,video/webm,video/quicktime,video/x-m4v" style="flex:1; min-width:190px;">
                     <button id="upload-profile-image-btn" class="small-btn" type="button">Profilmedium hochladen</button>
                 </div>
+                <div class="settings-section social-avatar-sync">
+                    <p class="settings-hint">Für GitHub-Profile ist ein öffentliches Bild verfügbar. Andere Netzwerke werden nur synchronisiert, wenn ihre offizielle API dies mit einer autorisierten Verbindung ermöglicht.</p>
+                    <button id="sync-social-profile-image-btn" class="small-btn btn-secondary" type="button">GitHub-Profilbild synchronisieren</button>
+                    <div id="social-profile-image-preview" class="social-avatar-sync-preview" hidden>
+                        <img id="social-profile-image-preview-img" alt="Vorschau des öffentlichen GitHub-Profilbilds">
+                        <div class="social-avatar-sync-actions">
+                            <button id="use-social-profile-image-btn" class="small-btn" type="button">Dieses Bild als Profilbild verwenden</button>
+                            <button id="cancel-social-profile-image-btn" class="small-btn btn-secondary" type="button">Abbrechen</button>
+                        </div>
+                    </div>
+                    <span id="social-profile-image-status" class="settings-hint" role="status" aria-live="polite"></span>
+                </div>
                 <button id="profile-avatar-open-btn" class="profile-avatar-open-btn" type="button" aria-controls="profile-avatar-submenu" aria-expanded="false">
                     <span class="profile-avatar-open-copy"><strong>Eigenen Avatar gestalten</strong><span>Gesicht, Frisur, Kleidung und Accessoires individuell auswählen</span></span>
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
@@ -1076,16 +1166,6 @@
                         <h4 class="settings-title">Hüttensocials</h4>
                         <div id="hut-social-links-preview" class="settings-hint" aria-live="polite">Hüttensocials werden geladen …</div>
                     </div>
-                    <section id="profile-hut-socials-admin" class="settings-section hidden" aria-label="Hüttensocials für die Website">
-                        <h4 class="settings-title">Hüttensocials für die Website · nur Admins</h4>
-                        <p class="settings-hint">Hier bearbeitest du die Links, die alle Mitglieder im Profilbereich sehen. Pfad: Einstellungen → Profil → Hüttensocials für die Website.</p>
-                        <p id="hut-socials-status" class="settings-hint" role="status" aria-live="polite">Hüttensocials werden geladen …</p>
-                        <div id="hut-socials-editor"></div>
-                        <div class="settings-section">
-                            <h5 class="settings-title">Vorschau der aktuellen Hüttensocials</h5>
-                            <div id="hut-socials-preview" aria-live="polite"></div>
-                        </div>
-                    </section>
                 </div>
                 <p style="margin-top: 10px; font-size: 0.9rem; color: var(--text-muted);">Angemeldet als: <strong id="header-user-badge" style="color: var(--text);"></strong></p>
                 <div class="settings-section" style="font-size: 0.9rem;"><h4 class="settings-title">Deine Gruppen</h4><div id="user-profile-tags" style="margin-top: 6px;"></div></div>
@@ -1342,14 +1422,20 @@
                         <label class="notification-option"><input type="checkbox" id="notify-push-calendar-events"><span>Neue allgemeine Kalendertermine</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-blog"><span>Neue und geänderte Blogbeiträge</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-chat"><span>Neue Chatnachrichten</span></label>
+                        <label class="notification-option"><input type="checkbox" id="notify-push-calls"><span>Eingehende Sprach- und Videoanrufe</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-invitations"><span>Neue und geänderte Einladungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-task-assignments"><span>Neue Aufgaben-Zuweisungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-event-summary"><span>Hüttenfest-Abschlussbericht</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-push-achievement-awards"><span>Neue Auszeichnungen</span></label>
-                        <label class="notification-option"><input type="checkbox" id="notify-push-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
+                        <label class="notification-option hidden" data-admin-push-notification><input type="checkbox" id="notify-push-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
+                        <label class="notification-option hidden" data-admin-push-notification><input type="checkbox" id="notify-push-content-reports"><span>Neue Meldungen zu Blog- und Galerieinhalten (nur Admins)</span></label>
                     </div>
                     </details>
                     <span id="push-notification-status" style="display:block; margin-top:10px; font-size:0.78rem; color:var(--text-muted);"></span>
+                    <details class="settings-disclosure notification-disclosure push-device-disclosure">
+                        <summary><span>Geräte verwalten</span><small>Push-Status je Installation</small></summary>
+                        <div id="push-device-list" class="push-device-list" aria-live="polite"></div>
+                    </details>
                 </div>
 
                 <div class="settings-section notification-settings">
@@ -1370,7 +1456,7 @@
                         <label class="notification-option"><input type="checkbox" id="notify-task-assignments"><span>Neue Aufgaben-Zuweisungen</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-event-summary"><span>Hüttenfest-Abschlussbericht</span></label>
                         <label class="notification-option"><input type="checkbox" id="notify-achievement-awards"><span>Neue Auszeichnungen</span></label>
-                        <label class="notification-option"><input type="checkbox" id="notify-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
+                        <label class="notification-option hidden" data-admin-notification><input type="checkbox" id="notify-event-requests"><span>Neue Event-Anfragen (nur Admins)</span></label>
                         <label class="notification-option hidden" data-admin-notification><input type="checkbox" id="notify-content-reports"><span>Neue Meldungen zu Blog- und Galerieinhalten (nur Admins)</span></label>
                     </div>
                     </details>
@@ -1438,10 +1524,13 @@
                         <button id="mfa-enroll-button" class="small-btn" type="button">Authenticator einrichten</button>
                     </div>
                     <div id="mfa-enrollment-panel" class="hidden">
-                        <p class="settings-hint">Füge den folgenden Schlüssel manuell in deiner Authenticator-App hinzu. Teile den Schlüssel niemals mit anderen.</p>
+                        <h4>Authenticator einrichten</h4>
+                        <p class="settings-hint">Scanne den QR-Code mit deiner Authenticator-App oder gib den Einrichtungsschlüssel manuell ein. Teile den Schlüssel niemals mit anderen.</p>
+                        <div class="mfa-qr-container"><canvas id="mfa-qr-code" width="224" height="224" role="img" aria-label="QR-Code für die Authenticator-Einrichtung"></canvas></div>
+                        <p class="settings-hint">Alternativer Einrichtungsschlüssel:</p>
                         <code id="mfa-secret-key" class="mfa-secret-key"></code>
                         <label class="admin-field">
-                            <span>Einrichtungs-URI (optional)</span>
+                            <span>Einrichtungs-URI (optional, enthält den geheimen Schlüssel)</span>
                             <textarea id="mfa-otpauth-uri" rows="3" readonly></textarea>
                         </label>
                         <label class="admin-field">
@@ -1449,6 +1538,7 @@
                             <input id="mfa-enrollment-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
                         </label>
                         <button id="mfa-confirm-enrollment-button" class="small-btn" type="button">Zwei-Faktor-Authentifizierung aktivieren</button>
+                        <button id="mfa-cancel-enrollment-button" class="small-btn btn-secondary" type="button">Einrichtung abbrechen</button>
                     </div>
                     <div id="mfa-factor-list" class="mfa-factor-list"></div>
                     <span id="mfa-settings-status" role="status" aria-live="polite" style="display:block; margin-top:10px; font-size:0.8rem; color:var(--text-muted);"></span>
@@ -1548,15 +1638,13 @@
                                 <div class="settings-section">
                                     <h4 class="settings-title">Nutzer &amp; Rollen</h4>
                                     <p class="settings-hint">Verwalte Mitgliederkonten und weise die passende Rolle zu.</p>
-                                    <form id="portal-member-access-form" class="settings-section">
-                                        <h5 class="settings-title">Portalzugang freischalten</h5>
-                                        <p class="settings-hint">Es muss bereits ein Firebase-Authentifizierungskonto existieren. Suche es in der Firebase Console unter Authentication → Users anhand der E-Mail und übernimm dessen UID. Die Freischaltung legt ausschließlich ein Portalprofil mit der normalen Mitgliederrolle an.</p>
-                                        <label class="form-group"><span>Firebase-UID</span><input id="portal-member-uid" name="uid" type="text" minlength="1" maxlength="128" pattern="[A-Za-z0-9_-]+" autocomplete="off" required></label>
-                                        <label class="form-group"><span>Name</span><input id="portal-member-name" name="name" type="text" maxlength="120" autocomplete="name" required></label>
-                                        <label class="form-group"><span>E-Mail des Firebase-Kontos</span><input id="portal-member-email" name="email" type="email" maxlength="254" autocomplete="email" required></label>
-                                        <button class="small-btn" type="submit">Mitglied freischalten</button>
+                                    <section id="portal-member-access-panel" class="settings-section" aria-labelledby="portal-member-access-title">
+                                        <h5 id="portal-member-access-title" class="settings-title">Neue Benutzer</h5>
+                                        <p class="settings-hint">Registrierte Personen erscheinen hier automatisch. Firebase-Konto-IDs müssen nicht gesucht oder eingegeben werden.</p>
+                                        <div class="settings-row"><button id="portal-member-access-refresh" class="small-btn btn-secondary" type="button">Anfragen aktualisieren</button></div>
                                         <p id="portal-member-access-status" class="settings-hint" role="status" aria-live="polite"></p>
-                                    </form>
+                                        <div id="portal-registration-requests" class="registration-request-list" aria-live="polite"></div>
+                                    </section>
                                     <div id="admin-user-list"></div>
                                 </div>
                             </section>
@@ -1864,6 +1952,19 @@
 
 <!-- Nicht-blockierendes Toast-Feedback -->
     <div id="rsvp-toast" role="status" aria-live="polite" class="hidden" style="position:fixed; right:16px; bottom:calc(76px + env(safe-area-inset-bottom, 0px)); z-index:2500; max-width:min(92vw, 420px); padding:12px 16px; border-radius:var(--radius-md); background:var(--surface); color:var(--text); border:1px solid var(--border-strong); box-shadow:var(--shadow); font-size:0.88rem; font-weight:600;"></div>
+
+    <dialog id="push-opt-in-dialog" class="portal-confirm-dialog" aria-labelledby="push-opt-in-title" aria-describedby="push-opt-in-description">
+        <div class="portal-confirm-card">
+            <span class="portal-confirm-eyebrow">HÜTTENPORTAL</span>
+            <h2 id="push-opt-in-title">Push-Benachrichtigungen aktivieren</h2>
+            <p id="push-opt-in-description">Erhalte wichtige Hinweise zu deinen ausgewählten Themen auf diesem Gerät. Du kannst die Auswahl später in den Einstellungen ändern.</p>
+            <p id="push-opt-in-status" class="settings-hint" role="status" aria-live="polite"></p>
+            <div class="portal-confirm-actions">
+                <button id="push-opt-in-later" class="portal-confirm-cancel" type="button">Später</button>
+                <button id="push-opt-in-enable" class="portal-confirm-accept" type="button">Aktivieren</button>
+            </div>
+        </div>
+    </dialog>
 
     <!-- Haupt-Skript -->
     <script type="module" src="/src/main.js"></script>

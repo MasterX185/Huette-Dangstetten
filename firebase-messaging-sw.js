@@ -17,7 +17,7 @@ try {
 } catch (error) {
     console.warn('Firebase Messaging ist in diesem Service-Worker nicht verfügbar:', error);
 }
-const APP_SHELL_CACHE = 'huettenportal-shell-v6.2.3';
+const APP_SHELL_CACHE = 'huettenportal-shell-__PORTAL_VERSION__';
 
 function getScopedUrl(path) {
     try {
@@ -34,9 +34,21 @@ function getScopedUrl(path) {
 self.addEventListener('install', event => {
     event.waitUntil((async () => {
         const cache = await caches.open(APP_SHELL_CACHE);
-        await Promise.all(['.', 'index.html', 'admin.html', 'manifest.json', 'favicon.ico'].map(path =>
-            cache.add(getScopedUrl(path)).catch(() => undefined)
-        ));
+        const shellAssets = new Set(['.', 'index.html', 'admin.html', 'impressum.html', 'datenschutz.html', 'manifest.json', 'portal-shell-assets.json', 'favicon.ico']);
+        try {
+            const response = await fetch(getScopedUrl('portal-shell-assets.json'), { cache: 'no-store' });
+            if (response.ok) {
+                const manifest = await response.json();
+                for (const asset of Array.isArray(manifest?.assets) ? manifest.assets : []) {
+                    if (typeof asset === 'string' && !asset.startsWith('/') && !asset.split('/').includes('..')) {
+                        shellAssets.add(asset);
+                    }
+                }
+            }
+        } catch {
+            // Existing core-shell fallbacks still permit installation if the manifest is unavailable.
+        }
+        await Promise.all([...shellAssets].map(path => cache.add(getScopedUrl(path))));
         await self.skipWaiting();
     })());
 });
@@ -56,9 +68,19 @@ self.addEventListener('fetch', event => {
     const requestUrl = new URL(request.url);
     if (request.method !== 'GET' || requestUrl.origin !== self.location.origin) return;
 
+    const scopePath = new URL(self.registration.scope).pathname;
+    const relativePath = requestUrl.pathname.startsWith(scopePath)
+        ? requestUrl.pathname.slice(scopePath.length)
+        : '';
+    const isStaticAsset = relativePath.startsWith('assets/') ||
+        relativePath.startsWith('favicon_io/') ||
+        ['favicon.ico', 'manifest.json', 'registration-voucher.jpeg', 'portal-shell-assets.json'].includes(relativePath);
+    if (request.mode !== 'navigate' && !isStaticAsset) return;
+
     event.respondWith((async () => {
         const cache = await caches.open(APP_SHELL_CACHE);
         const cached = await cache.match(request);
+        if (request.mode !== 'navigate' && cached) return cached;
         try {
             const networkRequest = request.mode === 'navigate'
                 ? new Request(request, { cache: 'no-cache' })

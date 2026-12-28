@@ -16,7 +16,7 @@ function createFirestoreStub() {
     ].map(name => [name, (...args) => {
         calls.push([name, ...args]);
         if (name === 'collection' || name === 'doc' || name === 'query' || name === 'orderBy' || name === 'limit' || name === 'startAfter') {
-            return { kind: name, args };
+            return { kind: name, args, ...(name === 'doc' ? { id: 'generated-message-id' } : {}) };
         }
         if (name === 'onSnapshot') return () => {};
         if (name === 'serverTimestamp') return { serverTimestamp: true };
@@ -76,6 +76,19 @@ test('message repository retains current realtime query and pagination contracts
     ]);
 });
 
+test('message repository reuses its pre-generated reference for the server write', async () => {
+    const { calls, firestore } = createFirestoreStub();
+    const repository = createChatRepository({ db: { name: 'db' }, firestore });
+    const reference = repository.createMessageReference('global');
+
+    const result = await repository.addMessage('global', { text: 'Hello' }, reference);
+    const setCall = calls.find(([name]) => name === 'setDoc');
+
+    assert.equal(result.id, reference.id);
+    assert.equal(setCall[1], reference);
+    assert.equal(setCall[2].text, 'Hello');
+});
+
 test('chat service queues offline messages without dispatching push or email', async () => {
     const currentUser = { uid: 'sender', email: 'sender@example.test' };
     const users = [
@@ -122,7 +135,8 @@ test('online chat messages and polls use the existing chat notification contract
         dispatchNotifications: async (...args) => (dispatches.push(args), {})
     });
 
-    await service.sendMessage('global', { text: 'Hello', createdAt: 'timestamp' });
+    const sent = await service.sendMessage('global', { text: 'Hello', createdAt: 'timestamp' });
+    await sent.notificationPromise;
     await service.dispatchPollNotification('global', 'Poll question');
     assert.equal(writes[0][1].createdAt, 'timestamp');
     assert.equal(dispatches[0][1], 'chat');

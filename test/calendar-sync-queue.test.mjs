@@ -35,10 +35,18 @@ test('stores an offline Google Calendar request and retries it when connectivity
         globalThis.fetch = async (_url, options) => {
             sentBody = JSON.parse(options.body);
             assert.equal(options.headers.Authorization, 'Bearer firebase-id-token');
-            return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+            return new Response(JSON.stringify({
+                deleted: true,
+                operationId: sentBody.requestId,
+                status: 'committed',
+                committedAt: '2026-12-27T20:00:00.000Z'
+            }), { status: 200 });
         };
 
-        assert.deepEqual(await syncQueuedCalendarEventRequest(user, pending[0].payload), { deleted: true });
+        const result = await syncQueuedCalendarEventRequest(user, pending[0].payload);
+        assert.equal(result.deleted, true);
+        assert.equal(result.operationId, queued.requestId);
+        assert.equal(result.status, 'committed');
         assert.equal(sentBody.requestId, queued.requestId);
         assert.equal(sentBody.eventId, 'offline-event');
         assert.equal('queueType' in sentBody, false);

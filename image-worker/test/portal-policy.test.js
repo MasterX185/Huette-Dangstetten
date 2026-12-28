@@ -50,6 +50,39 @@ test("only admins can provision a new portal profile and new profiles cannot gra
     }, null), /Berechtigung/);
 });
 
+test("members may only save well-formed push installations on their own profile", async () => {
+    const installationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const device = {
+        installationId,
+        platform: "android",
+        token: "fcm-token",
+        permissionState: "granted",
+        enabled: true,
+        registered: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        lastRegisteredAt: "2026-01-01T00:00:00.000Z",
+        lastSeenAt: "2026-01-01T00:00:00.000Z"
+    };
+    const before = { data: { role: "user", pushDevices: {} } };
+    const store = createStore({ "users/member-1": before.data });
+
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { ...before.data, pushDevices: { [installationId]: device } }
+    }, before);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { ...before.data, pushDevices: { [installationId]: { ...device, permissionState: "denied" } } }
+    }, before), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/another-member",
+        data: { role: "user", pushDevices: { [installationId]: device } }
+    }, { data: { role: "user", pushDevices: {} } }), /Berechtigung/);
+});
+
 test("allows admins to rename and delete cash guest profiles while retaining booking history", async () => {
     const guestId = "guest_12345678-1234-1234-1234-123456789abc";
     const guest = {
@@ -171,9 +204,34 @@ test("members may save only validated social links on their own profile", async 
     }, before), /Berechtigung/);
     await assert.rejects(() => authorizePortalWrite(store, member, {
         type: "update",
+        path: "users/member-1",
+        data: { role: "user", socialLinks: { website: "https://127.0.0.1" } }
+    }, before), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", socialLinks: { website: "https://member.example.org:8443" } }
+    }, before), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
         path: "users/other-user",
         data: { role: "user", socialLinks: { instagram: "https://instagram.com/member" } }
     }, { data: { role: "user", socialLinks: {} } }), /Berechtigung/);
+});
+
+test("members may save every platform in the shared social-link catalog", async () => {
+    const { SOCIAL_PLATFORMS } = await import("../../social-platforms.mjs");
+    const links = Object.fromEntries(SOCIAL_PLATFORMS.map(({ key, hosts }) => [
+        key,
+        hosts ? `https://${hosts[0]}/profile` : "https://member.example.org"
+    ]));
+    const store = createStore({ "users/member-1": { role: "user", socialLinks: {} } });
+
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", socialLinks: links }
+    }, { data: { role: "user", socialLinks: {} } });
 });
 
 test("hut social links are member-readable but admin-writable and validated server-side", async () => {
@@ -424,6 +482,34 @@ test("members cannot post to private chat rooms they do not belong to", async ()
     }, null);
 });
 
+test("voice messages require a private audio attachment with a bounded duration", async () => {
+    const store = createStore({ "users/member-1": { role: "user", tags: [] } });
+    const voiceMessage = {
+        senderUid: member.uid,
+        text: "",
+        mediaUrl: "https://huettenportal-image-worker.j-s-schulze.workers.dev/media/chat/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        mediaName: "sprachnachricht.webm",
+        mediaType: "audio/webm",
+        messageType: "voice",
+        voiceDurationSeconds: 37
+    };
+
+    await authorizePortalWrite(store, member, {
+        type: "set", path: "chats/global/messages/voice-1", data: voiceMessage
+    }, null);
+    for (const invalidData of [
+        { ...voiceMessage, voiceDurationSeconds: 0 },
+        { ...voiceMessage, voiceDurationSeconds: 121 },
+        { ...voiceMessage, mediaType: "application/pdf" },
+        { ...voiceMessage, mediaUrl: "https://attacker.example/audio.webm" },
+        { senderUid: member.uid, text: "text", voiceDurationSeconds: 10 }
+    ]) {
+        await assert.rejects(() => authorizePortalWrite(store, member, {
+            type: "set", path: `chats/global/messages/voice-invalid-${Math.random()}`, data: invalidData
+        }, null), /Berechtigung/);
+    }
+});
+
 test("denies private chat content and read metadata to non-members", async () => {
     const outsider = { uid: "outsider", payload: { email: "outsider@example.com" } };
     const store = createStore({ "users/outsider": { role: "user", tags: [] } });
@@ -489,7 +575,8 @@ test("validates support ticket creation, replies, and admin-only status changes"
         initialMessage: "Ich kann mich nicht anmelden.",
         status: "open",
         createdAt: commitTime,
-        updatedAt: commitTime
+        updatedAt: commitTime,
+        notificationRequestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     };
     const store = createStore({
         "users/member-1": { role: "user", name: "Mitglied" },
@@ -503,12 +590,20 @@ test("validates support ticket creation, replies, and admin-only status changes"
         path: "supportTickets/ticket-invalid",
         data: { ...ticket, ownerUid: "other-member" }
     }, null), /Berechtigung/);
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        ...createTicket,
+        path: "supportTickets/ticket-invalid-notification",
+        data: { ...ticket, notificationRequestId: "not-a-uuid" }
+    }, null), /Berechtigung/);
 
     const memberMessage = {
         type: "set",
         path: "supportTickets/ticket-1/messages/message-1",
         commitTime,
-        data: { ownerUid: member.uid, authorUid: member.uid, authorName: "Mitglied", text: "Noch eine Information", createdAt: commitTime }
+        data: {
+            ownerUid: member.uid, authorUid: member.uid, authorName: "Mitglied", text: "Noch eine Information",
+            createdAt: commitTime, notificationRequestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        }
     };
     const reopenTicket = {
         type: "update",

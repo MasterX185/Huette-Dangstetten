@@ -10,7 +10,7 @@ function makeService({ profile = { role: 'admin' }, queued = false } = {}) {
         repository: {
             async deleteMessage(roomId, messageId) {
                 calls.push(['delete-message', roomId, messageId]);
-                return { queued };
+                return { queued, ...(queued ? { requestId: 'message-delete-request' } : {}) };
             }
         },
         getCurrentUser: () => ({ uid: 'user-1', email: 'member@example.com' }),
@@ -19,6 +19,9 @@ function makeService({ profile = { role: 'admin' }, queued = false } = {}) {
         getTags: () => [],
         dispatchNotifications: async () => ({}),
         mediaLifecycle: {
+            async deferOrphanCleanup(uid, requestId, urls) {
+                calls.push(['defer-media', uid, requestId, urls[0]]);
+            },
             async deleteIfUnreferenced(url) {
                 calls.push(['delete-media', url]);
                 return { deleted: true, retained: true };
@@ -28,7 +31,7 @@ function makeService({ profile = { role: 'admin' }, queued = false } = {}) {
     return { service, calls };
 }
 
-test('Chat deletion preserves offline queued message semantics and records orphan cleanup', async () => {
+test('Chat deletion defers orphan cleanup until the queued database commit is confirmed', async () => {
     const { service, calls } = makeService({ queued: true });
     const result = await service.deleteMessage('global', {
         id: 'message-1',
@@ -37,9 +40,10 @@ test('Chat deletion preserves offline queued message semantics and records orpha
     });
 
     assert.equal(result.result.queued, true);
+    assert.equal(result.cleanupDeferred, true);
     assert.deepEqual(calls, [
         ['delete-message', 'global', 'message-1'],
-        ['delete-media', mediaUrl]
+        ['defer-media', 'user-1', 'message-delete-request', mediaUrl]
     ]);
 });
 
