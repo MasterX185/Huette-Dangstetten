@@ -37,6 +37,12 @@ test('Chat unread service counts new messages from saved read receipts and marks
     assert.equal(service.hasLoaded, true);
     assert.deepEqual(calls[0], ['count', 'chats/global/messages', ['createdAt', '>', readAt]]);
 
+    service.refresh();
+    assert.equal(calls.filter(([kind]) => kind === 'count').length, 1);
+    service.refresh({ force: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.filter(([kind]) => kind === 'count').length, 2);
+
     service.markRead('global', new Date(20_000));
     assert.equal(counts.get('global'), 0);
     await new Promise(resolve => setImmediate(resolve));

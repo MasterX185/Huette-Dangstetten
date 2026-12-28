@@ -642,8 +642,12 @@ test("automatically retries queued writes after the server's Retry-After delay",
     }
 });
 
-test("retries legacy blocked queue entries created by a server error", async () => {
-    const restoreFetch = replaceFetch(async (_url, options) => committedWriteResponse(JSON.parse(options.body)));
+test("retries legacy server errors but leaves missing receipt migrations blocked", async () => {
+    let replayRequests = 0;
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        replayRequests += 1;
+        return committedWriteResponse(JSON.parse(options.body));
+    });
 
     try {
         const uid = "retry-legacy-server-error-user";
@@ -670,8 +674,12 @@ test("retries legacy blocked queue entries created by a server error", async () 
             lastError: "Neon-Migration fehlt: Bitte image-worker/migrations/0007_offline_mutation_receipts.sql anwenden."
         });
 
-        assert.equal(await syncPendingWrites(db), 2);
-        assert.equal(await getPendingMutationCount(uid), 0);
+        assert.equal(await syncPendingWrites(db), 1);
+        assert.equal(replayRequests, 1);
+        assert.equal(await getPendingMutationCount(uid), 1);
+        const remaining = await getPendingMutations(uid);
+        assert.equal(remaining[0].requestId, missingMigrationPayload.requestId);
+        assert.equal(remaining[0].status, "blocked");
     } finally {
         restoreFetch();
     }

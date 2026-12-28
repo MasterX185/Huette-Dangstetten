@@ -1,13 +1,12 @@
 import { isValidSocialLink, normalizeSocialLinks, SOCIAL_PLATFORMS } from "../social-links.js";
 import { SOCIAL_LINK_GROUPS } from "../../../social-platforms.mjs";
-import { getSocialFaviconCandidates, initializeSocialLinkIcons } from "../social-profile-images.mjs";
+import { renderSocialPlatformIconMarkup } from "../social-platform-icons.mjs";
 
 export function mountSocialLinksEditor(container, {
     title,
     description,
     links = {},
     saveLabel = "Social-Links speichern",
-    getIdToken,
     onSave
 } = {}) {
     if (!container) return { destroy() {} };
@@ -52,23 +51,7 @@ export function mountSocialLinksEditor(container, {
             const icon = document.createElement("span");
             icon.className = "social-link-icon";
             icon.setAttribute("aria-hidden", "true");
-            const iconCandidates = getSocialFaviconCandidates(platform, initialLinks[platform.key] || (platform.key === "website" ? "" : platform.example));
-            if (iconCandidates.length) {
-                const image = document.createElement("img");
-                image.className = "social-link-icon-image";
-                if (platform.key !== "website") image.src = iconCandidates[0];
-                image.dataset.socialIcon = platform.key;
-                image.dataset.faviconCandidates = JSON.stringify(iconCandidates);
-                image.alt = "";
-                image.loading = "lazy";
-                image.decoding = "async";
-                image.referrerPolicy = "no-referrer";
-                icon.append(image);
-            }
-            const fallback = document.createElement("span");
-            fallback.className = "social-link-mark";
-            fallback.textContent = platform.icon;
-            icon.append(fallback);
+            icon.innerHTML = renderSocialPlatformIconMarkup(platform.key);
             const name = document.createElement("span");
             name.textContent = platform.label;
             labelText.append(icon, name);
@@ -81,7 +64,6 @@ export function mountSocialLinksEditor(container, {
             input.value = initialLinks[platform.key] || "";
             input.setAttribute("data-social-platform", platform.key);
             label.append(labelText, input);
-            initializeSocialLinkIcons(label, { getIdToken });
             fields.append(label);
             inputs.set(platform.key, input);
         }

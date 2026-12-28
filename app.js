@@ -11,7 +11,7 @@ import {
     EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
     multiFactor, TotpMultiFactorGenerator, getMultiFactorResolver
 } from "firebase/auth";
-import { ref, set, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
+import { ref, set, update, remove, onDisconnect, onValue, push, serverTimestamp as realtimeServerTimestamp } from "firebase/database";
 import { getToken, onMessage, isSupported as isMessagingSupported } from "firebase/messaging";
 import { auth, db, firebaseApp as app, getPortalMessaging, realtimeDb } from "./src/core/firebase.js";
 import { clearState, updateState } from "./src/core/app-state.js";
@@ -42,7 +42,7 @@ import { warmAdminOfflineCache } from './offline-admin-cache.mjs';
 import {
     getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc,
     query, orderBy, where, limit, startAfter, getCountFromServer, serverTimestamp, deleteDoc, deleteField, updateDoc, getDocs, writeBatch,
-    runTransaction, syncPendingWrites, refreshCachedReads
+    runTransaction, syncPendingWrites, refreshCachedReads, refreshActiveSnapshots
 } from "./neon-firestore.mjs";
 import { dispatchNotifications } from "./notifications.js";
 import { syncCalendarEventRequest } from "./calendar-sync-queue.mjs";
@@ -90,8 +90,7 @@ import { sendRegistrationRequest } from './src/core/registration-requests.js';
 import {
     downloadGitHubAvatarFile,
     fetchGitHubProfileAvatar,
-    getGitHubUsername,
-    initializeSocialLinkIcons
+    getGitHubUsername
 } from './src/shared/social-profile-images.mjs';
 import { initializeSocialLinkAvatars } from './src/shared/components/social-link-avatar.mjs';
 import { renderSocialLinksMarkup } from './src/shared/social-links.js';
@@ -105,9 +104,111 @@ import {
     getNativeProviderConfigurationMessage,
     signInWithPlatformProvider
 } from './src/core/native-provider-auth.mjs';
-import { completeNativeGithubAuth } from './src/core/native-github-auth.mjs';
+import { completeNativeGithubAuth, completeNativeGithubReauthentication } from './src/core/native-github-auth.mjs';
+import { clearTotpQrCode, renderTotpQrCode } from './src/core/totp-qr.mjs';
+import { createWebRtcCallService } from './src/tabs/chat/services/webrtc-call-service.mjs';
 
 initializeCustomSelectMenus();
+const ACTIVE_PORTAL_CALL_PHASES = new Set(['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting']);
+let applicationCallService = null;
+let applicationCallUid = '';
+let applicationIncomingCalls = [];
+let applicationCallState = { phase: 'idle' };
+
+function renderApplicationCallOverlay() {
+    const overlay = document.getElementById('portal-call-overlay');
+    const incomingPanel = document.getElementById('portal-incoming-call');
+    const activePanel = document.getElementById('portal-active-call');
+    const incoming = applicationIncomingCalls[0];
+    const active = ACTIVE_PORTAL_CALL_PHASES.has(applicationCallState.phase);
+    const showCallState = active || (applicationCallState.phase === 'error' && applicationCallState.message);
+    const inChat = currentAppTab === 'chat';
+    const showIncoming = Boolean(incoming && !active && !inChat);
+    const showActive = Boolean(showCallState && !inChat);
+    incomingPanel?.classList.toggle('hidden', !showIncoming);
+    activePanel?.classList.toggle('hidden', !showActive);
+    overlay?.classList.toggle('hidden', !showIncoming && !showActive);
+    if (showIncoming && incoming) {
+        const title = document.getElementById('portal-incoming-call-title');
+        const subtitle = document.getElementById('portal-incoming-call-subtitle');
+        if (title) title.textContent = `${incoming.data.callerEmail || 'Ein Mitglied'} ruft an`;
+        if (subtitle) subtitle.textContent = 'Privater Sprachanruf';
+    }
+    const status = document.getElementById('portal-call-status');
+    if (status) status.textContent = applicationCallState.message || (applicationCallState.phase === 'connected' ? 'Verbunden' : '');
+    const audio = document.getElementById('portal-call-remote-audio');
+    if (audio) {
+        const stream = showActive ? applicationCallState.remoteStream || null : null;
+        if (audio.srcObject !== stream) {
+            audio.pause();
+            audio.srcObject = stream;
+            if (stream) void audio.play().catch(() => {
+                const callStatus = document.getElementById('portal-call-status');
+                if (callStatus) callStatus.textContent = 'Tippe auf Wiedergabe, um den Anrufton zu hören.';
+            });
+        }
+    }
+    window.dispatchEvent(new CustomEvent('portal:call-state', { detail: applicationCallState }));
+    window.dispatchEvent(new CustomEvent('portal:incoming-calls', { detail: applicationIncomingCalls }));
+}
+
+function getApplicationCallService() {
+    if (!applicationCallService) {
+        applicationCallService = createWebRtcCallService({
+            auth,
+            realtimeDb,
+            realtime: {
+                ref,
+                set,
+                update,
+                remove,
+                onValue,
+                push,
+                serverTimestamp: realtimeServerTimestamp
+            },
+            onIncomingCalls: incomingCalls => {
+                applicationIncomingCalls = incomingCalls;
+                renderApplicationCallOverlay();
+            },
+            onStateChange: callState => {
+                applicationCallState = callState;
+                renderApplicationCallOverlay();
+            }
+        });
+    }
+    return applicationCallService;
+}
+
+document.getElementById('portal-call-accept-btn')?.addEventListener('click', async () => {
+    const incoming = applicationIncomingCalls[0];
+    if (!incoming || !applicationCallService) return;
+    try {
+        await applicationCallService.acceptCall(incoming);
+        applicationIncomingCalls = [];
+        renderApplicationCallOverlay();
+    } catch (error) {
+        applicationCallState = { phase: 'error', message: error.message || 'Anruf konnte nicht angenommen werden.' };
+        renderApplicationCallOverlay();
+    }
+});
+
+document.getElementById('portal-call-decline-btn')?.addEventListener('click', async () => {
+    const incoming = applicationIncomingCalls[0];
+    if (!incoming || !applicationCallService) return;
+    try {
+        await applicationCallService.declineCall(incoming);
+        applicationIncomingCalls = [];
+        renderApplicationCallOverlay();
+    } catch (error) {
+        applicationCallState = { phase: 'error', message: error.message || 'Anruf konnte nicht abgelehnt werden.' };
+        renderApplicationCallOverlay();
+    }
+});
+
+document.getElementById('portal-call-hangup-btn')?.addEventListener('click', () => {
+    void applicationCallService?.hangup();
+});
+
 const portalPresence = createPortalPresenceService({
     auth,
     realtimeDb,
@@ -438,9 +539,11 @@ let portalTourIndex = 0;
 let portalTourRenderSequence = 0;
 let portalTourHighlightedElement = null;
 const HOME_INVITATION_RESPONSE_CACHE_MS = 60000;
+const HOME_UNREAD_REFRESH_INTERVAL_MS = 60_000;
 const homeUnreadCounts = new Map();
 const homeUnreadErrors = new Map();
 let homeUnreadHasLoaded = false;
+let homeUnreadRefreshTimer = null;
 let chatUnreadServicePromise = null;
 let chatWarmupServicePromise = null;
 const homeInvitationResponsesCache = new Map();
@@ -926,6 +1029,9 @@ function renderPrivateMediaAttachment(url, name, type, className = '', contextPa
     if (String(type || '').startsWith('video/')) {
         return `<video${classAttribute} ${mediaSourceAttribute(url, contextPath)} controls playsinline preload="none" aria-label="${safeName}"></video>`;
     }
+    if (String(type || '').startsWith('audio/')) {
+        return `<audio${classAttribute} ${mediaSourceAttribute(url, contextPath)} controls preload="none" aria-label="${safeName}"></audio>`;
+    }
     return `<a${classAttribute} data-private-media-link="${escapeHtml(url)}"${contextAttribute} href="#" aria-disabled="true" rel="noopener">${safeName}</a>`;
 }
 
@@ -1362,6 +1468,8 @@ getRedirectResult(auth).then(async (result) => {
 });
 
 async function stopAllListeners() {
+    if (homeUnreadRefreshTimer) clearInterval(homeUnreadRefreshTimer);
+    homeUnreadRefreshTimer = null;
     activeUnsubscribes.forEach(unsub => {
         if (typeof unsub === 'function') unsub();
     });
@@ -4244,6 +4352,7 @@ function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = '
         }
     }
     currentAppTab = tabName;
+    renderApplicationCallOverlay();
     switchTab(target[0], target[1]);
     if (tabName === 'home') renderHomeOverview();
     if (['invite', 'chat', 'members', 'leaderboard'].includes(tabName)) {
@@ -4355,6 +4464,7 @@ function getChatFeatureDependencies(context = {}) {
         auth,
         db,
         realtimeDb,
+        callService: getApplicationCallService(),
         presenceService: portalPresence,
         firestore: {
             addDoc,
@@ -4377,6 +4487,8 @@ function getChatFeatureDependencies(context = {}) {
             onValue,
             ref,
             remove,
+            update,
+            push,
             serverTimestamp: realtimeServerTimestamp,
             set
         },
@@ -4990,14 +5102,24 @@ googleLoginBtn?.addEventListener('click', () => {
     signInWithProvider(provider, 'Google', 'google.com');
 });
 
-githubLoginBtn?.addEventListener('click', () => {
+githubLoginBtn?.addEventListener('click', async event => {
+    event.preventDefault();
+    if (githubLoginBtn.disabled) return;
+    githubLoginBtn.disabled = true;
+    githubLoginBtn.setAttribute('aria-busy', 'true');
     const provider = new GithubAuthProvider();
     provider.addScope('user:email');
-    signInWithProvider(provider, 'GitHub', 'github.com');
+    try {
+        await signInWithProvider(provider, 'GitHub', 'github.com');
+    } finally {
+        githubLoginBtn.disabled = false;
+        githubLoginBtn.removeAttribute('aria-busy');
+    }
 });
 
 let pendingGithubCredential = null;
 let pendingTotpSecret = null;
+let pendingTotpUid = null;
 let pendingMfaResolver = null;
 let pendingMfaHints = [];
 let pendingMfaActionCompletion = null;
@@ -5018,6 +5140,20 @@ function setMfaStatus(message, isSuccess = false) {
     if (!status) return;
     status.textContent = message;
     status.style.color = isSuccess ? 'var(--success)' : 'var(--text-muted)';
+}
+
+function clearPendingTotpEnrollment() {
+    pendingTotpSecret = null;
+    pendingTotpUid = null;
+    const panel = document.getElementById('mfa-enrollment-panel');
+    panel?.classList.add('hidden');
+    const secret = document.getElementById('mfa-secret-key');
+    if (secret) secret.textContent = '';
+    const uri = document.getElementById('mfa-otpauth-uri');
+    if (uri) uri.value = '';
+    const code = document.getElementById('mfa-enrollment-code');
+    if (code) code.value = '';
+    clearTotpQrCode(document.getElementById('mfa-qr-code'));
 }
 
 function showMfaChallengeHints(hints, reauthentication = false) {
@@ -5157,7 +5293,7 @@ async function reauthenticateForMfa(user) {
             provider.addScope('user:email');
             if (Capacitor.getPlatform() === 'android') {
                 const plugin = await getNativeGithubAuthPlugin();
-                credential = await completeNativeGithubAuth({
+                credential = await completeNativeGithubReauthentication({
                     plugin,
                     auth,
                     expectedUid: user.uid,
@@ -5171,6 +5307,9 @@ async function reauthenticateForMfa(user) {
             }
         } else {
             throw new Error('Die gewählte Anmeldeart wird für die Bestätigung nicht unterstützt.');
+        }
+        if (credential?.user?.uid !== user.uid || auth.currentUser?.uid !== user.uid) {
+            throw new Error('Die erneute Bestätigung hat nicht dieselbe Portal-Sitzung wiederhergestellt.');
         }
         return credential.user;
     };
@@ -5195,15 +5334,26 @@ async function beginMfaEnrollment() {
     const user = auth.currentUser;
     if (!user) throw new Error('Melde dich zuerst an.');
     if (!user.emailVerified) throw new Error('Bestätige zuerst deine E-Mail-Adresse.');
+    clearPendingTotpEnrollment();
     const reauthenticatedUser = await reauthenticateForMfa(user);
+    if (auth.currentUser?.uid !== user.uid || reauthenticatedUser.uid !== user.uid) {
+        throw new Error('Die Konto-Sitzung hat sich geändert. Starte die Authenticator-Einrichtung erneut.');
+    }
     const session = await multiFactor(reauthenticatedUser).getSession();
     pendingTotpSecret = await TotpMultiFactorGenerator.generateSecret(session);
-    document.getElementById('mfa-secret-key').textContent = pendingTotpSecret.secretKey;
-    document.getElementById('mfa-otpauth-uri').value =
-        pendingTotpSecret.generateQrCodeUrl(reauthenticatedUser.email || 'Nutzer', 'HüttenPortal Dangstetten');
-    document.getElementById('mfa-enrollment-code').value = '';
-    document.getElementById('mfa-enrollment-panel').classList.remove('hidden');
-    document.getElementById('mfa-enrollment-code').focus();
+    pendingTotpUid = user.uid;
+    const otpAuthUri = pendingTotpSecret.generateQrCodeUrl(reauthenticatedUser.email || 'Nutzer', 'HüttenPortal Dangstetten');
+    try {
+        await renderTotpQrCode(document.getElementById('mfa-qr-code'), otpAuthUri);
+        document.getElementById('mfa-secret-key').textContent = pendingTotpSecret.secretKey;
+        document.getElementById('mfa-otpauth-uri').value = otpAuthUri;
+        document.getElementById('mfa-enrollment-code').value = '';
+        document.getElementById('mfa-enrollment-panel').classList.remove('hidden');
+        document.getElementById('mfa-enrollment-code').focus();
+    } catch (error) {
+        clearPendingTotpEnrollment();
+        throw error;
+    }
     setMfaStatus('Scanne oder übertrage den Schlüssel in deine Authenticator-App und bestätige anschließend einen aktuellen Code.');
 }
 
@@ -5211,12 +5361,14 @@ async function confirmMfaEnrollment() {
     const code = document.getElementById('mfa-enrollment-code').value.trim();
     if (!pendingTotpSecret) throw new Error('Starte zuerst die Einrichtung des Authenticators.');
     if (!/^\d{6}$/.test(code)) throw new Error('Gib einen sechsstelligen Code ein.');
+    const user = auth.currentUser;
+    if (!user || user.uid !== pendingTotpUid) {
+        clearPendingTotpEnrollment();
+        throw new Error('Die Konto-Sitzung hat sich geändert. Starte die Einrichtung erneut.');
+    }
     const assertion = TotpMultiFactorGenerator.assertionForEnrollment(pendingTotpSecret, code);
-    await multiFactor(auth.currentUser).enroll(assertion, 'Authenticator-App');
-    pendingTotpSecret = null;
-    document.getElementById('mfa-enrollment-panel').classList.add('hidden');
-    document.getElementById('mfa-secret-key').textContent = '';
-    document.getElementById('mfa-otpauth-uri').value = '';
+    await multiFactor(user).enroll(assertion, 'Authenticator-App');
+    clearPendingTotpEnrollment();
     document.getElementById('mfa-reauth-password').value = '';
     renderMfaSettings();
     setMfaStatus('Authenticator wurde aktiviert. Ab der nächsten Anmeldung benötigst du den aktuellen Code.', true);
@@ -5256,6 +5408,11 @@ document.getElementById('mfa-confirm-enrollment-button')?.addEventListener('clic
         console.error('Authenticator konnte nicht aktiviert werden:', error);
         setMfaStatus(`Authenticator konnte nicht aktiviert werden: ${error.message}`);
     }
+});
+
+document.getElementById('mfa-cancel-enrollment-button')?.addEventListener('click', () => {
+    clearPendingTotpEnrollment();
+    setMfaStatus('Authenticator-Einrichtung abgebrochen. Es wurde kein zweiter Faktor aktiviert.');
 });
 
 document.getElementById('mfa-factor-list')?.addEventListener('click', async event => {
@@ -5744,6 +5901,8 @@ function resumeOfflinePortalSync() {
     void syncPendingWrites(db)
         .then(() => refreshCachedReads(db))
         .catch(error => console.warn('Offline-Daten konnten beim Fortsetzen nicht synchronisiert werden:', error));
+    refreshActiveSnapshots();
+    refreshHomeChatSubscriptions({ force: true });
     void refreshPushDeviceState();
     void loadPushConfig();
 }
@@ -5755,9 +5914,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 onAuthStateChanged(auth, async (user) => {
+    if (pendingTotpUid && user?.uid !== pendingTotpUid) {
+        clearPendingTotpEnrollment();
+        setMfaStatus('Die Konto-Sitzung wurde gewechselt; die unbestätigte Authenticator-Einrichtung wurde verworfen.');
+    }
     try {
         if (user) {
             if (emailRegistrationInProgress || auth.currentUser?.uid !== user.uid) return;
+            if (applicationCallUid && applicationCallUid !== user.uid) {
+                await applicationCallService?.destroy();
+                applicationCallUid = '';
+            }
             updateState({ user });
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
@@ -5812,6 +5979,12 @@ onAuthStateChanged(auth, async (user) => {
             }
             if (auth.currentUser?.uid !== user.uid) return;
             portalPresence.start(user);
+            try {
+                applicationCallUid = user.uid;
+                getApplicationCallService().start();
+            } catch (error) {
+                console.error('Eingehende Anrufe konnten nicht aktiviert werden:', error);
+            }
             updateState({ profile: currentUserData });
             void getPendingMutationCount(user.uid).then(count => {
                 window.dispatchEvent(new CustomEvent('portal:pending-write-count', { detail: { uid: user.uid, count } }));
@@ -5832,6 +6005,13 @@ onAuthStateChanged(auth, async (user) => {
             await handleRSVPFromURL();
             maybeStartPortalTour();
         } else {
+            if (applicationCallService) {
+                await applicationCallService.destroy();
+                applicationCallUid = '';
+                applicationIncomingCalls = [];
+                applicationCallState = { phase: 'idle' };
+                renderApplicationCallOverlay();
+            }
             portalPresence.stop();
             clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
@@ -7114,6 +7294,7 @@ function initApp() {
     }
     void openTab(currentAppTab, { markCurrentChatAsRead: false, historyMode: 'restore' });
     warmOfflinePortalData();
+    startHomeUnreadRefresh();
 }
 
 function warmBlogOfflineData() {
@@ -7282,7 +7463,7 @@ function loadUsers() {
         updateChatRoomsList();
         renderChatPresence();
         preloadOfflineChatMessages();
-        if (currentAppTab === 'chat' && tagsDataLoaded) refreshHomeChatSubscriptions();
+        if (tagsDataLoaded) refreshHomeChatSubscriptions();
         renderHomeOverview();
     });
     activeUnsubscribes.push(unsub);
@@ -7302,7 +7483,7 @@ function loadTags() {
         if (currentAppTab === 'profile') renderProfileTags();
         updateChatRoomsList();
         preloadOfflineChatMessages();
-        if (currentAppTab === 'chat' && usersDataLoaded) refreshHomeChatSubscriptions();
+        if (usersDataLoaded) refreshHomeChatSubscriptions();
     });
     activeUnsubscribes.push(unsub);
 }
@@ -8664,7 +8845,6 @@ function renderUserProfile(user) {
     socialSection?.classList.toggle('hidden', !socialMarkup);
     if (socialLinks) {
         socialLinks.innerHTML = socialMarkup;
-        initializeSocialLinkIcons(socialLinks, { getIdToken: () => auth.currentUser?.getIdToken() });
         initializeSocialLinkAvatars(socialLinks);
     }
 
@@ -10357,10 +10537,17 @@ function preloadOfflineChatMessages() {
         .catch(error => console.warn('Chatverlauf konnte nicht offline vorgeladen werden:', error));
 }
 
-function refreshHomeChatSubscriptions() {
+function refreshHomeChatSubscriptions({ force = false } = {}) {
     if (!auth.currentUser || !currentUserData) return;
-    void getChatUnreadService().then(service => service.refresh())
+    void getChatUnreadService().then(service => service.refresh({ force }))
         .catch(error => console.error('Ungelesene Chatnachrichten konnten nicht aktualisiert werden:', error));
+}
+
+function startHomeUnreadRefresh() {
+    if (homeUnreadRefreshTimer) clearInterval(homeUnreadRefreshTimer);
+    homeUnreadRefreshTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') refreshHomeChatSubscriptions({ force: true });
+    }, HOME_UNREAD_REFRESH_INTERVAL_MS);
 }
 
 function markChatRoomRead(roomId, readAt) {
@@ -10470,7 +10657,9 @@ function renderHomeOverview() {
             .filter(([, count]) => count > 0)
             .sort((a, b) => b[1] - a[1]);
         unreadList.innerHTML = !homeUnreadHasLoaded
-            ? '<span class="home-overview-empty">Öffne den Chat, um ungelesene Nachrichten zu aktualisieren.</span>'
+            ? '<span class="home-overview-empty">Ungelesene Nachrichten werden geladen …</span>'
+            : homeUnreadErrors.size
+                ? '<span class="home-overview-empty">Nachrichten konnten nicht vollständig aktualisiert werden.</span>'
             : unreadRooms.length
             ? unreadRooms.slice(0, 3).map(([roomId, count]) => {
                 const room = roomsById.get(roomId);

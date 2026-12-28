@@ -3,7 +3,6 @@ import { getState, updateState } from "../../core/app-state.js";
 import { mountSocialLinksEditor } from "../../shared/components/social-links-editor.js";
 import { createSocialLinksRepository } from "../../shared/repositories/social-links-repository.js";
 import { renderSocialLinksMarkup } from "../../shared/social-links.js";
-import { initializeSocialLinkIcons } from "../../shared/social-profile-images.mjs";
 import { initializeSocialLinkAvatars } from "../../shared/components/social-link-avatar.mjs";
 import { doc, getDoc, setDoc, updateDoc } from "../../../neon-firestore.mjs";
 
@@ -15,7 +14,6 @@ const repository = createSocialLinksRepository({
 function renderLinks(container, links, emptyText, { personal = false } = {}) {
     if (!container) return;
     container.innerHTML = renderSocialLinksMarkup(links, "profile-social-links", { includeProfileAvatars: personal });
-    initializeSocialLinkIcons(container, { getIdToken: () => auth.currentUser?.getIdToken() });
     if (personal) initializeSocialLinkAvatars(container);
     if (!container.firstElementChild) container.textContent = emptyText;
 }
@@ -34,7 +32,6 @@ export function mountProfileSocialLinks() {
             title: "Deine Social-Links",
             description: "Diese Links sind für alle freigeschalteten Mitglieder sichtbar.",
             links: profile.socialLinks,
-            getIdToken: () => auth.currentUser?.getIdToken(),
             onSave: async links => {
                 if (auth.currentUser?.uid !== user.uid) throw new Error("Deine Sitzung hat sich geändert. Bitte öffne die Einstellungen erneut.");
                 const savedLinks = await repository.saveMemberLinks(user.uid, links);

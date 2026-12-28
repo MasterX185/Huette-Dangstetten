@@ -83,7 +83,7 @@ export function createChatUnreadService({
         }
     }
 
-    function refresh() {
+    function refresh({ force = false } = {}) {
         const user = getCurrentUser();
         if (!user || !getRooms) return;
         const rooms = getRooms();
@@ -103,7 +103,7 @@ export function createChatUnreadService({
         }
         const timestamp = now();
         const roomsToRefresh = rooms.filter(room =>
-            !loading.has(room.id) && timestamp - (refreshAt.get(room.id) || 0) >= refreshIntervalMs
+            !loading.has(room.id) && (force || timestamp - (refreshAt.get(room.id) || 0) >= refreshIntervalMs)
         );
         if (!roomsToRefresh.length) return Promise.resolve();
         hasLoaded = false;

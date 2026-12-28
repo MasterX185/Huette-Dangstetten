@@ -1,17 +1,8 @@
 import { fetchGitHubProfileAvatar, getGitHubUsername } from "../social-profile-images.mjs";
 
-const FALLBACK_LOGO_URL = new URL("../../../favicon_io/huettenportal-mark.svg", import.meta.url).href;
-
-function escapeAttribute(value) {
-    return String(value).replace(/[&<>"']/g, character => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    })[character]);
-}
-
 export function renderSocialLinkAvatarMarkup(platformKey) {
     const key = /^[a-z][a-z0-9-]{0,30}$/.test(String(platformKey)) ? String(platformKey) : "unknown";
-    const fallback = escapeAttribute(FALLBACK_LOGO_URL);
-    return `<span class="social-link-profile-avatar" data-social-avatar="${key}" aria-hidden="true"><img src="${fallback}" data-social-avatar-image data-fallback-src="${fallback}" alt="" loading="lazy" decoding="async"></span>`;
+    return `<span class="social-link-profile-avatar" data-social-avatar="${key}" aria-hidden="true" hidden><img data-social-avatar-image alt="" loading="lazy" decoding="async" hidden></span>`;
 }
 
 export function initializeSocialLinkAvatars(root, { fetchAvatar = fetchGitHubProfileAvatar } = {}) {
@@ -20,15 +11,17 @@ export function initializeSocialLinkAvatars(root, { fetchAvatar = fetchGitHubPro
         if (wrapper.dataset.avatarHandlersReady === "true") return;
         wrapper.dataset.avatarHandlersReady = "true";
         const image = wrapper.querySelector("[data-social-avatar-image]");
-        const fallbackUrl = image?.dataset.fallbackSrc;
-        if (!image || !fallbackUrl) return;
+        if (!image) return;
         image.addEventListener("error", () => {
-            if (image.dataset.usingFallback === "true") return;
-            image.dataset.usingFallback = "true";
-            image.src = fallbackUrl;
+            image.hidden = true;
+            wrapper.hidden = true;
+            wrapper.classList.remove("social-link-profile-avatar-photo");
+            image.removeAttribute("src");
         });
         image.addEventListener("load", () => {
-            wrapper.classList.toggle("social-link-profile-avatar-photo", image.dataset.usingFallback === "false");
+            if (image.dataset.usingFallback !== "false") return;
+            wrapper.classList.add("social-link-profile-avatar-photo");
+            wrapper.hidden = false;
         });
 
         if (wrapper.dataset.socialAvatar !== "github") return;
@@ -46,11 +39,15 @@ export function initializeSocialLinkAvatars(root, { fetchAvatar = fetchGitHubPro
             if (parsedAvatarUrl.protocol !== "https:" || parsedAvatarUrl.hostname !== "avatars.githubusercontent.com" ||
                 parsedAvatarUrl.username || parsedAvatarUrl.password || parsedAvatarUrl.port) return;
             image.dataset.usingFallback = "false";
+            image.hidden = false;
+            wrapper.hidden = false;
             image.src = parsedAvatarUrl.href;
         }).catch(() => {
             image.dataset.usingFallback = "true";
             wrapper.classList.remove("social-link-profile-avatar-photo");
-            image.src = fallbackUrl;
+            wrapper.hidden = true;
+            image.hidden = true;
+            image.removeAttribute("src");
         });
     });
 }

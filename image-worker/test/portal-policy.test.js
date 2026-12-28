@@ -482,6 +482,34 @@ test("members cannot post to private chat rooms they do not belong to", async ()
     }, null);
 });
 
+test("voice messages require a private audio attachment with a bounded duration", async () => {
+    const store = createStore({ "users/member-1": { role: "user", tags: [] } });
+    const voiceMessage = {
+        senderUid: member.uid,
+        text: "",
+        mediaUrl: "https://huettenportal-image-worker.j-s-schulze.workers.dev/media/chat/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        mediaName: "sprachnachricht.webm",
+        mediaType: "audio/webm",
+        messageType: "voice",
+        voiceDurationSeconds: 37
+    };
+
+    await authorizePortalWrite(store, member, {
+        type: "set", path: "chats/global/messages/voice-1", data: voiceMessage
+    }, null);
+    for (const invalidData of [
+        { ...voiceMessage, voiceDurationSeconds: 0 },
+        { ...voiceMessage, voiceDurationSeconds: 121 },
+        { ...voiceMessage, mediaType: "application/pdf" },
+        { ...voiceMessage, mediaUrl: "https://attacker.example/audio.webm" },
+        { senderUid: member.uid, text: "text", voiceDurationSeconds: 10 }
+    ]) {
+        await assert.rejects(() => authorizePortalWrite(store, member, {
+            type: "set", path: `chats/global/messages/voice-invalid-${Math.random()}`, data: invalidData
+        }, null), /Berechtigung/);
+    }
+});
+
 test("denies private chat content and read metadata to non-members", async () => {
     const outsider = { uid: "outsider", payload: { email: "outsider@example.com" } };
     const store = createStore({ "users/outsider": { role: "user", tags: [] } });

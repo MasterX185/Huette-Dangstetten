@@ -123,6 +123,41 @@ test('keeps a queued mutation when a successful HTTP status lacks authoritative 
     }
 });
 
+test('keeps a mutation blocked on missing receipt migration without repeatedly retrying HTTP 412', async () => {
+    const uid = `offline-migration-${crypto.randomUUID()}`;
+    const user = { uid, getIdToken: async () => 'token' };
+    const database = getFirestore({}, { currentUser: user }, endpoint);
+    const originalFetch = globalThis.fetch;
+    const restoreNetwork = setNetworkState(false);
+    let requests = 0;
+
+    try {
+        globalThis.fetch = async () => { throw new TypeError('Network unavailable'); };
+        await setDoc(doc(database, 'users', uid), { name: 'Pending until migration' });
+        restoreNetwork();
+        globalThis.fetch = async () => {
+            requests += 1;
+            return new Response(JSON.stringify({
+                error: 'Required database migration 0007_offline_mutation_receipts.sql is missing.'
+            }), { status: 412, headers: { 'Content-Type': 'application/json' } });
+        };
+
+        assert.equal(await syncPendingWrites(database), 0);
+        const blocked = await getPendingMutations(uid);
+        assert.equal(blocked.length, 1);
+        assert.equal(blocked[0].status, 'blocked');
+        assert.equal(blocked[0].attempts, 1);
+        assert.equal(blocked[0].lastStatus, 412);
+
+        assert.equal(await syncPendingWrites(database), 0);
+        assert.equal(requests, 1);
+        assert.equal((await getPendingMutations(uid))[0].attempts, 1);
+    } finally {
+        restoreNetwork();
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test('reports sanitized per-user synchronization diagnostics and last confirmed commit time', async () => {
     const uid = `offline-diagnostics-${crypto.randomUUID()}`;
     const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

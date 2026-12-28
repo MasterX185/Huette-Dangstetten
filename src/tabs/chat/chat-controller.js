@@ -4,6 +4,9 @@ import { createChatService } from './services/chat-service.js';
 import { createPortalPresenceService } from '../../core/presence-service.js';
 import { createChatReportService } from './services/chat-report-service.js';
 import { createChatView } from './ui/chat-view.js';
+import { createVoiceMessageRecorder } from './services/voice-message-recorder.mjs';
+import { createVoiceMessageSendGuard } from './services/voice-message-sender.mjs';
+import { createWebRtcCallService, describeWebRtcCallError } from './services/webrtc-call-service.mjs';
 
 
 function getTimestampParts(timestamp) {
@@ -95,11 +98,13 @@ export function createChatController(dependencies) {
         reactionUnsubscribers: new Map(),
         pollVoteUnsubscribers: new Map(),
         latestMessageIds: new Set(),
+        optimisticDeletedMessageIds: new Set(),
+        pendingMessageExistenceChecks: new Set(),
+        messageExistenceCheckInFlight: new Set(),
         oldestCursor: null,
         hasOlderMessages: false,
         loadingOlderMessages: false,
         hasLoadedMessages: false,
-        snapshotSequence: 0,
         replyingTo: null,
         openReactionPickerMessageId: null,
         lastAcknowledgedReadKeyByRoom: new Map(),
@@ -107,6 +112,8 @@ export function createChatController(dependencies) {
         pendingLegacyReadByKeys: new Set(),
         readReceiptsPermissionDenied: false,
         latestMessageTimestamp: null,
+        incomingCall: null,
+        callState: { phase: 'idle' },
         destroyed: false
     };
     const featureAbort = new AbortController();
@@ -129,8 +136,40 @@ export function createChatController(dependencies) {
     let selectedPollImageFile = null;
     let selectedPollImagePreviewUrl = '';
     let activeSpeechRecognition = null;
+    let activeVoiceRecorder = null;
+    let voiceRecordingTimer = null;
+    let voiceDraft = null;
+    let voicePreviewUrl = '';
     let previousSwitchChatRoom = window.switchChatRoom;
     let previousPortalChat = window.portalChat;
+    const ownsCallService = !dependencies.callService;
+    const calls = dependencies.callService || createWebRtcCallService({
+        auth,
+        realtimeDb,
+        realtime,
+        onIncomingCalls: incomingCalls => {
+            if (state.destroyed) return;
+            state.incomingCall = incomingCalls[0] || null;
+            renderIncomingCall();
+        },
+        onStateChange: callState => {
+            if (state.destroyed) return;
+            state.callState = callState;
+            renderCallState();
+        }
+    });
+    if (!ownsCallService) {
+        window.addEventListener('portal:call-state', event => {
+            if (state.destroyed) return;
+            state.callState = event.detail || { phase: 'idle' };
+            renderCallState();
+        }, { signal: featureAbort.signal });
+        window.addEventListener('portal:incoming-calls', event => {
+            if (state.destroyed) return;
+            state.incomingCall = event.detail?.[0] || null;
+            renderIncomingCall();
+        }, { signal: featureAbort.signal });
+    }
 
     function currentUser() {
         return auth.currentUser;
@@ -138,6 +177,64 @@ export function createChatController(dependencies) {
 
     function isCurrentRoom(roomId) {
         return !state.destroyed && state.currentRoom === roomId;
+    }
+
+    function getDirectCallPeer() {
+        const user = currentUser();
+        if (!user?.email || !state.currentRoom.startsWith('dm_')) return null;
+        return state.users.find(profile => profile.id !== user.uid && profile.email &&
+            `dm_${getDMId(user.email, profile.email)}` === state.currentRoom) || null;
+    }
+
+    function renderCallControls() {
+        const button = root.querySelector('#chat-call-btn');
+        if (!button) return null;
+        const peer = getDirectCallPeer();
+        button.classList.toggle('hidden', !peer || !state.roomSelected);
+        button.disabled = !peer || ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'].includes(state.callState.phase);
+        if (peer) button.setAttribute('aria-label', `Privaten Sprachanruf mit ${peer.name || peer.email} starten`);
+        return peer;
+    }
+
+    function renderIncomingCall() {
+        const panel = root.querySelector('#chat-incoming-call');
+        const invite = state.incomingCall;
+        const isCallActive = ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'].includes(state.callState.phase);
+        panel?.classList.toggle('hidden', !invite || isCallActive);
+        if (!invite) return;
+        const caller = state.users.find(user => user.id === invite.data.callerUid);
+        const name = caller?.name || invite.data.callerEmail || 'Mitglied';
+        const title = root.querySelector('#chat-incoming-call-title');
+        const subtitle = root.querySelector('#chat-incoming-call-subtitle');
+        if (title) title.textContent = `${name} ruft an`;
+        if (subtitle) subtitle.textContent = 'Privater Sprachanruf';
+    }
+
+    function renderCallState() {
+        const panel = root.querySelector('#chat-call-panel');
+        const status = root.querySelector('#chat-call-status');
+        const title = root.querySelector('#chat-call-status-title');
+        const audio = root.querySelector('#chat-call-remote-audio');
+        const callState = state.callState || {};
+        const activePhases = ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'];
+        panel?.classList.toggle('hidden', !activePhases.includes(callState.phase));
+        if (status) status.textContent = callState.message || (callState.phase === 'connected' ? 'Verbunden' : '');
+        if (title) title.textContent = callState.phase === 'connected' ? 'Sprachanruf verbunden' : 'Sprachanruf';
+        if (audio) {
+            const stream = callState.remoteStream || null;
+            if (audio.srcObject !== stream) {
+                audio.pause();
+                audio.srcObject = stream;
+                if (stream) void audio.play().catch(() => {
+                    if (!state.destroyed) setStatus('Tippe auf Wiedergabe, um den Anrufton zu hören.');
+                });
+            }
+        }
+        if (callState.phase === 'error' || callState.phase === 'ended') {
+            if (callState.message) setStatus(callState.message);
+        }
+        renderCallControls();
+        renderIncomingCall();
     }
 
     function getMessageDate(message) {
@@ -477,35 +574,53 @@ export function createChatController(dependencies) {
 
     function applyMessageSnapshot(roomId, snapshot) {
         if (!isCurrentRoom(roomId)) return;
-        const snapshotSequence = ++state.snapshotSequence;
         const latestMessages = snapshot.docs.map(item => ({
             id: item.id,
             data: item.data(),
             hasPendingWrites: item.metadata.hasPendingWrites
-        })).sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
-        const latestIds = new Set(latestMessages.map(message => message.id));
-        const missingIds = [...state.latestMessageIds].filter(id => !latestIds.has(id));
-        Promise.all(missingIds.map(id => repository.getMessage(roomId, id).catch(() => null))).then(checks => {
-            if (!isCurrentRoom(roomId) || snapshotSequence !== state.snapshotSequence) return;
-            const deletedIds = new Set();
-            checks.forEach((check, index) => {
-                if (check && !check.exists()) deletedIds.add(missingIds[index]);
-            });
-            state.hasLoadedMessages = true;
-            const byId = new Map(state.messages.filter(message => !deletedIds.has(message.id)).map(message => [message.id, message]));
-            latestMessages.forEach(message => byId.set(message.id, message));
-            state.messages = [...byId.values()].sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
-            state.latestMessageIds = latestIds;
-            if (!state.oldestCursor) state.oldestCursor = snapshot.docs.at(-1) || null;
-            state.hasOlderMessages = state.hasOlderMessages || snapshot.size === 50;
-            setStatus('');
-            if (state.readReceiptsPermissionDenied) syncPerMessageReadByListeners(roomId);
-            syncReactionListeners(roomId);
-            renderTimeline();
-        }).catch(error => {
-            if (!isCurrentRoom(roomId) || snapshotSequence !== state.snapshotSequence) return;
-            console.error(`Nachrichten aus ${roomId} konnten nicht verarbeitet werden:`, error);
+        })).filter(message => !state.optimisticDeletedMessageIds.has(message.id))
+            .sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
+        const snapshotIds = new Set(snapshot.docs.map(item => item.id));
+        state.optimisticDeletedMessageIds.forEach(id => {
+            if (!snapshotIds.has(id)) state.optimisticDeletedMessageIds.delete(id);
         });
+        const latestIds = new Set(latestMessages.map(message => message.id));
+        const missingIds = [...new Set([
+            ...[...state.latestMessageIds].filter(id => !latestIds.has(id)),
+            ...[...state.pendingMessageExistenceChecks].filter(id => !latestIds.has(id))
+        ])].filter(id => !state.messageExistenceCheckInFlight.has(id));
+        latestIds.forEach(id => state.pendingMessageExistenceChecks.delete(id));
+        state.hasLoadedMessages = true;
+        const byId = new Map(state.messages.map(message => [message.id, message]));
+        latestMessages.forEach(message => byId.set(message.id, message));
+        state.messages = [...byId.values()].sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
+        state.latestMessageIds = latestIds;
+        if (!state.oldestCursor) state.oldestCursor = snapshot.docs.at(-1) || null;
+        state.hasOlderMessages = state.hasOlderMessages || snapshot.size === 50;
+        setStatus('');
+        if (state.readReceiptsPermissionDenied) syncPerMessageReadByListeners(roomId);
+        syncReactionListeners(roomId);
+        renderTimeline();
+
+        missingIds.forEach(id => {
+            state.pendingMessageExistenceChecks.add(id);
+            state.messageExistenceCheckInFlight.add(id);
+        });
+        if (!missingIds.length) return;
+        Promise.all(missingIds.map(id => repository.getMessage(roomId, id).catch(() => null))).then(checks => {
+            if (!isCurrentRoom(roomId)) return;
+            checks.forEach((check, index) => {
+                const messageId = missingIds[index];
+                if (!check) return;
+                state.pendingMessageExistenceChecks.delete(messageId);
+                if (!check.exists() && !state.latestMessageIds.has(messageId)) {
+                    state.messages = state.messages.filter(message => message.id !== messageId);
+                    state.latestMessageIds.delete(messageId);
+                }
+            });
+            renderTimeline();
+        }).catch(error => console.error(`Nachrichten aus ${roomId} konnten nicht geprüft werden:`, error))
+            .finally(() => missingIds.forEach(id => state.messageExistenceCheckInFlight.delete(id)));
     }
 
     function subscribeToRoom(roomId) {
@@ -541,12 +656,15 @@ export function createChatController(dependencies) {
         }
         state.currentRoom = roomId;
         state.roomSelected = true;
+        renderCallControls();
         root.querySelector('#chat-report-btn')?.classList.remove('hidden');
         document.getElementById('chat-container')?.classList.remove('chat-overview-open');
         state.latestMessageTimestamp = null;
         state.messages = [];
         state.latestMessageIds = new Set();
-        state.snapshotSequence += 1;
+        state.optimisticDeletedMessageIds.clear();
+        state.pendingMessageExistenceChecks.clear();
+        state.messageExistenceCheckInFlight.clear();
         state.polls = [];
         state.oldestCursor = null;
         state.hasOlderMessages = false;
@@ -621,17 +739,21 @@ export function createChatController(dependencies) {
         }
     }
 
-    async function sendMessage({ imageUrl = '', mediaUrl = '', mediaName = '', mediaType = '' } = {}) {
+    async function sendMessage({ imageUrl = '', mediaUrl = '', mediaName = '', mediaType = '', messageType = '', voiceDurationSeconds = null } = {}) {
         if (state.destroyed) return false;
         const input = root.querySelector('#chat-input');
         const text = input?.value.trim() || '';
         if ((!text && !imageUrl && !mediaUrl) || !currentUser() || !state.roomSelected || !service.canAccessRoom(state.currentRoom)) return false;
         const roomId = state.currentRoom;
         const reply = state.replyingTo;
+        const user = currentUser();
+        const profile = state.profile || {};
+        const messageReference = repository.createMessageReference(roomId);
         const payload = {
             text,
             imageUrl,
             ...(mediaUrl ? { mediaUrl, mediaName, mediaType } : {}),
+            ...(messageType === 'voice' ? { messageType, voiceDurationSeconds } : {}),
             ...(reply ? {
                 replyToMessageId: reply.messageId,
                 replyToSenderName: reply.senderName,
@@ -639,8 +761,23 @@ export function createChatController(dependencies) {
             } : {}),
             createdAt: firestore.serverTimestamp()
         };
+        const optimisticMessage = {
+            id: messageReference.id,
+            data: {
+                ...payload,
+                senderUid: user.uid,
+                senderEmail: user.email,
+                senderName: profile.name || user.email,
+                createdAt: new Date()
+            },
+            hasPendingWrites: true
+        };
+        state.messages = [...state.messages.filter(message => message.id !== optimisticMessage.id), optimisticMessage]
+            .sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
+        state.latestMessageIds.add(optimisticMessage.id);
+        renderTimeline();
         try {
-            const result = await service.sendMessage(roomId, payload);
+            const result = await service.sendMessage(roomId, payload, messageReference);
             if (state.destroyed) return false;
             if (input) input.value = '';
             if (state.replyingTo === reply) {
@@ -652,11 +789,14 @@ export function createChatController(dependencies) {
                 setStatus('Nachricht lokal vorgemerkt. Sie wird bei der nächsten Verbindung synchronisiert; Push wird dabei nicht nachgesendet.');
                 return true;
             }
-            const notification = result.notification;
-            if (result.notificationError) {
-                console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', result.notificationError);
-                setStatus(`Nachricht gesendet, Benachrichtigung fehlgeschlagen: ${result.notificationError.message}`);
-            } else if (notification?.pushErrors?.length) {
+            const notificationResult = await result.notificationPromise;
+            if (notificationResult?.notificationError) {
+                console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', notificationResult.notificationError);
+                setStatus(`Nachricht gesendet, Benachrichtigung fehlgeschlagen: ${notificationResult.notificationError.message}`);
+                return true;
+            }
+            const notification = notificationResult?.notification;
+            if (notification?.pushErrors?.length) {
                 const firstError = notification.pushErrors[0];
                 setStatus(`Nachricht gesendet, FCM-Push fehlgeschlagen (${firstError.code}): ${firstError.message}`);
             } else if (notification?.pushEnabledRecipients && !notification?.pushTargets) {
@@ -668,6 +808,12 @@ export function createChatController(dependencies) {
             }
             return true;
         } catch (error) {
+            if (isCurrentRoom(roomId)) {
+                state.messages = state.messages.filter(message => message.id !== optimisticMessage.id);
+                state.latestMessageIds.delete(optimisticMessage.id);
+                renderTimeline();
+                if (input && !input.value.trim()) input.value = text;
+            }
             console.error('Chatnachricht konnte nicht gespeichert werden:', error);
             setStatus(`Nachricht konnte nicht gespeichert werden: ${error.message}`);
             return false;
@@ -680,22 +826,28 @@ export function createChatController(dependencies) {
         const roomId = state.currentRoom;
         const message = state.messages.find(item => item.id === messageId);
         if (!message) return;
+        const previousIndex = state.messages.findIndex(item => item.id === messageId);
+        state.optimisticDeletedMessageIds.add(messageId);
+        state.messages = state.messages.filter(item => item.id !== messageId);
+        state.latestMessageIds.delete(messageId);
+        renderTimeline();
         try {
             const { result, cleanupErrors } = await service.deleteMessage(roomId, message);
-            if (isCurrentRoom(roomId)) {
-                state.messages = state.messages.filter(message => message.id !== messageId);
-                state.latestMessageIds.delete(messageId);
-                renderTimeline();
-            }
             state.reactionUnsubscribers.get(messageId)?.();
             state.reactionUnsubscribers.delete(messageId);
             state.messageReactions.delete(messageId);
             state.messageUnsubscribers.get(messageId)?.();
             state.messageUnsubscribers.delete(messageId);
             state.messageReadByReaders.delete(messageId);
-            if (result?.queued) setStatus('Nachricht wurde lokal entfernt und wird bei der nächsten Verbindung synchronisiert.');
+            if (result?.pendingOffline || result?.queued) setStatus('Nachricht wurde lokal entfernt und wird bei der nächsten Verbindung synchronisiert.');
             else if (cleanupErrors.length) setStatus(`Nachricht gelöscht; ${cleanupErrors.length} Medienbereinigung(en) werden erneut versucht.`);
         } catch (error) {
+            state.optimisticDeletedMessageIds.delete(messageId);
+            if (isCurrentRoom(roomId) && !state.messages.some(item => item.id === messageId)) {
+                state.messages.splice(Math.max(0, Math.min(previousIndex, state.messages.length)), 0, message);
+                state.latestMessageIds.add(messageId);
+                renderTimeline();
+            }
             if (error?.code === 'firestore/permission-denied' || error?.status === 403) {
                 setStatus('Nachricht konnte nicht gelöscht werden: Deine Neon-Berechtigung erlaubt diese Aktion nicht.');
                 return;
@@ -1033,6 +1185,164 @@ export function createChatController(dependencies) {
         }
     }
 
+    function formatVoiceDuration(seconds) {
+        const total = Math.max(0, Math.floor(Number(seconds) || 0));
+        return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    }
+
+    function clearVoiceDraft() {
+        const audio = root.querySelector('#chat-voice-preview-audio');
+        audio?.pause();
+        audio?.removeAttribute('src');
+        audio?.load();
+        if (voicePreviewUrl) URL.revokeObjectURL(voicePreviewUrl);
+        voicePreviewUrl = '';
+        voiceDraft = null;
+        root.querySelector('#chat-voice-preview')?.classList.add('hidden');
+    }
+
+    function updateRecordingClock() {
+        const elapsed = activeVoiceRecorder?.getDurationSeconds?.() || 0;
+        const display = root.querySelector('#chat-voice-recording-time');
+        if (display) display.textContent = formatVoiceDuration(elapsed);
+    }
+
+    async function startVoiceRecording() {
+        if (state.destroyed || activeVoiceRecorder || !currentUser() || !state.roomSelected) return;
+        clearVoiceDraft();
+        const button = root.querySelector('#chat-voice-record-btn');
+        if (button) button.disabled = true;
+        try {
+            const recorder = createVoiceMessageRecorder({
+                onLimitReached: () => setStatus('Aufnahmelimit von zwei Minuten erreicht.')
+            });
+            activeVoiceRecorder = recorder;
+            await recorder.start();
+            if (state.destroyed) {
+                await recorder.cancel();
+                activeVoiceRecorder = null;
+                return;
+            }
+            root.querySelector('#chat-voice-recording')?.classList.remove('hidden');
+            root.querySelector('#chat-voice-record-btn')?.classList.add('recording');
+            setStatus('Aufnahme läuft. Sprich jetzt – maximal zwei Minuten.');
+            updateRecordingClock();
+            voiceRecordingTimer = setInterval(updateRecordingClock, 250);
+        } catch (error) {
+            activeVoiceRecorder = null;
+            setStatus(error?.name === 'NotAllowedError'
+                ? 'Mikrofonzugriff wurde nicht erlaubt.'
+                : error.message || 'Sprachnachricht konnte nicht aufgenommen werden.');
+        } finally {
+            if (!state.destroyed && button) button.disabled = false;
+        }
+    }
+
+    async function stopVoiceRecording() {
+        const recorder = activeVoiceRecorder;
+        if (!recorder) return;
+        activeVoiceRecorder = null;
+        clearInterval(voiceRecordingTimer);
+        voiceRecordingTimer = null;
+        root.querySelector('#chat-voice-recording')?.classList.add('hidden');
+        root.querySelector('#chat-voice-record-btn')?.classList.remove('recording');
+        try {
+            const result = await recorder.stop();
+            if (!result || state.destroyed) return;
+            voiceDraft = result;
+            voicePreviewUrl = URL.createObjectURL(result.file);
+            const audio = root.querySelector('#chat-voice-preview-audio');
+            if (audio) {
+                audio.src = voicePreviewUrl;
+                audio.load();
+            }
+            root.querySelector('#chat-voice-preview')?.classList.remove('hidden');
+            setStatus(`Aufnahme (${formatVoiceDuration(result.durationSeconds)}) – Vorschau anhören oder senden.`);
+        } catch (error) {
+            setStatus(`Aufnahme konnte nicht verarbeitet werden: ${error.message}`);
+        }
+    }
+
+    async function cancelVoiceRecording() {
+        const recorder = activeVoiceRecorder;
+        activeVoiceRecorder = null;
+        clearInterval(voiceRecordingTimer);
+        voiceRecordingTimer = null;
+        root.querySelector('#chat-voice-recording')?.classList.add('hidden');
+        root.querySelector('#chat-voice-record-btn')?.classList.remove('recording');
+        if (recorder) await recorder.cancel().catch(() => {});
+        clearVoiceDraft();
+        setStatus('Aufnahme verworfen.');
+    }
+
+    async function sendVoiceDraftOnce() {
+        if (!voiceDraft || !currentUser() || !state.roomSelected || state.destroyed) return false;
+        const draft = voiceDraft;
+        const roomId = state.currentRoom;
+        const button = root.querySelector('#chat-voice-send-btn');
+        if (button) button.disabled = true;
+        try {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+                throw new Error('Du bist offline. Die Aufnahme bleibt hier erhalten; Audiodateien werden noch nicht in einen Offline-Upload vorgemerkt.');
+            }
+            setStatus('Sprachnachricht wird sicher hochgeladen …');
+            const uploaded = await uploadMedia(draft.file, 'chat', { signal: featureAbort.signal });
+            if (!isCurrentRoom(roomId)) throw new Error('Der Chat wurde während des Uploads gewechselt. Die Aufnahme bleibt als Vorschau erhalten.');
+            const sent = await sendMessage({
+                mediaUrl: uploaded.url,
+                mediaName: uploaded.name,
+                mediaType: uploaded.mediaType,
+                messageType: 'voice',
+                voiceDurationSeconds: draft.durationSeconds
+            });
+            if (!sent) return false;
+            clearVoiceDraft();
+            setStatus('Sprachnachricht gesendet.');
+            return true;
+        } catch (error) {
+            if (!state.destroyed) setStatus(`Sprachnachricht konnte nicht gesendet werden: ${error.message}`);
+            return false;
+        } finally {
+            if (!state.destroyed && button) button.disabled = false;
+        }
+    }
+
+    const sendVoiceDraft = createVoiceMessageSendGuard(sendVoiceDraftOnce);
+
+    async function startDirectCall() {
+        const peer = renderCallControls();
+        if (!peer) return;
+        try {
+            await calls.startCall({ roomId: state.currentRoom, peer });
+        } catch (error) {
+            if (!state.destroyed) setStatus(describeWebRtcCallError(error));
+        }
+    }
+
+    async function acceptIncomingCall() {
+        const invite = state.incomingCall;
+        if (!invite) return;
+        try {
+            await calls.acceptCall(invite);
+            state.incomingCall = null;
+            renderIncomingCall();
+        } catch (error) {
+            setStatus(describeWebRtcCallError(error));
+        }
+    }
+
+    async function declineIncomingCall() {
+        const invite = state.incomingCall;
+        if (!invite) return;
+        try {
+            await calls.declineCall(invite);
+            state.incomingCall = null;
+            renderIncomingCall();
+        } catch (error) {
+            setStatus(describeWebRtcCallError(error));
+        }
+    }
+
     async function reportCurrentChat() {
         if (!state.roomSelected || state.destroyed) return;
         if (!window.confirm('Die Administratoren können nach dem Melden den Verlauf dieses Chats einschließlich seiner Dateien prüfen. Fortfahren?')) return;
@@ -1054,7 +1364,6 @@ export function createChatController(dependencies) {
         if (state.destroyed) return;
         state.currentRoom = '';
         state.roomSelected = false;
-        state.snapshotSequence += 1;
         activeMessageUnsubscribe?.();
         activeMessageUnsubscribe = null;
         activeReadReceiptsUnsubscribe?.();
@@ -1284,6 +1593,8 @@ export function createChatController(dependencies) {
         renderRooms();
         renderPresence();
         renderGroupSettings(state.currentRoom.startsWith('tag_') ? state.currentRoom.slice(4) : '');
+        renderCallControls();
+        renderIncomingCall();
     }
 
     function updateUnreadCounts() {
@@ -1292,9 +1603,18 @@ export function createChatController(dependencies) {
 
     function start() {
         if (!root || state.destroyed || !currentUser()) return;
+        try {
+            calls.start();
+            state.callState = calls.getState?.() || state.callState;
+            state.incomingCall = calls.getIncomingCalls?.()[0] || state.incomingCall;
+            renderCallState();
+        } catch (error) {
+            setStatus(`Anrufe konnten nicht aktiviert werden: ${error.message}`);
+        }
         presence.start(currentUser());
         resetPollOptions();
         renderRooms();
+        renderCallControls();
         const rooms = service.getRooms();
         const room = getInitialChatRoom(rooms, initialRoomId);
         if (room) {
@@ -1337,6 +1657,17 @@ export function createChatController(dependencies) {
         clearTimeout(typingTimeout);
         activeSpeechRecognition?.abort?.();
         activeSpeechRecognition = null;
+        clearInterval(voiceRecordingTimer);
+        voiceRecordingTimer = null;
+        activeVoiceRecorder?.cancel?.().catch(() => {});
+        activeVoiceRecorder = null;
+        clearVoiceDraft();
+        if (ownsCallService) void calls.destroy();
+        else {
+            const callAudio = root.querySelector('#chat-call-remote-audio');
+            callAudio?.pause();
+            if (callAudio) callAudio.srcObject = null;
+        }
         timers.forEach(timer => clearTimeout(timer));
         timers.clear();
         if (currentTypingRef) {
@@ -1395,8 +1726,16 @@ export function createChatController(dependencies) {
         openNewChatModal,
         resetPollOptions,
         reportCurrentChat,
+        acceptIncomingCall,
+        cancelVoiceRecording,
+        declineIncomingCall,
+        hangupCall: () => { void calls.hangup(); },
+        sendVoiceDraft,
         sendMessage,
         startSpeechRecognition,
+        startDirectCall,
+        startVoiceRecording,
+        stopVoiceRecording,
         submitPoll,
         updateTypingState,
         uploadAttachment

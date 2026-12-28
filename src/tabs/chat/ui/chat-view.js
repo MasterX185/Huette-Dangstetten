@@ -288,12 +288,15 @@ export function createChatView({ root, mediaHelpers, escapeHtml, getAvatarMarkup
                 day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
             }) : '';
             const imageUrl = /^https:\/\//i.test(msg.imageUrl || '') ? msg.imageUrl : '';
+            const isVoiceMessage = msg.messageType === 'voice';
+            const voiceDuration = Math.max(0, Math.floor(Number(msg.voiceDurationSeconds) || 0));
+            const voiceDurationLabel = `${String(Math.floor(voiceDuration / 60)).padStart(2, '0')}:${String(voiceDuration % 60).padStart(2, '0')}`;
             const documentPath = `chats/${state.currentRoom}/messages/${message.id}`;
             const mediaMarkup = mediaHelpers.renderPrivateMediaAttachment(
                 msg.mediaUrl,
                 msg.mediaName,
                 msg.mediaType,
-                String(msg.mediaType || '').startsWith('video/') ? 'chat-video' : 'chat-file-link',
+                isVoiceMessage ? 'chat-voice-message' : String(msg.mediaType || '').startsWith('video/') ? 'chat-video' : 'chat-file-link',
                 documentPath
             );
             const senderTags = sender?.tags?.length ? renderTagsHtml(sender.tags, 3) : '';
@@ -307,6 +310,7 @@ export function createChatView({ root, mediaHelpers, escapeHtml, getAvatarMarkup
                 ${msg.replyToMessageId ? `<button type="button" class="message-reply-quote" data-chat-reply-target="${escapeHtml(msg.replyToMessageId)}"><strong>${escapeHtml(msg.replyToSenderName || 'Nachricht')}</strong><span>${escapeHtml(msg.replyToText || 'Nachricht')}</span></button>` : ''}
                 ${msg.text ? `<div class="message-text">${escapeHtml(msg.text)}</div>` : ''}
                 ${imageUrl ? `<a ${mediaHelpers.isPrivateImageUrl(imageUrl) ? 'data-private-image-link' : `href="${escapeHtml(imageUrl)}" target="_blank" rel="noopener noreferrer"`}><img class="chat-image" ${mediaHelpers.imageSourceAttribute(imageUrl, documentPath)} alt="Geteiltes Bild" loading="lazy"></a>` : ''}
+                ${isVoiceMessage ? `<span class="chat-voice-message-label">Sprachnachricht · ${voiceDurationLabel}</span><span class="chat-voice-message-status" aria-live="polite"></span>` : ''}
                 ${mediaMarkup}
                 <div class="msg-footer">${time ? `<time class="msg-time" datetime="${date.toISOString()}">${time}</time>` : ''}${message.hasPendingWrites ? '<span class="msg-pending-status" title="Wartet auf Synchronisierung" aria-label="Wartet auf Synchronisierung">◷</span>' : readState}</div>`;
             bubble.querySelector('.message-reply-quote')?.addEventListener('click', () => actions.scrollToMessage(msg.replyToMessageId));

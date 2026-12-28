@@ -153,6 +153,21 @@
     <!-- App Bereich -->
     <div id="app-section" class="hidden">
 
+        <section id="portal-call-overlay" class="portal-call-overlay hidden" aria-live="assertive">
+            <div id="portal-incoming-call" class="chat-incoming-call hidden" role="alert">
+                <div><strong id="portal-incoming-call-title">Eingehender Anruf</strong><span id="portal-incoming-call-subtitle">Privater Sprachanruf</span></div>
+                <div class="chat-call-actions">
+                    <button id="portal-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
+                    <button id="portal-call-decline-btn" class="small-btn btn-secondary" type="button">Ablehnen</button>
+                </div>
+            </div>
+            <div id="portal-active-call" class="chat-call-panel hidden">
+                <div><strong>Sprachanruf</strong><span id="portal-call-status"></span></div>
+                <audio id="portal-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                <button id="portal-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
+            </div>
+        </section>
+
         <div id="menu-scrim" class="menu-scrim hidden"></div>
         <aside id="app-menu" class="app-menu" aria-label="App-Menü">
             <div class="app-menu-head">
@@ -722,6 +737,10 @@
             </div>
         </div>
         <button id="chat-report-btn" class="small-btn btn-secondary hidden" type="button" title="Diesen Chat melden">Chat melden</button>
+        <button id="chat-call-btn" class="small-btn btn-secondary hidden" type="button" title="Privaten Sprachanruf starten" aria-label="Privaten Sprachanruf starten">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 11.19 18a19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 3.18 2 2 0 0 1 4.07 1h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.05 8.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.84.58 2.8.7A2 2 0 0 1 22 16.92z"/></svg>
+            Anrufen
+        </button>
         <button id="toggle-chat-settings-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Chat-Einstellungen öffnen" style="padding: 6px 10px;" title="Chat-Einstellungen">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
@@ -735,6 +754,18 @@
                     <div id="chat-messages" class="chat-messages"></div>
                     <button id="chat-scroll-to-bottom" class="chat-scroll-to-bottom hidden" type="button" aria-label="Zum Ende des Chats springen" title="Zum Ende des Chats springen">↓ Zum Chat-Ende</button>
                     <div id="chat-typing-banner" class="chat-typing-banner hidden" aria-live="polite"></div>
+                    <section id="chat-incoming-call" class="chat-incoming-call hidden" role="alert" aria-live="assertive">
+                        <div><strong id="chat-incoming-call-title">Eingehender Anruf</strong><span id="chat-incoming-call-subtitle"></span></div>
+                        <div class="chat-call-actions">
+                            <button id="chat-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
+                            <button id="chat-call-decline-btn" class="small-btn btn-secondary" type="button">Ablehnen</button>
+                        </div>
+                    </section>
+                    <section id="chat-call-panel" class="chat-call-panel hidden" aria-live="polite">
+                        <div><strong id="chat-call-status-title">Sprachanruf</strong><span id="chat-call-status"></span></div>
+                        <audio id="chat-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                        <button id="chat-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
+                    </section>
                     <div id="chat-reply-preview" class="chat-reply-preview hidden" role="status" aria-live="polite">
                         <div class="chat-reply-preview-content">
                             <strong id="chat-reply-preview-sender"></strong>
@@ -750,9 +781,20 @@
                             <div class="chat-input-tools-menu" role="group" aria-label="Weitere Chat-Aktionen">
                                 <button id="chat-image-btn" class="chat-tool-btn" type="button" title="Bild, Video oder Datei hochladen" aria-label="Bild, Video oder Datei hochladen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></button>
                                 <button id="chat-speech-btn" class="chat-tool-btn" type="button" title="Spracheingabe" aria-label="Spracheingabe"><svg class="icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 21v-4M8 21h8"/></svg></button>
+                                <button id="chat-voice-record-btn" class="chat-tool-btn" type="button" title="Sprachnachricht aufnehmen" aria-label="Sprachnachricht aufnehmen"><svg class="icon" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-16v20m5-13v6m4-9v12"/></svg></button>
                                 <button id="chat-create-poll-btn" class="chat-tool-btn" type="button" title="Umfrage erstellen" aria-label="Umfrage erstellen"><svg class="icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h6"/><circle cx="18" cy="12" r="2"/><circle cx="14" cy="19" r="2"/></svg></button>
                             </div>
                         </details>
+                        <div id="chat-voice-recording" class="chat-voice-recording hidden" role="status" aria-live="polite">
+                            <span id="chat-voice-recording-time">00:00</span>
+                            <button id="chat-voice-stop-btn" class="small-btn btn-secondary" type="button">Aufnahme stoppen</button>
+                            <button id="chat-voice-cancel-btn" class="small-btn btn-secondary" type="button">Verwerfen</button>
+                        </div>
+                        <div id="chat-voice-preview" class="chat-voice-preview hidden" aria-label="Sprachnachricht-Vorschau">
+                            <audio id="chat-voice-preview-audio" controls preload="metadata" aria-label="Aufnahme anhören"></audio>
+                            <button id="chat-voice-send-btn" class="small-btn btn-primary" type="button">Senden</button>
+                            <button id="chat-voice-rerecord-btn" class="small-btn btn-secondary" type="button">Erneut aufnehmen</button>
+                        </div>
                         <input type="text" id="chat-input" aria-label="Chatnachricht" placeholder="Nachricht schreiben..." style="border-radius: 20px;">
                         <button id="chat-send-btn" class="btn-primary" type="button" aria-label="Nachricht senden" title="Nachricht senden" style="width: auto; border-radius: 20px; padding: 10px 18px;">
                             <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
@@ -1454,10 +1496,13 @@
                         <button id="mfa-enroll-button" class="small-btn" type="button">Authenticator einrichten</button>
                     </div>
                     <div id="mfa-enrollment-panel" class="hidden">
-                        <p class="settings-hint">Füge den folgenden Schlüssel manuell in deiner Authenticator-App hinzu. Teile den Schlüssel niemals mit anderen.</p>
+                        <h4>Authenticator einrichten</h4>
+                        <p class="settings-hint">Scanne den QR-Code mit deiner Authenticator-App oder gib den Einrichtungsschlüssel manuell ein. Teile den Schlüssel niemals mit anderen.</p>
+                        <div class="mfa-qr-container"><canvas id="mfa-qr-code" width="224" height="224" role="img" aria-label="QR-Code für die Authenticator-Einrichtung"></canvas></div>
+                        <p class="settings-hint">Alternativer Einrichtungsschlüssel:</p>
                         <code id="mfa-secret-key" class="mfa-secret-key"></code>
                         <label class="admin-field">
-                            <span>Einrichtungs-URI (optional)</span>
+                            <span>Einrichtungs-URI (optional, enthält den geheimen Schlüssel)</span>
                             <textarea id="mfa-otpauth-uri" rows="3" readonly></textarea>
                         </label>
                         <label class="admin-field">
@@ -1465,6 +1510,7 @@
                             <input id="mfa-enrollment-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
                         </label>
                         <button id="mfa-confirm-enrollment-button" class="small-btn" type="button">Zwei-Faktor-Authentifizierung aktivieren</button>
+                        <button id="mfa-cancel-enrollment-button" class="small-btn btn-secondary" type="button">Einrichtung abbrechen</button>
                     </div>
                     <div id="mfa-factor-list" class="mfa-factor-list"></div>
                     <span id="mfa-settings-status" role="status" aria-live="polite" style="display:block; margin-top:10px; font-size:0.8rem; color:var(--text-muted);"></span>

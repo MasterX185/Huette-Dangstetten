@@ -33,7 +33,21 @@ test("supports every requested personal social platform and a custom website", (
     assert.deepEqual(normalizeSocialLinks(links), links);
     const markup = renderSocialLinksMarkup(links);
     for (const { key } of SOCIAL_PLATFORMS) assert.match(markup, new RegExp(`data-social-link="${key}"`));
-    assert.match(markup, /class="social-link-mark"/);
+    assert.match(markup, /data-platform-icon="discord"/);
+});
+
+test("renders local platform SVGs without text or HüttenPortal favicon fallbacks", () => {
+    const links = Object.fromEntries(SOCIAL_PLATFORMS.map(platform => [platform.key, platform.example]));
+    const markup = renderSocialLinksMarkup(links, "profile-social-links", { includeProfileAvatars: true });
+
+    for (const { key } of SOCIAL_PLATFORMS) {
+        assert.match(markup, new RegExp(`<svg[^>]*data-platform-icon="${key}"`));
+        assert.match(markup, new RegExp(`<svg[^>]*data-platform-icon="${key}"[^>]*viewBox="0 0 24 24"`));
+    }
+    assert.doesNotMatch(markup, /social-link-mark|huettenportal-mark\.svg|favicon\.ico/);
+    assert.match(markup, /data-platform-icon="discord"/);
+    assert.match(markup, /data-platform-icon="snapchat"/);
+    assert.match(markup, /data-platform-icon="github"/);
 });
 
 test("validates platform domains and requires safe HTTPS URLs", () => {
@@ -65,7 +79,7 @@ test("social link markup escapes href data and opens links without opener access
     assert.equal(renderSocialLinksMarkup({ instagram: "javascript:alert(1)" }), "");
 });
 
-test("member profile links show a cached supported avatar with the official app logo fallback", () => {
+test("member profile links separate local platform icons from optional public profile avatars", () => {
     const links = {
         github: "https://github.com/member",
         instagram: "https://instagram.com/member",
@@ -76,10 +90,10 @@ test("member profile links show a cached supported avatar with the official app 
 
     assert.equal((profileMarkup.match(/data-social-avatar=/g) || []).length, 3);
     assert.match(profileMarkup, /data-social-avatar="github"/);
-    assert.match(profileMarkup, /huettenportal-mark\.svg/);
-    assert.doesNotMatch(profileMarkup, /https:\/\/github\.com\/favicon\.ico|https:\/\/instagram\.com\/favicon\.ico/);
+    assert.match(profileMarkup, /data-platform-icon="github"/);
+    assert.doesNotMatch(profileMarkup, /huettenportal-mark\.svg|favicon\.ico/);
     assert.doesNotMatch(regularMarkup, /data-social-avatar=/);
-    assert.match(profileMarkup, /data-favicon-candidates=/);
+    assert.doesNotMatch(profileMarkup, /data-favicon-candidates=/);
 });
 
 test("repository stores hut links separately from member profile links", async () => {
@@ -130,6 +144,20 @@ test("home renders the configured hut social links", async () => {
     assert.match(container.innerHTML, /https:\/\/instagram\.com\/huette/);
     unmount();
     assert.equal(container.innerHTML, "");
+});
+
+test("GitHub avatar import previews and confirms before using the protected media pipeline", async () => {
+    const [page, app] = await Promise.all([
+        readFile(new URL("../index.html", import.meta.url), "utf8"),
+        readFile(new URL("../app.js", import.meta.url), "utf8")
+    ]);
+
+    assert.match(page, /id="sync-social-profile-image-btn"/);
+    assert.match(page, /id="use-social-profile-image-btn"/);
+    assert.match(app, /pendingSocialAvatar = \{ avatarUrl, profileUrl, uid: user\.uid, username \}/);
+    assert.match(app, /auth\.currentUser\?\.uid !== pending\.uid \|\| currentUserData\?\.socialLinks\?\.github !== pending\.profileUrl/);
+    assert.match(app, /if \(!await showAppConfirmDialog\(replacesExisting[\s\S]*?\)\) return;/);
+    assert.match(app, /const file = await downloadGitHubAvatarFile\(pending\.avatarUrl\);\s*await saveProfileImageFile\(file, \{ statusElement: socialAvatarStatus \}\);/);
 });
 
 test("Hüttensocials are displayed in profile settings but managed only in the admin panel", async () => {

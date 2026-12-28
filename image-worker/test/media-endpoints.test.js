@@ -664,6 +664,54 @@ test("chat attachments use Backblaze B2 and are downloaded only through a signed
     });
 });
 
+test("voice messages use private audio storage and signed inline playback", async () => {
+    const documents = new Map();
+    const { env, objects, metadata } = makeEnvironment({ documents });
+    const token = await tokenFor("member-1");
+    const bytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02]);
+
+    await withFetch(async () => { throw new Error("Unexpected outbound request"); }, async () => {
+        const upload = await worker.fetch(new Request("https://worker.example/media-upload", {
+            method: "POST",
+            headers: authHeaders(token, {
+                "Content-Type": "audio/webm;codecs=opus",
+                "X-Media-Purpose": "chat",
+                "X-Media-Name": encodeURIComponent("sprachnachricht.weba"),
+                "X-Media-Length": String(bytes.byteLength)
+            }),
+            body: bytes
+        }), env);
+        assert.equal(upload.status, 200, await upload.clone().text());
+        const uploaded = await upload.json();
+        const legacyPath = new URL(uploaded.url).pathname;
+        assert.equal(uploaded.mediaType, "audio/webm");
+        assert.equal(metadata.get(legacyPath).mimeType, "audio/webm");
+        assert.equal(objects.b2.size, 1);
+
+        const contextPath = "chats/global/messages/voice-message-1";
+        documents.set(contextPath, { data: {
+            senderUid: "member-1",
+            mediaUrl: uploaded.url,
+            mediaName: uploaded.name,
+            mediaType: uploaded.mediaType,
+            messageType: "voice",
+            voiceDurationSeconds: 8
+        } });
+        const signedResponse = await worker.fetch(new Request("https://worker.example/media-url", {
+            method: "POST",
+            headers: authHeaders(token, { "Content-Type": "application/json" }),
+            body: JSON.stringify({ path: legacyPath, contextPath })
+        }), env);
+        assert.equal(signedResponse.status, 200);
+        const signed = await signedResponse.json();
+        const download = await worker.fetch(new Request(signed.url), env);
+        assert.equal(download.status, 200);
+        assert.equal(download.headers.get("Content-Type"), "audio/webm");
+        assert.match(download.headers.get("Content-Disposition"), /^inline; filename\*=UTF-8''sprachnachricht\.weba$/);
+        assert.deepEqual(new Uint8Array(await download.arrayBuffer()), bytes);
+    });
+});
+
 test("chat images require a readable message context on each Worker download", async () => {
     const documents = new Map();
     const { env, objects, portalReads } = makeEnvironment({ documents });
@@ -727,6 +775,18 @@ test("media uploads fail closed for missing authentication, bad types, size limi
             body: new Uint8Array([1])
         }), env);
         assert.equal(oversizedVideo.status, 413);
+
+        const oversizedAudio = await worker.fetch(new Request("https://worker.example/media-upload", {
+            method: "POST",
+            headers: authHeaders(token, {
+                "Content-Type": "audio/webm",
+                "X-Media-Purpose": "chat",
+                "X-Media-Name": "voice.weba",
+                "X-Media-Length": String(10 * 1024 * 1024 + 1)
+            }),
+            body: new Uint8Array([1])
+        }), env);
+        assert.equal(oversizedAudio.status, 413);
 
         const deniedBlogUpload = await worker.fetch(new Request("https://worker.example/upload", {
             method: "POST",

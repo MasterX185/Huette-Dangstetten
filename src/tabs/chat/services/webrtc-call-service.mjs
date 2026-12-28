@@ -1,0 +1,464 @@
+export const WEBRTC_STUN_SERVERS = Object.freeze([
+    Object.freeze({ urls: 'stun:stun.l.google.com:19302' })
+]);
+
+const RING_TIMEOUT_MS = 45_000;
+const DISCONNECT_GRACE_MS = 15_000;
+const TERMINAL_STATUSES = new Set(['rejected', 'cancelled', 'ended', 'expired']);
+
+export function describeWebRtcCallError(error) {
+    if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
+        return 'Der Mikrofonzugriff wurde verweigert. Erlaube den Mikrofonzugriff für HüttenPortal in den Android-App-Berechtigungen oder Browser-Einstellungen und versuche es erneut.';
+    }
+    const code = String(error?.code || '');
+    const message = String(error?.message || '');
+    if (/PERMISSION_DENIED|permission[-_ ]denied/i.test(`${code} ${message}`)) {
+        return 'Firebase Realtime Database hat den Anrufzugriff verweigert. Die aktualisierten Anrufregeln aus database.rules.json müssen im verwendeten Firebase-Projekt veröffentlicht sein.';
+    }
+    return message || 'Anruf konnte nicht gestartet werden.';
+}
+
+function normalizedEmail(value) {
+    return typeof value === 'string' ? value.trim() : '';
+}
+
+function canonicalDirectRoomId(firstEmail, secondEmail) {
+    return `dm_${[firstEmail, secondEmail].sort().join('_')}`;
+}
+
+function snapshotValue(snapshot) {
+    return snapshot?.val?.() || null;
+}
+
+export function createWebRtcCallService({
+    auth,
+    realtimeDb,
+    realtime,
+    mediaDevices = globalThis.navigator?.mediaDevices,
+    PeerConnectionCtor = globalThis.RTCPeerConnection,
+    now = () => Date.now(),
+    setTimer = globalThis.setTimeout,
+    clearTimer = globalThis.clearTimeout,
+    onIncomingCalls = () => {},
+    onStateChange = () => {}
+}) {
+    let activeCall = null;
+    let incomingUnsubscribe = null;
+    let mountedUid = '';
+    let incomingCalls = [];
+
+    function currentUser() {
+        return auth?.currentUser || null;
+    }
+
+    function report(patch) {
+        if (activeCall) activeCall.state = { ...(activeCall.state || {}), ...patch };
+        onStateChange({ ...(activeCall?.state || {}), ...patch });
+    }
+
+    function ensureAuthenticated() {
+        const user = currentUser();
+        if (!user?.uid || !normalizedEmail(user.email)) throw new Error('Für Anrufe ist ein angemeldetes Konto mit E-Mail-Adresse erforderlich.');
+        if (mountedUid && mountedUid !== user.uid) throw new Error('Das angemeldete Konto hat sich geändert. Bitte öffne den Chat erneut.');
+        return user;
+    }
+
+    function callReference(calleeUid, callId) {
+        return realtime.ref(realtimeDb, `callInvites/${calleeUid}/${callId}`);
+    }
+
+    function signalReference(calleeUid, callId, senderUid) {
+        return realtime.ref(realtimeDb, `callSignals/${calleeUid}/${callId}/${senderUid}`);
+    }
+
+    function clearActiveTimers(call) {
+        clearTimer(call.ringTimer);
+        clearTimer(call.disconnectTimer);
+        call.ringTimer = null;
+        call.disconnectTimer = null;
+    }
+
+    async function closePeer(call) {
+        clearActiveTimers(call);
+        for (const unsubscribe of call.unsubscribers.splice(0)) {
+            try { unsubscribe(); } catch { /* Listener cleanup is best effort. */ }
+        }
+        for (const track of call.localStream?.getTracks?.() || []) track.stop();
+        call.localStream = null;
+        call.peerConnection?.close?.();
+        call.peerConnection = null;
+        call.remoteStream = null;
+        if (call.reference && call.callId && currentUser()?.uid === call.localUid) {
+            void realtime.remove(signalReference(call.calleeUid, call.callId, call.localUid)).catch(() => {});
+        }
+        if (activeCall === call) activeCall = null;
+    }
+
+    async function writeSignal(call, candidate) {
+        if (!call.signalWritesEnabled || !candidate || currentUser()?.uid !== call.localUid) return;
+        const candidateRef = realtime.push(signalReference(call.calleeUid, call.callId, call.localUid));
+        await realtime.set(candidateRef, {
+            candidate: candidate.candidate,
+            sdpMid: candidate.sdpMid || '',
+            sdpMLineIndex: Number.isInteger(candidate.sdpMLineIndex) ? candidate.sdpMLineIndex : 0,
+            createdAt: realtime.serverTimestamp()
+        });
+    }
+
+    async function flushLocalCandidates(call) {
+        call.signalWritesEnabled = true;
+        const candidates = call.localCandidates.splice(0);
+        for (const candidate of candidates) await writeSignal(call, candidate);
+    }
+
+    function watchRemoteCandidates(call, remoteUid) {
+        if (call.remoteCandidatesUid === remoteUid) return;
+        call.remoteCandidatesUid = remoteUid;
+        const reference = signalReference(call.calleeUid, call.callId, remoteUid);
+        const unsubscribe = realtime.onValue(reference, snapshot => {
+            const values = snapshotValue(snapshot) || {};
+            for (const [candidateId, candidate] of Object.entries(values)) {
+                if (call.seenCandidateIds.has(candidateId) || !candidate?.candidate) continue;
+                call.seenCandidateIds.add(candidateId);
+                if (activeCall !== call || !call.peerConnection) continue;
+                void call.peerConnection.addIceCandidate(candidate).catch(error => {
+                    report({ phase: 'error', message: `Netzwerkverbindung konnte nicht aufgebaut werden: ${error.message}` });
+                });
+            }
+        }, error => {
+            report({ phase: 'error', message: `Anruf-Signalisierung fehlgeschlagen: ${error.message}` });
+        });
+        call.unsubscribers.push(unsubscribe);
+    }
+
+    async function endCallRecord(call, status) {
+        if (!call.reference || currentUser()?.uid !== call.localUid) return;
+        try {
+            await realtime.update(call.reference, {
+                status,
+                updatedAt: realtime.serverTimestamp()
+            });
+            return true;
+        } catch (error) {
+            report({ phase: 'error', message: `Der Anrufstatus konnte nicht gespeichert werden: ${error.message}` });
+            return false;
+        }
+    }
+
+    async function finishCall(call, status, message = '') {
+        if (activeCall !== call) return;
+        const statusWrite = endCallRecord(call, status);
+        await closePeer(call);
+        if (await statusWrite) {
+            await realtime.remove(signalReference(call.calleeUid, call.callId, call.localUid)).catch(() => {});
+        }
+        onIncomingCalls([]);
+        report({ phase: 'ended', status, message });
+    }
+
+    function createPeerConnection(call) {
+        if (!PeerConnectionCtor) throw new Error('WebRTC wird von diesem Gerät nicht unterstützt.');
+        const peerConnection = new PeerConnectionCtor({ iceServers: WEBRTC_STUN_SERVERS });
+        call.peerConnection = peerConnection;
+        peerConnection.onicecandidate = event => {
+            if (!event.candidate || activeCall !== call) return;
+            if (call.signalWritesEnabled) {
+                void writeSignal(call, event.candidate).catch(error => {
+                    report({ phase: 'error', message: `Netzwerkdaten konnten nicht gesendet werden: ${describeWebRtcCallError(error)}` });
+                });
+            } else {
+                call.localCandidates.push(event.candidate.toJSON?.() || event.candidate);
+            }
+        };
+        peerConnection.ontrack = event => {
+            if (activeCall !== call) return;
+            call.remoteStream = event.streams?.[0] || call.remoteStream;
+            report({ phase: 'connected', remoteStream: call.remoteStream || null, connectionState: peerConnection.connectionState });
+        };
+        peerConnection.onconnectionstatechange = () => {
+            if (activeCall !== call) return;
+            const connectionState = peerConnection.connectionState || 'connecting';
+            if (connectionState === 'connected') {
+                clearTimer(call.ringTimer);
+                call.ringTimer = null;
+                clearTimer(call.disconnectTimer);
+                call.disconnectTimer = null;
+                report({ phase: 'connected', connectionState, remoteStream: call.remoteStream || null });
+                return;
+            }
+            if (connectionState === 'disconnected' || connectionState === 'failed') {
+                report({ phase: 'reconnecting', connectionState, message: 'Verbindung unterbrochen – Wiederverbindung wird versucht …' });
+                if (!call.disconnectTimer) {
+                    call.disconnectTimer = setTimer(() => {
+                        if (activeCall === call && peerConnection.connectionState !== 'connected') {
+                            void finishCall(call, 'ended', 'Die Verbindung konnte nicht wiederhergestellt werden.');
+                        }
+                    }, DISCONNECT_GRACE_MS);
+                }
+            }
+        };
+        return peerConnection;
+    }
+
+    async function acquireMicrophone(call) {
+        if (!mediaDevices?.getUserMedia) throw new Error('Mikrofonzugriff wird von diesem Gerät nicht unterstützt.');
+        const stream = await mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            video: false
+        });
+        if (activeCall !== call) {
+            for (const track of stream.getTracks?.() || []) track.stop();
+            throw new Error('Der Anruf wurde abgebrochen.');
+        }
+        call.localStream = stream;
+        for (const track of call.localStream.getAudioTracks()) call.peerConnection.addTrack(track, call.localStream);
+    }
+
+    function listenForCallerStatus(call) {
+        let answerApplied = false;
+        const unsubscribe = realtime.onValue(call.reference, snapshot => {
+            const data = snapshotValue(snapshot);
+            if (!data || activeCall !== call) return;
+            if (data.status === 'accepted' && !answerApplied && data.answer) {
+                answerApplied = true;
+                clearTimer(call.ringTimer);
+                call.ringTimer = null;
+                void call.peerConnection.setRemoteDescription(data.answer).then(async () => {
+                    await flushLocalCandidates(call);
+                    watchRemoteCandidates(call, call.calleeUid);
+                    report({ phase: 'connecting', status: 'accepted', message: 'Anruf angenommen – Verbindung wird aufgebaut …' });
+                }).catch(error => {
+                    void finishCall(call, 'ended', `Anruf konnte nicht verbunden werden: ${error.message}`);
+                });
+                return;
+            }
+            if (TERMINAL_STATUSES.has(data.status)) {
+                const message = data.status === 'rejected' ? 'Der Anruf wurde abgelehnt.' :
+                    data.status === 'expired' ? 'Der Anruf wurde nicht angenommen.' : 'Der Anruf wurde beendet.';
+                void closePeer(call).then(() => report({ phase: 'ended', status: data.status, message }));
+            }
+        }, error => {
+            report({ phase: 'error', message: `Anrufstatus konnte nicht gelesen werden: ${describeWebRtcCallError(error)}` });
+        });
+        call.unsubscribers.push(unsubscribe);
+    }
+
+    function listenForCalleeStatus(call) {
+        const unsubscribe = realtime.onValue(call.reference, snapshot => {
+            const data = snapshotValue(snapshot);
+            if (!data || activeCall !== call || !TERMINAL_STATUSES.has(data.status)) return;
+            const message = data.status === 'rejected' ? 'Der Anruf wurde abgelehnt.' :
+                data.status === 'expired' ? 'Der Anruf wurde nicht angenommen.' : 'Der Anruf wurde beendet.';
+            void closePeer(call).then(() => report({ phase: 'ended', status: data.status, message }));
+        }, error => {
+            report({ phase: 'error', message: `Anrufstatus konnte nicht gelesen werden: ${describeWebRtcCallError(error)}` });
+        });
+        call.unsubscribers.push(unsubscribe);
+    }
+
+    async function startCall({ roomId, peer }) {
+        const user = ensureAuthenticated();
+        if (activeCall) throw new Error('Es läuft bereits ein Anruf.');
+        const callerEmail = normalizedEmail(user.email);
+        const calleeEmail = normalizedEmail(peer?.email);
+        const calleeUid = typeof peer?.id === 'string' ? peer.id : typeof peer?.uid === 'string' ? peer.uid : '';
+        if (!calleeUid || calleeUid === user.uid || !calleeEmail || roomId !== canonicalDirectRoomId(callerEmail, calleeEmail)) {
+            throw new Error('Anrufe sind nur zwischen den beiden Teilnehmenden eines privaten Direkt-Chats verfügbar.');
+        }
+
+        const inviteParent = realtime.ref(realtimeDb, `callInvites/${calleeUid}`);
+        const invite = realtime.push(inviteParent);
+        const call = {
+            callId: invite.key,
+            calleeUid,
+            callerUid: user.uid,
+            localUid: user.uid,
+            reference: invite,
+            role: 'caller',
+            roomId,
+            localCandidates: [],
+            seenCandidateIds: new Set(),
+            unsubscribers: [],
+            signalWritesEnabled: false,
+            remoteCandidatesUid: '',
+            state: { phase: 'starting' }
+        };
+        activeCall = call;
+        report({ phase: 'starting', message: 'Mikrofon wird vorbereitet …' });
+        try {
+            createPeerConnection(call);
+            await acquireMicrophone(call);
+            if (activeCall !== call) throw new Error('Der Anruf wurde abgebrochen.');
+            const offer = await call.peerConnection.createOffer();
+            await call.peerConnection.setLocalDescription(offer);
+            if (activeCall !== call) throw new Error('Der Anruf wurde abgebrochen.');
+            await realtime.set(call.reference, {
+                callerUid: user.uid,
+                callerEmail: user.email,
+                calleeUid,
+                calleeEmail: peer.email,
+                roomId,
+                offer: { type: call.peerConnection.localDescription.type, sdp: call.peerConnection.localDescription.sdp },
+                status: 'ringing',
+                createdAt: realtime.serverTimestamp(),
+                expiresAt: now() + RING_TIMEOUT_MS
+            });
+            call.inviteCreated = true;
+            report({ phase: 'ringing', status: 'ringing', message: `Rufe ${peer.name || peer.email} an …` });
+            listenForCallerStatus(call);
+            call.ringTimer = setTimer(() => {
+                if (activeCall === call) void finishCall(call, 'expired', 'Der Anruf wurde nicht angenommen.');
+            }, RING_TIMEOUT_MS);
+            return { callId: call.callId };
+        } catch (error) {
+            if (activeCall === call) {
+                await closePeer(call);
+                report({ phase: 'error', message: describeWebRtcCallError(error) });
+            }
+            throw error;
+        }
+    }
+
+    async function acceptCall(invite) {
+        const user = ensureAuthenticated();
+        if (activeCall) throw new Error('Es läuft bereits ein Anruf.');
+        if (!invite?.id || !invite.data || invite.data.status !== 'ringing' || invite.data.calleeUid !== user.uid || invite.data.expiresAt <= now()) {
+            throw new Error('Diese Anrufeinladung ist abgelaufen oder nicht mehr gültig.');
+        }
+        if (invite.data.calleeEmail !== user.email || invite.data.roomId !== canonicalDirectRoomId(invite.data.callerEmail, invite.data.calleeEmail)) {
+            throw new Error('Die Anrufeinladung gehört nicht zu diesem privaten Direkt-Chat.');
+        }
+        const call = {
+            callId: invite.id,
+            calleeUid: user.uid,
+            callerUid: invite.data.callerUid,
+            localUid: user.uid,
+            reference: callReference(user.uid, invite.id),
+            role: 'callee',
+            roomId: invite.data.roomId,
+            localCandidates: [],
+            seenCandidateIds: new Set(),
+            unsubscribers: [],
+            signalWritesEnabled: false,
+            remoteCandidatesUid: '',
+            state: { phase: 'answering' }
+        };
+        activeCall = call;
+        report({ phase: 'answering', message: 'Mikrofon wird vorbereitet …' });
+        try {
+            createPeerConnection(call);
+            await acquireMicrophone(call);
+            await call.peerConnection.setRemoteDescription(invite.data.offer);
+            const answer = await call.peerConnection.createAnswer();
+            await call.peerConnection.setLocalDescription(answer);
+            await realtime.update(call.reference, {
+                status: 'accepted',
+                answer: { type: call.peerConnection.localDescription.type, sdp: call.peerConnection.localDescription.sdp },
+                updatedAt: realtime.serverTimestamp()
+            });
+            call.inviteCreated = true;
+            watchRemoteCandidates(call, call.callerUid);
+            await flushLocalCandidates(call);
+            listenForCalleeStatus(call);
+            report({ phase: 'connecting', status: 'accepted', message: 'Anruf angenommen – Verbindung wird aufgebaut …' });
+            call.ringTimer = setTimer(() => {
+                if (activeCall === call && call.peerConnection?.connectionState !== 'connected') {
+                    void finishCall(call, 'ended', 'Die Verbindung konnte nicht hergestellt werden.');
+                }
+            }, RING_TIMEOUT_MS);
+            return { callId: call.callId };
+        } catch (error) {
+            if (activeCall === call) {
+                await closePeer(call);
+                report({ phase: 'error', message: describeWebRtcCallError(error) });
+            }
+            throw error;
+        }
+    }
+
+    async function declineCall(invite) {
+        const user = ensureAuthenticated();
+        if (!invite?.id || invite.data?.calleeUid !== user.uid || invite.data?.status !== 'ringing') return;
+        await realtime.update(callReference(user.uid, invite.id), {
+            status: 'rejected',
+            updatedAt: realtime.serverTimestamp()
+        });
+        onIncomingCalls([]);
+    }
+
+    async function hangup() {
+        if (!activeCall) return;
+        const call = activeCall;
+        if (!call.inviteCreated) {
+            call.cancelled = true;
+            await closePeer(call);
+            report({ phase: 'ended', status: 'cancelled', message: 'Anruf beendet.' });
+            return;
+        }
+        const status = call.role === 'caller' && call.state.phase === 'ringing' ? 'cancelled' : 'ended';
+        await finishCall(call, status, 'Anruf beendet.');
+    }
+
+    async function processIncoming(value) {
+        const user = currentUser();
+        if (!user?.uid) return;
+        const entries = Object.entries(value || {}).map(([id, data]) => ({ id, data }))
+            .filter(invite => invite.data?.calleeUid === user.uid && invite.data?.status === 'ringing' &&
+                invite.data?.expiresAt > now() && invite.data?.roomId === canonicalDirectRoomId(invite.data?.callerEmail, invite.data?.calleeEmail))
+            .sort((left, right) => (left.data.createdAt || 0) - (right.data.createdAt || 0));
+        incomingCalls = entries;
+        onIncomingCalls(incomingCalls);
+        for (const [id, data] of Object.entries(value || {})) {
+            if (data?.calleeUid === user.uid && data?.status === 'ringing' && data?.expiresAt <= now()) {
+                void realtime.update(callReference(user.uid, id), {
+                    status: 'expired',
+                    updatedAt: realtime.serverTimestamp()
+                }).catch(() => {});
+            }
+            if (TERMINAL_STATUSES.has(data?.status) && Number.isFinite(data?.updatedAt) && now() - data.updatedAt > 24 * 60 * 60 * 1000) {
+                void (async () => {
+                    await realtime.remove(signalReference(user.uid, id, data.callerUid));
+                    await realtime.remove(signalReference(user.uid, id, user.uid));
+                    await realtime.remove(callReference(user.uid, id));
+                })().catch(() => {});
+            }
+        }
+    }
+
+    function start() {
+        const user = currentUser();
+        if (!user?.uid) throw new Error('Bitte melde dich an, um Anrufe zu empfangen.');
+        if (incomingUnsubscribe && mountedUid === user.uid) return;
+        stopIncomingListener();
+        mountedUid = user.uid;
+        incomingUnsubscribe = realtime.onValue(realtime.ref(realtimeDb, `callInvites/${user.uid}`), snapshot => {
+            void processIncoming(snapshotValue(snapshot));
+        }, error => {
+            report({ phase: 'error', message: `Eingehende Anrufe konnten nicht geladen werden: ${describeWebRtcCallError(error)}` });
+        });
+    }
+
+    function stopIncomingListener() {
+        incomingUnsubscribe?.();
+        incomingUnsubscribe = null;
+        mountedUid = '';
+        incomingCalls = [];
+        onIncomingCalls([]);
+    }
+
+    async function destroy() {
+        stopIncomingListener();
+        if (activeCall) await finishCall(activeCall, activeCall.role === 'caller' && activeCall.state.phase === 'ringing' ? 'cancelled' : 'ended', 'Anruf wegen Verlassen des Chats beendet.');
+    }
+
+    return {
+        acceptCall,
+        declineCall,
+        destroy,
+        getIncomingCalls: () => incomingCalls,
+        getState: () => ({ ...(activeCall?.state || { phase: 'idle' }), remoteStream: activeCall?.remoteStream || null }),
+        hangup,
+        start,
+        startCall
+    };
+}

@@ -34,6 +34,91 @@ test("shows a Worker rate-limit 503 as a service failure, not device offline sta
     }
 });
 
+test("explains that the receipt migration blocks sync and preserves the pending change", () => {
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const originalAddEventListener = globalThis.addEventListener;
+    const handlers = new Map();
+    const banner = { hidden: true, textContent: "", dataset: {} };
+    const retryButton = { hidden: true, disabled: false, textContent: "", addEventListener() {} };
+
+    Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: { getElementById: id => id === "offline-status-banner" ? banner : id === "retry-offline-writes-btn" ? retryButton : null }
+    });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+    globalThis.addEventListener = (name, callback) => handlers.set(name, callback);
+
+    try {
+        initializeOfflineStatus({ onRetryPendingWrites: async () => {} });
+        handlers.get("portal:write-blocked")({ detail: {
+            uid: "member-1",
+            status: 412,
+            error: "Required database migration 0007_offline_mutation_receipts.sql is missing."
+        } });
+
+        assert.equal(banner.hidden, false);
+        assert.match(banner.textContent, /fehlt ein Server-Update/);
+        assert.match(banner.textContent, /bleibt gespeichert/);
+        assert.equal(retryButton.hidden, false);
+    } finally {
+        if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+        else delete globalThis.document;
+        if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+        else delete globalThis.navigator;
+        if (originalAddEventListener) globalThis.addEventListener = originalAddEventListener;
+        else delete globalThis.addEventListener;
+    }
+});
+
+test("restores the retry action for a persisted blocked mutation after app restart", async () => {
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const originalAddEventListener = globalThis.addEventListener;
+    const handlers = new Map();
+    const banner = { hidden: true, textContent: "", dataset: {} };
+    const retryButton = {
+        hidden: true,
+        disabled: false,
+        textContent: "",
+        addEventListener(name, callback) { if (name === "click") this.onClick = callback; }
+    };
+    let retriedUid = "";
+
+    Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: { getElementById: id => id === "offline-status-banner" ? banner : id === "retry-offline-writes-btn" ? retryButton : null }
+    });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+    globalThis.addEventListener = (name, callback) => handlers.set(name, callback);
+
+    try {
+        initializeOfflineStatus({ onRetryPendingWrites: async uid => { retriedUid = uid; } });
+        handlers.get("portal:sync-diagnostics")({ detail: {
+            uid: "member-1",
+            pendingCount: 1,
+            failedCount: 1,
+            lastFailure: {
+                status: 412,
+                errorCategory: "Datenbankmigration fehlt",
+                lastError: "Erforderliche Datenbankmigration 0007 fehlt."
+            }
+        } });
+
+        assert.equal(retryButton.hidden, false);
+        assert.match(banner.textContent, /fehlt ein Server-Update/);
+        await retryButton.onClick();
+        assert.equal(retriedUid, "member-1");
+    } finally {
+        if (originalDocument) Object.defineProperty(globalThis, "document", originalDocument);
+        else delete globalThis.document;
+        if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+        else delete globalThis.navigator;
+        if (originalAddEventListener) globalThis.addEventListener = originalAddEventListener;
+        else delete globalThis.addEventListener;
+    }
+});
+
 test("does not trust an initially offline navigator state without a failed portal request", () => {
     const originalDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
     const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");

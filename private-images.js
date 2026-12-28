@@ -62,6 +62,11 @@ export function mediaSourceAttribute(value, contextPath = '') {
     return `data-private-media="${escaped}"${contextPath ? ` data-private-media-context="${escapedContext}"` : ''}`;
 }
 
+function isVideoOrAudioElement(element) {
+    return element instanceof HTMLVideoElement ||
+        (typeof HTMLAudioElement !== 'undefined' && element instanceof HTMLAudioElement);
+}
+
 export function initializePrivateImageLoader(getIdToken) {
     const objectUrls = new Map();
     const loadingImages = new WeakSet();
@@ -155,7 +160,7 @@ export function initializePrivateImageLoader(getIdToken) {
         try {
             const signedUrl = await getSignedMediaUrl(mediaUrl, element.dataset.privateMediaContext || '');
             if (!element.isConnected || deletedMediaPaths.has(pathFor(mediaUrl))) return;
-            if (element instanceof HTMLVideoElement) {
+            if (isVideoOrAudioElement(element)) {
                 element.src = signedUrl;
                 element.load();
             } else {
@@ -219,6 +224,8 @@ export function initializePrivateImageLoader(getIdToken) {
         node.querySelectorAll('img[data-private-image]').forEach(observeImage);
         if (node.matches('video[data-private-media]')) observeMedia(node);
         node.querySelectorAll('video[data-private-media]').forEach(observeMedia);
+        if (node.matches('audio[data-private-media]')) observeMedia(node);
+        node.querySelectorAll('audio[data-private-media]').forEach(observeMedia);
         if (node.matches('a[data-private-media-link]')) {
             prepareMediaLink(node);
             void loadMedia(node);
@@ -247,7 +254,7 @@ export function initializePrivateImageLoader(getIdToken) {
                     link.removeAttribute('href');
                     link.removeAttribute('data-private-image-link');
                 }
-            } else if (element instanceof HTMLVideoElement) {
+            } else if (isVideoOrAudioElement(element)) {
                 element.pause();
                 element.removeAttribute('src');
                 element.load();

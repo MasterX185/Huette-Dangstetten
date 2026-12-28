@@ -1,6 +1,3 @@
-import { isSafeCustomWebsiteHostname } from "../../social-platforms.mjs";
-import { IMAGE_WORKER_BASE_URL } from "../core/worker-config.mjs";
-
 const GITHUB_USERNAME_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const GITHUB_RESERVED_NAMES = new Set([
     "about", "account", "apps", "blog", "collections", "contact", "customer-stories", "enterprise",
@@ -13,7 +10,6 @@ const NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_LOOKUPS_PER_PAGE = 10;
 const profileCache = new Map();
 const pendingLookups = new Map();
-const websiteFaviconResults = new Map();
 let lookupCount = 0;
 
 function safeStore() {
@@ -156,117 +152,4 @@ export async function downloadGitHubAvatarFile(avatarUrl, { fetchImpl = globalTh
     const blob = await readBlobBounded(response.body, mimeType, maxBytes);
     if (!blob.size || blob.size > maxBytes) throw new Error("Das Profilbild ist leer oder größer als 10 MB.");
     return new File([blob], `github-profile-image.${extension}`, { type: mimeType, lastModified: Date.now() });
-}
-
-export function getSocialFaviconCandidates(platform, link) {
-    if (platform?.key !== "website") return [];
-    try {
-        const url = new URL(link);
-        if (url.protocol !== "https:" || url.username || url.password || url.port) return [];
-        const hostname = url.hostname.toLowerCase();
-        if (!isSafeCustomWebsiteHostname(hostname)) return [];
-        return [`${IMAGE_WORKER_BASE_URL}/social-favicon?hostname=${encodeURIComponent(hostname)}`];
-    } catch {
-        return [];
-    }
-}
-
-export function initializeSocialLinkIcons(root, { getIdToken } = {}) {
-    if (!root?.querySelectorAll) return;
-    root.querySelectorAll("img[data-social-icon]").forEach(image => {
-        const wrapper = image.closest(".social-link-icon");
-        const anchor = image.closest("a[data-social-link]");
-        const key = image.dataset.socialIcon;
-        if (!wrapper || image.dataset.iconHandlersReady === "true") return;
-        image.dataset.iconHandlersReady = "true";
-        const candidates = (() => {
-            try { return JSON.parse(image.dataset.faviconCandidates || "[]"); } catch { return []; }
-        })();
-        let websiteHost = "";
-        if (key === "website") {
-            const websiteLink = anchor?.href || image.closest("label")?.querySelector('[data-social-platform="website"]')?.value || "";
-            try { websiteHost = new URL(websiteLink).hostname; } catch { websiteHost = ""; }
-        }
-        const fallback = wrapper.querySelector(".social-link-mark");
-        const useFallback = () => {
-            wrapper.classList.remove("social-link-icon-loaded");
-            image.dataset.iconDisabled = "true";
-            if (image.dataset.iconObjectUrl) URL.revokeObjectURL(image.dataset.iconObjectUrl);
-            delete image.dataset.iconObjectUrl;
-            image.hidden = true;
-            image.removeAttribute("src");
-            if (fallback) fallback.hidden = false;
-            if (websiteHost) websiteFaviconResults.set(websiteHost, { blob: null, expiresAt: Date.now() + NEGATIVE_CACHE_TTL_MS });
-        };
-        image.addEventListener("load", () => {
-            if (image.dataset.iconDisabled === "true") return;
-            if (image.naturalWidth < 1 || image.naturalHeight < 1) return useFallback();
-            wrapper.classList.add("social-link-icon-loaded");
-            image.hidden = false;
-            if (fallback) fallback.hidden = true;
-            if (image.src.startsWith("blob:")) {
-                URL.revokeObjectURL(image.src);
-                delete image.dataset.iconObjectUrl;
-            }
-        }, { once: false });
-        image.addEventListener("error", () => {
-            if (image.dataset.iconDisabled === "true") return;
-            useFallback();
-        });
-        if (key === "website") {
-            if (!websiteHost || !candidates[0]) {
-                useFallback();
-                return;
-            }
-            const cached = websiteFaviconResults.get(websiteHost);
-            if (cached?.expiresAt > Date.now() && !cached.blob) {
-                useFallback();
-                return;
-            }
-            if (cached?.expiresAt > Date.now() && cached.blob) {
-                const objectUrl = URL.createObjectURL(cached.blob);
-                image.dataset.iconObjectUrl = objectUrl;
-                image.src = objectUrl;
-            } else {
-                void (async () => {
-                    try {
-                        if (typeof getIdToken !== "function") throw new Error("Anmeldung fehlt");
-                        const token = await getIdToken();
-                        if (!token) throw new Error("Anmeldung fehlt");
-                        const response = await fetch(candidates[0], {
-                            headers: { Authorization: `Bearer ${token}` },
-                            credentials: "omit",
-                            redirect: "error"
-                        });
-                        if (!response.ok) throw new Error("Website-Symbol konnte nicht abgerufen werden");
-                        const contentType = String(response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-                        if (!new Set(["image/avif", "image/gif", "image/jpeg", "image/png", "image/vnd.microsoft.icon", "image/webp", "image/x-icon"]).has(contentType)) {
-                            throw new Error("Nicht unterstütztes Website-Symbol");
-                        }
-                        const blob = await response.blob();
-                        if (!blob.size || blob.size > 256 * 1024) throw new Error("Website-Symbol ist zu groß");
-                        websiteFaviconResults.set(websiteHost, { blob, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
-                        if (!root.contains(image)) return;
-                        const objectUrl = URL.createObjectURL(blob);
-                        image.dataset.iconObjectUrl = objectUrl;
-                        image.src = objectUrl;
-                    } catch {
-                        if (root.contains(image)) useFallback();
-                    }
-                })();
-            }
-        }
-        if (key === "github" && anchor) {
-            const username = getGitHubUsername(anchor.href);
-            if (username) {
-                void fetchGitHubProfileAvatar(username).then(avatarUrl => {
-                    if (avatarUrl && root.contains(image)) image.src = avatarUrl;
-                });
-            }
-        }
-        if (key !== "website" && image.complete && image.naturalWidth > 0) {
-            wrapper.classList.add("social-link-icon-loaded");
-            if (fallback) fallback.hidden = true;
-        }
-    });
 }

@@ -79,6 +79,11 @@ const PRIVATE_VIDEO_TYPES = new Map([
     ["video/quicktime", "mov"],
     ["video/x-m4v", "m4v"]
 ]);
+const PRIVATE_AUDIO_TYPES = new Map([
+    ["audio/webm", "weba"],
+    ["audio/ogg", "ogg"],
+    ["audio/mp4", "m4a"]
+]);
 const PRIVATE_DOCUMENT_TYPES = new Map([
     ["application/pdf", "pdf"],
     ["text/plain", "txt"],
@@ -304,7 +309,7 @@ const PRIVATE_IMAGE_TYPES = new Map([
     ["image/avif", "avif"]
 ]);
 const MEDIA_MIME_TYPES_BY_EXTENSION = new Map(
-    [...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_DOCUMENT_TYPES].map(([mimeType, extension]) => [extension, mimeType])
+    [...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_AUDIO_TYPES, ...PRIVATE_DOCUMENT_TYPES].map(([mimeType, extension]) => [extension, mimeType])
 );
 
 function getPhotosRepository(env) {
@@ -398,7 +403,7 @@ function encodedFileName(value) {
 function mediaContentType(declaredType, fileName) {
     const normalizedType = String(declaredType || "").split(";")[0].trim().toLowerCase();
     const extension = fileName.toLowerCase().split(".").pop();
-    const supportedTypes = new Map([...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_DOCUMENT_TYPES]);
+    const supportedTypes = new Map([...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_AUDIO_TYPES, ...PRIVATE_DOCUMENT_TYPES]);
     const typeForExtension = [...supportedTypes.entries()].find(([, allowedExtension]) => allowedExtension === extension)?.[0];
     const contentType = normalizedType === "application/octet-stream" || !normalizedType
         ? typeForExtension || "application/octet-stream"
@@ -409,13 +414,16 @@ function mediaContentType(declaredType, fileName) {
     if (typeForExtension && contentType !== "application/octet-stream" && contentType !== typeForExtension) {
         return { contentType: null, mediaKind: "file" };
     }
-    return { contentType, mediaKind: PRIVATE_VIDEO_TYPES.has(contentType) ? "video" : "file" };
+    return {
+        contentType,
+        mediaKind: PRIVATE_VIDEO_TYPES.has(contentType) ? "video" : PRIVATE_AUDIO_TYPES.has(contentType) ? "audio" : "file"
+    };
 }
 
 function extensionForMedia(contentType, fileName) {
     const match = String(fileName || "").toLowerCase().match(/\.([a-z0-9]{1,10})$/);
     if (match) return match[1];
-    return [...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_DOCUMENT_TYPES]
+    return [...PRIVATE_IMAGE_TYPES, ...PRIVATE_VIDEO_TYPES, ...PRIVATE_AUDIO_TYPES, ...PRIVATE_DOCUMENT_TYPES]
         .find(([type]) => type === contentType)?.[1] || "bin";
 }
 
@@ -561,13 +569,14 @@ async function uploadPrivateMedia(request, env, user, url) {
     const requestLength = request.headers.get("Content-Length");
     const suppliedLength = request.headers.get("X-Media-Length");
     const contentLength = Number(requestLength || suppliedLength);
-    const maxSize = mediaKind === "video" ? MAX_MEDIA_BYTES : 25 * 1024 * 1024;
+    const maxSize = mediaKind === "video" ? MAX_MEDIA_BYTES : mediaKind === "audio" ? 10 * 1024 * 1024 : 25 * 1024 * 1024;
     if (!Number.isSafeInteger(contentLength) || contentLength <= 0 ||
         (requestLength && suppliedLength && Number(requestLength) !== Number(suppliedLength))) {
         return json({ error: "Die Dateigröße konnte nicht geprüft werden" }, 411, request, env);
     }
     if (contentLength > maxSize) {
-        return json({ error: `Die ${mediaKind === "video" ? "Videodatei" : "Datei"} darf höchstens ${mediaKind === "video" ? 50 : 25} MB groß sein` }, 413, request, env);
+        const maxMegabytes = mediaKind === "video" ? 50 : mediaKind === "audio" ? 10 : 25;
+        return json({ error: `Die ${mediaKind === "video" ? "Videodatei" : mediaKind === "audio" ? "Audiodatei" : "Datei"} darf höchstens ${maxMegabytes} MB groß sein` }, 413, request, env);
     }
     if (!request.body) return json({ error: "Die Datei ist leer" }, 400, request, env);
 
@@ -640,7 +649,7 @@ async function servePrivateMedia(request, env, path, url) {
                 const contentType = metadata.mimeType || object.contentType || "application/octet-stream";
                 const headers = new Headers(corsHeaders(request, env));
                 headers.set("Content-Type", contentType);
-                headers.set("Content-Disposition", `${contentType.startsWith("video/") ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(metadata.originalFilename)}`);
+                headers.set("Content-Disposition", `${contentType.startsWith("video/") || contentType.startsWith("audio/") ? "inline" : "attachment"}; filename*=UTF-8''${encodedFileName(metadata.originalFilename)}`);
                 headers.set("Accept-Ranges", "bytes");
                 headers.set("Cache-Control", "private, max-age=300");
                 headers.set("X-Content-Type-Options", "nosniff");

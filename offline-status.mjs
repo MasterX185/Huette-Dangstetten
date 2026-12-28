@@ -136,9 +136,22 @@ export function initializeOfflineStatus({ onRetryPendingWrites } = {}) {
         render();
     });
     globalThis.addEventListener("portal:sync-diagnostics", event => {
-        trackUid(event.detail?.uid);
-        if (Number.isFinite(event.detail?.pendingCount)) pendingWriteCount = event.detail.pendingCount;
-        if (pendingWriteCount === 0 && event.detail?.uid === blockedWrite?.uid) blockedWrite = null;
+        const detail = event.detail || {};
+        trackUid(detail.uid);
+        if (Number.isFinite(detail.pendingCount)) pendingWriteCount = detail.pendingCount;
+        if (detail.lastFailure && detail.uid) {
+            const migrationMissing = detail.lastFailure.errorCategory === "Datenbankmigration fehlt";
+            blockedWrite = {
+                uid: detail.uid,
+                error: userFacingSyncError(
+                    migrationMissing ? "0007_offline_mutation_receipts.sql" : detail.lastFailure.lastError || detail.lastFailure.errorCategory,
+                    detail.lastFailure.status
+                )
+            };
+        } else if (detail.failedCount === 0 && detail.uid === blockedWrite?.uid) {
+            blockedWrite = null;
+        }
+        if (pendingWriteCount === 0 && detail.uid === blockedWrite?.uid) blockedWrite = null;
         render();
     });
     render();

@@ -1,54 +1,66 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { initializeSocialLinkAvatars, renderSocialLinkAvatarMarkup } from "../src/shared/components/social-link-avatar.mjs";
+import { renderSocialLinksMarkup } from "../src/shared/social-links.js";
 
-test("social link avatars use the official local app mark as the initial fallback", async () => {
+test("optional social profile avatars do not use the HüttenPortal mark as a fallback", () => {
     const markup = renderSocialLinkAvatarMarkup("github");
     assert.match(markup, /data-social-avatar="github"/);
-    assert.match(markup, /favicon_io\/huettenportal-mark\.svg/);
-    assert.match(markup, /data-fallback-src=/);
-    const logo = await readFile(new URL("../favicon_io/huettenportal-mark.svg", import.meta.url), "utf8");
-    assert.match(logo, /<svg/);
+    assert.match(markup, /<img[^>]*data-social-avatar-image/);
+    assert.match(markup, /hidden/);
+    assert.doesNotMatch(markup, /huettenportal-mark\.svg|favicon\.ico/);
+    assert.match(renderSocialLinksMarkup({ github: "https://github.com/member" }, "profile-social-links", {
+        includeProfileAvatars: true
+    }), /data-platform-icon="github"/);
 });
 
-test("GitHub avatars accept only the official CDN and revert to the app logo on image failure", async () => {
+test("GitHub profile images accept only the official CDN and hide the failed optional avatar", async () => {
     const listeners = new Map();
     const wrapper = {
         dataset: { socialAvatar: "github" },
-        classList: { toggle() {}, remove() {} },
+        hidden: true,
+        classList: { add() {}, remove() {} },
         querySelector: () => image,
         closest: () => ({ href: "https://github.com/member" })
     };
     const image = {
-        dataset: { fallbackSrc: "/favicon_io/huettenportal-mark.svg" },
-        src: "/favicon_io/huettenportal-mark.svg",
-        addEventListener: (name, callback) => listeners.set(name, callback)
+        dataset: {},
+        hidden: true,
+        src: "",
+        addEventListener: (name, callback) => listeners.set(name, callback),
+        removeAttribute(name) { if (name === "src") this.src = ""; }
     };
     const root = { querySelectorAll: () => [wrapper], contains: () => true };
     initializeSocialLinkAvatars(root, { fetchAvatar: async () => "https://avatars.githubusercontent.com/u/123?v=4" });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(image.src, "https://avatars.githubusercontent.com/u/123?v=4");
+    assert.equal(wrapper.hidden, false);
     listeners.get("error")();
-    assert.equal(image.src, "/favicon_io/huettenportal-mark.svg");
+    assert.equal(image.src, "");
+    assert.equal(image.hidden, true);
+    assert.equal(wrapper.hidden, true);
 
-    image.src = image.dataset.fallbackSrc;
+    image.src = "";
+    wrapper.hidden = true;
+    image.hidden = true;
+    wrapper.dataset.avatarHandlersReady = "false";
     initializeSocialLinkAvatars({
         querySelectorAll: () => [{
             dataset: { socialAvatar: "github" },
-            classList: { toggle() {}, remove() {} },
+            hidden: true,
+            classList: { add() {}, remove() {} },
             querySelector: () => image,
             closest: () => ({ href: "https://github.com/member" })
         }],
         contains: () => true
     }, { fetchAvatar: async () => "https://untrusted.example/avatar.png" });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(image.src, "/favicon_io/huettenportal-mark.svg");
+    assert.equal(image.src, "");
 });
 
 test("unsupported social platforms never trigger username-based external avatar lookups", async () => {
     let lookups = 0;
-    const image = { dataset: { fallbackSrc: "/logo.svg" }, src: "/logo.svg", addEventListener() {} };
+    const image = { dataset: {}, src: "", hidden: true, addEventListener() {}, removeAttribute() {} };
     const wrapper = {
         dataset: { socialAvatar: "threads" },
         querySelector: () => image,
@@ -59,5 +71,6 @@ test("unsupported social platforms never trigger username-based external avatar 
     });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(lookups, 0);
-    assert.equal(image.src, "/logo.svg");
+    assert.equal(image.src, "");
+    assert.equal(image.hidden, true);
 });

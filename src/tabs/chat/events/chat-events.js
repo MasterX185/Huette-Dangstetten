@@ -14,7 +14,35 @@ export function initializeChatEvents({ root, controller, signal }) {
 
     listen(root.querySelector('#chat-send-btn'), 'click', () => { void actions.sendMessage(); });
     listen(root.querySelector('#chat-report-btn'), 'click', () => { void actions.reportCurrentChat(); });
+    listen(root.querySelector('#chat-call-btn'), 'click', () => { void actions.startDirectCall(); });
+    listen(root.querySelector('#chat-call-accept-btn'), 'click', () => { void actions.acceptIncomingCall(); });
+    listen(root.querySelector('#chat-call-decline-btn'), 'click', () => { void actions.declineIncomingCall(); });
+    listen(root.querySelector('#chat-call-hangup-btn'), 'click', actions.hangupCall);
+    listen(root.querySelector('#chat-voice-record-btn'), 'click', () => { void actions.startVoiceRecording(); });
+    listen(root.querySelector('#chat-voice-stop-btn'), 'click', () => { void actions.stopVoiceRecording(); });
+    listen(root.querySelector('#chat-voice-cancel-btn'), 'click', () => { void actions.cancelVoiceRecording(); });
+    listen(root.querySelector('#chat-voice-send-btn'), 'click', () => { void actions.sendVoiceDraft(); });
+    listen(root.querySelector('#chat-voice-rerecord-btn'), 'click', () => {
+        void actions.cancelVoiceRecording().then(() => actions.startVoiceRecording());
+    });
     listen(messages, 'scroll', () => view.updateScrollButton(), { passive: true });
+    listen(messages, 'play', event => {
+        if (!(event.target instanceof HTMLAudioElement)) return;
+        messages.querySelectorAll('audio').forEach(audio => {
+            if (audio !== event.target) audio.pause();
+        });
+    }, { capture: true });
+    const updateVoicePlaybackStatus = (event, status, message = '') => {
+        const audio = event.target;
+        if (!(audio instanceof HTMLAudioElement) || !audio.classList.contains('chat-voice-message')) return;
+        audio.dataset.playbackState = status;
+        const statusElement = audio.parentElement?.querySelector('.chat-voice-message-status');
+        if (statusElement) statusElement.textContent = message;
+    };
+    listen(messages, 'loadstart', event => updateVoicePlaybackStatus(event, 'loading', 'Sprachnachricht wird geladen …'), { capture: true });
+    listen(messages, 'waiting', event => updateVoicePlaybackStatus(event, 'loading', 'Audio wird nachgeladen …'), { capture: true });
+    listen(messages, 'canplay', event => updateVoicePlaybackStatus(event, 'ready'), { capture: true });
+    listen(messages, 'error', event => updateVoicePlaybackStatus(event, 'error', 'Audio konnte nicht geladen werden. Prüfe deine Verbindung.'), { capture: true });
     listen(messages, 'click', event => {
         if (!(event.target instanceof Element)) return;
         const profileButton = event.target.closest('[data-chat-profile-uid]');

@@ -3,9 +3,9 @@ import test from "node:test";
 import {
     downloadGitHubAvatarFile,
     fetchGitHubProfileAvatar,
-    getGitHubUsername,
-    getSocialFaviconCandidates
+    getGitHubUsername
 } from "../src/shared/social-profile-images.mjs";
+import { SOCIAL_PLATFORM_ICONS, renderSocialPlatformIconMarkup } from "../src/shared/social-platform-icons.mjs";
 import { SOCIAL_PLATFORMS } from "../social-platforms.mjs";
 
 function createStorage() {
@@ -58,22 +58,21 @@ test("GitHub lookup rejects arbitrary avatar hosts and respects its call budget"
     assert.equal(calls, 1);
 });
 
-test("website icons use only the authenticated Worker proxy and reject internal hosts", () => {
-    const website = SOCIAL_PLATFORMS.find(platform => platform.key === "website");
-    const candidates = getSocialFaviconCandidates(website, "https://example.org/about");
-    assert.equal(candidates.length, 1);
-    assert.match(candidates[0], /\/social-favicon\?hostname=example.org$/);
-    for (const value of ["https://localhost", "https://127.0.0.1", "https://192.168.1.1", "http://example.org"]) {
-        assert.deepEqual(getSocialFaviconCandidates(website, value), []);
-    }
+test("custom website uses the local globe icon without requesting a favicon", () => {
+    const markup = renderSocialPlatformIconMarkup("website");
+    assert.match(markup, /data-platform-icon="website"/);
+    assert.match(markup, /<circle/);
+    assert.match(markup, /stroke="currentColor"/);
+    assert.doesNotMatch(markup, /favicon|https?:\/\//i);
 });
 
-test("all platform fallback marks are deterministic and non-emoji", () => {
-    const marks = SOCIAL_PLATFORMS.map(platform => platform.icon);
-    assert.equal(marks.length, 16);
-    assert.ok(marks.every(mark => typeof mark === "string" && mark.length > 0));
-    assert.ok(!marks.some(mark => /[\u{1F300}-\u{1FAFF}]/u.test(mark)));
-    assert.ok(SOCIAL_PLATFORMS.every(platform => platform.key === "website" || platform.iconUrl.startsWith("https://")));
+test("every supported platform has one local SVG icon configuration", () => {
+    assert.deepEqual(Object.keys(SOCIAL_PLATFORM_ICONS), SOCIAL_PLATFORMS.map(({ key }) => key));
+    for (const { key } of SOCIAL_PLATFORMS) {
+        const markup = renderSocialPlatformIconMarkup(key);
+        assert.match(markup, new RegExp(`data-platform-icon="${key}"`));
+        assert.match(markup, /<svg[\s\S]*<path|<svg[\s\S]*<circle/);
+    }
 });
 
 test("GitHub avatar file downloads accept only known image types, trusted hosts and bounded content", async () => {

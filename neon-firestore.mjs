@@ -27,12 +27,14 @@ const NATIVE_SYNC_STATUS_POLL_INTERVAL_MS = 5000;
 const SNAPSHOT_REQUESTS_PER_MINUTE = 60;
 const DEFAULT_RATE_LIMIT_RETRY_MS = 30_000;
 const MAX_RATE_LIMIT_RETRY_MS = 300_000;
+const MAX_SNAPSHOT_ERROR_RETRY_MS = 300_000;
 const MAX_AUTOMATIC_MUTATION_ATTEMPTS = 8;
 const pendingSyncUids = new Set();
 const pendingWriteRetryTimers = new Map();
 const pendingWriteRetryCounts = new Map();
 const knownFirestoreByUid = new Map();
 const activeSnapshotCacheKeys = new Map();
+const activeSnapshotRefreshers = new Map();
 const portalWriteEvents = new EventTarget();
 
 export function getSnapshotPollDelayMs(activeSubscriptions, retryAfterMs = 0) {
@@ -49,6 +51,13 @@ export function getRateLimitRetryDelayMs(retryAfterMs, retryCount = 0) {
     if (retryDelay > 0) return retryDelay;
     const attempts = Number.isSafeInteger(retryCount) ? Math.min(Math.max(0, retryCount), 4) : 0;
     return Math.min(MAX_RATE_LIMIT_RETRY_MS, DEFAULT_RATE_LIMIT_RETRY_MS * 2 ** attempts);
+}
+
+export function refreshActiveSnapshots() {
+    const refreshers = [...activeSnapshotRefreshers.values()];
+    const staggerMs = Math.max(1_000, Math.ceil(refreshers.length * 1_000 / SNAPSHOT_REQUESTS_PER_MINUTE));
+    refreshers.forEach((scheduleRead, index) => scheduleRead(index * staggerMs));
+    return refreshers.length;
 }
 
 class NeonTimestamp {
@@ -390,8 +399,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 mutation.lastStatus >= 500 ||
                 [408, 429].includes(mutation.lastStatus) ||
                 mutation.lastError === "Datenbankanfrage fehlgeschlagen" ||
-                /\(HTTP 5\d\d\)/.test(mutation.lastError || "") ||
-                mutation.lastError?.includes("0007_offline_mutation_receipts.sql")
+                /\(HTTP 5\d\d\)/.test(mutation.lastError || "")
             );
             if (!["pending", "sending"].includes(mutation.status) && !retryableBlocked) continue;
             const attempts = (mutation.attempts || 0) + 1;
@@ -931,6 +939,7 @@ export function onSnapshot(referenceValue, next, error) {
     let retryAfterMs = 0;
     let rateLimitRetryCount = 0;
     let rateLimitRetryAt = 0;
+    let consecutiveReadErrors = 0;
     const cacheKey = snapshotCacheKey(referenceValue);
     activeSnapshotCacheKeys.set(cacheKey, (activeSnapshotCacheKeys.get(cacheKey) || 0) + 1);
 
@@ -943,6 +952,8 @@ export function onSnapshot(referenceValue, next, error) {
     const activeSubscriptionCount = () =>
         [...activeSnapshotCacheKeys.values()].reduce((total, count) => total + count, 0);
 
+    const subscriptionId = Symbol(cacheKey);
+
     const scheduleRead = delayMs => {
         if (!active) return;
         if (pollTimer !== null) clearTimeout(pollTimer);
@@ -951,6 +962,11 @@ export function onSnapshot(referenceValue, next, error) {
             void read();
         }, Math.max(0, delayMs));
     };
+
+    activeSnapshotRefreshers.set(subscriptionId, delayMs => {
+        const cooldownRemaining = Math.max(retryAfterMs, rateLimitRetryAt - Date.now());
+        scheduleRead(Math.max(delayMs, cooldownRemaining));
+    });
 
     const onLocalWrite = event => {
         if (!active || !writeAffectsSnapshot(referenceValue, event.detail?.paths)) return;
@@ -984,6 +1000,7 @@ export function onSnapshot(referenceValue, next, error) {
             retryAfterMs = 0;
             rateLimitRetryCount = 0;
             rateLimitRetryAt = 0;
+            consecutiveReadErrors = 0;
             const fingerprint = JSON.stringify(snapshot instanceof DocumentSnapshot
                 ? { exists: snapshot.exists(), data: snapshot.data(), revision: snapshot.revision, fromCache: snapshot.metadata.fromCache }
                 : {
@@ -1002,13 +1019,19 @@ export function onSnapshot(referenceValue, next, error) {
                 next(snapshot);
             }
         } catch (caught) {
+            consecutiveReadErrors += 1;
             if (caught?.status === 429) {
                 retryAfterMs = getRateLimitRetryDelayMs(caught.retryAfterMs, rateLimitRetryCount);
                 rateLimitRetryCount += 1;
                 rateLimitRetryAt = Date.now() + retryAfterMs;
-            } else {
+            } else if (canUseCachedRead(caught) && caught?.status < 500) {
                 retryAfterMs = 0;
                 rateLimitRetryCount = 0;
+                rateLimitRetryAt = 0;
+            } else {
+                const exponent = Math.min(consecutiveReadErrors - 1, 4);
+                const initialDelay = caught?.status >= 500 ? 30_000 : POLL_INTERVAL_MS;
+                retryAfterMs = Math.min(MAX_SNAPSHOT_ERROR_RETRY_MS, initialDelay * 2 ** exponent);
                 rateLimitRetryAt = 0;
             }
             if (active) {
@@ -1016,13 +1039,6 @@ export function onSnapshot(referenceValue, next, error) {
                 if (signature !== lastErrorSignature) {
                     lastErrorSignature = signature;
                     error?.(caught);
-                }
-                if (!canUseCachedRead(caught)) {
-                    active = false;
-                    releaseSnapshotKey();
-                    portalWriteEvents.removeEventListener("portal:write-queued", onLocalWrite);
-                    portalWriteEvents.removeEventListener("portal:write-committed", onLocalWrite);
-                    portalWriteEvents.removeEventListener("portal:write-synced", onLocalWrite);
                 }
             }
         } finally {
@@ -1048,6 +1064,7 @@ export function onSnapshot(referenceValue, next, error) {
         if (pollTimer !== null) clearTimeout(pollTimer);
         pollTimer = null;
         releaseSnapshotKey();
+        activeSnapshotRefreshers.delete(subscriptionId);
         portalWriteEvents.removeEventListener("portal:write-queued", onLocalWrite);
         portalWriteEvents.removeEventListener("portal:write-committed", onLocalWrite);
         portalWriteEvents.removeEventListener("portal:write-synced", onLocalWrite);

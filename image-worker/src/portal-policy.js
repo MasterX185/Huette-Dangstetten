@@ -537,6 +537,16 @@ function validMediaFields(data, purpose) {
         /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(data.mediaType);
 }
 
+function validChatMessageMedia(data) {
+    if (!validMediaFields(data, "chat")) return false;
+    if (data.messageType === "voice") {
+        return !data.imageUrl && typeof data.voiceDurationSeconds === "number" && Number.isInteger(data.voiceDurationSeconds) &&
+            data.voiceDurationSeconds >= 1 && data.voiceDurationSeconds <= 120 &&
+            ["audio/webm", "audio/ogg", "audio/mp4"].includes(data.mediaType);
+    }
+    return !Object.hasOwn(data, "voiceDurationSeconds");
+}
+
 function recipientOfInvitation(data, user) {
     const recipients = Array.isArray(data?.recipients) ? data.recipients : [];
     const recipientIds = Array.isArray(data?.recipientIds) ? data.recipientIds : [];
@@ -870,7 +880,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         const roomId = parts[1];
         if (parts[2] === "messages" && parts.length === 4) {
             if (isDelete) return admin || deny();
-            return isCreate && await canAccessChatRoom(store, roomId, user, admins) && validMediaFields(data, "chat") || deny();
+            return isCreate && await canAccessChatRoom(store, roomId, user, admins) && validChatMessageMedia(data) || deny();
         }
         if (parts[2] === "messages" && parts.length === 6 && parts[4] === "readBy") {
             return !isDelete && await canAccessChatRoom(store, roomId, user, admins) && parts[5] === user.uid &&
