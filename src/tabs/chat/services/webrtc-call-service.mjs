@@ -4,6 +4,7 @@ export const WEBRTC_STUN_SERVERS = Object.freeze([
 
 const RING_TIMEOUT_MS = 45_000;
 const DISCONNECT_GRACE_MS = 15_000;
+const CALL_STATUS_WRITE_TIMEOUT_MS = 4_000;
 const TERMINAL_STATUSES = new Set(['rejected', 'cancelled', 'ended', 'expired']);
 
 export function describeWebRtcCallError(error) {
@@ -39,6 +40,7 @@ export function createWebRtcCallService({
     PeerConnectionCtor = globalThis.RTCPeerConnection,
     iceServers = WEBRTC_STUN_SERVERS,
     now = () => Date.now(),
+    statusWriteTimeoutMs = CALL_STATUS_WRITE_TIMEOUT_MS,
     setTimer = globalThis.setTimeout,
     clearTimer = globalThis.clearTimeout,
     onIncomingCalls = () => {},
@@ -199,7 +201,7 @@ export function createWebRtcCallService({
             });
             return true;
         } catch (error) {
-            report({ phase: 'error', message: `Der Anrufstatus konnte nicht gespeichert werden: ${error.message}` });
+            call.endStatusError = error;
             return false;
         }
     }
@@ -209,17 +211,33 @@ export function createWebRtcCallService({
         call.finishing = true;
         const statusWrite = endCallRecord(call, status);
         await closePeer(call);
-        const statusSaved = await statusWrite;
+        let statusWriteTimedOut = false;
+        let timeoutId;
+        const statusWriteResult = await Promise.race([
+            statusWrite,
+            new Promise(resolve => {
+                timeoutId = globalThis.setTimeout(() => {
+                    statusWriteTimedOut = true;
+                    resolve(false);
+                }, Math.max(0, statusWriteTimeoutMs));
+            })
+        ]);
+        globalThis.clearTimeout(timeoutId);
+        const statusSaved = statusWriteResult === true;
         if (statusSaved) {
             await realtime.remove(signalReference(call.calleeUid, call.callId, call.localUid)).catch(() => {});
         }
         onIncomingCalls([]);
         report({
-            phase: statusSaved ? 'ended' : 'error',
+            phase: 'ended',
             status,
             message: statusSaved
                 ? message
-                : 'Der Anruf wurde hier beendet, aber der Endstatus konnte nicht an die Gegenseite übertragen werden. Prüfe Verbindung und Firebase-RTDB-Regeln.'
+                : `${message} Lokal getrennt, aber der Endstatus wurde nicht an die Gegenseite bestätigt. ${statusWriteTimedOut
+                    ? 'Firebase-RTDB hat nicht rechtzeitig geantwortet.'
+                    : call.endStatusError
+                        ? `Firebase-RTDB: ${describeWebRtcCallError(call.endStatusError)}`
+                        : 'Prüfe Verbindung und Firebase-RTDB-Regeln.'}`
         });
     }
 
