@@ -11,13 +11,15 @@
             (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)
             ? 'dark'
             : 'light';
+        document.documentElement.dataset.bsTheme = document.documentElement.dataset.theme;
     </script>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="bootstrap-theme.css">
     <script type="module" src="admin.js"></script>
 </head>
 <body>
-    <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
-    <button id="retry-offline-writes-btn" class="offline-sync-retry-btn" type="button" hidden>Erneut versuchen</button>
+    <div id="offline-status-banner" class="alert alert-info py-2 mb-0" role="status" aria-live="polite" hidden></div>
+    <button id="retry-offline-writes-btn" class="btn btn-sm btn-outline-primary offline-sync-retry-btn" type="button" hidden>Erneut versuchen</button>
     <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
         <svg class="app-splash-mark" viewBox="0 0 108 108" aria-hidden="true">
             <path class="app-splash-ring" pathLength="1" d="M54,12 A42,42 0,1 1,53.9 12" />
@@ -45,9 +47,9 @@
             <div class="admin-panel-tab-group" role="group" aria-label="Hüttenbetrieb">
                 <span class="admin-panel-tab-label">Hüttenbetrieb</span>
                 <div class="admin-panel-tab-buttons">
-                    <button type="button" class="admin-tab-button active" data-panel-tab="cash" aria-current="page">Kasse</button>
-                    <button type="button" class="admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
-                    <button type="button" class="admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
+                    <button type="button" class="btn btn-outline-secondary admin-tab-button active" data-panel-tab="cash" aria-current="page">Kasse</button>
+                    <button type="button" class="btn btn-outline-secondary admin-tab-button" data-panel-tab="tasks">Hütten-Aufgaben</button>
+                    <button type="button" class="btn btn-outline-secondary admin-tab-button" data-panel-tab="shopping">Einkaufsliste</button>
                 </div>
             </div>
             <div class="admin-panel-tab-group" role="group" aria-label="Verwaltung und Bestand">

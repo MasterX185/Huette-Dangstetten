@@ -1,4 +1,5 @@
-import { getDMId, getInitialChatRoom } from './chat-rooms.js';
+import { getDMId, getInitialChatRoom, isValidChatChannelName } from './chat-rooms.js';
+import { markChatMessagesCommitted, mergeChatMessagesById } from './chat-message-state.mjs';
 import { createChatRepository } from './repositories/chat-repository.js';
 import { createChatService } from './services/chat-service.js';
 import { createPortalPresenceService } from '../../core/presence-service.js';
@@ -126,6 +127,15 @@ export function createChatController(dependencies) {
     const featureAbort = new AbortController();
     if (signal?.aborted) featureAbort.abort();
     else signal?.addEventListener('abort', () => featureAbort.abort(), { once: true });
+    const reconcileCommittedMessages = event => {
+        if (event.detail?.uid !== currentUser()?.uid || !state.roomSelected) return;
+        const nextMessages = markChatMessagesCommitted(state.messages, state.currentRoom, event.detail.paths);
+        if (nextMessages === state.messages) return;
+        state.messages = nextMessages;
+        renderTimeline();
+    };
+    globalThis.addEventListener?.('portal:write-committed', reconcileCommittedMessages, { signal: featureAbort.signal });
+    globalThis.addEventListener?.('portal:write-synced', reconcileCommittedMessages, { signal: featureAbort.signal });
     const timers = new Set();
     const presence = dependencies.presenceService || createPortalPresenceService({ auth, realtimeDb, realtime });
     const view = createChatView({ root, mediaHelpers, escapeHtml, getAvatarMarkup, renderTagsHtml });
@@ -159,6 +169,7 @@ export function createChatController(dependencies) {
         auth,
         realtimeDb,
         realtime,
+        iceServers: dependencies.callIceServers || globalThis.portalCallIceServers,
         notifyIncomingCall: async ({ callId, calleeUid, roomId, video }) => {
             try {
                 const result = await dispatchNotifications(auth.currentUser, 'calls', [calleeUid], '', '', {
@@ -237,6 +248,10 @@ export function createChatController(dependencies) {
 
     function renderIncomingCall() {
         const panel = root.querySelector('#chat-incoming-call');
+        if (!ownsCallService) {
+            panel?.classList.add('hidden');
+            return;
+        }
         const invite = state.incomingCall;
         const isCallActive = ['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting'].includes(state.callState.phase);
         panel?.classList.toggle('hidden', !invite || isCallActive);
@@ -252,6 +267,11 @@ export function createChatController(dependencies) {
     }
 
     function renderCallState() {
+        if (!ownsCallService) {
+            root.querySelector('#chat-call-panel')?.classList.add('hidden');
+            renderCallControls();
+            return;
+        }
         const panel = root.querySelector('#chat-call-panel');
         const status = root.querySelector('#chat-call-status');
         const title = root.querySelector('#chat-call-status-title');
@@ -645,9 +665,8 @@ export function createChatController(dependencies) {
         ])].filter(id => !state.messageExistenceCheckInFlight.has(id));
         latestIds.forEach(id => state.pendingMessageExistenceChecks.delete(id));
         state.hasLoadedMessages = true;
-        const byId = new Map(state.messages.map(message => [message.id, message]));
-        latestMessages.forEach(message => byId.set(message.id, message));
-        state.messages = [...byId.values()].sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
+        state.messages = mergeChatMessagesById(state.messages, latestMessages)
+            .sort((a, b) => getSortableTime(a.data, a.hasPendingWrites) - getSortableTime(b.data, b.hasPendingWrites));
         state.latestMessageIds = latestIds;
         if (!state.oldestCursor) state.oldestCursor = snapshot.docs.at(-1) || null;
         state.hasOlderMessages = state.hasOlderMessages || snapshot.size === 50;
@@ -1589,6 +1608,10 @@ export function createChatController(dependencies) {
         const input = getElement('#modal-new-tag-input');
         const name = input?.value.trim();
         if (!name) return;
+        if (!isValidChatChannelName(name)) {
+            alert('Kanalnamen müssen 1 bis 120 Zeichen lang sein und dürfen keine Schrägstriche oder Steuerzeichen enthalten.');
+            return;
+        }
         if (state.tags.some(tag => tag.name.toLowerCase() === name.toLowerCase())) {
             alert('Diesen Tag bzw. Kanal gibt es bereits.');
             return;

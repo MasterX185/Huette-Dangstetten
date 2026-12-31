@@ -327,9 +327,10 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.equal(callReceipt.emailEnabled, false);
         assert.equal(archivedRequests.length, 3);
         const callMessage = fcmMessages.at(-1);
-        assert.equal(callMessage.notification.title, "Eingehender Videoanruf");
-        assert.equal(callMessage.notification.body, "Alice ruft dich an.");
+        assert.equal(callMessage.notification, undefined);
         assert.equal(callMessage.android.priority, "high");
+        assert.equal(callMessage.data.title, "Eingehender Videoanruf");
+        assert.equal(callMessage.data.body, "Alice ruft dich an.");
         const callTtlSeconds = Number(callMessage.webpush.headers.TTL);
         assert.ok(callTtlSeconds > 0 && callTtlSeconds <= 45);
         assert.equal(callMessage.android.ttl, `${callTtlSeconds}s`);

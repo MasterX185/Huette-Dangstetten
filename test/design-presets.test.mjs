@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+    CURATED_EXTRA_DESIGNS,
     EXTRA_DESIGNS,
     EXTRA_DESIGN_VARIABLES,
     EXTRA_LAYOUT_DESIGNS,
@@ -16,6 +17,13 @@ test('provides 200 extra designs, including 100 new layout designs', () => {
     assert.equal(EXTRA_LAYOUT_DESIGNS.length, 100);
     assert.equal(new Set(EXTRA_DESIGNS.map(design => design.id)).size, 200);
     assert.equal(new Set(EXTRA_DESIGNS.map(design => design.name)).size, 200);
+});
+
+test('curates twenty named palettes and layout variants for the chooser', () => {
+    assert.equal(CURATED_EXTRA_DESIGNS.length, 20);
+    assert.equal(new Set(CURATED_EXTRA_DESIGNS.map(design => design.id)).size, 20);
+    assert.equal(CURATED_EXTRA_DESIGNS.filter(design => design.layout).length, 10);
+    assert.equal(CURATED_EXTRA_DESIGNS.filter(design => !design.layout).length, 10);
 });
 
 test('layout variants use deliberate, consistent geometry within each visual family', () => {

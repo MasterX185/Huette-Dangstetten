@@ -17,6 +17,9 @@ export async function signInWithPlatformProvider({
 
 export function getNativeProviderConfigurationMessage(error, providerName) {
     const message = String(error?.message || error || "");
+    if (/plugin.{0,80}not implemented on android/i.test(message)) {
+        return `${providerName}-Anmeldung ist in dieser Android-APK nicht verfügbar. Synchronisiere das Android-Projekt mit Capacitor und installiere eine neu gebaute APK (npm run android:debug).`;
+    }
     if (/default firebaseapp.*not initialized|firebaseapp.*not initialized|no firebase app.*default/i.test(message)) {
         return `${providerName}-Anmeldung ist für diese Android-App-Variante nicht konfiguriert. Prüfe in Firebase die passende Paket-ID (Release: de.huette.dangstetten.portal, Debug: de.huette.dangstetten.portal.debug) und verwende die dazugehörige google-services.json.`;
     }

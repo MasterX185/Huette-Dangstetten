@@ -7,9 +7,9 @@
     <script>
         const savedTheme = localStorage.getItem('huettenportal-theme');
         document.documentElement.dataset.design = 'forest';
-        if (savedTheme === 'dark' || (!savedTheme && matchMedia('(prefers-color-scheme: dark)').matches)) {
-            document.documentElement.dataset.theme = 'dark';
-        }
+        const prefersDarkTheme = savedTheme === 'dark' || (!savedTheme && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = prefersDarkTheme ? 'dark' : 'light';
+        document.documentElement.dataset.bsTheme = prefersDarkTheme ? 'dark' : 'light';
     </script>
     <script>
         window.setTimeout(() => {
@@ -37,10 +37,11 @@
     <link rel="manifest" href="manifest.json">
 
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="bootstrap-theme.css">
 </head>
 <body>
-    <div id="offline-status-banner" role="status" aria-live="polite" hidden></div>
-    <button id="retry-offline-writes-btn" class="offline-sync-retry-btn" type="button" hidden>Erneut versuchen</button>
+    <div id="offline-status-banner" class="alert alert-info py-2 mb-0" role="status" aria-live="polite" hidden></div>
+    <button id="retry-offline-writes-btn" class="btn btn-sm btn-outline-primary offline-sync-retry-btn" type="button" hidden>Erneut versuchen</button>
 
     <!-- Ladebildschirm -->
     <div id="loading-screen" class="app-splash-screen" role="status" aria-live="polite" aria-label="HüttenPortal wird geladen">
@@ -81,13 +82,16 @@
                     <a href="#" id="forgot-password-btn" style="color: var(--primary); font-size: 0.8rem; font-weight: 600; text-decoration: none;">Passwort vergessen?</a>
                 </div>
 
-                <button id="auth-submit-btn" class="btn-primary" type="submit" style="margin-bottom: 10px;">Anmelden</button>
-                <button id="auth-register-btn" class="btn-secondary auth-provider-btn" type="button">Noch kein Konto? E-Mail registrieren</button>
+                <button id="auth-submit-btn" class="btn btn-primary" type="submit" style="margin-bottom: 10px;">Anmelden</button>
+                <button id="auth-register-btn" class="btn btn-outline-primary auth-provider-btn" type="button">Noch kein Konto? E-Mail registrieren</button>
             </form>
             <p class="settings-hint" style="margin: 0 0 14px; text-align: center;">Nach der Registrierung wird deine Freigabeanfrage automatisch an die Administratoren gesendet. Du erhältst eine E-Mail, sobald über die Anfrage entschieden wurde.</p>
             <div class="auth-divider">oder anmelden mit</div>
-            <button id="google-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit Google anmelden</button>
-            <button id="github-login-btn" class="btn-secondary auth-provider-btn" type="button">Mit GitHub anmelden</button>
+            <button id="google-login-btn" class="btn btn-outline-secondary auth-provider-btn" type="button">Mit Google anmelden</button>
+            <button id="github-login-btn" class="btn btn-dark auth-provider-btn" type="button">
+                <svg class="auth-github-mark" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.49-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.06-.49.06-.49.8.06 1.22.82 1.22.82.71 1.21 1.87.86 2.33.66.07-.52.28-.86.51-1.06-1.78-.2-3.64-.89-3.64-3.96 0-.88.31-1.6.82-2.16-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 4.99c.68 0 1.36.09 2 .27 1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.16 0 3.08-1.87 3.76-3.65 3.96.29.25.54.73.54 1.48v2.05c0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+                Mit GitHub anmelden
+            </button>
 
 
 
@@ -155,6 +159,7 @@
 
         <section id="portal-call-overlay" class="portal-call-overlay hidden" aria-live="assertive">
             <div id="portal-incoming-call" class="chat-incoming-call hidden" role="alert">
+                <div class="portal-call-avatar" aria-hidden="true">☎</div>
                 <div><strong id="portal-incoming-call-title">Eingehender Anruf</strong><span id="portal-incoming-call-subtitle">Privater Sprachanruf</span></div>
                 <div class="chat-call-actions">
                     <button id="portal-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
@@ -162,13 +167,20 @@
                 </div>
             </div>
             <div id="portal-active-call" class="chat-call-panel hidden">
-                <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span></div>
-                <audio id="portal-call-remote-audio" controls autoplay playsinline aria-label="Audio des Anrufs"></audio>
+                <div class="portal-call-heading">
+                    <div class="portal-call-avatar" aria-hidden="true">☎</div>
+                    <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span><span id="portal-call-duration">00:00</span></div>
+                </div>
+                <audio id="portal-call-remote-audio" autoplay playsinline aria-label="Audio des Anrufs"></audio>
                 <div class="chat-call-video-wrap hidden">
                     <video id="portal-call-remote-video" class="chat-call-video hidden" autoplay controls playsinline aria-label="Video der anderen Person"></video>
                     <video id="portal-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
                 </div>
-                <button id="portal-call-hangup-btn" class="small-btn btn-secondary" type="button">Anruf beenden</button>
+                <div class="portal-call-controls" role="group" aria-label="Anrufsteuerung">
+                    <button id="portal-call-mute-btn" class="small-btn btn-secondary" type="button" aria-pressed="false">Stummschalten</button>
+                    <button id="portal-call-camera-btn" class="small-btn btn-secondary hidden" type="button" aria-pressed="false">Kamera ausschalten</button>
+                    <button id="portal-call-hangup-btn" class="small-btn portal-call-end-btn" type="button">Auflegen</button>
+                </div>
             </div>
         </section>
 
@@ -1293,37 +1305,21 @@
                             <option value="slate">Klar &amp; Sachlich</option>
                             <option value="terracotta">Warm &amp; Editorial</option>
                             <option value="dashboard">Dashboard</option>
-                            <option value="pixel">8-Bit Arcade</option>
                             <option value="nordic">Nordisch</option>
-                            <option value="terminal">Terminal</option>
-                            <option value="newspaper">Zeitung</option>
-                            <option value="blueprint">Bauplan</option>
                             <option value="botanical">Botanisch</option>
                             <option value="sunset">Abendrot</option>
                             <option value="monochrome">Monochrom</option>
-                            <option value="postcard">Postkarte</option>
                             <option value="copper">Kupferwerkstatt</option>
                             <option value="minimal">Minimal</option>
-                            <option value="glass">Glass</option>
                             <option value="frosted">Frosted Glass</option>
-                            <option value="brutalist">Neo-Brutalismus</option>
-                            <option value="bauhaus">Bauhaus</option>
                             <option value="aurora">Aurora</option>
                             <option value="zen">Zen</option>
-                            <option value="retro">Retro Print</option>
-                            <option value="highcontrast">High Contrast</option>
-                            <option value="compact">Compact</option>
-                            <option value="cyberpunk">Cyberpunk</option>
-                            <option value="clay">Claymorphism</option>
                             <option value="swiss">Swiss Grid</option>
-                            <option value="sketchbook">Sketchbook</option>
                             <option value="gallery">Gallery</option>
                             <optgroup label="Plattformdesigns">
                                 <option value="material3">Material 3 Expressive</option>
-                                <option value="nothingos">Nothing OS</option>
                                 <option value="oneui">One UI</option>
                                 <option value="ios">iOS</option>
-                                <option value="liquidglass">Liquid Glass</option>
                             </optgroup>
                         </select>
                         <span id="design-save-status" aria-live="polite"></span>

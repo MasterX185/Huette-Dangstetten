@@ -30,6 +30,7 @@ const MAX_RATE_LIMIT_RETRY_MS = 300_000;
 const MAX_SNAPSHOT_ERROR_RETRY_MS = 300_000;
 const MAX_AUTOMATIC_MUTATION_ATTEMPTS = 8;
 const pendingSyncUids = new Set();
+const pendingSyncRequestedUids = new Set();
 const pendingWriteRetryTimers = new Map();
 const pendingWriteRetryCounts = new Map();
 const knownFirestoreByUid = new Map();
@@ -254,6 +255,11 @@ async function queueMutation(uid, payload, error) {
         dispatchPortalEvent("portal:sync-diagnostics", { uid, state: "queued", ...(await getOfflineSyncDiagnostics(uid)) });
         dispatchPortalEvent("portal:write-queued", { uid, requestId: payload.requestId, paths, error: error?.message || "" });
     }
+    if (firestore?.auth?.currentUser?.uid === uid && globalThis.navigator?.onLine !== false) {
+        void syncPendingWrites(firestore).catch(syncError => {
+            console.warn("Erneuter Synchronisierungsversuch nach dem Einreihen fehlgeschlagen:", syncError);
+        });
+    }
     return { queued: true, requestId: payload.requestId };
 }
 
@@ -346,7 +352,11 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
     const config = databaseConfig(firestore);
     const currentUser = config?.auth?.currentUser;
     const uid = currentUser?.uid;
-    if (!uid || pendingSyncUids.has(uid)) return 0;
+    if (!uid) return 0;
+    if (pendingSyncUids.has(uid)) {
+        pendingSyncRequestedUids.add(uid);
+        return 0;
+    }
     pendingSyncUids.add(uid);
     knownFirestoreByUid.set(uid, config);
     const retryTimer = pendingWriteRetryTimers.get(uid);
@@ -471,6 +481,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
         });
     } finally {
         pendingSyncUids.delete(uid);
+        const syncWasRequested = pendingSyncRequestedUids.delete(uid);
         const diagnostics = await getOfflineSyncDiagnostics(uid);
         const pendingCount = diagnostics.pendingCount;
         const isCurrentUser = config.auth?.currentUser?.uid === uid;
@@ -497,6 +508,13 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 });
             }, delay);
             pendingWriteRetryTimers.set(uid, timer);
+        }
+        if (syncWasRequested && isCurrentUser && globalThis.navigator?.onLine !== false) {
+            queueMicrotask(() => {
+                void syncPendingWrites(config, nativeSyncAdapters).catch(error => {
+                    console.warn("Angeforderter Synchronisierungsversuch fehlgeschlagen:", error);
+                });
+            });
         }
     }
     if (synced && config.auth?.currentUser?.uid === uid) dispatchReadStatus("portal:server-data");

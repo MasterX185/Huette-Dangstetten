@@ -9,7 +9,7 @@ Willkommen im ausführlichen Handbuch des HüttenPortals. Hier findest du Anleit
 - [Kalender und Termine](https://github.com/MasterX185/Huette-Dangstetten/wiki/Kalender-und-Termine) – Einladungen, allgemeine Termine, Sichtbarkeit und persönliche Kalender-Abos.
 - [Benachrichtigungen und Newsletter](https://github.com/MasterX185/Huette-Dangstetten/wiki/Benachrichtigungen-und-Newsletter) – E-Mail, Push, Newsletter-Anmeldung und Versandhinweise.
 - [Mitgliederprofile und Statistiken](https://github.com/MasterX185/Huette-Dangstetten/wiki/Mitgliederprofile-und-Statistiken) – Mitgliedersuche, Aktivitätsverlauf, Statistiken und Auszeichnungsfortschritt.
-- [Designs, Layouts und Darstellung](https://github.com/MasterX185/Huette-Dangstetten/wiki/Designs-und-Darstellung) – Umfang der 229 Designs, Layoutfamilien, mobile Darstellung und Fehlerbehebung.
+- [Designs, Layouts und Darstellung](https://github.com/MasterX185/Huette-Dangstetten/wiki/Designs-und-Darstellung) – kuratierte Designauswahl, Layoutfamilien, mobile Darstellung und Fehlerbehebung.
 
 ## Kasse und Administration
 

@@ -1,4 +1,4 @@
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 import { createSocialLinkClickHandler, openInAppBrowser } from "./src/shared/in-app-browser.js";
 import {
@@ -59,7 +59,7 @@ import {
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from './native-app-features.mjs';
-import { EXTRA_DESIGNS } from './design-presets.mjs';
+import { CURATED_EXTRA_DESIGNS } from './design-presets.mjs';
 import { BRAND_DESIGNS, DEFAULT_BRAND_DESIGN, normalizeBrandDesign } from './brand-designs.mjs';
 import { achievementArtDataUri, AVATAR_ART_CATEGORIES, isValidAchievementRewardAsset } from './image-worker/src/achievement-art.js';
 import {
@@ -104,16 +104,29 @@ import {
     getNativeProviderConfigurationMessage,
     signInWithPlatformProvider
 } from './src/core/native-provider-auth.mjs';
+import { getProviderAuthErrorMessage } from './src/core/provider-auth-errors.mjs';
 import { completeNativeGithubAuth, completeNativeGithubReauthentication } from './src/core/native-github-auth.mjs';
 import { clearTotpQrCode, renderTotpQrCode } from './src/core/totp-qr.mjs';
 import { createWebRtcCallService } from './src/tabs/chat/services/webrtc-call-service.mjs';
 
 initializeCustomSelectMenus();
+const PortalCallActions = registerPlugin('PortalCallActions');
 const ACTIVE_PORTAL_CALL_PHASES = new Set(['starting', 'ringing', 'answering', 'connecting', 'connected', 'reconnecting']);
 let applicationCallService = null;
 let applicationCallUid = '';
 let applicationIncomingCalls = [];
 let applicationCallState = { phase: 'idle' };
+let applicationCallDurationTimer = null;
+
+function updateApplicationCallDuration() {
+    const duration = document.getElementById('portal-call-duration');
+    if (!duration) return;
+    const connectedAt = applicationCallState.connectedAt;
+    const elapsedSeconds = applicationCallState.phase === 'connected' && Number.isFinite(connectedAt)
+        ? Math.max(0, Math.floor((Date.now() - connectedAt) / 1000))
+        : 0;
+    duration.textContent = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
+}
 
 function renderApplicationCallOverlay() {
     const overlay = document.getElementById('portal-call-overlay');
@@ -122,9 +135,8 @@ function renderApplicationCallOverlay() {
     const incoming = applicationIncomingCalls[0];
     const active = ACTIVE_PORTAL_CALL_PHASES.has(applicationCallState.phase);
     const showCallState = active || (applicationCallState.phase === 'error' && applicationCallState.message);
-    const inChat = currentAppTab === 'chat';
-    const showIncoming = Boolean(incoming && !active && !inChat);
-    const showActive = Boolean(showCallState && !inChat);
+    const showIncoming = Boolean(incoming && !active);
+    const showActive = Boolean(showCallState);
     incomingPanel?.classList.toggle('hidden', !showIncoming);
     activePanel?.classList.toggle('hidden', !showActive);
     overlay?.classList.toggle('hidden', !showIncoming && !showActive);
@@ -140,7 +152,31 @@ function renderApplicationCallOverlay() {
     if (status) status.textContent = applicationCallState.message || (applicationCallState.phase === 'connected' ? 'Verbunden' : '');
     const isVideo = showActive && applicationCallState.isVideo === true;
     const callTitle = document.getElementById('portal-call-title');
-    if (callTitle) callTitle.textContent = `${isVideo ? 'Videoanruf' : 'Sprachanruf'}${applicationCallState.phase === 'connected' ? ' verbunden' : ''}`;
+    if (callTitle) {
+        const peerName = applicationCallState.peerName || incoming?.data.callerEmail || 'Privater Anruf';
+        callTitle.textContent = `${peerName} · ${isVideo ? 'Videoanruf' : 'Sprachanruf'}`;
+    }
+    const duration = document.getElementById('portal-call-duration');
+    if (duration) updateApplicationCallDuration();
+    if (applicationCallState.phase === 'connected' && !applicationCallDurationTimer) {
+        applicationCallDurationTimer = window.setInterval(updateApplicationCallDuration, 1000);
+    } else if (applicationCallState.phase !== 'connected' && applicationCallDurationTimer) {
+        window.clearInterval(applicationCallDurationTimer);
+        applicationCallDurationTimer = null;
+    }
+    const microphoneButton = document.getElementById('portal-call-mute-btn');
+    const cameraButton = document.getElementById('portal-call-camera-btn');
+    const isMuted = applicationCallState.isMuted === true;
+    const isCameraEnabled = applicationCallState.isCameraEnabled !== false;
+    if (microphoneButton) {
+        microphoneButton.textContent = isMuted ? 'Mikrofon einschalten' : 'Stummschalten';
+        microphoneButton.setAttribute('aria-pressed', String(isMuted));
+    }
+    cameraButton?.classList.toggle('hidden', !isVideo);
+    if (cameraButton) {
+        cameraButton.textContent = isCameraEnabled ? 'Kamera ausschalten' : 'Kamera einschalten';
+        cameraButton.setAttribute('aria-pressed', String(!isCameraEnabled));
+    }
     const audio = document.getElementById('portal-call-remote-audio');
     const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
     const remoteVideo = document.getElementById('portal-call-remote-video');
@@ -183,6 +219,26 @@ function getApplicationCallService() {
                 push,
                 serverTimestamp: realtimeServerTimestamp
             },
+            iceServers: globalThis.portalCallIceServers,
+            notifyIncomingCall: async ({ callId, calleeUid, roomId, video }) => {
+                try {
+                    const result = await dispatchNotifications(auth.currentUser, 'calls', [calleeUid], '', '', {
+                        callId,
+                        roomId,
+                        video
+                    });
+                    if (result?.pushErrors?.length) {
+                        showRsvpToast(`Anruf läuft, aber Push konnte nicht zugestellt werden: ${result.pushErrors[0].message}`, 'warning');
+                    } else if (result?.pushEnabledRecipients && !result?.pushTargets) {
+                        showRsvpToast('Anruf läuft; beim Empfänger ist kein Push-Gerät registriert.', 'info');
+                    } else if (result && !result.pushEnabledRecipients) {
+                        showRsvpToast('Anruf läuft; Push-Anrufe sind beim Empfänger ausgeschaltet.', 'info');
+                    }
+                } catch (error) {
+                    console.error('Push für eingehenden Anruf fehlgeschlagen:', error);
+                    showRsvpToast(`Anruf läuft, aber Push ist fehlgeschlagen: ${error.message}`, 'warning');
+                }
+            },
             onIncomingCalls: incomingCalls => {
                 applicationIncomingCalls = incomingCalls;
                 renderApplicationCallOverlay();
@@ -224,6 +280,22 @@ document.getElementById('portal-call-decline-btn')?.addEventListener('click', as
 
 document.getElementById('portal-call-hangup-btn')?.addEventListener('click', () => {
     void applicationCallService?.hangup();
+});
+
+document.getElementById('portal-call-mute-btn')?.addEventListener('click', () => {
+    try {
+        applicationCallService?.toggleMicrophone();
+    } catch (error) {
+        showRsvpToast(error.message || 'Mikrofon konnte nicht umgeschaltet werden.', 'warning');
+    }
+});
+
+document.getElementById('portal-call-camera-btn')?.addEventListener('click', () => {
+    try {
+        applicationCallService?.toggleCamera();
+    } catch (error) {
+        showRsvpToast(error.message || 'Kamera konnte nicht umgeschaltet werden.', 'warning');
+    }
 });
 
 const portalPresence = createPortalPresenceService({
@@ -1484,8 +1556,8 @@ getRedirectResult(auth).then(async (result) => {
     }
 }).catch((error) => {
     if (handleMfaSignInRequired(error)) return;
-    const authMessage = document.getElementById('auth-message');
-    if (authMessage) authMessage.innerText = 'Anmeldung mit Anbieter fehlgeschlagen: ' + error.message;
+    const providerName = error.customData?.providerId === 'github.com' ? 'GitHub' : 'Anbieter';
+    setAuthStatusText(getProviderAuthErrorMessage(error, providerName));
 });
 
 async function stopAllListeners() {
@@ -2350,6 +2422,7 @@ async function saveBottomNavigationItems(requestedBottomOrder = null) {
 function applyTheme(theme) {
     const isDark = theme === 'dark';
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+    document.documentElement.dataset.bsTheme = isDark ? 'dark' : 'light';
     localStorage.setItem('huettenportal-theme', isDark ? 'dark' : 'light');
     applyDesignPaletteToRoot(document.documentElement, document.documentElement.dataset.design, isDark);
     themeToggleBtn?.setAttribute('aria-pressed', String(isDark));
@@ -2485,7 +2558,7 @@ function initializeDesignPicker() {
     designPickerEmptyState = designPickerDialog.querySelector('.design-picker-empty');
 
     const options = Array.from(designSelect.options);
-    const extraDesignsById = new Map(EXTRA_DESIGNS.map(design => [design.id, design]));
+    const extraDesignsById = new Map(CURATED_EXTRA_DESIGNS.map(design => [design.id, design]));
     const groups = new Map();
     const counts = { base: 0, color: 0, layout: 0, platform: 0 };
     const typeLabels = {
@@ -2881,7 +2954,7 @@ function syncProfileAvatarRewardGallerySelection() {
 function populateExtraDesignOptions() {
     if (!designSelect || designSelect.querySelector('[data-extra-design-options]')) return;
     const groups = new Map();
-    EXTRA_DESIGNS.forEach(design => {
+    CURATED_EXTRA_DESIGNS.forEach(design => {
         if (!groups.has(design.category)) {
             const group = document.createElement('optgroup');
             group.label = design.category;
@@ -5582,6 +5655,9 @@ async function exchangeNativeGithubIdToken(idToken) {
 
 async function signInWithProvider(provider, providerName, providerId) {
     if (authMessage) authMessage.innerText = '';
+    if (providerId === 'github.com' && Capacitor.getPlatform() === 'android') {
+        setAuthStatusText('GitHub-Anmeldung wird geöffnet …');
+    }
     let nativeGithubCredential = null;
     try {
         let result;
@@ -5654,10 +5730,10 @@ async function signInWithProvider(provider, providerName, providerId) {
             try {
                 await signInWithRedirect(auth, provider);
             } catch (redirectErr) {
-                setAuthStatusText(`${providerName}-Anmeldung fehlgeschlagen: ${redirectErr.message}`);
+                setAuthStatusText(getProviderAuthErrorMessage(redirectErr, providerName));
             }
         } else {
-            setAuthStatusText(`${providerName}-Anmeldung fehlgeschlagen: ${error.message}`);
+            setAuthStatusText(getProviderAuthErrorMessage(error, providerName));
         }
     }
 }
@@ -6000,6 +6076,25 @@ onAuthStateChanged(auth, async (user) => {
             }
             if (auth.currentUser?.uid !== user.uid) return;
             portalPresence.start(user);
+            if (Capacitor.isNativePlatform()) {
+                try {
+                    const pendingCallAction = await PortalCallActions.consumePendingCallAction();
+                    if (pendingCallAction?.type === 'calls') {
+                        const safeUrl = getSafeNotificationUrl(pendingCallAction.url || '/', window.location.href);
+                        if (safeUrl) {
+                            const callUrl = new URL(safeUrl);
+                            if (['answer', 'decline'].includes(pendingCallAction.callAction) && pendingCallAction.callId) {
+                                callUrl.searchParams.set('callAction', pendingCallAction.callAction);
+                                callUrl.searchParams.set('callId', pendingCallAction.callId);
+                            }
+                            history.replaceState(history.state, '', callUrl.href);
+                        }
+                    }
+                } catch (error) {
+                    console.warn('Anrufaktion aus der Android-Mitteilung konnte nicht gelesen werden:', error);
+                }
+            }
+            if (auth.currentUser?.uid !== user.uid) return;
             try {
                 applicationCallUid = user.uid;
                 getApplicationCallService().start();
@@ -6863,13 +6958,20 @@ async function enableNativePushNotifications({ requestPermission = true } = {}) 
                     if (status) status.innerText = `Native Push-Registrierung fehlgeschlagen: ${error?.error || 'Unbekannter Fehler'}`;
                 },
                 pushNotificationReceived: notification => {
+                    if (notification?.data?.type === 'calls') return;
                     const title = notification?.title || 'HüttenPortal';
                     const body = notification?.body || 'Neue Benachrichtigung';
                     showRsvpToast(`${title}: ${body}`, 'info');
                 },
                 pushNotificationActionPerformed: action => {
                     const data = action?.notification?.data || {};
-                    const targetUrl = getSafeNotificationUrl(data.url || data.portal_url || '/', window.location.href);
+                    let targetUrl = getSafeNotificationUrl(data.url || data.portal_url || '/', window.location.href);
+                    if (targetUrl && data.type === 'calls' && ['answer', 'decline'].includes(data.callAction) && data.callId) {
+                        const callUrl = new URL(targetUrl);
+                        callUrl.searchParams.set('callAction', data.callAction);
+                        callUrl.searchParams.set('callId', data.callId);
+                        targetUrl = getSafeNotificationUrl(callUrl.href, window.location.href);
+                    }
                     if (targetUrl) window.location.assign(targetUrl);
                 }
             }, { requestPermission }).catch(error => {

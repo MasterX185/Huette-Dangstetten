@@ -133,6 +133,17 @@ test("Firebase package certificate hash errors explain the Android signing setup
     assert.match(message, /Play App Signing/);
 });
 
+test("unregistered native authentication plugins explain how to install a synchronized Android build", () => {
+    const message = getNativeProviderConfigurationMessage(
+        new Error("FirebaseAuthentication plugin is not implemented on android"),
+        "Google"
+    );
+
+    assert.match(message, /Android-APK/);
+    assert.match(message, /Capacitor/);
+    assert.match(message, /neu gebaute APK/);
+});
+
 test("unrelated native provider errors keep their existing error details", () => {
     assert.equal(
         getNativeProviderConfigurationMessage(new Error("Sign-in was canceled"), "GitHub"),

@@ -80,7 +80,7 @@ Die lokale Resource-Timing-Summe ist nicht mit der Summe unkomprimierter Dateigr
 - Image Worker setzt für private Medien/Bildantworten `Cache-Control: private, max-age=300`; personenbezogene Kalender- und sensible Verwaltungsantworten erhalten `no-store`.
 - Der Neon-Adapter hat einen Offline-Read-Cache, Invalidierung und lokale Schreibereignisse. App-Bereiche wie Blog/Galerie verwenden zusätzlich Start-Flags; Admin-Abonnements werden über vorhandene Schlüssel begrenzt.
 - Diese Schutzmechanismen werden nicht durch globale Cache-Lifetimes oder ein Entfernen von Echtzeitlistenern ersetzt. Auth, Berechtigungsprüfungen, Firebase-/Neon-Schema, Worker-API und Storage-Verträge bleiben außerhalb dieses Audits unverändert.
-- Die 229 Designs werden nicht als 229 Netzwerkdateien geladen; sie werden über bestehende Presets/Theme-Variablen bereitgestellt. Aus den Messungen ergibt sich kein Grund, Paletten oder Designnamen zu entfernen.
+- Die Preset-Bibliothek wird nicht als Sammlung einzelner Netzwerkdateien geladen; sie nutzt vorhandene Presets und Theme-Variablen. Die Mitglieder-Auswahl wurde inzwischen auf 38 kuratierte Designs begrenzt; dieser Audit hat keine zusätzlichen Kosten durch das Aufteilen der weiterhin vorhandenen Presets belegt.
 
 ## Nicht verfügbare Messungen / Folgearbeit
 
@@ -88,7 +88,7 @@ Die lokale Resource-Timing-Summe ist nicht mit der Summe unkomprimierter Dateigr
 
 - Keine Datenbank-, Cache- oder Listeneränderung vorgenommen: Es fehlen produktive Query-/Listenerzähler und Blog-Dokumentzahlen; die bestehenden Live-Listener und Profil-/Admin-Rechte bleiben unangetastet.
 - Private Bild-/Videoladevorgänge nutzen bereits viewportnahes Laden und `no-store` für sensible Antworten. Link-Signierung im Moment des DOM-Einfügens bleibt unverändert, weil Anfragevolumen nicht gemessen wurde und ein strikt klickbasiertes Signing den Download-Flow auf Mobilgeräten verschlechtern könnte.
-- Keine CSS-Bereinigung oder Theme-Teilung vorgenommen: Alle 229 Designs bleiben gemeinsam themefähig; die zusätzliche CSS-Größe ist durch neue UX-Regeln messbar klein und rechtfertigt kein Purge-Risiko.
+- Der damalige Audit hat keine CSS-Bereinigung oder Theme-Teilung vorgenommen. Aktuell sind 38 Designs auswählbar; nicht angebotene Alt-Styles sind noch Teil der gemeinsamen CSS-Datei und können separat nach Größenmessung entfernt werden.
 - Keine Bildkonvertierung oder Thumbnail-API eingeführt: Größen/Originalformate der tatsächlichen Galerie-Medien und eine mit vorhandenen Worker-Verträgen kompatible Thumbnail-Route wurden nicht gemessen.
 - Lokale Startoptimierungen sind umgesetzt; für eingeloggte Sessions, Produktions-CDN, Chat-/Galerie-Netzverkehr, Worker und Neon sind reale Daten weiterhin erforderlich.
 

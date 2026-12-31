@@ -25,6 +25,15 @@ test("Android Firebase GitHub auth resumes pending sign-in and reauthentication 
     assert.match(reauthenticationMethod, /auth\.getPendingAuthResult\(\)/);
     assert.match(reauthenticationMethod, /handleReauthenticationTask\(call, pendingResultTask, expectedUid\)/);
     assert.match(source, /result\.getUser\(\) == null \|\| !expectedUid\.equals\(result\.getUser\(\)\.getUid\(\)\)/);
+    assert.match(source, /FirebaseApp\.getApps\(getContext\(\)\)\.isEmpty\(\)/);
+    assert.match(source, /google-services\.json/);
+    assert.match(signInMethod, /getFirebaseAuth\(call\)/);
+    assert.match(signInMethod, /catch \(RuntimeException error\)/);
+});
+
+test("Android GitHub login reports when the native sign-in flow is opening", async () => {
+    const source = await readFile(new URL("../app.js", import.meta.url), "utf8");
+    assert.match(source, /GitHub-Anmeldung wird geöffnet/);
 });
 
 test("native GitHub login exchanges only the Firebase ID token for the same UID", async () => {

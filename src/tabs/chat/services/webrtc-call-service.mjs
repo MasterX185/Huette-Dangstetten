@@ -36,6 +36,7 @@ export function createWebRtcCallService({
     realtime,
     mediaDevices = globalThis.navigator?.mediaDevices,
     PeerConnectionCtor = globalThis.RTCPeerConnection,
+    iceServers = WEBRTC_STUN_SERVERS,
     now = () => Date.now(),
     setTimer = globalThis.setTimeout,
     clearTimer = globalThis.clearTimeout,
@@ -43,10 +44,17 @@ export function createWebRtcCallService({
     onStateChange = () => {},
     notifyIncomingCall = async () => {}
 }) {
+    const activeIceServers = Array.isArray(iceServers) && iceServers.some(server => server?.urls)
+        ? iceServers
+        : WEBRTC_STUN_SERVERS;
+    const hasTurnRelay = activeIceServers.some(server =>
+        (Array.isArray(server.urls) ? server.urls : [server.urls]).some(url => typeof url === 'string' && /^turns?:/i.test(url))
+    );
     let activeCall = null;
     let incomingUnsubscribe = null;
     let mountedUid = '';
     let incomingCalls = [];
+    let handledNotificationAction = false;
 
     function currentUser() {
         return auth?.currentUser || null;
@@ -57,6 +65,10 @@ export function createWebRtcCallService({
             ...(activeCall?.state || {}),
             ...(activeCall ? {
                 isVideo: activeCall.video === true,
+                isMuted: activeCall.muted === true,
+                isCameraEnabled: activeCall.cameraEnabled === true,
+                peerName: activeCall.peerName || '',
+                connectedAt: activeCall.connectedAt || null,
                 localStream: activeCall.localStream || null,
                 remoteStream: activeCall.remoteStream || null
             } : {}),
@@ -168,7 +180,7 @@ export function createWebRtcCallService({
 
     function createPeerConnection(call) {
         if (!PeerConnectionCtor) throw new Error('WebRTC wird von diesem Gerät nicht unterstützt.');
-        const peerConnection = new PeerConnectionCtor({ iceServers: WEBRTC_STUN_SERVERS });
+        const peerConnection = new PeerConnectionCtor({ iceServers: activeIceServers });
         call.peerConnection = peerConnection;
         peerConnection.onicecandidate = event => {
             if (!event.candidate || activeCall !== call) return;
@@ -183,25 +195,31 @@ export function createWebRtcCallService({
         peerConnection.ontrack = event => {
             if (activeCall !== call) return;
             call.remoteStream = event.streams?.[0] || call.remoteStream;
-            report({ phase: 'connected', remoteStream: call.remoteStream || null, connectionState: peerConnection.connectionState });
+            report({ phase: 'connected', remoteStream: call.remoteStream || null, connectionState: peerConnection.connectionState, message: '' });
         };
         peerConnection.onconnectionstatechange = () => {
             if (activeCall !== call) return;
             const connectionState = peerConnection.connectionState || 'connecting';
             if (connectionState === 'connected') {
+                call.connectedAt ||= now();
                 clearTimer(call.ringTimer);
                 call.ringTimer = null;
                 clearTimer(call.disconnectTimer);
                 call.disconnectTimer = null;
-                report({ phase: 'connected', connectionState, remoteStream: call.remoteStream || null });
+                report({ phase: 'connected', connectionState, connectedAt: call.connectedAt, remoteStream: call.remoteStream || null, message: '' });
                 return;
             }
             if (connectionState === 'disconnected' || connectionState === 'failed') {
-                report({ phase: 'reconnecting', connectionState, message: 'Verbindung unterbrochen – Wiederverbindung wird versucht …' });
+                const message = hasTurnRelay
+                    ? 'Verbindung unterbrochen – Wiederverbindung wird versucht …'
+                    : 'Verbindung unterbrochen. In Mobilfunk- oder streng geschützten WLAN-Netzen ist ein TURN-Relay erforderlich.';
+                report({ phase: 'reconnecting', connectionState, message });
                 if (!call.disconnectTimer) {
                     call.disconnectTimer = setTimer(() => {
                         if (activeCall === call && peerConnection.connectionState !== 'connected') {
-                            void finishCall(call, 'ended', 'Die Verbindung konnte nicht wiederhergestellt werden.');
+                            void finishCall(call, 'ended', hasTurnRelay
+                                ? 'Die Verbindung konnte nicht wiederhergestellt werden.'
+                                : 'Die direkte Verbindung ist fehlgeschlagen. Bitte einen TURN-Relay-Server konfigurieren und erneut anrufen.');
                         }
                     }, DISCONNECT_GRACE_MS);
                 }
@@ -300,12 +318,15 @@ export function createWebRtcCallService({
             role: 'caller',
             roomId,
             video: video === true,
+            peerName: peer.name || peer.email,
+            muted: false,
+            cameraEnabled: video === true,
             localCandidates: [],
             seenCandidateIds: new Set(),
             unsubscribers: [],
             signalWritesEnabled: false,
             remoteCandidatesUid: '',
-            state: { phase: 'starting' }
+            state: { phase: 'starting', isMuted: false, isCameraEnabled: video === true }
         };
         activeCall = call;
         report({ phase: 'starting', isVideo: call.video, message: call.video ? 'Mikrofon und Kamera werden vorbereitet …' : 'Mikrofon wird vorbereitet …' });
@@ -330,9 +351,11 @@ export function createWebRtcCallService({
             call.inviteCreated = true;
             report({ phase: 'ringing', status: 'ringing', message: `Rufe ${peer.name || peer.email} an …` });
             listenForCallerStatus(call);
-            call.ringTimer = setTimer(() => {
-                if (activeCall === call) void finishCall(call, 'expired', 'Der Anruf wurde nicht angenommen.');
-            }, RING_TIMEOUT_MS);
+            if (activeCall === call && call.state.phase === 'ringing') {
+                call.ringTimer = setTimer(() => {
+                    if (activeCall === call) void finishCall(call, 'expired', 'Der Anruf wurde nicht angenommen.');
+                }, RING_TIMEOUT_MS);
+            }
             void Promise.resolve()
                 .then(() => notifyIncomingCall({ callId: call.callId, callerUid: user.uid, calleeUid, roomId, video: call.video }))
                 .catch(() => {});
@@ -364,12 +387,19 @@ export function createWebRtcCallService({
             role: 'callee',
             roomId: invite.data.roomId,
             video: /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || '')),
+            peerName: invite.data.callerEmail || 'Mitglied',
+            muted: false,
+            cameraEnabled: /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || '')),
             localCandidates: [],
             seenCandidateIds: new Set(),
             unsubscribers: [],
             signalWritesEnabled: false,
             remoteCandidatesUid: '',
-            state: { phase: 'answering' }
+            state: {
+                phase: 'answering',
+                isMuted: false,
+                isCameraEnabled: /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || ''))
+            }
         };
         activeCall = call;
         report({ phase: 'answering', isVideo: call.video, message: call.video ? 'Mikrofon und Kamera werden vorbereitet …' : 'Mikrofon wird vorbereitet …' });
@@ -414,6 +444,26 @@ export function createWebRtcCallService({
         onIncomingCalls([]);
     }
 
+    function toggleMicrophone() {
+        if (!activeCall) throw new Error('Es läuft kein Anruf.');
+        const tracks = activeCall.localStream?.getAudioTracks?.() || [];
+        if (!tracks.length) throw new Error('Das Mikrofon ist in diesem Anruf nicht verfügbar.');
+        activeCall.muted = !activeCall.muted;
+        tracks.forEach(track => { track.enabled = !activeCall.muted; });
+        report({ isMuted: activeCall.muted });
+        return activeCall.muted;
+    }
+
+    function toggleCamera() {
+        if (!activeCall?.video) throw new Error('Dieser Anruf verwendet keine Kamera.');
+        const tracks = activeCall.localStream?.getVideoTracks?.() || [];
+        if (!tracks.length) throw new Error('Die Kamera ist in diesem Anruf nicht verfügbar.');
+        activeCall.cameraEnabled = !activeCall.cameraEnabled;
+        tracks.forEach(track => { track.enabled = activeCall.cameraEnabled; });
+        report({ isCameraEnabled: activeCall.cameraEnabled });
+        return activeCall.cameraEnabled;
+    }
+
     async function hangup() {
         if (!activeCall) return;
         const call = activeCall;
@@ -436,6 +486,25 @@ export function createWebRtcCallService({
             .sort((left, right) => (left.data.createdAt || 0) - (right.data.createdAt || 0));
         incomingCalls = entries;
         onIncomingCalls(incomingCalls);
+        if (!handledNotificationAction && entries.length) {
+            const params = new URLSearchParams(globalThis.location?.search || '');
+            const action = params.get('callAction');
+            const callId = params.get('callId');
+            const invite = ['answer', 'decline'].includes(action)
+                ? entries.find(candidate => candidate.id === callId)
+                : null;
+            if (invite) {
+                handledNotificationAction = true;
+                try {
+                    const targetUrl = new URL(globalThis.location.href);
+                    targetUrl.searchParams.delete('callAction');
+                    targetUrl.searchParams.delete('callId');
+                    globalThis.history?.replaceState(globalThis.history.state, '', targetUrl.href);
+                } catch { /* Notification actions still work when the current URL cannot be rewritten. */ }
+                const actionPromise = action === 'answer' ? acceptCall(invite) : declineCall(invite);
+                void actionPromise.catch(error => report({ phase: 'error', message: describeWebRtcCallError(error) }));
+            }
+        }
         for (const [id, data] of Object.entries(value || {})) {
             if (data?.calleeUid === user.uid && data?.status === 'ringing' && data?.expiresAt <= now()) {
                 void realtime.update(callReference(user.uid, id), {
@@ -484,9 +553,20 @@ export function createWebRtcCallService({
         declineCall,
         destroy,
         getIncomingCalls: () => incomingCalls,
-        getState: () => ({ ...(activeCall?.state || { phase: 'idle' }), isVideo: activeCall?.video === true, localStream: activeCall?.localStream || null, remoteStream: activeCall?.remoteStream || null }),
+        getState: () => ({
+            ...(activeCall?.state || { phase: 'idle' }),
+            isVideo: activeCall?.video === true,
+            isMuted: activeCall?.muted === true,
+            isCameraEnabled: activeCall?.cameraEnabled === true,
+            peerName: activeCall?.peerName || '',
+            connectedAt: activeCall?.connectedAt || null,
+            localStream: activeCall?.localStream || null,
+            remoteStream: activeCall?.remoteStream || null
+        }),
         hangup,
         start,
-        startCall
+        startCall,
+        toggleCamera,
+        toggleMicrophone
     };
 }

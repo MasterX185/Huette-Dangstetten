@@ -7,6 +7,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.gms.tasks.Task;
+import com.google.firebase.FirebaseApp;
 import com.google.firebase.auth.AdditionalUserInfo;
 import com.google.firebase.auth.AuthResult;
 import com.google.firebase.auth.FirebaseAuth;
@@ -26,21 +27,40 @@ public class NativeGithubAuthPlugin extends Plugin {
     private MultiFactorResolver pendingResolver;
     private String pendingReauthenticationUid;
 
+    private FirebaseAuth getFirebaseAuth(PluginCall call) {
+        if (FirebaseApp.getApps(getContext()).isEmpty()) {
+            call.reject("Firebase ist für diese Android-App nicht initialisiert. Lege eine google-services.json für die Paket-ID " +
+                getContext().getPackageName() + " unter android/app/ ab und baue sowie installiere die APK erneut.");
+            return null;
+        }
+        try {
+            return FirebaseAuth.getInstance();
+        } catch (IllegalStateException error) {
+            call.reject("Firebase konnte für diese Android-App nicht gestartet werden: " + error.getMessage(), error);
+            return null;
+        }
+    }
+
     @PluginMethod
     public void signIn(PluginCall call) {
         pendingResolver = null;
         pendingReauthenticationUid = null;
-        FirebaseAuth auth = FirebaseAuth.getInstance();
-        Task<AuthResult> pendingResultTask = auth.getPendingAuthResult();
-        if (pendingResultTask != null) {
-            handleSignInTask(call, pendingResultTask);
-            return;
+        FirebaseAuth auth = getFirebaseAuth(call);
+        if (auth == null) return;
+        try {
+            Task<AuthResult> pendingResultTask = auth.getPendingAuthResult();
+            if (pendingResultTask != null) {
+                handleSignInTask(call, pendingResultTask);
+                return;
+            }
+            OAuthProvider.Builder provider = OAuthProvider.newBuilder("github.com");
+            List<String> scopes = new ArrayList<>();
+            scopes.add("user:email");
+            provider.setScopes(scopes);
+            handleSignInTask(call, auth.startActivityForSignInWithProvider(getActivity(), provider.build()));
+        } catch (RuntimeException error) {
+            call.reject("GitHub-Anmeldung konnte auf Android nicht geöffnet werden: " + error.getMessage(), error);
         }
-        OAuthProvider.Builder provider = OAuthProvider.newBuilder("github.com");
-        List<String> scopes = new ArrayList<>();
-        scopes.add("user:email");
-        provider.setScopes(scopes);
-        handleSignInTask(call, auth.startActivityForSignInWithProvider(getActivity(), provider.build()));
     }
 
     private void handleSignInTask(PluginCall call, Task<AuthResult> task) {
@@ -50,7 +70,8 @@ public class NativeGithubAuthPlugin extends Plugin {
 
     @PluginMethod
     public void reauthenticate(PluginCall call) {
-        FirebaseAuth auth = FirebaseAuth.getInstance();
+        FirebaseAuth auth = getFirebaseAuth(call);
+        if (auth == null) return;
         FirebaseUser currentUser = auth.getCurrentUser();
         String expectedUid = call.getString("expectedUid", "");
         if (currentUser == null || expectedUid.isEmpty() || !expectedUid.equals(currentUser.getUid())) {
@@ -60,16 +81,20 @@ public class NativeGithubAuthPlugin extends Plugin {
 
         pendingResolver = null;
         pendingReauthenticationUid = expectedUid;
-        Task<AuthResult> pendingResultTask = auth.getPendingAuthResult();
-        if (pendingResultTask != null) {
-            handleReauthenticationTask(call, pendingResultTask, expectedUid);
-            return;
+        try {
+            Task<AuthResult> pendingResultTask = auth.getPendingAuthResult();
+            if (pendingResultTask != null) {
+                handleReauthenticationTask(call, pendingResultTask, expectedUid);
+                return;
+            }
+            OAuthProvider.Builder provider = OAuthProvider.newBuilder("github.com");
+            List<String> scopes = new ArrayList<>();
+            scopes.add("user:email");
+            provider.setScopes(scopes);
+            handleReauthenticationTask(call, currentUser.startActivityForReauthenticateWithProvider(getActivity(), provider.build()), expectedUid);
+        } catch (RuntimeException error) {
+            call.reject("GitHub-Bestätigung konnte auf Android nicht geöffnet werden: " + error.getMessage(), error);
         }
-        OAuthProvider.Builder provider = OAuthProvider.newBuilder("github.com");
-        List<String> scopes = new ArrayList<>();
-        scopes.add("user:email");
-        provider.setScopes(scopes);
-        handleReauthenticationTask(call, currentUser.startActivityForReauthenticateWithProvider(getActivity(), provider.build()), expectedUid);
     }
 
     private void handleReauthenticationTask(PluginCall call, Task<AuthResult> task, String expectedUid) {
@@ -154,7 +179,9 @@ public class NativeGithubAuthPlugin extends Plugin {
     public void signOut(PluginCall call) {
         pendingResolver = null;
         pendingReauthenticationUid = null;
-        FirebaseAuth.getInstance().signOut();
+        FirebaseAuth auth = getFirebaseAuth(call);
+        if (auth == null) return;
+        auth.signOut();
         call.resolve();
     }
 

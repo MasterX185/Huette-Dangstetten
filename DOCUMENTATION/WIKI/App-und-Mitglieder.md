@@ -12,9 +12,9 @@ Unter **Einstellungen → Android-App** kannst du im Browser die aktuelle APK au
 
 ## Design und Darstellung
 
-Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein persönliches Design. Insgesamt gibt es **229 Designs**: 29 fest gestaltete und 200 zusätzliche Designs. Die Designauswahl wird mit deinem Nutzerkonto gespeichert. Der helle oder dunkle Modus ist eine getrennte Darstellungseinstellung und wird im jeweiligen Browser gespeichert.
+Öffne das Seitenmenü und wähle unter **Erscheinungsbild** ein persönliches Design. Insgesamt gibt es **38 gepflegte Designs**: 18 Grund- und Plattformdesigns, zehn Farbwelten und zehn Layoutvarianten. Die Designauswahl wird mit deinem Nutzerkonto gespeichert. Der helle oder dunkle Modus ist eine getrennte Darstellungseinstellung und wird im jeweiligen Browser gespeichert. Nicht mehr angebotene ältere Spezialdesigns wechseln auf **Wald & Hütte**.
 
-Bei den 100 neuen Layoutdesigns ändern sich neben Farben auch Inhaltsbreite, Abstände, Kartenränder und die Anordnung der Startseitenkacheln. Die Familien reichen von einer editorialen Papiergestaltung bis zum zweispaltigen Küstenraster. Die Layoutprofile passen sich an schmale Bildschirme an; Funktionen und Berechtigungen bleiben dabei unverändert. Eine vollständige Liste der Designnamen sowie Erläuterungen zu Layoutfamilien und Fehlerbehebung stehen im [Wiki zu Designs und Darstellung](Designs-und-Darstellung.md).
+Bei den zehn ausgewählten Layoutdesigns ändern sich neben Farben auch Inhaltsbreite, Abstände, Kartenränder und die Anordnung der Startseitenkacheln. Die Layoutprofile passen sich an schmale Bildschirme an; Funktionen und Berechtigungen bleiben dabei unverändert. Eine Übersicht der angebotenen Designs sowie Erläuterungen zu Layoutfamilien und Fehlerbehebung stehen im [Wiki zu Designs und Darstellung](Designs-und-Darstellung.md).
 
 ## Einladungen und Rückmeldungen
 

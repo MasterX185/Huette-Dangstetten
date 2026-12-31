@@ -1,5 +1,5 @@
 import {
-    EXTRA_DESIGNS,
+    CURATED_EXTRA_DESIGNS,
     EXTRA_DESIGN_VARIABLES,
     getDesignLayout,
     getDesignPalette
@@ -8,18 +8,15 @@ import {
 export const DEFAULT_DESIGN = "forest";
 
 export const BASE_DESIGNS = Object.freeze([
-    "forest", "slate", "terracotta", "dashboard", "pixel",
-    "nordic", "terminal", "newspaper", "blueprint", "botanical",
-    "sunset", "monochrome", "postcard", "copper", "minimal", "glass",
-    "frosted", "material3", "brutalist", "bauhaus",
-    "aurora", "zen", "retro", "highcontrast", "compact",
-    "cyberpunk", "clay", "swiss", "sketchbook", "gallery",
-    "nothingos", "oneui", "ios", "liquidglass"
+    "forest", "slate", "terracotta", "dashboard", "nordic",
+    "botanical", "sunset", "monochrome", "copper", "minimal",
+    "frosted", "material3", "aurora", "zen", "swiss", "gallery",
+    "oneui", "ios"
 ]);
 
 export const AVAILABLE_DESIGNS = Object.freeze([
     ...BASE_DESIGNS,
-    ...EXTRA_DESIGNS.map(design => design.id)
+    ...CURATED_EXTRA_DESIGNS.map(design => design.id)
 ]);
 
 export function applyDesignPalette(root, design, isDark) {

@@ -96,6 +96,45 @@ test('queued profile mutation reaches the Worker and mocked authoritative databa
     }
 });
 
+test('retries a queued mutation when connectivity returns before the local queue finishes writing', async () => {
+    const uid = `offline-race-${crypto.randomUUID()}`;
+    const store = createAuthoritativeStore(uid);
+    const user = { uid, getIdToken: async () => `token:${uid}` };
+    const database = getFirestore({}, { currentUser: user }, endpoint);
+    const originalFetch = globalThis.fetch;
+    const restoreNetwork = setNetworkState(true);
+    let requests = 0;
+
+    try {
+        globalThis.fetch = async (url, options) => {
+            requests += 1;
+            if (requests === 1) throw new TypeError('Connection changed while saving');
+            assert.equal(url, endpoint);
+            const response = await handlePortalDatabase(
+                new Request(url, { method: options.method, headers: options.headers, body: options.body }),
+                {},
+                { payload: { sub: uid, email: `${uid}@example.test` } },
+                () => store
+            );
+            return response;
+        };
+
+        const queued = await setDoc(doc(database, 'users', uid), { role: 'user', name: 'Recovered' }, { merge: true });
+        assert.equal(queued.queued, true);
+
+        for (let attempt = 0; attempt < 40 && (await getPendingMutations(uid)).length; attempt += 1) {
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+
+        assert.equal(requests, 2);
+        assert.equal(store.documents.get(`users/${uid}`).data.name, 'Recovered');
+        assert.equal((await getPendingMutations(uid)).length, 0);
+    } finally {
+        restoreNetwork();
+        globalThis.fetch = originalFetch;
+    }
+});
+
 test('keeps a queued mutation when a successful HTTP status lacks authoritative commit confirmation', async () => {
     const uid = `offline-unconfirmed-${crypto.randomUUID()}`;
     const user = { uid, getIdToken: async () => 'token' };

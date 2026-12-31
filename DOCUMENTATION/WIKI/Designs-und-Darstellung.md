@@ -13,28 +13,28 @@ Ein Design lässt sich jederzeit wechseln. Dabei bleiben Konto, Nachrichten, Ter
 
 ## Umfang der Bibliothek
 
-Die Auswahl enthält 32 fest gestaltete Designs sowie 200 zusätzliche, aus Presets aufgebaute Designs. Die zusätzlichen Designs sind in zwanzig Gruppen mit je zehn Varianten eingeordnet. Die ersten zehn Gruppen bilden eine eigenständige Farb- und Formensammlung; die weiteren zehn enthalten jeweils ein eigenes Layoutprofil. Insgesamt stehen damit 232 auswählbare Designs bereit.
+Die Auswahl ist auf 38 gepflegte Designs reduziert: 18 fest gestaltete Grund- und Plattformdesigns, zehn Farbwelten und zehn Layoutvarianten. Aus der größeren Preset-Bibliothek werden nur diese Farb- und Layoutvarianten angeboten, damit die Auswahl übersichtlich bleibt.
 
-Zu den festen Designs gehören **Nothing OS** (monochrom mit roten Akzenten), **One UI** (luftige, weich gerundete Flächen) und **iOS** (systemnahe Typografie, blaue Akzente und klare Karten). Alle drei unterstützen den hellen und dunklen Modus. Die App-Logo-Auswahl darunter ändert nur das Hüttenzeichen, nicht den Oberflächenstil.
+Die Grund- und Plattformdesigns reichen von **Wald & Hütte**, **Nordisch** und **Botanisch** bis zu **Material 3**, **One UI** und **iOS**. Alle angebotenen Designs unterstützen den hellen und dunklen Modus. Die App-Logo-Auswahl darunter ändert nur das Hüttenzeichen, nicht den Oberflächenstil.
 
-Bei den 100 Layoutdesigns ändern sich nicht nur Farbton und Rundungen: Jedes Preset hat eine eigene Kombination aus Inhaltsbreite, Seitenabstand, Abschnittsabstand, Karteninnenabstand, Kartenradius, Randstärke, Mindestbreite der Kacheln und Höhe der Kopfzeile. Zusätzlich haben die zehn Familien unterschiedliche Gestaltungsregeln für Startseitenkacheln, Karten, Überschriften oder Raster.
+Die zehn ausgewählten Layoutdesigns verändern neben der Farbpalette die Inhaltsbreite, Seiten- und Abschnittsabstände, Karteninnenabstände und -radien, Mindestbreiten von Kacheln und die Kopfzeilenhöhe. Jedes Design nutzt ein abgestimmtes Profil seiner Familie.
 
-### Die 100 Layoutdesigns
+### Ausgewählte Layoutdesigns
 
 | Gruppe | Layoutcharakter | Designs |
 | --- | --- | --- |
-| **Atlas & Kartografie** | Kartenähnliche Übersichten mit farbiger Kante an den Startseitenkacheln. | Küstenatlas, Höhenlinien, Kompassrose, Passstraße, Wanderkarte, Basaltpfad, Gipfelroute, Wegweiser, Sternenkompass, Landkartenblau |
-| **Papier & Druck** | Editoriale, schmalere Leseflächen mit Serifenschriften für Überschriften. | Kupferdruck, Leinenpapier, Buchdruck, Magazinlicht, Sepiafilm, Tintenfass, Briefmarke, Notizrand, Druckerschwärze, Goldschnitt |
-| **Obstgarten** | Flexible Kachelraster mit farbigen Abschlusslinien. | Apfelhain, Birnenblüte, Kirschkern, Quittenzweig, Pflaumenmus, Holunderbeere, Traubenlaub, Mirabellengold, Mostkeller, Birkenapfel |
-| **Mineralien & Gestein** | Klare, flache Karten mit feinen Innenkonturen. | Amethystkluft, Labradorit, Fluoritband, Achatmuster, Mondstein, Lapislazuli, Jaspisglanz, Obsidianrand, Quarzader, Malachitkern |
-| **Hafen & Meer** | Zweispaltige Startseitenübersicht; einzelne Kacheln können über die ganze Zeile laufen. | Leuchtturmhafen, Segeltuch, Gezeitenbuch, Ankerplatz, Perlmuschel, Küstenwind, Treibholz, Morgenfähre, Tiefseeperle, Strandglas |
-| **Keramik & Glasur** | Doppelte Kartenränder und ausgeprägte Rahmen. | Tonwerkstatt, Emailleblau, Porzellanrose, Glasurbrand, Steinzeug, Kobaltpinsel, Keramikofen, Töpfergold, Rakuabend, Mosaikglas |
-| **Wiesen & Wildblumen** | Weiche, leicht getönte Startseitenkarten. | Kornblumenfeld, Margeritenweg, Kleezeichen, Mohnwiese, Wiesensalbei, Löwenzahnuhr, Gänseblümchen, Kornähre, Heckenrose, Sommerwiese |
-| **Nachtatelier** | Markante Kopfzeile mit stärkerer Trennlinie und farbigem Schatten. | Samtmitternacht, Mondarchiv, Nachtzug, Blaue Stunde, Sternenfenster, Dunkelkammer, Tintenmond, Spätlicht, Polarhimmel, Nachtbibliothek |
-| **Zitrus & Gewürze** | Zweispaltige Kachelkomposition, die auf kleinen Bildschirmen einspaltig wird. | Bergamotte, Zitronenblatt, Kardamomkapsel, Limettenschale, Mandarinenhain, Safranfaden, Yuzuschale, Ingwerwurzel, Zimtstern, Grapefruitlicht |
-| **Fest & Konfetti** | Startseitenkacheln mit kräftiger, farbiger Seitenlinie. | Konfettiregen, Lichtergirlande, Bühnenvorhang, Tanzparkett, Papierlaterne, Feierabendgold, Funkelband, Festzeltlicht, Lampionnacht, Feuerwerksfinale |
+| **Atlas & Kartografie** | Kartenähnliche Übersichten mit ruhiger, strukturierter Kachelaufteilung. | Küstenatlas |
+| **Papier & Druck** | Schmalere Leseflächen und zurückhaltende, redaktionelle Abstände. | Leinenpapier |
+| **Obstgarten** | Ausgewogenes Kachelraster mit warmen Naturfarben. | Apfelhain |
+| **Mineralien & Gestein** | Kompakte Flächen mit klaren Konturen. | Labradorit |
+| **Hafen & Meer** | Großzügiges Raster mit luftigen Kacheln. | Leuchtturmhafen |
+| **Keramik & Glasur** | Dezente Rahmen und ausgeprägte Kartenflächen. | Emailleblau |
+| **Wiesen & Wildblumen** | Weiche, leicht getönte Oberflächen und mittlere Abstände. | Kornblumenfeld |
+| **Nachtatelier** | Kompakte Karten und eine klare, ruhige Kopfzeile. | Mondarchiv |
+| **Zitrus & Gewürze** | Großzügige Karten und gut lesbare Abschnittsabstände. | Bergamotte |
+| **Fest & Konfetti** | Freundliche Farbakzente in einer ausgewogenen Kachelaufteilung. | Lichtergirlande |
 
-Jede Variante innerhalb einer Gruppe erhält außerdem eigene Maße. Zum Beispiel haben zwei Designs derselben Familie möglicherweise verschiedene Kartenabstände, Rasterbreiten und Rundungen. Die Werte werden aus dem jeweiligen Preset erzeugt und in `design-presets.mjs` festgelegt.
+Die Werte der ausgewählten Profile stehen in `design-presets.mjs`. Weitere intern vorhandene Presets sind nicht Teil der Mitglieder-Auswahl.
 
 ## Responsive Darstellung und Lesbarkeit
 
@@ -61,10 +61,10 @@ Design und Farbschema sind zwei getrennte Einstellungen. Wähle im Seitenmenü e
 ## Hinweise für Entwickler
 
 - Die Zusatzdesigns, ihre Farbfamilien, Layoutwerte und `getDesignPalette()` stehen in `design-presets.mjs`.
-- `EXTRA_DESIGNS` enthält sämtliche Zusatzdesigns; `EXTRA_LAYOUT_DESIGNS` enthält die 100 Varianten mit Layoutprofil.
+- `EXTRA_DESIGNS` enthält die Preset-Bibliothek; `CURATED_EXTRA_DESIGNS` enthält die 20 in der App angebotenen Farb- und Layoutvarianten.
 - `getDesignLayout()` liefert für ein Layoutdesign dessen eindeutige ID, Familie und Maße. `app.js` setzt damit `data-layout` und `data-layout-family` am Dokumentstamm.
 - Die Layout-CSS-Regeln am Ende von `style.css` übertragen die CSS-Variablen auf Inhaltscontainer, Karten, Kopfzeile und Startseitenraster. Die Media Queries sorgen für die Mobilansicht.
-- `test/design-presets.test.mjs` prüft die Anzahl, eindeutige IDs/Namen/Farbtöne, vollständige Hell-/Dunkelpaletten und eindeutige Layoutsignaturen.
+- `test/design-presets.test.mjs` prüft die Presets, kuratierte Auswahl, eindeutige IDs/Namen, vollständige Hell-/Dunkelpaletten und Layoutprofile.
 - Neue Designs müssen einen eindeutigen Namen und eine stabile ID erhalten. Bestehende IDs sollten nicht umbenannt werden, weil Nutzerprofile sie speichern.
 
 Änderungen an `design-presets.mjs`, `app.js` oder `style.css` müssen zusammen mit der Web-App veröffentlicht werden. Dafür ist kein Worker-Deployment nötig.

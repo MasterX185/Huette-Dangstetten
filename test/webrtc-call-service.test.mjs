@@ -99,13 +99,14 @@ function createPeerConnectionFactory() {
     return { PeerConnectionCtor: FakePeerConnection, connections };
 }
 
-function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {} }) {
+function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], iceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {} }) {
     return createWebRtcCallService({
         auth: { currentUser: { uid, email } },
         realtimeDb,
         realtime,
         mediaDevices: createMediaDevices(tracks, constraints),
         PeerConnectionCtor,
+        iceServers,
         onIncomingCalls,
         onStateChange,
         notifyIncomingCall
@@ -147,6 +148,36 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
 
     await alice.destroy();
     await bob.destroy();
+});
+
+test('call service uses configured ICE servers so a deployed TURN relay can be used', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const states = [];
+    const iceServers = [{ urls: 'turns:relay.example.test:5349', username: 'ephemeral-user', credential: 'ephemeral-password' }];
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], iceServers,
+        onStateChange: state => states.push(state)
+    });
+    t.after(async () => {
+        await alice.hangup();
+        await alice.destroy();
+    });
+
+    alice.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+
+    assert.deepEqual(peers.connections[0].configuration.iceServers, iceServers);
+    peers.connections[0].connectionState = 'failed';
+    peers.connections[0].onconnectionstatechange();
+    assert.match(states.at(-1).message, /Wiederverbindung/);
+    peers.connections[0].connectionState = 'connected';
+    peers.connections[0].onconnectionstatechange();
+    assert.equal(states.at(-1).message, '');
 });
 
 test('video calls negotiate camera tracks for both users and expose video streams in call state', async t => {
@@ -195,6 +226,42 @@ test('video calls negotiate camera tracks for both users and expose video stream
     assert.ok(aliceTracks.some(track => track.kind === 'video'));
     assert.ok(bobTracks.some(track => track.kind === 'video'));
 
+});
+
+test('active calls can mute the microphone and turn video on and off', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const tracks = [];
+    const states = [];
+    const caller = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks,
+        onStateChange: state => states.push(state)
+    });
+    t.after(async () => {
+        await caller.hangup();
+        await caller.destroy();
+    });
+
+    caller.start();
+    await caller.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+        video: true
+    });
+
+    assert.equal(caller.toggleMicrophone(), true);
+    assert.equal(tracks.find(track => track.kind === 'audio').enabled, false);
+    assert.equal(caller.toggleCamera(), false);
+    assert.equal(tracks.find(track => track.kind === 'video').enabled, false);
+    assert.equal(caller.getState().isMuted, true);
+    assert.equal(caller.getState().isCameraEnabled, false);
+    assert.ok(states.some(state => state.isMuted && state.isCameraEnabled === false));
+
+    assert.equal(caller.toggleMicrophone(), false);
+    assert.equal(caller.toggleCamera(), true);
+    assert.equal(tracks.find(track => track.kind === 'audio').enabled, true);
+    assert.equal(tracks.find(track => track.kind === 'video').enabled, true);
 });
 
 test('outgoing calls notify only the verified peer and continue if push delivery fails', async t => {
@@ -254,4 +321,60 @@ test('direct call rejects non-direct rooms and only the intended callee can acce
     await alice.destroy();
     await bob.destroy();
     await mallory.destroy();
+});
+
+test('notification decline action only rejects the matching incoming call', async t => {
+    const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    const previousHistory = Object.getOwnPropertyDescriptor(globalThis, 'history');
+    const initialUrl = 'https://portal.test/?tab=chat&callAction=decline&callId=call-1';
+    Object.defineProperty(globalThis, 'location', {
+        configurable: true,
+        value: { href: initialUrl, search: '?tab=chat&callAction=decline&callId=call-1' }
+    });
+    Object.defineProperty(globalThis, 'history', {
+        configurable: true,
+        value: {
+            state: null,
+            replaceState(_state, _title, url) {
+                globalThis.location.href = url;
+                globalThis.location.search = new URL(url).search;
+            }
+        }
+    });
+    const restoreGlobals = () => {
+        if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+        else delete globalThis.location;
+        if (previousHistory) Object.defineProperty(globalThis, 'history', previousHistory);
+        else delete globalThis.history;
+    };
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    let incoming = [];
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: []
+    });
+    const bob = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [],
+        onIncomingCalls: calls => { incoming = calls; }
+    });
+    t.after(async () => {
+        await alice.destroy();
+        await bob.destroy();
+        restoreGlobals();
+    });
+
+    alice.start();
+    bob.start();
+    const { callId } = await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(callId, 'call-1');
+    assert.equal(database.root.callInvites.bob[callId].status, 'rejected');
+    assert.deepEqual(incoming, []);
+    assert.doesNotMatch(globalThis.location.search, /callAction|callId/);
 });

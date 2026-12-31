@@ -10,7 +10,9 @@ Wenn du dein Passwort vergessen hast:
 2. Klicke auf **Passwort vergessen?**.
 3. Öffne den Link aus der E-Mail und vergebe ein neues Passwort.
 
-Wenn ein Anbieter-Popup nicht aufgeht, erlaube Popups für das Portal und prüfe Erweiterungen, die Anmeldung oder Weiterleitungen blockieren.
+Wenn ein Anbieter-Popup im Browser nicht aufgeht, erlaube Popups für das Portal und prüfe Erweiterungen, die Anmeldung oder Weiterleitungen blockieren. In der Android-App verwendet GitHub stattdessen den nativen Anmeldeweg.
+
+In der Android-App startet GitHub die native Firebase-Anmeldung außerhalb des WebViews. Dafür muss `android/app/google-services.json` die installierte Paket-ID (`de.huette.dangstetten.portal` für Release, `de.huette.dangstetten.portal.debug` für Debug) enthalten; hinterlege für die jeweiligen Signaturschlüssel auch SHA-1 und SHA-256 im Firebase-Projekt. Aktiviere GitHub unter Firebase Authentication und verwende in der GitHub-OAuth-App die dort angezeigte Firebase-Callback-URL. Nach dem Ändern der Konfiguration muss die App neu synchronisiert, gebaut und installiert werden. Eine fehlende Android-Konfiguration wird in der App als konkrete Fehlermeldung angezeigt. Für die sichere Sitzungsübergabe benötigt der Worker außerdem die Secrets `FIREBASE_PROJECT_ID` und `FIREBASE_SERVICE_ACCOUNT_JSON`.
 
 ## Erste Schritte im Portal
 

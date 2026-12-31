@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { AVAILABLE_DESIGNS } from '../src/core/design-system.js';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
@@ -63,13 +64,13 @@ test('opens the landingpage directly in the in-app browser instead of an overlay
     assert.doesNotMatch(app, /landingpageDialog\?\.showModal\(\)/);
 });
 
-test('styles ticket flows and landingpage for narrow screens and platform designs', () => {
+test('styles ticket flows and landingpage for narrow screens and curated platform designs', () => {
     assert.match(styles, /\.support-ticket-layout\s*\{\s*display:\s*grid/);
     assert.match(styles, /@media \(max-width: 640px\)\s*\{[\s\S]*?\.support-ticket-layout \{ grid-template-columns: minmax\(0, 1fr\);/);
     assert.doesNotMatch(styles, /\.landingpage-dialog/);
-    for (const design of ['nothingos', 'oneui', 'ios']) {
+    for (const design of ['oneui', 'ios']) {
         assert.ok(styles.includes(`:root[data-design="${design}"] .support-ticket-list-item`));
     }
-    assert.match(html, /value="liquidglass">Liquid Glass/);
-    assert.match(styles, /:root\[data-design="liquidglass"\][\s\S]*?backdrop-filter: blur\(24px\)/);
+    assert.equal(AVAILABLE_DESIGNS.includes('liquidglass'), false);
+    assert.doesNotMatch(html, /value="liquidglass">/);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EXTRA_DESIGNS, getDesignPalette } from "../design-presets.mjs";
+import { CURATED_EXTRA_DESIGNS, EXTRA_DESIGNS, getDesignPalette } from "../design-presets.mjs";
 import {
     AVAILABLE_DESIGNS,
     BASE_DESIGNS,
@@ -21,34 +21,31 @@ function createRoot() {
     };
 }
 
-test("shares all 34 base and 200 additional design names", () => {
-    assert.equal(BASE_DESIGNS.length, 34);
+test("exposes a curated set of 18 base and 20 additional designs", () => {
+    assert.equal(BASE_DESIGNS.length, 18);
     assert.equal(EXTRA_DESIGNS.length, 200);
-    assert.equal(AVAILABLE_DESIGNS.length, 234);
-    assert.equal(new Set(AVAILABLE_DESIGNS).size, 234);
+    assert.equal(CURATED_EXTRA_DESIGNS.length, 20);
+    assert.equal(AVAILABLE_DESIGNS.length, 38);
+    assert.equal(new Set(AVAILABLE_DESIGNS).size, 38);
+    for (const design of ["pixel", "terminal", "brutalist", "cyberpunk", "liquidglass"]) {
+        assert.equal(AVAILABLE_DESIGNS.includes(design), false);
+    }
 });
 
-test("applies the Nothing OS, One UI, and iOS platform designs", () => {
+test("applies the Material 3, One UI, and iOS platform designs", () => {
     const root = createRoot();
-    for (const design of ["nothingos", "oneui", "ios"]) {
+    for (const design of ["material3", "oneui", "ios"]) {
         assert.ok(AVAILABLE_DESIGNS.includes(design));
         assert.equal(applyDesign(root, design), design);
         assert.equal(root.dataset.design, design);
     }
 });
 
-test("makes Liquid Glass available as a selectable design", () => {
+test("keeps Frosted Glass as a selectable design", () => {
     const root = createRoot();
-    assert.ok(AVAILABLE_DESIGNS.includes("liquidglass"));
-    assert.equal(applyDesign(root, "liquidglass"), "liquidglass");
-    assert.equal(root.dataset.design, "liquidglass");
-});
-
-test("makes Glass available as a selectable design", () => {
-    const root = createRoot();
-    assert.ok(AVAILABLE_DESIGNS.includes("glass"));
-    assert.equal(applyDesign(root, "glass"), "glass");
-    assert.equal(root.dataset.design, "glass");
+    assert.ok(AVAILABLE_DESIGNS.includes("frosted"));
+    assert.equal(applyDesign(root, "frosted"), "frosted");
+    assert.equal(root.dataset.design, "frosted");
 });
 
 test("applies additional design palettes and clears them when switching to a base design", () => {
@@ -106,9 +103,10 @@ test("uses generated palettes directly for additional-design previews", () => {
     assert.deepEqual(getDesignPreviewPalette(root, design.id, true, () => assert.fail("CSS lookup is unnecessary")), getDesignPalette(design.id, true));
 });
 
-test("falls back to the existing default for an unknown design without changing design names", () => {
+test("falls back to the existing default for unknown and retired designs", () => {
     const root = createRoot();
 
     assert.equal(applyDesign(root, "unknown-design"), DEFAULT_DESIGN);
+    assert.equal(applyDesign(root, "pixel"), DEFAULT_DESIGN);
     assert.equal(root.dataset.design, DEFAULT_DESIGN);
 });

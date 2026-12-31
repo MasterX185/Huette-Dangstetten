@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getAccessibleChatRooms, getDMId } from '../src/tabs/chat/chat-rooms.js';
+import { getAccessibleChatRooms, getDMId, isValidChatChannelName } from '../src/tabs/chat/chat-rooms.js';
 import { createChatRepository } from '../src/tabs/chat/repositories/chat-repository.js';
 import { createChatService } from '../src/tabs/chat/services/chat-service.js';
 import { createChatPresenceService } from '../src/tabs/chat/services/chat-presence-service.js';
 import { createChatController } from '../src/tabs/chat/chat-controller.js';
 import { initializeChatEvents } from '../src/tabs/chat/events/chat-events.js';
 import { getChatProfileUid } from '../src/tabs/chat/ui/chat-view.js';
+import { markChatMessagesCommitted, mergeChatMessagesById } from '../src/tabs/chat/chat-message-state.mjs';
 
 function createFirestoreStub() {
     const calls = [];
@@ -38,6 +39,17 @@ test('accessible rooms preserve global, member-tag, admin-tag and direct-message
     ]);
     assert.equal(getAccessibleChatRooms({ currentUser, profile: { role: 'admin' }, tags, users }).length, 4);
     assert.deepEqual(getAccessibleChatRooms({ currentUser: null }), []);
+});
+
+test('chat room names that cannot form a safe database path are rejected and hidden', () => {
+    assert.equal(isValidChatChannelName('Winter 2026'), true);
+    assert.equal(isValidChatChannelName('Winter/2026'), false);
+    assert.equal(isValidChatChannelName('x'.repeat(121)), false);
+    assert.deepEqual(getAccessibleChatRooms({
+        currentUser: { uid: 'admin', email: 'admin@example.test' },
+        profile: { role: 'admin' },
+        tags: [{ name: 'Winter/2026' }, { name: 'x'.repeat(121) }]
+    }), [{ id: 'global', title: 'Hütten-Hauptchat' }]);
 });
 
 test('chat profile links resolve only to known member identities', () => {
@@ -87,6 +99,28 @@ test('message repository reuses its pre-generated reference for the server write
     assert.equal(result.id, reference.id);
     assert.equal(setCall[1], reference);
     assert.equal(setCall[2].text, 'Hello');
+});
+
+test('message repository rejects room ids that would create invalid Firestore document paths', () => {
+    const { firestore } = createFirestoreStub();
+    const repository = createChatRepository({ db: { name: 'db' }, firestore });
+
+    assert.throws(() => repository.createMessageReference('tag_Ausflug/Winter'), /ungültiger Chatraum-Pfad/i);
+});
+
+test('chat snapshots replace a pending row by its committed document and sync receipt clears pending state', () => {
+    const pending = { id: 'message-1', data: { text: 'Offline' }, hasPendingWrites: true };
+    const committed = { id: 'message-1', data: { text: 'Offline' }, hasPendingWrites: false };
+
+    const merged = mergeChatMessagesById([pending], [committed]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].hasPendingWrites, false);
+
+    const synced = markChatMessagesCommitted([pending], 'global', ['chats/global/messages/message-1']);
+    assert.equal(synced.length, 1);
+    assert.equal(synced[0].hasPendingWrites, false);
+    const unrelated = [pending];
+    assert.equal(markChatMessagesCommitted(unrelated, 'global', ['chats/other/messages/message-1']), unrelated);
 });
 
 test('chat service queues offline messages without dispatching push or email', async () => {

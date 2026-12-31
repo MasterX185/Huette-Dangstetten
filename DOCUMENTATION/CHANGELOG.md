@@ -8,6 +8,7 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ### Hinzugefügt
 
+- Android-GitHub-Anmeldung zeigt den Startstatus an und meldet fehlende native Firebase-Konfiguration mit Paket-ID-Hinweis.
 - Native Android-Registrierung über Capacitor FCM mit Konto-gebundener Tokenpflege, Berechtigungsabfrage, Hintergrund-/Vordergrund-Empfang und sicheren Links zu Einladungen und Kalenderterminen.
 - Admin-Daten werden beim Start des angemeldeten Admin-Portals zusätzlich in den UID-getrennten Offline-Cache vorgeladen; der Einstellungsbereich nennt Capacitor in den Credits.
 - Optionale Endzeit und Ort für Einladungen und allgemeine Kalendertermine, inklusive Google-Calendar-Sync und iCalendar-Feed.
@@ -16,7 +17,7 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 - Offline vorgemerkte Datenbankänderungen erscheinen sofort in Chat- und Listenansichten; Chatnachrichten zeigen bis zur Synchronisierung eine Uhr. Cache-Abfragen werden beim App-Start aktualisiert, und Listener bleiben bei kurzfristigen Netzwerkfehlern aktiv.
 - Android-APK-Download und manuelle Updateprüfung unter den Profileinstellungen ergänzt; lokale Entwickler-Builds und der geplante Release `v6.2.0` dokumentiert.
 - Persönliche Startseite mit Überblick über ungelesene Nachrichten, unbeantwortete Einladungen und bestätigte anstehende Termine.
-- 100 zusätzliche Layoutdesigns mit individuellen Inhalts- und Kartenmaßen sowie zehn responsiven Layoutfamilien; zusammen mit 29 festen und 100 weiteren Preset-Designs umfasst die Auswahl 229 Designs. Hell- und Dunkelmodus sind keine zusätzlichen Designs; eine vollständige Designübersicht steht im Wiki.
+- Frühere Erweiterung der Designbibliothek um Farb- und Layoutpresets; die aktuelle kuratierte Auswahl umfasst 38 Designs. Hell- und Dunkelmodus sind keine zusätzlichen Designs; eine Übersicht steht im Wiki.
 - Datenschutzbeschränkte Portal-Kalenderansicht mit persönlichen, schreibgeschützten ICS-Abos; Sichtbarkeit richtet sich nach Rolle und Termin-Zielgruppe. Admins können unabhängige Termine für alle oder ausgewählte Mitglieder erstellen; nur Termine für alle werden mit dem gemeinsamen Google Kalender synchronisiert.
 - Allgemeine Kalendertermine erzeugen keine Einladung oder RSVP-Abfrage. Die jeweils berechtigte Zielgruppe erhält Benachrichtigungsaufträge; E-Mail und Push folgen den persönlichen Einstellungen, reguläre E-Mails außerdem dem globalen E-Mail-Schalter.
 - Admin-Newsletter unabhängig von Blogbeiträgen: Admins wählen Empfänger aus, der Worker prüft Newsletter-Opt-in und E-Mail-Einstellung erneut und archiviert den Auftrag im privaten E-Mail-Repository. Das Profil erklärt, wie Mitglieder den Newsletter freiwillig abonnieren; auswählbar sind abonnierte Konten mit gültiger E-Mail-Adresse.
@@ -32,13 +33,14 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ### Geändert
 
+- Designauswahl auf 38 gepflegte Designs (18 Grund-/Plattformdesigns und 20 Presets) gekürzt; nicht mehr verfügbare gespeicherte Designs fallen auf „Wald & Hütte“ zurück.
 - Chat-Lesestatus wird getrennt vom Profil in der privaten Sammlung `users/{uid}/chatReads` gespeichert.
 - Cloudflare Worker und privates E-Mail-Repository verwenden dieselbe `EMAIL_ALWAYS_ALLOWED_RECIPIENTS`-Liste; bei pausiertem Versand werden ausschließlich passende Empfänger versendet.
 - Nicht in der unteren Navigationsleiste ausgewählte Bereiche bleiben im Seitenmenü erreichbar.
 - Browser- und Android-Zurücknavigation durchläuft die App-Bereiche sowie Menü- und mobile Chat-Ansichten über den History-Stack.
 - Neue Profil-, Blog-, Chat- und Albumfotos werden im privaten GitHub-Repository gespeichert und nur über Firebase-authentifizierte Worker-Anfragen ausgeliefert.
 - Die Auszeichnungsverwaltung zeigt auch Getränke an, die nicht als alkoholfrei markiert oder archiviert sind, und kennzeichnet, warum sie nicht auswählbar sind.
-- Liquid Glass wurde aus der Designauswahl und den zugehörigen Styles entfernt; alte gespeicherte Auswahlen fallen auf „Wald & Hütte“ zurück.
+- Liquid Glass wurde aus der Designauswahl entfernt; alte gespeicherte Auswahlen fallen auf „Wald & Hütte“ zurück.
 
 ### Behoben
 

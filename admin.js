@@ -325,6 +325,7 @@ function applyDesignAndTheme() {
     const isDark = savedTheme === 'dark' ||
         (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches);
     root.dataset.theme = isDark ? 'dark' : 'light';
+    root.dataset.bsTheme = isDark ? 'dark' : 'light';
     applyDesignToRoot(root, currentUserData?.design || DEFAULT_DESIGN, isDark);
 }
 

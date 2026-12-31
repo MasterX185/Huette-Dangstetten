@@ -1994,7 +1994,7 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env, 
                 body: JSON.stringify({
                     message: {
                         token,
-                        notification: { title, body },
+                        ...(stringData.type === "calls" ? {} : { notification: { title, body } }),
                         data: { title, body, ...stringData },
                         android: {
                             priority: "high",

@@ -159,6 +159,17 @@ export const EXTRA_LAYOUT_DESIGNS = Object.freeze(LAYOUT_DESIGN_FAMILIES.flatMap
 
 export const EXTRA_DESIGNS = Object.freeze([...COLOR_DESIGNS, ...EXTRA_LAYOUT_DESIGNS]);
 
+export const CURATED_EXTRA_DESIGN_IDS = Object.freeze([
+    'fjord-01', 'cosmos-01', 'blossom-05', 'blossom-06', 'gemstone-10',
+    'lagoon-01', 'sunshine-01', 'forest-02', 'earth-02', 'candy-01',
+    'atlas-01', 'editorial-02', 'orchard-01', 'mineral-02', 'seaside-01',
+    'ceramic-02', 'meadow-01', 'nocturne-02', 'citrus-01', 'festival-02'
+]);
+
+export const CURATED_EXTRA_DESIGNS = Object.freeze(CURATED_EXTRA_DESIGN_IDS
+    .map(id => EXTRA_DESIGNS.find(design => design.id === id))
+    .filter(Boolean));
+
 export const EXTRA_DESIGN_VARIABLES = Object.freeze([
     '--primary', '--primary-dark', '--primary-light', '--on-primary', '--secondary', '--accent',
     '--background', '--surface', '--surface-container', '--surface-container-high', '--text',

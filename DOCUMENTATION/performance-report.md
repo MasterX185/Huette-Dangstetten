@@ -42,7 +42,7 @@ Die FCP/LCP-Einzelwerte schwanken und verbesserten sich nicht in jedem Profil; s
 - `npm run android:debug`: erfolgreich; APK `android/app/build/outputs/apk/debug/app-debug.apk`, Paket-ID `de.huette.dangstetten.portal.debug`.
 - `apkanalyzer manifest application-id`: `de.huette.dangstetten.portal.debug`.
 - `git diff --check`: sauber; `index.html`: 453 IDs, keine Duplikate.
-- Alle 229 Designs bleiben durch `test/design-presets.test.mjs` und die neuen Resolvertests abgedeckt.
+- Der damalige Bericht prüfte 229 auswählbare Designs; die aktuelle Mitglieder-Auswahl umfasst 38 kuratierte Designs. Preset- und Resolvertests prüfen jetzt die aktuelle Auswahl.
 
 ## Offene Punkte und Risiken
 

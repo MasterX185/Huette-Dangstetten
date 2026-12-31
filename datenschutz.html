@@ -5,7 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="robots" content="noindex,follow">
     <title>Datenschutzerklärung – HüttenPortal</title>
+    <script>
+        const savedTheme = localStorage.getItem('huettenportal-theme');
+        const isDark = savedTheme === 'dark' || (!savedTheme && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+        document.documentElement.dataset.bsTheme = document.documentElement.dataset.theme;
+    </script>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="bootstrap-theme.css">
 </head>
 <body>
     <main class="container legal-document card">

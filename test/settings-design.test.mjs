@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { AVAILABLE_DESIGNS } from '../src/core/design-system.js';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const styles = await readFile(new URL('../style.css', import.meta.url), 'utf8');
 const app = await readFile(new URL('../app.js', import.meta.url), 'utf8');
 const customSelects = await readFile(new URL('../src/core/custom-select-menus.js', import.meta.url), 'utf8');
 
-test('offers all platform designs in the main appearance picker', () => {
+test('offers the curated platform designs in the main appearance picker', () => {
     const platformOptions = html.match(/<optgroup label="Plattformdesigns">([\s\S]*?)<\/optgroup>/)?.[1] || '';
     for (const [id, label] of [
         ['material3', 'Material 3 Expressive'],
-        ['nothingos', 'Nothing OS'],
         ['oneui', 'One UI'],
         ['ios', 'iOS']
     ]) {
@@ -61,60 +61,43 @@ test('keeps design families collapsed until selected, filtered, or searched', ()
 });
 
 test('provides light and dark styling for each platform design', () => {
-    for (const id of ['nothingos', 'oneui', 'ios']) {
+    for (const id of ['material3', 'oneui', 'ios']) {
         assert.ok(styles.includes(`:root[data-design="${id}"] {`), `${id} must have a light palette`);
         assert.ok(styles.includes(`:root[data-design="${id}"][data-theme="dark"] {`), `${id} must have a dark palette`);
     }
 });
 
-test('offers Glass as a selectable base design with its own light and dark palettes', () => {
-    assert.ok(html.includes('<option value="glass">Glass</option>'));
-    assert.match(styles, /:root\[data-design="glass"\]\s*\{[^}]*--surface:/);
-    assert.match(styles, /:root\[data-design="glass"\]\[data-theme="dark"\]\s*\{[^}]*--surface:/);
-    assert.match(styles, /:root\[data-design="glass"\] \.card[\s\S]*?backdrop-filter:/);
+test('keeps retired Glass and experimental platform looks out of the design picker', () => {
+    for (const id of ['glass', 'liquidglass', 'nothingos', 'pixel', 'cyberpunk']) {
+        assert.equal(AVAILABLE_DESIGNS.includes(id), false, `${id} must not be selectable`);
+        assert.doesNotMatch(html, new RegExp(`<option value="${id}">`));
+    }
 });
 
-test('gives Frosted Glass richer layered surfaces and Liquid Glass a distinct luminous finish', () => {
+test('keeps the restrained Frosted Glass option and omits the experimental luminous variant', () => {
     const frostedStyles = styles.slice(styles.indexOf(':root[data-design="frosted"] body {'));
-    const liquidGlassStyles = styles.slice(styles.indexOf(':root[data-design="liquidglass"] {'));
     assert.match(frostedStyles, /:root\[data-design="frosted"\] \.bottom-nav/);
     assert.match(frostedStyles, /linear-gradient\(/);
     assert.match(frostedStyles, /inset 0 1px 0/);
-    assert.match(liquidGlassStyles, /background:\s*radial-gradient\(/);
-    assert.match(liquidGlassStyles, /backdrop-filter:\s*blur\(24px\) saturate\(1\.65\)/);
-    assert.match(liquidGlassStyles, /box-shadow:[\s\S]*?inset 0 -1px 0/);
+    assert.ok(AVAILABLE_DESIGNS.includes('frosted'));
+    assert.equal(AVAILABLE_DESIGNS.includes('liquidglass'), false);
 });
 
 test('keeps brand icon choices rounded rectangles in every design', () => {
     assert.match(styles, /:root\[data-design\]\s+\.brand-design-choice\s*\{[^}]*border-radius:\s*16px/);
 });
 
-test('keeps Liquid Glass brand-choice labels inside their cards and layers the glass surface', () => {
-    const liquidGlassStyles = styles.slice(styles.indexOf(':root[data-design="liquidglass"] {'));
-    assert.match(liquidGlassStyles, /:root\[data-design="liquidglass"\] \.brand-design-choice (?:strong|span)\s*\{[^}]*overflow-wrap:\s*anywhere/);
-    assert.match(liquidGlassStyles, /background:\s*linear-gradient\(/);
-    assert.match(liquidGlassStyles, /backdrop-filter:\s*blur\(24px\) saturate\(/);
-});
-
 test('applies platform-specific typefaces to all text elements', () => {
-    for (const id of ['nothingos', 'oneui', 'ios', 'material3']) {
+    for (const id of ['oneui', 'ios', 'material3']) {
         assert.match(
             styles,
             new RegExp(`:root\\[data-design="${id}"\\] body,\\s*:root\\[data-design="${id}"\\] body \\*\\s*\\{\\s*font-family: var\\(--font-body\\);`),
             `${id} must override the global font on descendants`
         );
     }
-    assert.ok(styles.includes('"NDot 55"'), 'Nothing OS should prefer its signature display face when installed');
     assert.ok(styles.includes('"SamsungOne"'), 'One UI should prefer Samsung One when installed');
     assert.ok(styles.includes('"SF Pro Text"'), 'iOS should use the native system text face');
     assert.ok(styles.includes('"Roboto Flex"'), 'Material 3 Expressive should use a Roboto display face');
-});
-
-test('uses Nothing display and interface font stacks without bundling restricted fonts', () => {
-    assert.match(styles, /:root\[data-design="nothingos"\]\s*\{\s*--font-body: "Ghost", "Geist", "NType 82"/);
-    assert.match(styles, /:root\[data-design="nothingos"\]\s*\{[^}]*--font-display: "NDot 55", "NDot"/);
-    assert.match(styles, /:root\[data-design="nothingos"\] h2/);
-    assert.doesNotMatch(styles, /@font-face\s*\{[^}]*NDot/);
 });
 
 test('uses locally available display-font fallbacks for editorial and nature designs', () => {
@@ -125,7 +108,6 @@ test('uses locally available display-font fallbacks for editorial and nature des
 });
 
 test('gives platform designs distinct navigation and surface treatments', () => {
-    assert.match(styles, /:root\[data-design="nothingos"\] \.menu-item\.active[\s\S]*?box-shadow: inset 3px 0 0 var\(--accent\)/);
     assert.match(styles, /:root\[data-design="oneui"\] #bottom-nav\s*\{[\s\S]*?width: 100%/);
     assert.match(styles, /:root\[data-design="ios"\] #bottom-nav\s*\{[\s\S]*?backdrop-filter: blur\(24px\)/);
 });
