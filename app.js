@@ -122,6 +122,11 @@ let applicationIncomingCalls = [];
 let applicationCallState = { phase: 'idle' };
 let applicationCallDurationTimer = null;
 
+function dismissAndroidCallNotification(callId) {
+    if (Capacitor.getPlatform() !== 'android' || !callId) return;
+    void PortalCallActions.dismissCallNotification({ callId }).catch(() => {});
+}
+
 function updateApplicationCallDuration() {
     const duration = document.getElementById('portal-call-duration');
     if (!duration) return;
@@ -170,8 +175,10 @@ function renderApplicationCallOverlay() {
     }
     const microphoneButton = document.getElementById('portal-call-mute-btn');
     const cameraButton = document.getElementById('portal-call-camera-btn');
+    const switchCameraButton = document.getElementById('portal-call-switch-camera-btn');
     const isMuted = applicationCallState.isMuted === true;
     const isCameraEnabled = applicationCallState.isCameraEnabled !== false;
+    activePanel?.classList.toggle('is-video-call', isVideo);
     if (microphoneButton) {
         microphoneButton.textContent = isMuted ? 'Mikrofon einschalten' : 'Stummschalten';
         microphoneButton.setAttribute('aria-pressed', String(isMuted));
@@ -181,6 +188,7 @@ function renderApplicationCallOverlay() {
         cameraButton.textContent = isCameraEnabled ? 'Kamera ausschalten' : 'Kamera einschalten';
         cameraButton.setAttribute('aria-pressed', String(!isCameraEnabled));
     }
+    switchCameraButton?.classList.toggle('hidden', !isVideo);
     const audio = document.getElementById('portal-call-remote-audio');
     const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
     const remoteVideo = document.getElementById('portal-call-remote-video');
@@ -242,6 +250,10 @@ function getApplicationCallService() {
                 onError: error => showRsvpToast(`Anruf läuft, Push-Benachrichtigung fehlgeschlagen: ${error.message}`, 'info')
             }),
             onIncomingCalls: incomingCalls => {
+                const activeCallIds = new Set(incomingCalls.map(incomingCall => incomingCall.id));
+                for (const previousCall of applicationIncomingCalls) {
+                    if (!activeCallIds.has(previousCall.id)) dismissAndroidCallNotification(previousCall.id);
+                }
                 applicationIncomingCalls = incomingCalls;
                 renderApplicationCallOverlay();
             },
@@ -297,6 +309,18 @@ document.getElementById('portal-call-camera-btn')?.addEventListener('click', () 
         applicationCallService?.toggleCamera();
     } catch (error) {
         showRsvpToast(error.message || 'Kamera konnte nicht umgeschaltet werden.', 'warning');
+    }
+});
+
+document.getElementById('portal-call-switch-camera-btn')?.addEventListener('click', async () => {
+    const button = document.getElementById('portal-call-switch-camera-btn');
+    if (button) button.disabled = true;
+    try {
+        await applicationCallService?.switchCamera();
+    } catch (error) {
+        showRsvpToast(error.message || 'Kamera konnte nicht gewechselt werden.', 'warning');
+    } finally {
+        if (button) button.disabled = false;
     }
 });
 
@@ -5691,7 +5715,6 @@ async function signInWithProvider(provider, providerName, providerId) {
                 providerId,
                 isNativePlatform: () => Capacitor.getPlatform() === 'android',
                 signInWithPopup,
-                signInWithRedirect,
                 signInWithCredential,
                 signInNativeProvider: nativeProviderId => nativeProviderId === 'google.com'
                     ? FirebaseAuthentication.signInWithGoogle()
@@ -5740,7 +5763,7 @@ async function signInWithProvider(provider, providerName, providerId) {
             );
             return;
         }
-        if (Capacitor.getPlatform() !== 'android' && (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user')) {
+        if (Capacitor.getPlatform() !== 'android' && error.code === 'auth/popup-blocked') {
             setAuthStatusText('Anmeldefenster wurde blockiert oder geschlossen. Bitte Popups und Werbeblocker (z. B. AdGuard) für diese Seite erlauben.');
             try {
                 await signInWithRedirect(auth, provider);
@@ -6099,6 +6122,7 @@ onAuthStateChanged(auth, async (user) => {
                 try {
                     const pendingCallAction = await PortalCallActions.consumePendingCallAction();
                     if (pendingCallAction?.type === 'calls') {
+                        dismissAndroidCallNotification(pendingCallAction.callId);
                         const safeUrl = getSafeNotificationUrl(pendingCallAction.url || '/', window.location.href);
                         if (safeUrl) {
                             const callUrl = new URL(safeUrl);

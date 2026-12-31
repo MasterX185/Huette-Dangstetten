@@ -159,7 +159,7 @@
 
         <section id="portal-call-overlay" class="portal-call-overlay hidden" aria-live="assertive">
             <div id="portal-incoming-call" class="chat-incoming-call hidden" role="alert">
-                <div class="portal-call-avatar" aria-hidden="true">☎</div>
+                <div class="portal-call-avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.63a2 2 0 0 1-.45 2.11L8 9.91a16 16 0 0 0 6 6l1.45-1.28a2 2 0 0 1 2.11-.45c.85.29 1.73.5 2.63.62a2 2 0 0 1 1.81 2.12z"/></svg></div>
                 <div><strong id="portal-incoming-call-title">Eingehender Anruf</strong><span id="portal-incoming-call-subtitle">Privater Sprachanruf</span></div>
                 <div class="chat-call-actions">
                     <button id="portal-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
@@ -168,17 +168,18 @@
             </div>
             <div id="portal-active-call" class="chat-call-panel hidden">
                 <div class="portal-call-heading">
-                    <div class="portal-call-avatar" aria-hidden="true">☎</div>
-                    <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span><span id="portal-call-duration">00:00</span></div>
+                    <div class="portal-call-avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.63a2 2 0 0 1-.45 2.11L8 9.91a16 16 0 0 0 6 6l1.45-1.28a2 2 0 0 1 2.11-.45c.85.29 1.73.5 2.63.62a2 2 0 0 1 1.81 2.12z"/></svg></div>
+                    <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span><time id="portal-call-duration">00:00</time></div>
                 </div>
                 <audio id="portal-call-remote-audio" autoplay playsinline aria-label="Audio des Anrufs"></audio>
                 <div class="chat-call-video-wrap hidden">
-                    <video id="portal-call-remote-video" class="chat-call-video hidden" autoplay controls playsinline aria-label="Video der anderen Person"></video>
+                    <video id="portal-call-remote-video" class="chat-call-video hidden" autoplay playsinline aria-label="Video der anderen Person"></video>
                     <video id="portal-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
                 </div>
                 <div class="portal-call-controls" role="group" aria-label="Anrufsteuerung">
                     <button id="portal-call-mute-btn" class="small-btn btn-secondary" type="button" aria-pressed="false">Stummschalten</button>
                     <button id="portal-call-camera-btn" class="small-btn btn-secondary hidden" type="button" aria-pressed="false">Kamera ausschalten</button>
+                    <button id="portal-call-switch-camera-btn" class="small-btn btn-secondary hidden" type="button">Kamera wechseln</button>
                     <button id="portal-call-hangup-btn" class="small-btn portal-call-end-btn" type="button">Auflegen</button>
                 </div>
             </div>

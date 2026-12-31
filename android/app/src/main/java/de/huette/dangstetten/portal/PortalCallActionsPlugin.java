@@ -1,6 +1,7 @@
 package de.huette.dangstetten.portal;
 
 import android.content.Intent;
+import androidx.core.app.NotificationManagerCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -28,6 +29,17 @@ public class PortalCallActionsPlugin extends Plugin {
             intent.removeExtra("google.message_id");
         }
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void dismissCallNotification(PluginCall call) {
+        String callId = call.getString("callId", "");
+        if (callId.trim().isEmpty()) {
+            call.reject("Eine Anruf-ID wird benötigt.");
+            return;
+        }
+        NotificationManagerCompat.from(getContext()).cancel(callId.hashCode());
+        call.resolve();
     }
 
     private void putIfPresent(JSObject result, String key, String value) {

@@ -399,7 +399,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
         await acknowledgeCompletedRequests(uid, acknowledgedRequestIds).catch(() => {});
         const backgroundRequestIds = new Set(await getPendingRequestIds(uid).catch(() => []));
         hasNativePendingRequests = backgroundRequestIds.size > 0;
-        const pending = (await getPendingMutations(uid)).filter(mutation => !backgroundRequestIds.has(mutation.requestId));
+        const pending = await getPendingMutations(uid);
         for (const mutation of pending) {
             if (config.auth?.currentUser?.uid !== uid) {
                 accountChanged = true;

@@ -4,18 +4,11 @@ export async function signInWithPlatformProvider({
     providerId,
     isNativePlatform,
     signInWithPopup,
-    signInWithRedirect,
     signInWithCredential,
     signInNativeProvider,
     createCredential
 }) {
-    if (!isNativePlatform()) {
-        if (providerId === 'github.com' && typeof signInWithRedirect === 'function') {
-            await signInWithRedirect(auth, provider);
-            return { redirected: true };
-        }
-        return signInWithPopup(auth, provider);
-    }
+    if (!isNativePlatform()) return signInWithPopup(auth, provider);
 
     const nativeResult = await signInNativeProvider(providerId);
     const credential = createCredential(providerId, nativeResult?.credential);

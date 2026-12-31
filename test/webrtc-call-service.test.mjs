@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWebRtcCallService, WEBRTC_STUN_SERVERS } from '../src/tabs/chat/services/webrtc-call-service.mjs';
 
-function createRealtimeMock() {
+function createRealtimeMock({ beforeSet } = {}) {
     const root = {};
     const listeners = new Set();
     let nextId = 0;
@@ -28,7 +28,11 @@ function createRealtimeMock() {
         realtime: {
             ref: (_db, path) => ({ path }),
             push: reference => ({ path: `${pathFor(reference)}/call-${++nextId}`, key: `call-${nextId}` }),
-            set: async (reference, value) => { writePath(pathFor(reference), clone(value)); notify(pathFor(reference)); },
+            set: async (reference, value) => {
+                await beforeSet?.(reference, value);
+                writePath(pathFor(reference), clone(value));
+                notify(pathFor(reference));
+            },
             update: async (reference, patch) => {
                 const path = pathFor(reference);
                 writePath(path, { ...(readPath(path) || {}), ...clone(patch) });
@@ -78,7 +82,14 @@ function createPeerConnectionFactory() {
             this.id = connections.length + 1;
             connections.push(this);
         }
-        addTrack(track) { this.addedTracks.push(track); }
+        addTrack(track) {
+            this.addedTracks.push(track);
+            const sender = { track, replaceTrack: async nextTrack => { sender.track = nextTrack; } };
+            this.senders ||= [];
+            this.senders.push(sender);
+            return sender;
+        }
+        getSenders() { return this.senders || []; }
         async createOffer() {
             const videoMediaLine = this.addedTracks.some(track => track.kind === 'video') ? '\r\nm=video 9 UDP/TLS/RTP/SAVPF 96' : '';
             return { type: 'offer', sdp: `m=audio 9 UDP/TLS/RTP/SAVPF 111${videoMediaLine}` };
@@ -100,13 +111,13 @@ function createPeerConnectionFactory() {
     return { PeerConnectionCtor: FakePeerConnection, connections };
 }
 
-function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], iceServers, getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, setTimer, clearTimer }) {
+function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], mediaDevices = createMediaDevices(tracks, constraints), iceServers, getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, setTimer, clearTimer }) {
     return createWebRtcCallService({
         auth: { currentUser: { uid, email } },
         realtimeDb,
         realtime,
         getIceServers,
-        mediaDevices: createMediaDevices(tracks, constraints),
+        mediaDevices,
         PeerConnectionCtor,
         iceServers,
         onIncomingCalls,
@@ -145,6 +156,8 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
     await alice.hangup();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(database.root.callInvites.bob[callId].status, 'ended');
+    assert.equal(alice.getState().phase, 'ended');
+    assert.equal(bob.getState().phase, 'ended');
     assert.equal(peers.connections[0].closed, true);
     assert.equal(peers.connections[1].closed, true);
     assert.equal(aliceTracks[0].stopped, true);
@@ -152,6 +165,105 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
 
     await alice.destroy();
     await bob.destroy();
+});
+
+test('hanging up while the invite is being written cancels it before it can ring the callee', async t => {
+    let releaseInviteWrite;
+    let markInviteWriteStarted;
+    const inviteWriteGate = new Promise(resolve => { releaseInviteWrite = resolve; });
+    const inviteWriteStarted = new Promise(resolve => { markInviteWriteStarted = resolve; });
+    const database = createRealtimeMock({
+        beforeSet: async (reference, value) => {
+            if (reference.path.startsWith('callInvites/') && value.status === 'ringing') {
+                markInviteWriteStarted();
+                await inviteWriteGate;
+            }
+        }
+    });
+    const peers = createPeerConnectionFactory();
+    let notifications = 0;
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [],
+        setTimer: () => 1,
+        clearTimer: () => {},
+        notifyIncomingCall: async () => { notifications += 1; }
+    });
+    t.after(async () => { await alice.destroy(); });
+
+    alice.start();
+    const startingCall = alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+    await inviteWriteStarted;
+    await alice.hangup();
+    releaseInviteWrite();
+
+    await assert.rejects(startingCall, /abgebrochen/i);
+    const invite = Object.values(database.root.callInvites?.bob || {})[0];
+    assert.equal(invite.status, 'cancelled');
+    assert.equal(notifications, 0);
+    assert.equal(peers.connections[0].closed, true);
+});
+
+test('switches the active video track to the other available camera', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const createdTracks = [];
+    const mediaDevices = {
+        enumerateDevices: async () => [
+            { kind: 'videoinput', deviceId: 'front-camera' },
+            { kind: 'videoinput', deviceId: 'rear-camera' }
+        ],
+        getUserMedia: async constraints => {
+            const tracks = [];
+            if (constraints.audio) tracks.push({
+                kind: 'audio', enabled: true, stopped: false,
+                stop() { this.stopped = true; }
+            });
+            if (constraints.video) {
+                const deviceId = constraints.video.deviceId?.exact || 'front-camera';
+                const videoTrack = {
+                    kind: 'video', deviceId, enabled: true, stopped: false,
+                    getSettings() { return { deviceId: this.deviceId, facingMode: this.deviceId === 'front-camera' ? 'user' : 'environment' }; },
+                    stop() { this.stopped = true; }
+                };
+                tracks.push(videoTrack);
+                createdTracks.push(videoTrack);
+            }
+            return {
+                getTracks: () => tracks,
+                getAudioTracks: () => tracks.filter(track => track.kind === 'audio'),
+                getVideoTracks: () => tracks.filter(track => track.kind === 'video'),
+                removeTrack(track) { const index = tracks.indexOf(track); if (index >= 0) tracks.splice(index, 1); },
+                addTrack(track) { tracks.push(track); }
+            };
+        }
+    };
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], mediaDevices,
+        setTimer: () => 1,
+        clearTimer: () => {}
+    });
+    t.after(async () => { await alice.destroy(); });
+
+    alice.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+        video: true
+    });
+    const oldTrack = createdTracks[0];
+    const sender = peers.connections[0].getSenders().find(item => item.track.kind === 'video');
+
+    assert.equal(await alice.switchCamera(), 'rear-camera');
+    assert.equal(sender.track.deviceId, 'rear-camera');
+    assert.equal(oldTrack.stopped, true);
+    alice.toggleCamera();
+    assert.equal(await alice.switchCamera(), 'front-camera');
+    assert.equal(sender.track.enabled, false);
 });
 
 test('call service uses configured ICE servers so a deployed TURN relay can be used', async t => {
