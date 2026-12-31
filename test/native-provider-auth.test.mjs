@@ -26,6 +26,27 @@ test("web provider sign-in keeps the Firebase popup flow", async () => {
     assert.deepEqual(calls, [[auth, provider]]);
 });
 
+test("web GitHub sign-in uses Firebase redirect instead of a popup", async () => {
+    const calls = [];
+    const auth = {};
+    const provider = {};
+
+    const response = await signInWithPlatformProvider({
+        auth,
+        provider,
+        providerId: "github.com",
+        isNativePlatform: () => false,
+        signInWithPopup: async () => { throw new Error("GitHub browser sign-in must not open a popup"); },
+        signInWithRedirect: async (...args) => { calls.push(args); },
+        signInWithCredential: async () => { throw new Error("native credential flow should not run"); },
+        signInNativeProvider: async () => { throw new Error("native sign-in should not run"); },
+        createCredential: () => { throw new Error("credential conversion should not run"); }
+    });
+
+    assert.deepEqual(response, { redirected: true });
+    assert.deepEqual(calls, [[auth, provider]]);
+});
+
 test("native Google sign-in exchanges the returned credential into Firebase web auth", async () => {
     const calls = [];
     const auth = {};

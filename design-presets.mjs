@@ -170,6 +170,14 @@ export const CURATED_EXTRA_DESIGNS = Object.freeze(CURATED_EXTRA_DESIGN_IDS
     .map(id => EXTRA_DESIGNS.find(design => design.id === id))
     .filter(Boolean));
 
+export function getCuratedDesignCategory(design, designs = CURATED_EXTRA_DESIGNS) {
+    const categoryCount = designs.filter(candidate =>
+        candidate.category === design.category && Boolean(candidate.layout) === Boolean(design.layout)
+    ).length;
+    if (categoryCount > 1) return design.category;
+    return design.layout ? 'Weitere Layouts' : 'Weitere Farbwelten';
+}
+
 export const EXTRA_DESIGN_VARIABLES = Object.freeze([
     '--primary', '--primary-dark', '--primary-light', '--on-primary', '--secondary', '--accent',
     '--background', '--surface', '--surface-container', '--surface-container-high', '--text',
