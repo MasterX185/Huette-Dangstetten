@@ -11,7 +11,7 @@ export const BASE_DESIGNS = Object.freeze([
     "forest", "slate", "terracotta", "dashboard", "nordic",
     "botanical", "sunset", "monochrome", "copper", "minimal",
     "frosted", "material3", "aurora", "zen", "swiss", "gallery",
-    "oneui", "ios"
+    "oneui", "ios", "nothingos"
 ]);
 
 export const AVAILABLE_DESIGNS = Object.freeze([

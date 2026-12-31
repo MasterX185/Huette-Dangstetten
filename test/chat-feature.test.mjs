@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getAccessibleChatRooms, getDMId, isValidChatChannelName } from '../src/tabs/chat/chat-rooms.js';
 import { createChatRepository } from '../src/tabs/chat/repositories/chat-repository.js';
+import { collection as neonCollection, doc as neonDoc, getFirestore as getNeonFirestore } from '../neon-firestore.mjs';
 import { createChatService } from '../src/tabs/chat/services/chat-service.js';
 import { createChatPresenceService } from '../src/tabs/chat/services/chat-presence-service.js';
 import { createChatController } from '../src/tabs/chat/chat-controller.js';
@@ -41,15 +42,18 @@ test('accessible rooms preserve global, member-tag, admin-tag and direct-message
     assert.deepEqual(getAccessibleChatRooms({ currentUser: null }), []);
 });
 
-test('chat room names that cannot form a safe database path are rejected and hidden', () => {
+test('chat room names with slashes remain valid and overlong names are hidden', () => {
     assert.equal(isValidChatChannelName('Winter 2026'), true);
-    assert.equal(isValidChatChannelName('Winter/2026'), false);
+    assert.equal(isValidChatChannelName('Winter/2026'), true);
     assert.equal(isValidChatChannelName('x'.repeat(121)), false);
     assert.deepEqual(getAccessibleChatRooms({
         currentUser: { uid: 'admin', email: 'admin@example.test' },
         profile: { role: 'admin' },
         tags: [{ name: 'Winter/2026' }, { name: 'x'.repeat(121) }]
-    }), [{ id: 'global', title: 'Hütten-Hauptchat' }]);
+    }), [
+        { id: 'global', title: 'Hütten-Hauptchat' },
+        { id: 'tag_Winter/2026', title: '# Winter/2026' }
+    ]);
 });
 
 test('chat profile links resolve only to known member identities', () => {
@@ -101,11 +105,21 @@ test('message repository reuses its pre-generated reference for the server write
     assert.equal(setCall[2].text, 'Hello');
 });
 
-test('message repository rejects room ids that would create invalid Firestore document paths', () => {
+test('message repository rejects room ids with invalid length or control characters', () => {
     const { firestore } = createFirestoreStub();
     const repository = createChatRepository({ db: { name: 'db' }, firestore });
 
-    assert.throws(() => repository.createMessageReference('tag_Ausflug/Winter'), /ungültiger Chatraum-Pfad/i);
+    assert.throws(() => repository.createMessageReference(`tag_${'x'.repeat(121)}`), /ungültiger Chatraum-Pfad/i);
+    assert.throws(() => repository.createMessageReference('tag_Winter\u0001'), /ungültiger Chatraum-Pfad/i);
+});
+
+test('message repository keeps a slash in a channel name inside one Neon document path segment', () => {
+    const db = getNeonFirestore({}, {}, '/database');
+    const repository = createChatRepository({ db, firestore: { collection: neonCollection, doc: neonDoc } });
+
+    const reference = repository.createMessageReference('tag_Helfer/Schicht 1');
+
+    assert.match(reference.path, /^chats\/tag_Helfer%2FSchicht 1\/messages\/[a-f0-9]{20}$/);
 });
 
 test('chat snapshots replace a pending row by its committed document and sync receipt clears pending state', () => {

@@ -135,6 +135,50 @@ test('retries a queued mutation when connectivity returns before the local queue
     }
 });
 
+test('foreground replay syncs a mutation even while its native background request is still pending', async () => {
+    const uid = `offline-native-pending-${crypto.randomUUID()}`;
+    const store = createAuthoritativeStore(uid);
+    const user = { uid, getIdToken: async () => `token:${uid}` };
+    const database = getFirestore({}, { currentUser: user }, endpoint);
+    const originalFetch = globalThis.fetch;
+    const originalSetTimeout = globalThis.setTimeout;
+    const restoreNetwork = setNetworkState(false);
+
+    try {
+        globalThis.setTimeout = (callback, delay, ...args) => delay >= 1000 ? 1 : originalSetTimeout(callback, delay, ...args);
+        globalThis.fetch = async (url, options) => {
+            if (navigator.onLine === false) throw new TypeError('Network unavailable');
+            assert.equal(url, endpoint);
+            return handlePortalDatabase(
+                new Request(url, { method: options.method, headers: options.headers, body: options.body }),
+                {},
+                { payload: { sub: uid, email: `${uid}@example.test` } },
+                () => store
+            );
+        };
+
+        const queued = await setDoc(doc(database, 'users', uid), { role: 'user', name: 'Native fallback' }, { merge: true });
+        const [mutation] = await getPendingMutations(uid);
+        assert.equal(queued.queued, true);
+        assert.ok(mutation);
+
+        restoreNetwork();
+        const synced = await syncPendingWrites(database, {
+            getCompletedRequests: async () => [],
+            getPendingRequestIds: async () => [mutation.requestId],
+            acknowledgeCompletedRequests: async () => {}
+        });
+
+        assert.equal(synced, 1);
+        assert.equal(store.documents.get(`users/${uid}`).data.name, 'Native fallback');
+        assert.equal((await getPendingMutations(uid)).length, 0);
+    } finally {
+        restoreNetwork();
+        globalThis.fetch = originalFetch;
+        globalThis.setTimeout = originalSetTimeout;
+    }
+});
+
 test('keeps a queued mutation when a successful HTTP status lacks authoritative commit confirmation', async () => {
     const uid = `offline-unconfirmed-${crypto.randomUUID()}`;
     const user = { uid, getIdToken: async () => 'token' };

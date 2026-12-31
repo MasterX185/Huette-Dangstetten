@@ -1,4 +1,5 @@
 import { forEachLaterMessageReader, indexReadReceiptsByMessageIndex } from '../read-receipt-index.js';
+import { getChatRoomPathSegment } from '../chat-rooms.js';
 import { isChatStickerEmoji } from '../services/chat-stickers.mjs';
 import { isTrustedChatGifUrl } from '../services/chat-gif-search.mjs';
 
@@ -163,7 +164,7 @@ export function createChatView({ root, mediaHelpers, escapeHtml, getAvatarMarkup
         const anonymous = Boolean(poll.anonymous);
         const allowMultiple = Boolean(poll.allowMultiple);
         const imageUrl = /^https:\/\//i.test(poll.imageUrl || '') ? poll.imageUrl : '';
-        const documentPath = `chats/${state.currentRoom}/polls/${poll.id}`;
+        const documentPath = `chats/${getChatRoomPathSegment(state.currentRoom)}/polls/${poll.id}`;
         const mediaMarkup = mediaHelpers.renderPrivateMediaAttachment(
             poll.mediaUrl,
             poll.mediaName,
@@ -294,7 +295,7 @@ export function createChatView({ root, mediaHelpers, escapeHtml, getAvatarMarkup
             const isVoiceMessage = msg.messageType === 'voice';
             const voiceDuration = Math.max(0, Math.floor(Number(msg.voiceDurationSeconds) || 0));
             const voiceDurationLabel = `${String(Math.floor(voiceDuration / 60)).padStart(2, '0')}:${String(voiceDuration % 60).padStart(2, '0')}`;
-            const documentPath = `chats/${state.currentRoom}/messages/${message.id}`;
+            const documentPath = `chats/${getChatRoomPathSegment(state.currentRoom)}/messages/${message.id}`;
             const mediaMarkup = mediaHelpers.renderPrivateMediaAttachment(
                 msg.mediaUrl,
                 msg.mediaName,

@@ -1,3 +1,5 @@
+import { getChatRoomPathSegment } from '../chat-rooms.js';
+
 function getTimestampParts(timestamp) {
     if (typeof timestamp?.seconds === 'number' && typeof timestamp?.nanoseconds === 'number') {
         return [timestamp.seconds, timestamp.nanoseconds];
@@ -42,7 +44,8 @@ export function createChatUnreadService({
     async function readUnreadCount(room, uid, requestGeneration) {
         loading.add(room.id);
         try {
-            const readRef = firestore.doc(db, `users/${uid}/chatReads/${room.id}`);
+            const roomPathSegment = getChatRoomPathSegment(room.id);
+            const readRef = firestore.doc(db, `users/${uid}/chatReads/${roomPathSegment}`);
             const hasCachedReadAt = readAtByRoom.has(room.id) &&
                 now() - (readAtFetchedAt.get(room.id) || 0) < readAtCacheMs;
             const readSnapshot = hasCachedReadAt ? null : await firestore.getDoc(readRef);
@@ -63,7 +66,7 @@ export function createChatUnreadService({
             readAtByRoom.set(room.id, readAt);
             readAtFetchedAt.set(room.id, now());
             const messagesQuery = firestore.query(
-                firestore.collection(db, `chats/${room.id}/messages`),
+                firestore.collection(db, `chats/${roomPathSegment}/messages`),
                 firestore.where('createdAt', '>', readAt)
             );
             const countSnapshot = await firestore.getCountFromServer(messagesQuery);
@@ -128,7 +131,7 @@ export function createChatUnreadService({
         readAtByRoom.set(roomId, storedReadAt);
         counts.set(roomId, 0);
         notify();
-        firestore.setDoc(firestore.doc(db, `users/${user.uid}/chatReads/${roomId}`), { readAt: storedReadAt })
+        firestore.setDoc(firestore.doc(db, `users/${user.uid}/chatReads/${getChatRoomPathSegment(roomId)}`), { readAt: storedReadAt })
             .then(() => {
                 if (getCurrentUser()?.uid === user.uid && requestGeneration === generation) {
                     readAtFetchedAt.set(roomId, now());

@@ -16,7 +16,7 @@ import { getToken, onMessage, isSupported as isMessagingSupported } from "fireba
 import { auth, db, firebaseApp as app, getPortalMessaging, realtimeDb } from "./src/core/firebase.js";
 import { clearState, updateState } from "./src/core/app-state.js";
 import { destroyActiveTab, openTab, registerLegacyTabRenderer } from "./src/core/router.js";
-import { getAccessibleChatRooms as getChatRooms } from './src/tabs/chat/chat-rooms.js';
+import { getAccessibleChatRooms as getChatRooms, isValidChatRoomId } from './src/tabs/chat/chat-rooms.js';
 import {
     DEFAULT_BOTTOM_NAVIGATION_CAPACITY,
     DEFAULT_BOTTOM_NAVIGATION_ITEMS,
@@ -59,7 +59,7 @@ import {
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from './native-app-features.mjs';
-import { CURATED_EXTRA_DESIGNS } from './design-presets.mjs';
+import { CURATED_EXTRA_DESIGNS, getCuratedDesignCategory } from './design-presets.mjs';
 import { BRAND_DESIGNS, DEFAULT_BRAND_DESIGN, normalizeBrandDesign } from './brand-designs.mjs';
 import { achievementArtDataUri, AVATAR_ART_CATEGORIES, isValidAchievementRewardAsset } from './image-worker/src/achievement-art.js';
 import {
@@ -100,6 +100,9 @@ import {
     getPushOptInPromptAction,
     getOrCreatePushInstallationId
 } from './src/core/push-devices.mjs';
+import { getInitialPortalNavigation } from './src/core/notification-routing.mjs';
+import { createCallPushNotifier } from './src/core/call-push-notifier.mjs';
+import { createPushTokenSyncGuard } from './src/core/push-token-sync-guard.mjs';
 import {
     getNativeProviderConfigurationMessage,
     signInWithPlatformProvider
@@ -108,6 +111,7 @@ import { getProviderAuthErrorMessage } from './src/core/provider-auth-errors.mjs
 import { completeNativeGithubAuth, completeNativeGithubReauthentication } from './src/core/native-github-auth.mjs';
 import { clearTotpQrCode, renderTotpQrCode } from './src/core/totp-qr.mjs';
 import { createWebRtcCallService } from './src/tabs/chat/services/webrtc-call-service.mjs';
+import { createTurnIceServerProvider } from './src/tabs/chat/services/turn-credentials.mjs';
 
 initializeCustomSelectMenus();
 const PortalCallActions = registerPlugin('PortalCallActions');
@@ -117,6 +121,11 @@ let applicationCallUid = '';
 let applicationIncomingCalls = [];
 let applicationCallState = { phase: 'idle' };
 let applicationCallDurationTimer = null;
+
+function dismissAndroidCallNotification(callId) {
+    if (Capacitor.getPlatform() !== 'android' || !callId) return;
+    void PortalCallActions.dismissCallNotification({ callId }).catch(() => {});
+}
 
 function updateApplicationCallDuration() {
     const duration = document.getElementById('portal-call-duration');
@@ -166,8 +175,10 @@ function renderApplicationCallOverlay() {
     }
     const microphoneButton = document.getElementById('portal-call-mute-btn');
     const cameraButton = document.getElementById('portal-call-camera-btn');
+    const switchCameraButton = document.getElementById('portal-call-switch-camera-btn');
     const isMuted = applicationCallState.isMuted === true;
     const isCameraEnabled = applicationCallState.isCameraEnabled !== false;
+    activePanel?.classList.toggle('is-video-call', isVideo);
     if (microphoneButton) {
         microphoneButton.textContent = isMuted ? 'Mikrofon einschalten' : 'Stummschalten';
         microphoneButton.setAttribute('aria-pressed', String(isMuted));
@@ -177,6 +188,7 @@ function renderApplicationCallOverlay() {
         cameraButton.textContent = isCameraEnabled ? 'Kamera ausschalten' : 'Kamera einschalten';
         cameraButton.setAttribute('aria-pressed', String(!isCameraEnabled));
     }
+    switchCameraButton?.classList.toggle('hidden', !isVideo);
     const audio = document.getElementById('portal-call-remote-audio');
     const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
     const remoteVideo = document.getElementById('portal-call-remote-video');
@@ -219,27 +231,29 @@ function getApplicationCallService() {
                 push,
                 serverTimestamp: realtimeServerTimestamp
             },
-            iceServers: globalThis.portalCallIceServers,
-            notifyIncomingCall: async ({ callId, calleeUid, roomId, video }) => {
-                try {
-                    const result = await dispatchNotifications(auth.currentUser, 'calls', [calleeUid], '', '', {
-                        callId,
-                        roomId,
-                        video
-                    });
+            getIceServers: createTurnIceServerProvider({
+                workerBaseUrl: IMAGE_WORKER_BASE_URL,
+                getCurrentUser: () => auth.currentUser
+            }),
+            notifyIncomingCall: createCallPushNotifier({
+                getCurrentUser: () => auth.currentUser,
+                dispatchNotifications,
+                onResult: result => {
                     if (result?.pushErrors?.length) {
-                        showRsvpToast(`Anruf läuft, aber Push konnte nicht zugestellt werden: ${result.pushErrors[0].message}`, 'warning');
-                    } else if (result?.pushEnabledRecipients && !result?.pushTargets) {
+                        showRsvpToast(`Anruf läuft, aber der Push konnte nicht zugestellt werden: ${result.pushErrors[0].message}`, 'info');
+                    } else if (result?.pushEnabledRecipients && result.pushTargets === 0) {
                         showRsvpToast('Anruf läuft; beim Empfänger ist kein Push-Gerät registriert.', 'info');
                     } else if (result && !result.pushEnabledRecipients) {
                         showRsvpToast('Anruf läuft; Push-Anrufe sind beim Empfänger ausgeschaltet.', 'info');
                     }
-                } catch (error) {
-                    console.error('Push für eingehenden Anruf fehlgeschlagen:', error);
-                    showRsvpToast(`Anruf läuft, aber Push ist fehlgeschlagen: ${error.message}`, 'warning');
-                }
-            },
+                },
+                onError: error => showRsvpToast(`Anruf läuft, Push-Benachrichtigung fehlgeschlagen: ${error.message}`, 'info')
+            }),
             onIncomingCalls: incomingCalls => {
+                const activeCallIds = new Set(incomingCalls.map(incomingCall => incomingCall.id));
+                for (const previousCall of applicationIncomingCalls) {
+                    if (!activeCallIds.has(previousCall.id)) dismissAndroidCallNotification(previousCall.id);
+                }
                 applicationIncomingCalls = incomingCalls;
                 renderApplicationCallOverlay();
             },
@@ -295,6 +309,18 @@ document.getElementById('portal-call-camera-btn')?.addEventListener('click', () 
         applicationCallService?.toggleCamera();
     } catch (error) {
         showRsvpToast(error.message || 'Kamera konnte nicht umgeschaltet werden.', 'warning');
+    }
+});
+
+document.getElementById('portal-call-switch-camera-btn')?.addEventListener('click', async () => {
+    const button = document.getElementById('portal-call-switch-camera-btn');
+    if (button) button.disabled = true;
+    try {
+        await applicationCallService?.switchCamera();
+    } catch (error) {
+        showRsvpToast(error.message || 'Kamera konnte nicht gewechselt werden.', 'warning');
+    } finally {
+        if (button) button.disabled = false;
     }
 });
 
@@ -594,8 +620,9 @@ let leafletModulePromise = null;
 let flatpickrModulePromise = null;
 const initialNotificationParams = new URLSearchParams(globalThis.location?.search || '');
 const supportedInitialTabs = new Set(['home', 'invite', 'blog', 'gallery', 'leaderboard', 'members', 'chat', 'profile', 'event-requests', 'help']);
-const initialNotificationTab = initialNotificationParams.get('tab');
-const initialNotificationRoomId = initialNotificationParams.get('roomId') || '';
+const initialPortalNavigation = getInitialPortalNavigation(globalThis.location?.search || '', null, supportedInitialTabs);
+const initialNotificationTab = initialPortalNavigation.tab;
+const initialNotificationRoomId = initialPortalNavigation.roomId;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let calendarEventsCache = {};
@@ -674,6 +701,8 @@ let nativePushRegistrationPromise = null;
 let nativePushRegistrationUid = null;
 let nativeFcmToken = '';
 let activeWebFcmToken = '';
+const webPushTokenSyncGuard = createPushTokenSyncGuard();
+const nativePushTokenSyncGuard = createPushTokenSyncGuard();
 const nativePushTokenWaiters = new Set();
 let nativePushSigningOutUid = null;
 
@@ -2573,7 +2602,9 @@ function initializeDesignPicker() {
         const type = preset
             ? (preset.layout ? 'layout' : 'color')
             : option.parentElement?.label === 'Plattformdesigns' ? 'platform' : 'base';
-        const family = preset?.category || (type === 'platform' ? 'Plattformstile' : 'HüttenPortal');
+        const family = preset
+            ? getCuratedDesignCategory(preset)
+            : type === 'platform' ? 'Plattformstile' : 'HüttenPortal';
         const groupKey = `${type}:${family}`;
         counts[type] += 1;
 
@@ -2606,7 +2637,7 @@ function initializeDesignPicker() {
         choice.type = 'button';
         choice.className = 'design-picker-choice';
         choice.dataset.designChoice = option.value;
-        choice.dataset.searchText = `${option.textContent} ${family} ${typeLabels[type]}`.toLocaleLowerCase('de');
+        choice.dataset.searchText = `${option.textContent} ${family} ${preset?.category || ''} ${typeLabels[type]}`.toLocaleLowerCase('de');
         choice.setAttribute('aria-pressed', String(option.value === designSelect.value));
         const palette = document.createElement('span');
         palette.className = 'design-picker-choice-palette';
@@ -2955,17 +2986,18 @@ function populateExtraDesignOptions() {
     if (!designSelect || designSelect.querySelector('[data-extra-design-options]')) return;
     const groups = new Map();
     CURATED_EXTRA_DESIGNS.forEach(design => {
-        if (!groups.has(design.category)) {
+        const category = getCuratedDesignCategory(design);
+        if (!groups.has(category)) {
             const group = document.createElement('optgroup');
-            group.label = design.category;
+            group.label = category;
             group.dataset.extraDesignOptions = 'true';
-            groups.set(design.category, group);
+            groups.set(category, group);
             designSelect.appendChild(group);
         }
         const option = document.createElement('option');
         option.value = design.id;
         option.textContent = design.name;
-        groups.get(design.category).appendChild(option);
+        groups.get(category).appendChild(option);
     });
 }
 
@@ -4411,10 +4443,15 @@ function initializeAppHistoryNavigation() {
         appBackNavigationInitialized = true;
     }
     const savedState = history.state;
-    currentAppTab = savedState?.huettenPortal && APP_HISTORY_TABS.includes(savedState.tab)
-        ? savedState.tab
-        : 'home';
+    const initialNavigation = getInitialPortalNavigation(location.search, savedState, supportedInitialTabs);
+    currentAppTab = initialNavigation.tab;
     history.replaceState({ ...(history.state || {}), huettenPortal: true, tab: currentAppTab, overlay: null }, '', location.href);
+    if (initialNotificationParams.has('tab') || initialNotificationParams.has('roomId')) {
+        const cleanUrl = new URL(location.href);
+        cleanUrl.searchParams.delete('tab');
+        cleanUrl.searchParams.delete('roomId');
+        history.replaceState(history.state, '', cleanUrl);
+    }
 }
 
 function selectAppMenuTab(tabName, markCurrentChatAsRead = true, historyMode = 'push') {
@@ -4593,9 +4630,9 @@ function getChatFeatureDependencies(context = {}) {
         getCurrentAppTab: () => currentAppTab,
         homeUnreadCounts,
         openMemberProfile: openMemberProfileFromChat,
-        initialRoomId: typeof context.initialRoomId === 'string' && !/[\/\u0000-\u001f]/.test(context.initialRoomId)
+        initialRoomId: isValidChatRoomId(context.initialRoomId)
             ? context.initialRoomId
-            : initialNotificationRoomId && !/[\/\u0000-\u001f]/.test(initialNotificationRoomId)
+            : isValidChatRoomId(initialNotificationRoomId)
                 ? initialNotificationRoomId
             : '',
         workerBaseUrl: IMAGE_WORKER_BASE_URL,
@@ -5655,7 +5692,7 @@ async function exchangeNativeGithubIdToken(idToken) {
 
 async function signInWithProvider(provider, providerName, providerId) {
     if (authMessage) authMessage.innerText = '';
-    if (providerId === 'github.com' && Capacitor.getPlatform() === 'android') {
+    if (providerId === 'github.com') {
         setAuthStatusText('GitHub-Anmeldung wird geöffnet …');
     }
     let nativeGithubCredential = null;
@@ -5696,6 +5733,7 @@ async function signInWithProvider(provider, providerName, providerId) {
                 }
             });
         }
+        if (result?.redirected) return;
         if (result.nativeIsNewUser || getAdditionalUserInfo(result)?.isNewUser) setPushOptInChoice(result.user.uid, 'pending');
         await ensureUserDocument(result.user);
         void showPushOptInPromptIfNeeded(result.user.uid);
@@ -5725,7 +5763,7 @@ async function signInWithProvider(provider, providerName, providerId) {
             );
             return;
         }
-        if (Capacitor.getPlatform() !== 'android' && (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user')) {
+        if (Capacitor.getPlatform() !== 'android' && error.code === 'auth/popup-blocked') {
             setAuthStatusText('Anmeldefenster wurde blockiert oder geschlossen. Bitte Popups und Werbeblocker (z. B. AdGuard) für diese Seite erlauben.');
             try {
                 await signInWithRedirect(auth, provider);
@@ -6018,6 +6056,10 @@ onAuthStateChanged(auth, async (user) => {
     try {
         if (user) {
             if (emailRegistrationInProgress || auth.currentUser?.uid !== user.uid) return;
+            if (observedAuthenticatedUid && observedAuthenticatedUid !== user.uid) {
+                webPushTokenSyncGuard.reset(observedAuthenticatedUid);
+                nativePushTokenSyncGuard.reset(observedAuthenticatedUid);
+            }
             if (applicationCallUid && applicationCallUid !== user.uid) {
                 await applicationCallService?.destroy();
                 applicationCallUid = '';
@@ -6080,6 +6122,7 @@ onAuthStateChanged(auth, async (user) => {
                 try {
                     const pendingCallAction = await PortalCallActions.consumePendingCallAction();
                     if (pendingCallAction?.type === 'calls') {
+                        dismissAndroidCallNotification(pendingCallAction.callId);
                         const safeUrl = getSafeNotificationUrl(pendingCallAction.url || '/', window.location.href);
                         if (safeUrl) {
                             const callUrl = new URL(safeUrl);
@@ -6131,6 +6174,10 @@ onAuthStateChanged(auth, async (user) => {
             portalPresence.stop();
             clearState();
             if (observedAuthenticatedUid) await clearOfflineUserCache(observedAuthenticatedUid);
+            if (observedAuthenticatedUid) {
+                webPushTokenSyncGuard.reset(observedAuthenticatedUid);
+                nativePushTokenSyncGuard.reset(observedAuthenticatedUid);
+            }
             observedAuthenticatedUid = null;
             currentUserProfileUid = null;
             nativePushRegistrationUid = null;
@@ -6881,6 +6928,7 @@ async function enableWebPushNotifications() {
             throw new Error('Die aktuelle Installation konnte nicht zuverlässig registriert werden.');
         }
         activeWebFcmToken = fcmToken;
+        webPushTokenSyncGuard.markAttempted(auth.currentUser.uid);
         await initForegroundPushListener();
 
         const masterCheckbox = document.getElementById('notify-push-enabled');
@@ -7056,8 +7104,9 @@ async function emailSettingsApi(action, enabled) {
 async function loadPushConfig() {
     if (!auth.currentUser) return false;
     if (Capacitor.isNativePlatform()) {
-        if (currentUserData?.pushPreferences?.pushEnabled) {
-            await enableNativePushNotifications({ requestPermission: false });
+        const userId = auth.currentUser.uid;
+        if (currentUserData?.pushPreferences?.pushEnabled && nativePushRegistrationUid !== userId) {
+            await nativePushTokenSyncGuard.run(userId, () => enableNativePushNotifications({ requestPermission: false }));
         }
         return true;
     }
@@ -7068,17 +7117,27 @@ async function loadPushConfig() {
         if (input && currentUserData?.role === 'admin' && !input.value) {
             input.value = loadedPushVapidKey;
         }
-        if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted' && getEffectiveVapidKey()) {
-            const registration = await registerPushServiceWorker();
-            if (await isMessagingSupported()) {
-                const fcmToken = await getToken(getPortalMessaging(), {
-                    vapidKey: getEffectiveVapidKey(),
-                    serviceWorkerRegistration: registration
-                });
-                if (fcmToken && auth.currentUser) {
+        const userId = auth.currentUser?.uid;
+        if (userId && currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window &&
+            Notification.permission === 'granted' && getEffectiveVapidKey()) {
+            const device = getCurrentPushDevice();
+            if (getCurrentPushDeviceStatus(device).active && device?.token) {
+                activeWebFcmToken = device.token;
+                webPushTokenSyncGuard.markAttempted(userId);
+            } else {
+                await webPushTokenSyncGuard.run(userId, async () => {
+                    const registration = await registerPushServiceWorker();
+                    if (!(await isMessagingSupported())) return false;
+                    const fcmToken = await getToken(getPortalMessaging(), {
+                        vapidKey: getEffectiveVapidKey(),
+                        serviceWorkerRegistration: registration
+                    });
+                    if (!fcmToken || auth.currentUser?.uid !== userId) return false;
                     activeWebFcmToken = fcmToken;
                     await savePushDeviceRegistration({ token: fcmToken, permissionState: 'granted' });
-                }
+                    await initForegroundPushListener();
+                    return true;
+                });
             }
         }
         return true;
@@ -7416,7 +7475,13 @@ function initApp() {
     if (currentUserData?.pushPreferences?.pushEnabled && 'Notification' in window && Notification.permission === 'granted') {
         registerPushServiceWorker().then(() => initForegroundPushListener());
     }
-    void openTab(currentAppTab, { markCurrentChatAsRead: false, historyMode: 'restore' });
+    void openTab(currentAppTab, {
+        markCurrentChatAsRead: false,
+        historyMode: 'restore',
+        initialRoomId: currentAppTab === 'chat'
+            ? initialNotificationRoomId || getRestoredChatRoomId(history.state)
+            : ''
+    });
     warmOfflinePortalData();
     startHomeUnreadRefresh();
 }

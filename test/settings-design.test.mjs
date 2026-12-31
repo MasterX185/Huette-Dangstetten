@@ -13,7 +13,8 @@ test('offers the curated platform designs in the main appearance picker', () => 
     for (const [id, label] of [
         ['material3', 'Material 3 Expressive'],
         ['oneui', 'One UI'],
-        ['ios', 'iOS']
+        ['ios', 'iOS'],
+        ['nothingos', 'Nothing OS']
     ]) {
         assert.ok(platformOptions.includes(`<option value="${id}">${label}</option>`), `${label} must be selectable as a platform design`);
     }
@@ -61,14 +62,14 @@ test('keeps design families collapsed until selected, filtered, or searched', ()
 });
 
 test('provides light and dark styling for each platform design', () => {
-    for (const id of ['material3', 'oneui', 'ios']) {
+    for (const id of ['material3', 'oneui', 'ios', 'nothingos']) {
         assert.ok(styles.includes(`:root[data-design="${id}"] {`), `${id} must have a light palette`);
         assert.ok(styles.includes(`:root[data-design="${id}"][data-theme="dark"] {`), `${id} must have a dark palette`);
     }
 });
 
 test('keeps retired Glass and experimental platform looks out of the design picker', () => {
-    for (const id of ['glass', 'liquidglass', 'nothingos', 'pixel', 'cyberpunk']) {
+    for (const id of ['glass', 'liquidglass', 'pixel', 'cyberpunk']) {
         assert.equal(AVAILABLE_DESIGNS.includes(id), false, `${id} must not be selectable`);
         assert.doesNotMatch(html, new RegExp(`<option value="${id}">`));
     }

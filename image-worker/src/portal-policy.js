@@ -117,6 +117,14 @@ function validString(value, minLength = 0, maxLength = 10000) {
     return typeof value === "string" && value.length >= minLength && value.length <= maxLength;
 }
 
+function decodeChatRoomPathSegment(value) {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return null;
+    }
+}
+
 function validSocialLinks(links) {
     if (!isObject(links) || Object.keys(links).some(key => !Object.hasOwn(SOCIAL_LINK_HOSTS, key))) return false;
     return Object.entries(links).every(([platform, value]) => {
@@ -576,7 +584,7 @@ async function invitationReader(store, invitationId, user, admins, documents) {
     return Boolean(invitation && recipientOfInvitation(invitation.data, user));
 }
 
-async function canAccessChatRoom(store, roomId, user, admins, documents) {
+async function canAccessChatRoom(store, roomId, user, admins = new Map(), documents = new Map()) {
     if (roomId === "global") return true;
     if (roomId.startsWith("tag_")) {
         if (await adminStatus(store, user, admins)) return true;
@@ -591,7 +599,7 @@ async function canAccessChatRoom(store, roomId, user, admins, documents) {
 }
 
 export async function canUserAccessChatRoom(store, roomId, user) {
-    if (typeof roomId !== "string" || roomId.length > 512 || /[\u0000-\u001f/]/.test(roomId) || !user?.uid) return false;
+    if (typeof roomId !== "string" || roomId.length > 512 || /[\u0000-\u001f]/.test(roomId) || !user?.uid) return false;
     return canAccessChatRoom(store, roomId, user, new Map(), new Map());
 }
 
@@ -663,7 +671,8 @@ export async function canReadPortalDocument(store, path, document, user, admins 
         return Array.isArray(task?.data?.assignedUserIds) && task.data.assignedUserIds.includes(user.uid);
     }
     if (root === "chats" && parts.length >= 4) {
-        if (!await canAccessChatRoom(store, parts[1], user, admins, documents)) return false;
+        const roomId = decodeChatRoomPathSegment(parts[1]);
+        if (roomId === null || !await canAccessChatRoom(store, roomId, user, admins, documents)) return false;
         const subcollection = parts[2];
         if (subcollection === "messages" && parts.length === 4) return true;
         if (subcollection === "messages" && parts.length === 6 && ["readBy", "reactions"].includes(parts[4])) return true;
@@ -877,7 +886,9 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         return canRespond && validInvitationResponse(data, parts[3]) || deny();
     }
     if (root === "chats" && parts.length >= 4) {
-        const roomId = parts[1];
+        const storedRoomId = parts[1];
+        const roomId = decodeChatRoomPathSegment(storedRoomId);
+        if (roomId === null) return deny();
         if (parts[2] === "messages" && parts.length === 4) {
             if (isDelete) return admin || deny();
             return isCreate && await canAccessChatRoom(store, roomId, user, admins) && validChatMessageMedia(data) || deny();
@@ -904,7 +915,7 @@ export async function authorizePortalWrite(store, user, write, before, writes = 
         }
         if (parts[2] === "polls" && parts.length === 6 && parts[4] === "pollVotes") {
             if (isDelete) return admin || (parts[5] === user.uid && await canAccessChatRoom(store, roomId, user, admins)) || deny();
-            const poll = await store.get(`chats/${roomId}/polls/${parts[3]}`);
+            const poll = await store.get(`chats/${storedRoomId}/polls/${parts[3]}`);
             return parts[5] === user.uid && await canAccessChatRoom(store, roomId, user, admins) &&
                 validPollVote(data, roomId, parts[5], poll?.data) || deny();
         }

@@ -129,6 +129,24 @@ test("admin chat history queries use bounded descending keyset pagination", asyn
     assert.equal(calls.length, 1);
 });
 
+test("chat history queries keep a slash in a room ID inside one Neon path segment", async () => {
+    const calls = [];
+    const store = createPortalStore({ DATABASE_URL: "postgres://example" }, () => ({
+        query: async (statement, parameters) => {
+            calls.push({ statement, parameters });
+            return [];
+        }
+    }));
+
+    await store.query("chats/tag_Helfer%2FSchicht 1/messages", {
+        orderBy: [{ field: "createdAt", direction: "desc" }],
+        limit: 50
+    });
+
+    const messageQuery = calls.find(call => call.statement.includes("ORDER BY COALESCE(data->>'createdAt'"));
+    assert.deepEqual(messageQuery.parameters, ["chats/tag_Helfer%2FSchicht 1/messages", null, "", 50]);
+});
+
 test("chat room queries use SQL-side keyset pagination and can return unchanged collection revisions", async () => {
     const calls = [];
     const row = {

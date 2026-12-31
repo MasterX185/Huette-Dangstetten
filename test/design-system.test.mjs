@@ -21,20 +21,20 @@ function createRoot() {
     };
 }
 
-test("exposes a curated set of 18 base and 20 additional designs", () => {
-    assert.equal(BASE_DESIGNS.length, 18);
+test("exposes a curated set of 19 base and 20 additional designs", () => {
+    assert.equal(BASE_DESIGNS.length, 19);
     assert.equal(EXTRA_DESIGNS.length, 200);
     assert.equal(CURATED_EXTRA_DESIGNS.length, 20);
-    assert.equal(AVAILABLE_DESIGNS.length, 38);
-    assert.equal(new Set(AVAILABLE_DESIGNS).size, 38);
+    assert.equal(AVAILABLE_DESIGNS.length, 39);
+    assert.equal(new Set(AVAILABLE_DESIGNS).size, 39);
     for (const design of ["pixel", "terminal", "brutalist", "cyberpunk", "liquidglass"]) {
         assert.equal(AVAILABLE_DESIGNS.includes(design), false);
     }
 });
 
-test("applies the Material 3, One UI, and iOS platform designs", () => {
+test("applies the Material 3, One UI, iOS, and Nothing OS platform designs", () => {
     const root = createRoot();
-    for (const design of ["material3", "oneui", "ios"]) {
+    for (const design of ["material3", "oneui", "ios", "nothingos"]) {
         assert.ok(AVAILABLE_DESIGNS.includes(design));
         assert.equal(applyDesign(root, design), design);
         assert.equal(root.dataset.design, design);

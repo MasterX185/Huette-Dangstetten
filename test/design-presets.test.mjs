@@ -6,6 +6,7 @@ import {
     EXTRA_DESIGNS,
     EXTRA_DESIGN_VARIABLES,
     EXTRA_LAYOUT_DESIGNS,
+    getCuratedDesignCategory,
     getDesignLayout,
     getDesignPalette
 } from '../design-presets.mjs';
@@ -24,6 +25,28 @@ test('curates twenty named palettes and layout variants for the chooser', () => 
     assert.equal(new Set(CURATED_EXTRA_DESIGNS.map(design => design.id)).size, 20);
     assert.equal(CURATED_EXTRA_DESIGNS.filter(design => design.layout).length, 10);
     assert.equal(CURATED_EXTRA_DESIGNS.filter(design => !design.layout).length, 10);
+});
+
+test('combines singleton design families while retaining families with multiple choices', () => {
+    const categoryCounts = new Map();
+    for (const design of CURATED_EXTRA_DESIGNS) {
+        const key = `${Boolean(design.layout)}:${design.category}`;
+        categoryCounts.set(key, (categoryCounts.get(key) || 0) + 1);
+    }
+    const singletons = CURATED_EXTRA_DESIGNS.filter(design =>
+        categoryCounts.get(`${Boolean(design.layout)}:${design.category}`) === 1
+    );
+    const repeatedFamily = CURATED_EXTRA_DESIGNS.find(design =>
+        categoryCounts.get(`${Boolean(design.layout)}:${design.category}`) > 1
+    );
+
+    assert.ok(singletons.length > 0);
+    assert.ok(singletons.some(design => design.layout));
+    assert.ok(singletons.some(design => !design.layout));
+    for (const design of singletons) {
+        assert.equal(getCuratedDesignCategory(design), design.layout ? 'Weitere Layouts' : 'Weitere Farbwelten');
+    }
+    assert.equal(getCuratedDesignCategory(repeatedFamily), repeatedFamily.category);
 });
 
 test('layout variants use deliberate, consistent geometry within each visual family', () => {
