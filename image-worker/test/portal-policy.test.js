@@ -543,6 +543,15 @@ test("allows chat reads only in global, joined direct-message, and assigned tag 
     assert.equal(await canReadPortalDocument(store, "chats/tag_admins/messages/message-1", document, member), false);
 });
 
+test("decodes escaped slash characters in authorized chat room path segments", async () => {
+    const path = "chats/tag_Helfer%2FSchicht 1/messages/message-1";
+    const store = createStore({ "users/member-1": { role: "user", tags: ["Helfer/Schicht 1"] } });
+    const write = { type: "set", path, data: { text: "Hallo" } };
+
+    assert.equal(await canReadPortalDocument(store, path, { data: {} }, member), true);
+    await authorizePortalWrite(store, member, write, null, [write]);
+});
+
 test("restricts support tickets and their messages to the owner and admins", async () => {
     const ticket = {
         ownerUid: "member-1",

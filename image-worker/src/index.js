@@ -27,6 +27,9 @@ import { applyPortalWrite } from "./portal-document-ops.js";
 import { authorizePortalWrite, canReadPortalDocument, canUserAccessChatRoom, isValidProfileAvatarConfig } from "./portal-policy.js";
 import { isValidAchievementRewardAsset } from "./achievement-art.js";
 import { createPortalStore, documentPathParts } from "./portal-store.js";
+import { publishChatRealtimeEvents } from "./chat-realtime-events.js";
+import { decodeChatRoomPathSegment } from "./chat-room-path.js";
+import { createExpressturnIceServers } from "./expressturn.js";
 import { createAdminMediaStore } from "./admin-media-store.js";
 import { createChatReportStore } from "./chat-report-store.js";
 import { createContentReportStore } from "./content-report-store.js";
@@ -3130,6 +3133,21 @@ function isMissingMediaLifecycleMigration(error) {
         /media_deletion_jobs|media_references|begin_portal_media_deletion|sync_portal_media_references/i.test(detail);
 }
 
+async function notifyChatRealtimeRecipients(store, writes, uid, env) {
+    try {
+        return await publishChatRealtimeEvents({
+            store,
+            writes,
+            env,
+            getAccessToken: getGoogleAccessToken,
+            canAccessRoom: canUserAccessChatRoom
+        });
+    } catch (error) {
+        console.error("Chat-RTDB-Aktualisierungssignal konnte nicht gesendet werden:", error.message);
+        return 0;
+    }
+}
+
 export async function handlePortalDatabase(request, env, authenticatedUser, createStore = getPortalStore) {
     const rawBody = await request.text();
     if (new TextEncoder().encode(rawBody).byteLength > 1_500_000) {
@@ -3210,10 +3228,11 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
             const chatMessageMatch = typeof body.collectionPath === "string"
                 ? body.collectionPath.match(/^chats\/([^/]+)\/messages$/)
                 : null;
-            const conditionalChatQuery = Boolean(chatMessageMatch) && Array.isArray(filters) && filters.length === 0 &&
+            const chatRoomId = chatMessageMatch ? decodeChatRoomPathSegment(chatMessageMatch[1]) : null;
+            const conditionalChatQuery = Boolean(chatMessageMatch) && chatRoomId !== null && Array.isArray(filters) && filters.length === 0 &&
                 Array.isArray(orderBy) && orderBy.length === 1 && orderBy[0]?.field === "createdAt" &&
                 orderBy[0]?.direction === "desc" && Number.isInteger(body.limit) && body.limit > 0 && body.limit <= 101;
-            if (conditionalChatQuery && !(await canUserAccessChatRoom(store, chatMessageMatch[1], user))) {
+            if (conditionalChatQuery && !(await canUserAccessChatRoom(store, chatRoomId, user))) {
                 return json({ error: "Keine Berechtigung für diesen Chat." }, 403, request, env);
             }
             const conditionalBlogQuery = body.collectionPath === "blogs" && Array.isArray(filters) && filters.length === 0 &&
@@ -3262,6 +3281,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
                 if (existingHash) {
                     if (existingHash !== requestHash) return json({ error: "Request-ID wurde bereits für eine andere Änderung verwendet." }, 409, request, env);
                     const retriedWrites = isWrite ? [body.write] : body.writes;
+                    await notifyChatRealtimeRecipients(store, retriedWrites, uid, env);
                     return json({
                         committed: true,
                         operationId: requestId,
@@ -3355,6 +3375,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
         if (committed !== true && !["committed", "duplicate"].includes(committed)) {
             throw new Error("Datenbank konnte den Schreibstatus nicht bestätigen.");
         }
+        await notifyChatRealtimeRecipients(store, normalizedWrites, uid, env);
         return json({
             committed: true,
             operationId: requestId || null,
@@ -4232,6 +4253,8 @@ export default {
                             ? request.method === "GET"
                             : chatGifsRoute
                                 ? request.method === "GET"
+                                : url.pathname === "/turn-credentials"
+                                    ? request.method === "GET"
                                 : url.pathname === "/auth/native-session"
                                     ? request.method === "POST"
                                     : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
@@ -4359,6 +4382,19 @@ export default {
                 error: "Dieses Konto ist nicht für das HüttenPortal freigeschaltet.",
                 code: "PORTAL_MEMBERSHIP_REQUIRED"
             }, 403, request, env, { "Cache-Control": "no-store" });
+        }
+
+        if (url.pathname === "/turn-credentials") {
+            try {
+                const result = await createExpressturnIceServers({
+                    secret: env.EXPRESSTURN_SECRET,
+                    username: env.EXPRESSTURN_USERNAME,
+                    password: env.EXPRESSTURN_PASSWORD
+                });
+                return json(result, 200, request, env, { "Cache-Control": "no-store" });
+            } catch (error) {
+                return json({ error: error.message || "TURN-Zugangsdaten konnten nicht erstellt werden." }, error.statusCode || 503, request, env, { "Cache-Control": "no-store" });
+            }
         }
 
         if (socialFaviconRoute) {

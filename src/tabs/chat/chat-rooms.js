@@ -3,14 +3,19 @@ export function getDMId(email1, email2) {
 }
 
 export function isValidChatChannelName(name) {
-    return typeof name === 'string' && name.trim().length > 0 && name.length <= 120 && !/[\u0000-\u001f/]/.test(name);
+    return typeof name === 'string' && name.trim().length > 0 && name.length <= 120 && !/[\u0000-\u001f]/.test(name);
 }
 
 export function isValidChatRoomId(roomId) {
-    if (typeof roomId !== 'string' || roomId.length > 512 || /[\u0000-\u001f/]/.test(roomId)) return false;
+    if (typeof roomId !== 'string' || roomId.length > 512 || /[\u0000-\u001f]/.test(roomId)) return false;
     if (roomId === 'global') return true;
     if (roomId.startsWith('tag_')) return isValidChatChannelName(roomId.slice(4));
-    return roomId.startsWith('dm_') && roomId.length >= 6 && roomId.length <= 503;
+    return roomId.startsWith('dm_') && roomId.length >= 6 && roomId.length <= 503 && !roomId.includes('/');
+}
+
+export function getChatRoomPathSegment(roomId) {
+    if (!isValidChatRoomId(roomId)) throw new TypeError('Ungültige Chatraum-ID.');
+    return roomId.replaceAll('%', '%25').replaceAll('/', '%2F');
 }
 
 export function getInitialChatRoom(rooms, requestedRoomId) {

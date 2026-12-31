@@ -1,4 +1,4 @@
-import { isValidChatRoomId } from '../chat-rooms.js';
+import { getChatRoomPathSegment, isValidChatRoomId } from '../chat-rooms.js';
 
 export function createChatRepository({ db, firestore }) {
     const {
@@ -20,7 +20,7 @@ export function createChatRepository({ db, firestore }) {
 
     function assertRoomId(roomId) {
         if (!isValidChatRoomId(roomId)) {
-            throw new TypeError('Ungültiger Chatraum-Pfad. Kanalnamen dürfen keine Schrägstriche enthalten und höchstens 120 Zeichen lang sein.');
+            throw new TypeError('Ungültiger Chatraum-Pfad. Kanalnamen müssen 1 bis 120 Zeichen lang sein.');
         }
     }
 
@@ -30,43 +30,38 @@ export function createChatRepository({ db, firestore }) {
         }
     }
 
-    const chatCollection = (roomId, name) => {
+    const roomPath = roomId => {
         assertRoomId(roomId);
-        return collection(db, `chats/${roomId}/${name}`);
+        return `chats/${getChatRoomPathSegment(roomId)}`;
     };
+    const chatCollection = (roomId, name) => collection(db, `${roomPath(roomId)}/${name}`);
     const messages = roomId => chatCollection(roomId, 'messages');
     const message = (roomId, messageId) => {
-        assertRoomId(roomId);
         assertDocumentId(messageId);
-        return doc(db, `chats/${roomId}/messages`, messageId);
+        return doc(db, `${roomPath(roomId)}/messages`, messageId);
     };
     const readReceipts = roomId => chatCollection(roomId, 'readReceipts');
     const messageReadBy = (roomId, messageId) => {
-        assertRoomId(roomId);
         assertDocumentId(messageId);
-        return collection(db, `chats/${roomId}/messages/${messageId}/readBy`);
+        return collection(db, `${roomPath(roomId)}/messages/${messageId}/readBy`);
     };
     const reactions = (roomId, messageId) => {
-        assertRoomId(roomId);
         assertDocumentId(messageId);
-        return collection(db, `chats/${roomId}/messages/${messageId}/reactions`);
+        return collection(db, `${roomPath(roomId)}/messages/${messageId}/reactions`);
     };
     const polls = roomId => chatCollection(roomId, 'polls');
     const poll = (roomId, pollId) => {
-        assertRoomId(roomId);
         assertDocumentId(pollId);
-        return doc(db, `chats/${roomId}/polls`, pollId);
+        return doc(db, `${roomPath(roomId)}/polls`, pollId);
     };
     const pollVotes = (roomId, pollId) => {
-        assertRoomId(roomId);
         assertDocumentId(pollId);
-        return collection(db, `chats/${roomId}/polls/${pollId}/pollVotes`);
+        return collection(db, `${roomPath(roomId)}/polls/${pollId}/pollVotes`);
     };
     const pollVote = (roomId, pollId, uid) => {
-        assertRoomId(roomId);
         assertDocumentId(pollId);
         assertDocumentId(uid);
-        return doc(db, `chats/${roomId}/polls/${pollId}/pollVotes`, uid);
+        return doc(db, `${roomPath(roomId)}/polls/${pollId}/pollVotes`, uid);
     };
 
     return {
@@ -110,27 +105,23 @@ export function createChatRepository({ db, firestore }) {
             return onSnapshot(pollVotes(roomId, pollId), onNext, onError);
         },
         async setReadReceipt(roomId, uid, data) {
-            assertRoomId(roomId);
             assertDocumentId(uid);
-            return setDoc(doc(db, `chats/${roomId}/readReceipts`, uid), data, { merge: true });
+            return setDoc(doc(db, `${roomPath(roomId)}/readReceipts`, uid), data, { merge: true });
         },
         async setMessageReadBy(roomId, messageId, uid, data) {
-            assertRoomId(roomId);
             assertDocumentId(messageId);
             assertDocumentId(uid);
-            return setDoc(doc(db, `chats/${roomId}/messages/${messageId}/readBy`, uid), data, { merge: true });
+            return setDoc(doc(db, `${roomPath(roomId)}/messages/${messageId}/readBy`, uid), data, { merge: true });
         },
         async setReaction(roomId, messageId, uid, data) {
-            assertRoomId(roomId);
             assertDocumentId(messageId);
             assertDocumentId(uid);
-            return setDoc(doc(db, `chats/${roomId}/messages/${messageId}/reactions`, uid), data);
+            return setDoc(doc(db, `${roomPath(roomId)}/messages/${messageId}/reactions`, uid), data);
         },
         async deleteReaction(roomId, messageId, uid) {
-            assertRoomId(roomId);
             assertDocumentId(messageId);
             assertDocumentId(uid);
-            return deleteDoc(doc(db, `chats/${roomId}/messages/${messageId}/reactions`, uid));
+            return deleteDoc(doc(db, `${roomPath(roomId)}/messages/${messageId}/reactions`, uid));
         },
         createPoll(roomId, data) {
             return addDoc(polls(roomId), data);
