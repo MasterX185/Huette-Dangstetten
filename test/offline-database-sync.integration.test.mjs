@@ -143,6 +143,7 @@ test('foreground replay syncs a mutation even while its native background reques
     const originalFetch = globalThis.fetch;
     const originalSetTimeout = globalThis.setTimeout;
     const restoreNetwork = setNetworkState(false);
+    let restoreOnlineNetwork = null;
 
     try {
         globalThis.setTimeout = (callback, delay, ...args) => delay >= 1000 ? 1 : originalSetTimeout(callback, delay, ...args);
@@ -163,6 +164,7 @@ test('foreground replay syncs a mutation even while its native background reques
         assert.ok(mutation);
 
         restoreNetwork();
+        restoreOnlineNetwork = setNetworkState(true);
         const synced = await syncPendingWrites(database, {
             getCompletedRequests: async () => [],
             getPendingRequestIds: async () => [mutation.requestId],
@@ -173,6 +175,7 @@ test('foreground replay syncs a mutation even while its native background reques
         assert.equal(store.documents.get(`users/${uid}`).data.name, 'Native fallback');
         assert.equal((await getPendingMutations(uid)).length, 0);
     } finally {
+        restoreOnlineNetwork?.();
         restoreNetwork();
         globalThis.fetch = originalFetch;
         globalThis.setTimeout = originalSetTimeout;

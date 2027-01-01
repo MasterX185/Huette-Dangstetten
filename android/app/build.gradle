@@ -16,6 +16,14 @@ def releaseSigningConfigured = releaseKeystore && System.getenv("ANDROID_KEYSTOR
     System.getenv("ANDROID_KEY_ALIAS") && System.getenv("ANDROID_KEY_PASSWORD")
 def requestedTasks = gradle.startParameter.taskNames.collect { it.toLowerCase() }
 def debugOnlyBuild = !requestedTasks.isEmpty() && requestedTasks.every { it.contains("debug") && !it.contains("release") }
+def servicesJSON = file('google-services.json')
+def firebasePackages = servicesJSON.isFile()
+    ? new groovy.json.JsonSlurper().parse(servicesJSON).client.collect {
+        it.client_info?.android_client_info?.package_name
+    }.findAll { it }
+    : []
+def hasDebugFirebaseApp = firebasePackages.contains("de.huette.dangstetten.portal.debug")
+def hasReleaseFirebaseApp = firebasePackages.contains("de.huette.dangstetten.portal")
 
 android {
     namespace = "de.huette.dangstetten.portal"
@@ -71,13 +79,14 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
-def servicesJSON = file('google-services.json')
-if (servicesJSON.isFile() && !debugOnlyBuild) {
+if (servicesJSON.isFile() && ((debugOnlyBuild && hasDebugFirebaseApp) || (!debugOnlyBuild && hasReleaseFirebaseApp))) {
     apply plugin: 'com.google.gms.google-services'
-} else if (servicesJSON.isFile()) {
+} else if (debugOnlyBuild && servicesJSON.isFile()) {
     logger.warn("Skipping Google Services for this debug-only build; native Firebase features require a separate Firebase app registration for de.huette.dangstetten.portal.debug.")
 } else if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
     throw new GradleException("android/app/google-services.json fehlt; ein Release ohne Android-Firebase-Konfiguration kann keine nativen Push-Nachrichten empfangen.")
+} else if (servicesJSON.isFile()) {
+    logger.warn("google-services.json enthält keine Firebase-Appregistrierung für die angeforderte Android-Variante.")
 } else {
     logger.warn("google-services.json fehlt; Native Firebase-Push-Registrierung funktioniert in diesem lokalen Build nicht.")
 }

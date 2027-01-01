@@ -67,6 +67,7 @@ const portalPresence = createPortalPresenceService({
 });
 
 const NEWSLETTER_WORKER_URL = 'https://huettenportal-image-worker.j-s-schulze.workers.dev/newsletter';
+const MEMBER_EMAIL_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/member-email`;
 const ACHIEVEMENT_ART_WORKER_URL = `${IMAGE_WORKER_BASE_URL}/ai/achievement-art`;
 let currentUser;
 let observedAuthenticatedUid = null;
@@ -75,6 +76,7 @@ let isAdmin = false;
 let currentAnnouncement = null;
 let users = [];
 let newsletterAudienceInitialized = false;
+let pendingMemberEmailRequest = null;
 let guestAccounts = [];
 let editingCashGuestId = '';
 let invitations = [];
@@ -629,6 +631,7 @@ function subscribeAdminUsers() {
         users.sort((first, second) => userDisplayName(first).localeCompare(userDisplayName(second), 'de'));
         renderUserChoices();
         renderNewsletterAudience();
+        renderMemberEmailRecipients();
         renderCashGuests();
         renderTaskAssignees();
         renderTasks();
@@ -924,6 +927,26 @@ function renderNewsletterAudience() {
     updateNewsletterAudienceStatus();
 }
 
+function renderMemberEmailRecipients() {
+    const recipientSelect = byId('member-email-recipient');
+    const searchInput = byId('member-email-search');
+    const sendButton = byId('send-member-email-button');
+    if (!recipientSelect || !searchInput || !sendButton) return;
+
+    const selectedUid = recipientSelect.value;
+    const searchTerm = searchInput.value.trim().toLocaleLowerCase('de');
+    const eligibleUsers = users.filter(user => {
+        const email = String(user.email || '').trim();
+        if (!/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(email)) return false;
+        return `${userDisplayName(user)} ${email}`.toLocaleLowerCase('de').includes(searchTerm);
+    });
+    recipientSelect.innerHTML = '<option value="">Mitglied auswählen</option>' + eligibleUsers.map(user => `
+        <option value="${escapeHtml(user.id)}">${escapeHtml(userDisplayName(user))} — ${escapeHtml(String(user.email).trim())}</option>
+    `).join('');
+    if (eligibleUsers.some(user => user.id === selectedUid)) recipientSelect.value = selectedUid;
+    sendButton.disabled = !isAdmin || !recipientSelect.value;
+}
+
 function getSelectedNewsletterUserIds() {
     return Array.from(document.querySelectorAll('[data-newsletter-recipient]:checked'))
         .map(input => input.value);
@@ -988,6 +1011,62 @@ async function sendNewsletter(event) {
         setStatus('newsletter-status', `Newsletter konnte nicht versendet werden: ${error.message}`, 'error');
     } finally {
         updateNewsletterAudienceStatus();
+    }
+}
+
+async function sendMemberEmail(event) {
+    event.preventDefault();
+    if (!isAdmin) return;
+
+    const recipientUid = byId('member-email-recipient').value;
+    const recipient = users.find(user => user.id === recipientUid);
+    const title = byId('member-email-title-input').value.trim();
+    const body = byId('member-email-body-input').value.trim();
+    const email = String(recipient?.email || '').trim();
+    if (!recipient || !/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(email)) {
+        setStatus('member-email-status', 'Wähle ein Mitglied mit gültiger E-Mail-Adresse aus.', 'error');
+        return;
+    }
+    if (!title || title.length > 120 || !body || body.length > 4500) {
+        setStatus('member-email-status', 'Gib einen Betreff und eine Nachricht mit maximal 4500 Zeichen ein.', 'error');
+        return;
+    }
+    if (!window.confirm(`Direkt-E-Mail „${title}“ an ${userDisplayName(recipient)} (${email}) übergeben?`)) return;
+
+    const requestFingerprint = JSON.stringify({ recipientUid, title, body });
+    if (pendingMemberEmailRequest?.fingerprint !== requestFingerprint) {
+        pendingMemberEmailRequest = { fingerprint: requestFingerprint, requestId: crypto.randomUUID() };
+    }
+    const button = byId('send-member-email-button');
+    button.disabled = true;
+    setStatus('member-email-status', 'Direkt-E-Mail wird sicher archiviert und an den Versand übergeben …', 'info');
+    try {
+        const response = await fetch(MEMBER_EMAIL_WORKER_URL, {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${await currentUser.getIdToken()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                recipientUid,
+                title,
+                body,
+                requestId: pendingMemberEmailRequest.requestId
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.success !== true || result.recipientCount !== 1) {
+            throw new Error(result.error || 'Die Direkt-E-Mail konnte nicht zur Zustellung übergeben werden.');
+        }
+        pendingMemberEmailRequest = null;
+        byId('member-email-form').reset();
+        renderMemberEmailRecipients();
+        setStatus('member-email-status', `Direkt-E-Mail wurde an ${userDisplayName(recipient)} zum Versand übergeben.`, 'success');
+    } catch (error) {
+        console.error('Direkt-E-Mail konnte nicht versendet werden:', error);
+        setStatus('member-email-status', `Direkt-E-Mail konnte nicht versendet werden: ${error.message}`, 'error');
+    } finally {
+        renderMemberEmailRecipients();
     }
 }
 
@@ -1149,6 +1228,9 @@ function setupEventHandlers() {
     byId('announcement-form').addEventListener('submit', saveAnnouncement);
     byId('delete-announcement-button').addEventListener('click', deleteAnnouncement);
     byId('newsletter-form').addEventListener('submit', sendNewsletter);
+    byId('member-email-form').addEventListener('submit', sendMemberEmail);
+    byId('member-email-search').addEventListener('input', renderMemberEmailRecipients);
+    byId('member-email-recipient').addEventListener('change', renderMemberEmailRecipients);
     byId('newsletter-audience-options').addEventListener('change', event => {
         if (!(event.target instanceof HTMLInputElement) || !event.target.matches('[data-newsletter-recipient]')) return;
         event.target.closest('label')?.classList.toggle('selected', event.target.checked);

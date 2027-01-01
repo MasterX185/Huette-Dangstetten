@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getAccessibleChatRooms, getDMId, isValidChatChannelName } from '../src/tabs/chat/chat-rooms.js';
+import { getAccessibleChatRooms, getDMId, isValidChatChannelName, isValidChatDocumentId } from '../src/tabs/chat/chat-rooms.js';
 import { createChatRepository } from '../src/tabs/chat/repositories/chat-repository.js';
 import { collection as neonCollection, doc as neonDoc, getFirestore as getNeonFirestore } from '../neon-firestore.mjs';
 import { createChatService } from '../src/tabs/chat/services/chat-service.js';
@@ -54,6 +54,13 @@ test('chat room names with slashes remain valid and overlong names are hidden', 
         { id: 'global', title: 'Hütten-Hauptchat' },
         { id: 'tag_Winter/2026', title: '# Winter/2026' }
     ]);
+});
+
+test('chat subcollection document IDs reject path separators and controls', () => {
+    assert.equal(isValidChatDocumentId('message-123'), true);
+    assert.equal(isValidChatDocumentId('legacy/message'), false);
+    assert.equal(isValidChatDocumentId('legacy\u0001message'), false);
+    assert.equal(isValidChatDocumentId(''), false);
 });
 
 test('chat profile links resolve only to known member identities', () => {
@@ -137,7 +144,7 @@ test('chat snapshots replace a pending row by its committed document and sync re
     assert.equal(markChatMessagesCommitted(unrelated, 'global', ['chats/other/messages/message-1']), unrelated);
 });
 
-test('chat service queues offline messages without dispatching push or email', async () => {
+test('chat service queues a push behind each offline message', async () => {
     const currentUser = { uid: 'sender', email: 'sender@example.test' };
     const users = [
         { id: 'sender', email: currentUser.email },
@@ -148,7 +155,7 @@ test('chat service queues offline messages without dispatching push or email', a
         addMessage: async (roomId, payload) => {
             assert.equal(roomId, 'global');
             assert.equal(payload.text, 'Saved offline');
-            return { pendingOffline: true, id: 'local-id' };
+            return { pendingOffline: true, id: 'local-id', requestId: 'message-request' };
         }
     };
     const service = createChatService({
@@ -163,7 +170,12 @@ test('chat service queues offline messages without dispatching push or email', a
     const result = await service.sendMessage('global', { text: 'Saved offline', createdAt: 'timestamp' });
     assert.equal(result.pendingOffline, true);
     assert.equal(result.reference.id, 'local-id');
-    assert.deepEqual(dispatches, []);
+    await result.notificationPromise;
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0][1], 'chat');
+    assert.deepEqual(dispatches[0][2], ['recipient']);
+    assert.deepEqual(dispatches[0][5], { roomId: 'global' });
+    assert.equal(dispatches[0][7].dependsOnRequestId, 'message-request');
 });
 
 test('online chat messages and polls use the existing chat notification contract', async () => {

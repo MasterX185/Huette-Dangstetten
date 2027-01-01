@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWebRtcCallService, WEBRTC_STUN_SERVERS } from '../src/tabs/chat/services/webrtc-call-service.mjs';
 
-function createRealtimeMock({ beforeSet } = {}) {
+function createRealtimeMock({ beforeSet, beforeUpdate } = {}) {
     const root = {};
     const listeners = new Set();
     let nextId = 0;
@@ -34,6 +34,7 @@ function createRealtimeMock({ beforeSet } = {}) {
                 notify(pathFor(reference));
             },
             update: async (reference, patch) => {
+                await beforeUpdate?.(reference, patch);
                 const path = pathFor(reference);
                 writePath(path, { ...(readPath(path) || {}), ...clone(patch) });
                 notify(path);
@@ -111,7 +112,7 @@ function createPeerConnectionFactory() {
     return { PeerConnectionCtor: FakePeerConnection, connections };
 }
 
-function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], mediaDevices = createMediaDevices(tracks, constraints), iceServers, getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, setTimer, clearTimer }) {
+function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], mediaDevices = createMediaDevices(tracks, constraints), iceServers, getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, statusWriteTimeoutMs, setTimer, clearTimer }) {
     return createWebRtcCallService({
         auth: { currentUser: { uid, email } },
         realtimeDb,
@@ -123,6 +124,7 @@ function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, t
         onIncomingCalls,
         onStateChange,
         notifyIncomingCall,
+        statusWriteTimeoutMs,
         setTimer,
         clearTimer
     });
@@ -165,6 +167,92 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
 
     await alice.destroy();
     await bob.destroy();
+});
+
+test('hangup ends locally and reports RTDB permission failures without retaining the call screen', async t => {
+    const database = createRealtimeMock({
+        beforeUpdate: async (reference, patch) => {
+            if (reference.path.startsWith('callInvites/') && ['cancelled', 'ended'].includes(patch.status)) {
+                throw Object.assign(new Error('PERMISSION_DENIED: Permission denied'), { code: 'PERMISSION_DENIED' });
+            }
+        }
+    });
+    const peers = createPeerConnectionFactory();
+    const states = [];
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], onStateChange: state => states.push(state)
+    });
+    t.after(async () => { await alice.destroy(); });
+
+    alice.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+
+    await alice.hangup();
+
+    assert.equal(alice.getState().phase, 'ended');
+    assert.equal(peers.connections[0].closed, true);
+    assert.match(states.at(-1).message, /lokal getrennt.*Firebase-RTDB.*Realtime Database.*Regeln/i);
+});
+
+test('hangup does not wait indefinitely for an RTDB status write', async t => {
+    const database = createRealtimeMock({
+        beforeUpdate: async (reference, patch) => {
+            if (reference.path.startsWith('callInvites/') && ['cancelled', 'ended'].includes(patch.status)) {
+                await new Promise(() => {});
+            }
+        }
+    });
+    const peers = createPeerConnectionFactory();
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], statusWriteTimeoutMs: 5
+    });
+    t.after(async () => { await alice.destroy(); });
+
+    alice.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+
+    await alice.hangup();
+
+    assert.equal(alice.getState().phase, 'ended');
+    assert.equal(peers.connections[0].closed, true);
+    assert.match(alice.getState().message, /nicht rechtzeitig geantwortet/i);
+});
+
+test('hangup closes the local call UI before a pending RTDB status write finishes', async t => {
+    const database = createRealtimeMock({
+        beforeUpdate: async (reference, patch) => {
+            if (reference.path.startsWith('callInvites/') && ['cancelled', 'ended'].includes(patch.status)) {
+                await new Promise(() => {});
+            }
+        }
+    });
+    const peers = createPeerConnectionFactory();
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], statusWriteTimeoutMs: 1000
+    });
+    t.after(async () => { await alice.destroy(); });
+
+    alice.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+
+    const hangingUp = alice.hangup();
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(alice.getState().phase, 'ended');
+    assert.equal(peers.connections[0].closed, true);
+    await hangingUp;
 });
 
 test('hanging up while the invite is being written cancels it before it can ring the callee', async t => {

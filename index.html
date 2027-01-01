@@ -159,17 +159,25 @@
 
         <section id="portal-call-overlay" class="portal-call-overlay hidden" aria-live="assertive">
             <div id="portal-incoming-call" class="chat-incoming-call hidden" role="alert">
-                <div class="portal-call-avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.63a2 2 0 0 1-.45 2.11L8 9.91a16 16 0 0 0 6 6l1.45-1.28a2 2 0 0 1 2.11-.45c.85.29 1.73.5 2.63.62a2 2 0 0 1 1.81 2.12z"/></svg></div>
-                <div><strong id="portal-incoming-call-title">Eingehender Anruf</strong><span id="portal-incoming-call-subtitle">Privater Sprachanruf</span></div>
+                <div class="portal-call-person">
+                    <div id="portal-incoming-call-avatar" class="portal-call-avatar portal-call-avatar-large" aria-hidden="true"></div>
+                    <div><strong id="portal-incoming-call-title">Eingehender Anruf</strong><span id="portal-incoming-call-subtitle">Privater Sprachanruf</span></div>
+                </div>
                 <div class="chat-call-actions">
-                    <button id="portal-call-accept-btn" class="small-btn btn-primary" type="button">Annehmen</button>
-                    <button id="portal-call-decline-btn" class="small-btn btn-secondary" type="button">Ablehnen</button>
+                    <button id="portal-call-accept-btn" class="small-btn btn-primary portal-call-swipe-answer" type="button" aria-label="Zum Annehmen wischen oder tippen">
+                        <span class="portal-call-swipe-handle" aria-hidden="true">›</span>
+                        <span class="portal-call-swipe-label">Zum Annehmen wischen</span>
+                    </button>
+                    <button id="portal-call-decline-btn" class="small-btn btn-secondary portal-call-decline" type="button" aria-label="Anruf ablehnen">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                        <span>Ablehnen</span>
+                    </button>
                 </div>
             </div>
             <div id="portal-active-call" class="chat-call-panel hidden">
                 <div class="portal-call-heading">
-                    <div class="portal-call-avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.9.33 1.78.62 2.63a2 2 0 0 1-.45 2.11L8 9.91a16 16 0 0 0 6 6l1.45-1.28a2 2 0 0 1 2.11-.45c.85.29 1.73.5 2.63.62a2 2 0 0 1 1.81 2.12z"/></svg></div>
-                    <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span><time id="portal-call-duration">00:00</time></div>
+                    <div id="portal-active-call-avatar" class="portal-call-avatar portal-call-avatar-large" aria-hidden="true"></div>
+                    <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span><span id="portal-call-push-status" class="portal-call-push-status" role="status" aria-live="polite"></span><time id="portal-call-duration">00:00</time></div>
                 </div>
                 <audio id="portal-call-remote-audio" autoplay playsinline aria-label="Audio des Anrufs"></audio>
                 <div class="chat-call-video-wrap hidden">
@@ -177,10 +185,22 @@
                     <video id="portal-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
                 </div>
                 <div class="portal-call-controls" role="group" aria-label="Anrufsteuerung">
-                    <button id="portal-call-mute-btn" class="small-btn btn-secondary" type="button" aria-pressed="false">Stummschalten</button>
-                    <button id="portal-call-camera-btn" class="small-btn btn-secondary hidden" type="button" aria-pressed="false">Kamera ausschalten</button>
-                    <button id="portal-call-switch-camera-btn" class="small-btn btn-secondary hidden" type="button">Kamera wechseln</button>
-                    <button id="portal-call-hangup-btn" class="small-btn portal-call-end-btn" type="button">Auflegen</button>
+                    <button id="portal-call-mute-btn" class="small-btn btn-secondary" type="button" aria-pressed="false" aria-label="Stummschalten">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
+                        <span data-call-control-label>Stummschalten</span>
+                    </button>
+                    <button id="portal-call-camera-btn" class="small-btn btn-secondary hidden" type="button" aria-pressed="false" aria-label="Kamera ausschalten">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+                        <span data-call-control-label>Kamera ausschalten</span>
+                    </button>
+                    <button id="portal-call-switch-camera-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Kamera wechseln">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 17 6.5L20 12M4 12l3 5.5A7 7 0 0 0 19.5 15"/></svg>
+                        <span data-call-control-label>Kamera wechseln</span>
+                    </button>
+                    <button id="portal-call-hangup-btn" class="small-btn portal-call-end-btn" type="button" aria-label="Anruf beenden">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5c4.8-4.1 13.2-4.1 18 0M6 13l-2 5m14-5 2 5"/></svg>
+                        <span data-call-control-label>Auflegen</span>
+                    </button>
                 </div>
             </div>
         </section>
@@ -1949,7 +1969,7 @@
 </dialog>
 
 <!-- Nicht-blockierendes Toast-Feedback -->
-    <div id="rsvp-toast" role="status" aria-live="polite" class="hidden" style="position:fixed; right:16px; bottom:calc(76px + env(safe-area-inset-bottom, 0px)); z-index:2500; max-width:min(92vw, 420px); padding:12px 16px; border-radius:var(--radius-md); background:var(--surface); color:var(--text); border:1px solid var(--border-strong); box-shadow:var(--shadow); font-size:0.88rem; font-weight:600;"></div>
+    <div id="rsvp-toast" role="status" aria-live="polite" class="hidden" style="position:fixed; right:16px; bottom:calc(76px + var(--bottom-nav-safe-offset, env(safe-area-inset-bottom, 0px))); z-index:2500; max-width:min(92vw, 420px); padding:12px 16px; border-radius:var(--radius-md); background:var(--surface); color:var(--text); border:1px solid var(--border-strong); box-shadow:var(--shadow); font-size:0.88rem; font-weight:600;"></div>
 
     <dialog id="push-opt-in-dialog" class="portal-confirm-dialog" aria-labelledby="push-opt-in-title" aria-describedby="push-opt-in-description">
         <div class="portal-confirm-card">

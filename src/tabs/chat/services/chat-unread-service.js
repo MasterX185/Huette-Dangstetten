@@ -34,6 +34,7 @@ export function createChatUnreadService({
     const readAtFetchedAt = new Map();
     const refreshAt = new Map();
     const loading = new Set();
+    const readVersionByRoom = new Map();
     let hasLoaded = false;
     let generation = 0;
 
@@ -43,6 +44,7 @@ export function createChatUnreadService({
 
     async function readUnreadCount(room, uid, requestGeneration) {
         loading.add(room.id);
+        const readVersion = readVersionByRoom.get(room.id) || 0;
         try {
             const roomPathSegment = getChatRoomPathSegment(room.id);
             const readRef = firestore.doc(db, `users/${uid}/chatReads/${roomPathSegment}`);
@@ -71,6 +73,7 @@ export function createChatUnreadService({
             );
             const countSnapshot = await firestore.getCountFromServer(messagesQuery);
             if (getCurrentUser()?.uid !== uid || requestGeneration !== generation) return;
+            if ((readVersionByRoom.get(room.id) || 0) !== readVersion) return;
             errors.delete(room.id);
             counts.set(room.id, countSnapshot.data().count);
         } catch (error) {
@@ -97,6 +100,7 @@ export function createChatUnreadService({
             readAtByRoom.delete(roomId);
             readAtFetchedAt.delete(roomId);
             refreshAt.delete(roomId);
+            readVersionByRoom.delete(roomId);
             errors.delete(roomId);
         });
         if (!rooms.length) {
@@ -128,6 +132,7 @@ export function createChatUnreadService({
 
         const storedReadAt = readAt?.toDate ? readAt : timestamp;
         const requestGeneration = generation;
+        readVersionByRoom.set(roomId, (readVersionByRoom.get(roomId) || 0) + 1);
         readAtByRoom.set(roomId, storedReadAt);
         counts.set(roomId, 0);
         notify();
@@ -152,6 +157,7 @@ export function createChatUnreadService({
         readAtByRoom.clear();
         readAtFetchedAt.clear();
         refreshAt.clear();
+        readVersionByRoom.clear();
         loading.clear();
         hasLoaded = false;
         if (notifyChange) notify();

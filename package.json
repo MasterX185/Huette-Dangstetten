@@ -7,7 +7,7 @@
     "test": "node --test test/*.test.mjs",
     "build": "vite build",
     "android:sync": "npm run build && npx cap sync android",
-    "android:debug": "npm run android:sync && cd android && .\\gradlew.bat assembleDebug",
+    "android:debug": "node scripts/assemble-android-debug.mjs",
     "setup:mfa": "node setup-mfa.js"
   },
   "repository": {

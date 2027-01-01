@@ -667,6 +667,37 @@
                         <button id="send-newsletter-button" type="submit" class="admin-primary-button">Newsletter versenden</button>
                     </form>
                 </section>
+                <section class="admin-card" aria-labelledby="member-email-title">
+                    <div class="admin-card-heading">
+                        <div>
+                            <h3 id="member-email-title">Direkt-E-Mail an ein Mitglied</h3>
+                            <p>Für individuelle Hinweise, zum Beispiel zu einem Konto. Newsletter- und E-Mail-Benachrichtigungseinstellungen gelten dafür nicht.</p>
+                        </div>
+                    </div>
+                    <form id="member-email-form" class="newsletter-form">
+                        <label class="admin-field">
+                            <span>Mitglied suchen</span>
+                            <input id="member-email-search" type="search" maxlength="120" autocomplete="off" placeholder="Name oder E-Mail-Adresse">
+                        </label>
+                        <label class="admin-field">
+                            <span>Empfänger</span>
+                            <select id="member-email-recipient" required>
+                                <option value="">Mitglied auswählen</option>
+                            </select>
+                        </label>
+                        <label class="admin-field">
+                            <span>Betreff</span>
+                            <input id="member-email-title-input" type="text" maxlength="120" required>
+                        </label>
+                        <label class="admin-field">
+                            <span>Nachricht</span>
+                            <textarea id="member-email-body-input" rows="8" maxlength="4500" required placeholder="Nachricht an das ausgewählte Mitglied"></textarea>
+                        </label>
+                        <p class="settings-hint">Verwendet wird die am Mitgliedskonto gespeicherte E-Mail-Adresse. Der globale E-Mail-Schalter muss aktiviert sein.</p>
+                        <p id="member-email-status" class="admin-status" role="status" aria-live="polite"></p>
+                        <button id="send-member-email-button" type="submit" class="admin-primary-button" disabled>Direkt-E-Mail versenden</button>
+                    </form>
+                </section>
             </section>
 
             <section id="admin-view-media" class="admin-panel-view hidden" aria-labelledby="media-management-title">

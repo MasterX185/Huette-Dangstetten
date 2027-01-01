@@ -62,22 +62,27 @@ export function createChatService({
             createdAt: payload.createdAt
         }, messageReference);
 
-        if (result?.pendingOffline || result?.queued) return { reference: result, pendingOffline: true };
-
         const preview = payload.text || (payload.mediaUrl
             ? `hat ${String(payload.mediaType || '').startsWith('video/') ? 'ein Video' : 'eine Datei'} geteilt.`
             : 'hat ein Bild geteilt.');
         const body = `${profile?.name || currentUser.email}: ${preview}`;
+        const dependsOnRequestId = result?.pendingOffline || result?.queued ? result.requestId : null;
         const notificationPromise = Promise.resolve().then(() => dispatchNotifications(
                 currentUser,
                 'chat',
                 getRecipients(roomId),
                 'Neue Chatnachricht',
                 body,
-                { roomId }
+                { roomId },
+                null,
+                dependsOnRequestId ? { dependsOnRequestId } : undefined
             )).then(notification => ({ notification }))
             .catch(notificationError => ({ notificationError }));
-        return { reference: result, pendingOffline: false, notificationPromise };
+        return {
+            reference: result,
+            pendingOffline: Boolean(result?.pendingOffline || result?.queued),
+            notificationPromise
+        };
     }
 
     async function dispatchPollNotification(roomId, question) {

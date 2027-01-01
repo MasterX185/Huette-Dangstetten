@@ -1351,7 +1351,9 @@ test("content reports resolve trusted Blog data, honor admin email preferences, 
         assert.doesNotMatch(emailArchive, /muted@example\.test/);
         assert.match(emailArchive, /notification_type: contentReports/);
         assert.equal(pushMessages.length, 1);
-        assert.equal(pushMessages[0].notification.body, "Ein Inhalt wurde zur Prüfung gemeldet. Öffne den Bereich Meldungen.");
+        assert.equal(pushMessages[0].notification, undefined);
+        assert.equal(pushMessages[0].data.body, "Ein Inhalt wurde zur Prüfung gemeldet. Öffne den Bereich Meldungen.");
+        assert.match(pushMessages[0].data.url, /\/admin\.html\?view=chat-reports$/);
         assert.doesNotMatch(JSON.stringify(pushMessages[0]), /Bitte prüfen|Der echte Beitragstext/);
 
         const denied = await worker.fetch(new Request("https://worker.example/admin/content-reports", {

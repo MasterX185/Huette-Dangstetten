@@ -422,6 +422,43 @@ test("persists offline writes and replays them with the same idempotency key", a
     }
 });
 
+test("does not race an immediate retry when the browser reports online during a network failure", async () => {
+    const originalNavigator = globalThis.navigator;
+    const originalSetTimeout = globalThis.setTimeout;
+    let offline = true;
+    let requests = 0;
+    const scheduledRetries = [];
+    const restoreFetch = replaceFetch(async (_url, options) => {
+        requests += 1;
+        if (offline) throw new TypeError("Failed to fetch");
+        return committedWriteResponse(JSON.parse(options.body));
+    });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+    globalThis.setTimeout = (callback, delay, ...args) => {
+        scheduledRetries.push({ callback, delay, args });
+        return scheduledRetries.length;
+    };
+
+    try {
+        const uid = "online-flag-network-failure-user";
+        const db = makeFirestore(uid);
+        await setDoc(doc(db, "users", uid), { name: "Retry after network returns" });
+
+        assert.equal(requests, 1);
+        assert.equal(await getPendingMutationCount(uid), 1);
+        assert.equal(scheduledRetries.length, 1);
+
+        offline = false;
+        assert.equal(await syncPendingWrites(db), 1);
+        assert.equal(requests, 2);
+        assert.equal(await getPendingMutationCount(uid), 0);
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        Object.defineProperty(globalThis, "navigator", { configurable: true, value: originalNavigator });
+        restoreFetch();
+    }
+});
+
 test("shows offline chat messages in cached queries with a pending-write indicator", async () => {
     let online = true;
     const restoreFetch = replaceFetch(async (_url, options) => {
@@ -754,6 +791,11 @@ test("refreshes the pending count after an Android background sync completes", a
     const scheduledRetries = [];
     const uid = "native-background-sync-user";
     const requestId = "native-background-sync-request";
+    let networkRequests = 0;
+    const restoreFetch = replaceFetch(async () => {
+        networkRequests += 1;
+        throw new Error("Ein noch laufender Android-Auftrag darf nicht erneut gesendet werden.");
+    });
     let completedRequests = [];
     let pendingRequestIds = [requestId];
     const nativeSyncAdapters = {
@@ -776,6 +818,7 @@ test("refreshes the pending count after an Android background sync completes", a
         assert.equal(await syncPendingWrites(makeFirestore(uid), nativeSyncAdapters), 0);
         assert.equal(await getPendingMutationCount(uid), 1);
         assert.equal(scheduledRetries[0].delay, 5000);
+        assert.equal(networkRequests, 0);
 
         completedRequests = [{
             uid,
@@ -791,8 +834,10 @@ test("refreshes the pending count after an Android background sync completes", a
 
         assert.equal(await getPendingMutationCount(uid), 0);
         assert.equal(scheduledRetries.length, 1);
+        assert.equal(networkRequests, 0);
     } finally {
         globalThis.setTimeout = originalSetTimeout;
+        restoreFetch();
     }
 });
 
