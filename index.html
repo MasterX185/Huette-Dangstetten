@@ -177,13 +177,33 @@
             <div id="portal-active-call" class="chat-call-panel hidden">
                 <div class="portal-call-heading">
                     <div id="portal-active-call-avatar" class="portal-call-avatar portal-call-avatar-large" aria-hidden="true"></div>
-                    <div><strong id="portal-call-title">Sprachanruf</strong><span id="portal-call-status"></span><span id="portal-call-push-status" class="portal-call-push-status" role="status" aria-live="polite"></span><time id="portal-call-duration">00:00</time></div>
+                    <div>
+                        <span id="portal-call-stage" class="portal-call-stage">ANRUF</span>
+                        <strong id="portal-call-title">Sprachanruf</strong>
+                        <span id="portal-call-status" role="status" aria-live="polite"></span>
+                        <span id="portal-call-push-status" class="portal-call-push-status"></span>
+                        <time id="portal-call-duration">00:00</time>
+                    </div>
+                    <button id="portal-call-minimize-btn" class="portal-call-minimize-btn" type="button" aria-label="Anruf minimieren" title="Anruf minimieren">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+                    </button>
                 </div>
                 <audio id="portal-call-remote-audio" autoplay playsinline aria-label="Audio des Anrufs"></audio>
                 <div class="chat-call-video-wrap hidden">
+                    <div id="portal-call-remote-placeholder" class="portal-call-video-placeholder">
+                        <div id="portal-call-video-peer-avatar" class="portal-call-avatar portal-call-avatar-large" aria-hidden="true"></div>
+                        <strong id="portal-call-video-placeholder-title">Videobild wird vorbereitet</strong>
+                        <span id="portal-call-video-placeholder-status">Sobald die Verbindung steht, erscheint das Bild hier.</span>
+                    </div>
                     <video id="portal-call-remote-video" class="chat-call-video hidden" autoplay playsinline aria-label="Video der anderen Person"></video>
+                    <div id="portal-call-local-placeholder" class="portal-call-local-placeholder hidden" aria-live="polite"></div>
                     <video id="portal-call-local-video" class="chat-call-local-video hidden" autoplay muted playsinline aria-label="Dein Kamerabild"></video>
                 </div>
+                <label id="portal-call-volume-control" class="portal-call-volume hidden" for="portal-call-volume">
+                    <span>Lautstärke</span>
+                    <input id="portal-call-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Anruflautstärke">
+                    <output id="portal-call-volume-value" for="portal-call-volume">100 %</output>
+                </label>
                 <div class="portal-call-controls" role="group" aria-label="Anrufsteuerung">
                     <button id="portal-call-mute-btn" class="small-btn btn-secondary" type="button" aria-pressed="false" aria-label="Stummschalten">
                         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/></svg>
@@ -201,6 +221,10 @@
                         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4m-3-9 3-3 3 3"/></svg>
                         <span data-call-control-label>Bildschirm teilen</span>
                     </button>
+                    <button id="portal-call-pip-btn" class="small-btn btn-secondary hidden" type="button" aria-label="Video im Bild-in-Bild-Modus anzeigen">
+                        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/></svg>
+                        <span data-call-control-label>Bild in Bild</span>
+                    </button>
                     <button id="portal-call-hangup-btn" class="small-btn portal-call-end-btn" type="button" aria-label="Anruf beenden">
                         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5c4.8-4.1 13.2-4.1 18 0M6 13l-2 5m14-5 2 5"/></svg>
                         <span data-call-control-label>Auflegen</span>
@@ -208,6 +232,19 @@
                 </div>
             </div>
         </section>
+        <div id="portal-call-mini" class="portal-call-mini hidden" role="group" aria-label="Aktiver Anruf">
+            <button id="portal-call-restore-btn" class="portal-call-mini-restore" type="button" aria-label="Zum Anruf zurückkehren">
+                <span id="portal-call-mini-avatar" class="portal-call-avatar" aria-hidden="true"></span>
+                <span class="portal-call-mini-copy">
+                    <strong id="portal-call-mini-title">Anruf</strong>
+                    <span id="portal-call-mini-status">Verbinde …</span>
+                </span>
+                <time id="portal-call-mini-duration">00:00</time>
+            </button>
+            <button id="portal-call-mini-hangup-btn" class="portal-call-mini-hangup" type="button" aria-label="Anruf beenden">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5c4.8-4.1 13.2-4.1 18 0M6 13l-2 5m14-5 2 5"/></svg>
+            </button>
+        </div>
 
         <div id="menu-scrim" class="menu-scrim hidden"></div>
         <aside id="app-menu" class="app-menu" aria-label="App-Menü">

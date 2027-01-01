@@ -49,6 +49,7 @@ import { syncCalendarEventRequest } from "./calendar-sync-queue.mjs";
 import {
     ensureNativePushPermission,
     getAppBackAction,
+    getNativeScreenCaptureStream,
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
     isNativePushDisabledForBuild,
@@ -121,6 +122,8 @@ let applicationCallUid = '';
 let applicationIncomingCalls = [];
 let applicationCallState = { phase: 'idle' };
 let applicationCallDurationTimer = null;
+let applicationCallMinimized = false;
+let applicationCallVolume = 1;
 let applicationCallPeerProfileUid = '';
 let applicationCallPeerProfile = null;
 
@@ -152,12 +155,14 @@ window.addEventListener('portal:notification-action-pending', () => {
 
 function updateApplicationCallDuration() {
     const duration = document.getElementById('portal-call-duration');
-    if (!duration) return;
     const connectedAt = applicationCallState.connectedAt;
     const elapsedSeconds = applicationCallState.phase === 'connected' && Number.isFinite(connectedAt)
         ? Math.max(0, Math.floor((Date.now() - connectedAt) / 1000))
         : 0;
-    duration.textContent = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
+    const formatted = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:${String(elapsedSeconds % 60).padStart(2, '0')}`;
+    if (duration) duration.textContent = formatted;
+    const miniDuration = document.getElementById('portal-call-mini-duration');
+    if (miniDuration) miniDuration.textContent = formatted;
 }
 
 function setApplicationCallPushStatus(message) {
@@ -169,14 +174,19 @@ function renderApplicationCallOverlay() {
     const overlay = document.getElementById('portal-call-overlay');
     const incomingPanel = document.getElementById('portal-incoming-call');
     const activePanel = document.getElementById('portal-active-call');
+    const miniCall = document.getElementById('portal-call-mini');
     const incoming = applicationIncomingCalls[0];
     const active = ACTIVE_PORTAL_CALL_PHASES.has(applicationCallState.phase);
     const showCallState = active || (applicationCallState.phase === 'error' && applicationCallState.message);
     const showIncoming = Boolean(incoming && !active);
     const showActive = Boolean(showCallState);
+    if (!active && applicationCallState.phase !== 'error') applicationCallMinimized = false;
+    const minimized = showActive && applicationCallMinimized;
     incomingPanel?.classList.toggle('hidden', !showIncoming);
     activePanel?.classList.toggle('hidden', !showActive);
-    overlay?.classList.toggle('hidden', !showIncoming && !showActive);
+    overlay?.classList.toggle('hidden', (!showIncoming && !showActive) || minimized);
+    overlay?.setAttribute('aria-hidden', String((!showIncoming && !showActive) || minimized));
+    miniCall?.classList.toggle('hidden', !minimized);
     if (showIncoming && incoming) {
         const title = document.getElementById('portal-incoming-call-title');
         const subtitle = document.getElementById('portal-incoming-call-subtitle');
@@ -188,6 +198,18 @@ function renderApplicationCallOverlay() {
     const status = document.getElementById('portal-call-status');
     if (status) status.textContent = applicationCallState.message || (applicationCallState.phase === 'connected' ? 'Verbunden' : '');
     const isVideo = showActive && applicationCallState.isVideo === true;
+    const phase = applicationCallState.phase || 'idle';
+    const stageLabel = document.getElementById('portal-call-stage');
+    const phaseLabels = {
+        starting: 'ANRUF WIRD VORBEREITET',
+        ringing: 'WIRD ANGERUFEN',
+        answering: 'ANRUF WIRD ANGENOMMEN',
+        connecting: 'VERBINDUNG WIRD HERGESTELLT',
+        connected: 'VERBUNDEN',
+        reconnecting: 'VERBINDUNG WIRD WIEDERHERGESTELLT',
+        error: 'ANRUF NICHT VERBUNDEN'
+    };
+    if (stageLabel) stageLabel.textContent = phaseLabels[phase] || 'ANRUF';
     const callTitle = document.getElementById('portal-call-title');
     if (callTitle) {
         const peerName = applicationCallPeerProfile?.name || applicationCallState.peerName || incoming?.data.callerEmail || 'Privater Anruf';
@@ -198,7 +220,8 @@ function renderApplicationCallOverlay() {
     };
     for (const avatar of [
         document.getElementById('portal-incoming-call-avatar'),
-        document.getElementById('portal-active-call-avatar')
+        document.getElementById('portal-active-call-avatar'),
+        document.getElementById('portal-call-video-peer-avatar')
     ]) {
         if (avatar) avatar.innerHTML = getAvatarMarkup(peer, 'M');
     }
@@ -214,10 +237,19 @@ function renderApplicationCallOverlay() {
     const cameraButton = document.getElementById('portal-call-camera-btn');
     const switchCameraButton = document.getElementById('portal-call-switch-camera-btn');
     const screenShareButton = document.getElementById('portal-call-screen-share-btn');
+    const pipButton = document.getElementById('portal-call-pip-btn');
+    const controls = activePanel?.querySelector('.portal-call-controls');
+    const volumeControl = document.getElementById('portal-call-volume-control');
     const isMuted = applicationCallState.isMuted === true;
     const isCameraEnabled = applicationCallState.isCameraEnabled !== false;
+    const hasCamera = applicationCallState.hasCamera === true;
     const isScreenSharing = applicationCallState.isScreenSharing === true;
+    const isConnected = phase === 'connected' || phase === 'reconnecting';
+    const preConnect = !isConnected;
+    activePanel?.setAttribute('data-call-phase', phase);
     activePanel?.classList.toggle('is-video-call', isVideo);
+    activePanel?.classList.toggle('is-outgoing-ringing', phase === 'ringing');
+    incomingPanel?.classList.toggle('is-incoming-ringing', showIncoming);
     if (microphoneButton) {
         const label = isMuted ? 'Mikrofon einschalten' : 'Stummschalten';
         const labelElement = microphoneButton.querySelector('[data-call-control-label]');
@@ -226,7 +258,8 @@ function renderApplicationCallOverlay() {
         microphoneButton.setAttribute('aria-label', label);
         microphoneButton.setAttribute('aria-pressed', String(isMuted));
     }
-    cameraButton?.classList.toggle('hidden', !isVideo);
+    microphoneButton?.classList.toggle('hidden', preConnect);
+    cameraButton?.classList.toggle('hidden', preConnect || !isVideo || !hasCamera);
     if (cameraButton) {
         const label = isCameraEnabled ? 'Kamera ausschalten' : 'Kamera einschalten';
         const labelElement = cameraButton.querySelector('[data-call-control-label]');
@@ -235,8 +268,8 @@ function renderApplicationCallOverlay() {
         cameraButton.setAttribute('aria-label', label);
         cameraButton.setAttribute('aria-pressed', String(!isCameraEnabled));
     }
-    switchCameraButton?.classList.toggle('hidden', !isVideo || isScreenSharing);
-    screenShareButton?.classList.toggle('hidden', !isVideo);
+    switchCameraButton?.classList.toggle('hidden', preConnect || !isVideo || !hasCamera || isScreenSharing);
+    screenShareButton?.classList.toggle('hidden', preConnect || !isVideo);
     if (screenShareButton) {
         const label = isScreenSharing ? 'Bildschirmfreigabe beenden' : 'Bildschirm teilen';
         const labelElement = screenShareButton.querySelector('[data-call-control-label]');
@@ -244,16 +277,68 @@ function renderApplicationCallOverlay() {
         else screenShareButton.textContent = label;
         screenShareButton.setAttribute('aria-label', label);
         screenShareButton.setAttribute('aria-pressed', String(isScreenSharing));
-        screenShareButton.disabled = !isScreenSharing && applicationCallState.phase !== 'connected';
+        screenShareButton.disabled = !isScreenSharing && phase !== 'connected';
     }
-    const audio = document.getElementById('portal-call-remote-audio');
-    const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
+    const remoteVideoTrack = applicationCallState.remoteStream?.getVideoTracks?.()
+        .find(track => track.readyState !== 'ended');
+    const localVideoTrack = applicationCallState.localStream?.getVideoTracks?.()
+        .find(track => track.readyState !== 'ended');
+    const remoteHasVideo = Boolean(remoteVideoTrack);
+    const localHasVideo = Boolean(localVideoTrack && (isScreenSharing || (hasCamera && isCameraEnabled)));
     const remoteVideo = document.getElementById('portal-call-remote-video');
     const localVideo = document.getElementById('portal-call-local-video');
+    const remotePlaceholder = document.getElementById('portal-call-remote-placeholder');
+    const localPlaceholder = document.getElementById('portal-call-local-placeholder');
+    const remotePlaceholderStatus = document.getElementById('portal-call-video-placeholder-status');
+    const localPlaceholderStatus = document.getElementById('portal-call-local-placeholder');
+    if (remotePlaceholderStatus) {
+        remotePlaceholderStatus.textContent = remoteHasVideo
+            ? ''
+            : phase === 'ringing'
+                ? 'Das Videobild erscheint, sobald der Anruf angenommen wird.'
+                : phase === 'connected'
+                    ? 'Das Gegenüber sendet momentan kein Videobild.'
+                    : 'Sobald die Verbindung steht, erscheint das Bild hier.';
+    }
+    if (localPlaceholderStatus) {
+        localPlaceholderStatus.textContent = isScreenSharing
+            ? 'Dein Bildschirm wird geteilt'
+            : !hasCamera
+                ? 'Keine Kamera verfügbar'
+                : !isCameraEnabled
+                    ? 'Deine Kamera ist ausgeschaltet'
+                    : 'Dein Kamerabild wird vorbereitet';
+    }
+    remoteVideo?.classList.toggle('hidden', !isVideo || !remoteHasVideo);
+    remotePlaceholder?.classList.toggle('hidden', !isVideo || remoteHasVideo);
+    localVideo?.classList.toggle('hidden', !isVideo || !localHasVideo);
+    localPlaceholder?.classList.toggle('hidden', !isVideo || localHasVideo);
+    const pipAvailable = Boolean(document.pictureInPictureEnabled &&
+        typeof remoteVideo?.requestPictureInPicture === 'function' && remoteHasVideo);
+    pipButton?.classList.toggle('hidden', preConnect || !pipAvailable);
+    if (volumeControl) volumeControl.classList.toggle('hidden', !isConnected);
+    controls?.classList.toggle('is-preconnect', preConnect);
+    const hangupLabel = preConnect ? 'Anruf abbrechen' : 'Auflegen';
+    const hangupButton = document.getElementById('portal-call-hangup-btn');
+    if (hangupButton) {
+        hangupButton.setAttribute('aria-label', hangupLabel);
+        const label = hangupButton.querySelector('[data-call-control-label]');
+        if (label) label.textContent = hangupLabel;
+    }
+    const miniTitle = document.getElementById('portal-call-mini-title');
+    const miniStatus = document.getElementById('portal-call-mini-status');
+    const miniAvatar = document.getElementById('portal-call-mini-avatar');
+    if (miniTitle) miniTitle.textContent = callTitle?.textContent || 'Aktiver Anruf';
+    if (miniStatus) miniStatus.textContent = applicationCallState.message || phaseLabels[phase] || 'Anruf läuft';
+    if (miniAvatar) miniAvatar.innerHTML = getAvatarMarkup(peer, 'M');
+    const miniHangup = document.getElementById('portal-call-mini-hangup-btn');
+    if (miniHangup) miniHangup.setAttribute('aria-label', hangupLabel);
+    const audio = document.getElementById('portal-call-remote-audio');
+    const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
     audio?.classList.toggle('hidden', isVideo);
     videoWrap?.classList.toggle('hidden', !isVideo);
-    remoteVideo?.classList.toggle('hidden', !isVideo);
-    localVideo?.classList.toggle('hidden', !isVideo);
+    if (audio) audio.volume = applicationCallVolume;
+    if (remoteVideo) remoteVideo.volume = applicationCallVolume;
     const mediaElements = [
         [audio, isVideo ? null : showActive ? applicationCallState.remoteStream || null : null],
         [remoteVideo, isVideo ? applicationCallState.remoteStream || null : null],
@@ -288,11 +373,27 @@ function loadApplicationCallPeerProfile(uid) {
     });
 }
 
+function getApplicationCallMediaDevices() {
+    const devices = navigator.mediaDevices;
+    if (!devices) return null;
+    const getDisplayMedia = typeof devices.getDisplayMedia === 'function'
+        ? devices.getDisplayMedia.bind(devices)
+        : Capacitor.getPlatform() === 'android'
+            ? getNativeScreenCaptureStream
+            : undefined;
+    return {
+        getUserMedia: devices.getUserMedia?.bind(devices),
+        enumerateDevices: devices.enumerateDevices?.bind(devices),
+        ...(getDisplayMedia ? { getDisplayMedia } : {})
+    };
+}
+
 function getApplicationCallService() {
     if (!applicationCallService) {
         applicationCallService = createWebRtcCallService({
             auth,
             realtimeDb,
+            mediaDevices: getApplicationCallMediaDevices(),
             realtime: {
                 ref,
                 set,
@@ -385,6 +486,43 @@ document.getElementById('portal-call-decline-btn')?.addEventListener('click', as
 
 document.getElementById('portal-call-hangup-btn')?.addEventListener('click', () => {
     void applicationCallService?.hangup();
+});
+
+document.getElementById('portal-call-minimize-btn')?.addEventListener('click', () => {
+    applicationCallMinimized = true;
+    renderApplicationCallOverlay();
+});
+
+document.getElementById('portal-call-restore-btn')?.addEventListener('click', () => {
+    applicationCallMinimized = false;
+    renderApplicationCallOverlay();
+});
+
+document.getElementById('portal-call-mini-hangup-btn')?.addEventListener('click', () => {
+    void applicationCallService?.hangup();
+});
+
+document.getElementById('portal-call-pip-btn')?.addEventListener('click', async () => {
+    const video = document.getElementById('portal-call-remote-video');
+    if (!video || typeof video.requestPictureInPicture !== 'function') return;
+    try {
+        if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+        else await video.requestPictureInPicture();
+    } catch (error) {
+        showRsvpToast(error.message || 'Bild-in-Bild konnte nicht gestartet werden.', 'warning');
+    }
+});
+
+document.getElementById('portal-call-volume')?.addEventListener('input', event => {
+    const value = Number(event.currentTarget.value);
+    if (!Number.isFinite(value)) return;
+    applicationCallVolume = Math.max(0, Math.min(1, value));
+    const output = document.getElementById('portal-call-volume-value');
+    if (output) output.value = `${Math.round(applicationCallVolume * 100)} %`;
+    const audio = document.getElementById('portal-call-remote-audio');
+    const video = document.getElementById('portal-call-remote-video');
+    if (audio) audio.volume = applicationCallVolume;
+    if (video) video.volume = applicationCallVolume;
 });
 
 document.getElementById('portal-call-mute-btn')?.addEventListener('click', () => {
@@ -6254,6 +6392,15 @@ onAuthStateChanged(auth, async (user) => {
             updateState({ user });
             observedAuthenticatedUid = user.uid;
             guestRequestSection.classList.add('hidden');
+            if (Capacitor.isNativePlatform()) {
+                try {
+                    if (await consumeAndroidNotificationAction()) return;
+                } catch (error) {
+                    console.error('Aktion aus der Android-Mitteilung konnte nicht gelesen werden:', error);
+                    showRsvpToast(`Benachrichtigungsaktion konnte nicht verarbeitet werden: ${error.message}`, 'error');
+                }
+            }
+            if (auth.currentUser?.uid !== user.uid) return;
             try {
                 currentUserData = await ensureUserDocument(user);
                 if (auth.currentUser?.uid !== user.uid) return;
@@ -6305,15 +6452,6 @@ onAuthStateChanged(auth, async (user) => {
             }
             if (auth.currentUser?.uid !== user.uid) return;
             portalPresence.start(user);
-            if (Capacitor.isNativePlatform()) {
-                try {
-                    if (await consumeAndroidNotificationAction()) return;
-                } catch (error) {
-                    console.error('Aktion aus der Android-Mitteilung konnte nicht gelesen werden:', error);
-                    showRsvpToast(`Benachrichtigungsaktion konnte nicht verarbeitet werden: ${error.message}`, 'error');
-                }
-            }
-            if (auth.currentUser?.uid !== user.uid) return;
             try {
                 applicationCallUid = user.uid;
                 getApplicationCallService().start();

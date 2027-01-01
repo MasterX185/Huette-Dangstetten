@@ -150,7 +150,7 @@ public class PortalCallMessagingService extends MessagingService {
     }
 
     private PendingIntent createActionIntent(Map<String, String> data, String action, int notificationId, boolean mutable) {
-        Intent intent = new Intent(this, PortalNotificationActionReceiver.class)
+        Intent intent = new Intent(this, MainActivity.class)
             .setAction(getPackageName() + ".NOTIFICATION_" + action.toUpperCase());
         for (Map.Entry<String, String> entry : data.entrySet()) {
             intent.putExtra(entry.getKey(), entry.getValue());
@@ -158,8 +158,9 @@ public class PortalCallMessagingService extends MessagingService {
         intent.putExtra("notificationAction", action);
         if ("calls".equals(data.get("type"))) intent.putExtra("callAction", action);
         intent.putExtra("notificationId", notificationId);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | (mutable ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE);
-        return PendingIntent.getBroadcast(
+        return PendingIntent.getActivity(
             this,
             notificationId ^ action.hashCode(),
             intent,

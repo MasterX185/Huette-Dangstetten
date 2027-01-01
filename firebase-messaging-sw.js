@@ -23,12 +23,68 @@ function getScopedUrl(path) {
     try {
         const scopeUrl = new URL(self.registration.scope);
         const targetUrl = new URL(path || '.', scopeUrl);
-        return targetUrl.origin === scopeUrl.origin && targetUrl.pathname.startsWith(scopeUrl.pathname)
-            ? targetUrl.href
-            : scopeUrl.href;
+        if (targetUrl.origin === scopeUrl.origin && targetUrl.pathname.startsWith(scopeUrl.pathname)) {
+            return targetUrl.href;
+        }
+        if (targetUrl.protocol === 'https:' &&
+            ['huette-dangstetten.vercel.app', 'masterx185.github.io'].includes(targetUrl.hostname) &&
+            !targetUrl.port) {
+            const scopedUrl = new URL(scopeUrl.href);
+            scopedUrl.pathname = new URL(targetUrl.pathname.replace(/^\/+/, ''), scopeUrl).pathname;
+            scopedUrl.search = targetUrl.search;
+            scopedUrl.hash = targetUrl.hash;
+            return scopedUrl.href;
+        }
+        return scopeUrl.href;
     } catch {
         return self.registration.scope;
     }
+}
+
+function getNotificationActionUrl(targetUrl, data, action) {
+    const url = new URL(targetUrl);
+    if (data.type === 'chat' && ['open', 'read'].includes(action) &&
+        typeof data.roomId === 'string' && data.roomId.length > 0 && data.roomId.length <= 520 &&
+        !/[\/\u0000-\u001f]/.test(data.roomId)) {
+        url.searchParams.set('tab', 'chat');
+        url.searchParams.set('roomId', data.roomId);
+        if (action === 'read') url.searchParams.set('notificationAction', 'read');
+    } else if (data.type === 'calls' && ['answer', 'decline'].includes(action) &&
+        /^[A-Za-z0-9_-]{1,128}$/.test(String(data.callId || ''))) {
+        url.searchParams.set('callAction', action);
+        url.searchParams.set('callId', data.callId);
+    } else if (data.type === 'invitations' && ['rsvp_yes', 'rsvp_no'].includes(action) &&
+        /^[A-Za-z0-9_-]{1,128}$/.test(String(data.invitationId || ''))) {
+        url.searchParams.set('tab', 'invite');
+        url.searchParams.set('invitationId', data.invitationId);
+        url.searchParams.set('rsvp_inv', data.invitationId);
+        url.searchParams.set('rsvp_status', action === 'rsvp_yes' ? 'yes' : 'no');
+    }
+    return getScopedUrl(url.href);
+}
+
+function getNotificationActions(data) {
+    if (data.type === 'chat' && typeof data.roomId === 'string' &&
+        data.roomId.length > 0 && data.roomId.length <= 520 &&
+        !/[\/\u0000-\u001f]/.test(data.roomId)) {
+        return [
+            { action: 'open', title: 'Chat öffnen' },
+            { action: 'read', title: 'Als gelesen markieren' }
+        ];
+    }
+    if (data.type === 'calls' && /^[A-Za-z0-9_-]{1,128}$/.test(String(data.callId || ''))) {
+        return [
+            { action: 'answer', title: 'Annehmen' },
+            { action: 'decline', title: 'Ablehnen' }
+        ];
+    }
+    if (data.type === 'invitations' && /^[A-Za-z0-9_-]{1,128}$/.test(String(data.invitationId || ''))) {
+        return [
+            { action: 'rsvp_yes', title: 'Zusagen' },
+            { action: 'rsvp_no', title: 'Absagen' }
+        ];
+    }
+    return [];
 }
 
 self.addEventListener('install', event => {
@@ -96,23 +152,30 @@ self.addEventListener('fetch', event => {
     })());
 });
 
-messaging?.onBackgroundMessage((payload) => {
+messaging?.onBackgroundMessage(async (payload) => {
     const title = payload?.notification?.title || payload?.data?.title || "HüttenPortal";
     const body = payload?.notification?.body || payload?.data?.body || "Neue Benachrichtigung";
-    const targetUrl = getScopedUrl(payload?.data?.url || ".");
+    const notificationData = payload?.data || {};
+    const targetUrl = getScopedUrl(notificationData.url || ".");
 
-    self.registration.showNotification(title, {
+    await self.registration.showNotification(title, {
         body,
         icon: getScopedUrl("favicon_io/android-chrome-192x192.png"),
         badge: getScopedUrl("favicon_io/favicon-32x32.png"),
-        tag: payload?.data?.tag || "huettenportal-notification",
-        data: { url: targetUrl }
+        tag: notificationData.tag || "huettenportal-notification",
+        actions: getNotificationActions(notificationData),
+        data: { ...notificationData, url: targetUrl }
     });
 });
 
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
-    const targetUrl = event.notification?.data?.url || "/";
+    const data = event.notification?.data || {};
+    const targetUrl = getNotificationActionUrl(
+        data.url || getScopedUrl('.'),
+        data,
+        event.action || 'open'
+    );
     event.waitUntil(
         clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windowClients) => {
             for (const client of windowClients) {
@@ -123,9 +186,9 @@ self.addEventListener("notificationclick", (event) => {
             for (const client of windowClients) {
                 if ("navigate" in client) {
                     const navigatedClient = await client.navigate(targetUrl);
-                    return navigatedClient?.focus();
+                    if (navigatedClient) return navigatedClient.focus();
                 }
-                if ("focus" in client) return client.focus();
+                if (!("navigate" in client) && "focus" in client) return client.focus();
             }
             if (clients.openWindow) {
                 return clients.openWindow(targetUrl);

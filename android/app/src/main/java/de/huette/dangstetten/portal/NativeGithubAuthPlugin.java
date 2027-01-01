@@ -8,6 +8,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.gms.tasks.Task;
 import com.google.firebase.FirebaseApp;
+import com.google.firebase.FirebaseOptions;
 import com.google.firebase.auth.AdditionalUserInfo;
 import com.google.firebase.auth.AuthResult;
 import com.google.firebase.auth.FirebaseAuth;
@@ -29,9 +30,23 @@ public class NativeGithubAuthPlugin extends Plugin {
 
     private FirebaseAuth getFirebaseAuth(PluginCall call) {
         if (FirebaseApp.getApps(getContext()).isEmpty()) {
-            call.reject("Firebase ist für diese Android-App nicht initialisiert. Lege eine google-services.json für die Paket-ID " +
-                getContext().getPackageName() + " unter android/app/ ab und baue sowie installiere die APK erneut.");
-            return null;
+            JSObject options = call.getObject("firebaseOptions");
+            String apiKey = options == null ? "" : options.optString("apiKey", "");
+            String appId = options == null ? "" : options.optString("appId", "");
+            String projectId = options == null ? "" : options.optString("projectId", "");
+            if (apiKey.isEmpty() || appId.isEmpty() || projectId.isEmpty()) {
+                call.reject("Firebase-Anmeldung ist nicht konfiguriert. Prüfe die Firebase-Konfiguration dieser App.");
+                return null;
+            }
+            FirebaseOptions.Builder builder = new FirebaseOptions.Builder()
+                .setApiKey(apiKey)
+                .setApplicationId(appId)
+                .setProjectId(projectId);
+            String messagingSenderId = options.optString("messagingSenderId", "");
+            String storageBucket = options.optString("storageBucket", "");
+            if (!messagingSenderId.isEmpty()) builder.setGcmSenderId(messagingSenderId);
+            if (!storageBucket.isEmpty()) builder.setStorageBucket(storageBucket);
+            FirebaseApp.initializeApp(getContext(), builder.build());
         }
         try {
             return FirebaseAuth.getInstance();

@@ -90,6 +90,15 @@ function createPeerConnectionFactory() {
             this.senders.push(sender);
             return sender;
         }
+        addTransceiver(kind, options) {
+            const sender = { track: null, replaceTrack: async nextTrack => { sender.track = nextTrack; } };
+            const transceiver = { kind, direction: options?.direction, sender };
+            this.senders ||= [];
+            this.senders.push(sender);
+            this.transceivers ||= [];
+            this.transceivers.push(transceiver);
+            return transceiver;
+        }
         createDataChannel(label) {
             this.controlChannel = {
                 label,
@@ -101,7 +110,10 @@ function createPeerConnectionFactory() {
         }
         getSenders() { return this.senders || []; }
         async createOffer() {
-            const videoMediaLine = this.addedTracks.some(track => track.kind === 'video') ? '\r\nm=video 9 UDP/TLS/RTP/SAVPF 96' : '';
+            const videoMediaLine = this.addedTracks.some(track => track.kind === 'video') ||
+                this.transceivers?.some(transceiver => transceiver.kind === 'video')
+                ? '\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'
+                : '';
             return { type: 'offer', sdp: `m=audio 9 UDP/TLS/RTP/SAVPF 111${videoMediaLine}` };
         }
         async createAnswer() { return { type: 'answer', sdp: `answer-sdp-${this.id}` }; }
@@ -207,7 +219,8 @@ test('a callee hangup reaches the caller over WebRTC and releases media', async 
         peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
         video: true
     });
-    await callee.acceptCall(incoming[0]);
+    const invite = incoming[0];
+    await callee.acceptCall(invite);
 
     const remoteChannel = {
         readyState: 'open',
@@ -561,6 +574,56 @@ test('video calls negotiate camera tracks for both users and expose video stream
     assert.ok(aliceTracks.some(track => track.kind === 'video'));
     assert.ok(bobTracks.some(track => track.kind === 'video'));
 
+});
+
+test('video calls keep remote video available when the local device has no camera', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const callerTracks = [];
+    const calleeTracks = [];
+    const requestedConstraints = [];
+    const audioOnlyDevices = {
+        getUserMedia: async constraints => {
+            requestedConstraints.push(constraints);
+            if (constraints.video) throw Object.assign(new Error('Camera not found'), { name: 'NotFoundError' });
+            return createMediaDevices(callerTracks).getUserMedia(constraints);
+        }
+    };
+    let incoming = [];
+    const caller = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: callerTracks, mediaDevices: audioOnlyDevices
+    });
+    const callee = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: calleeTracks,
+        onIncomingCalls: calls => { incoming = calls; }
+    });
+    t.after(async () => {
+        await caller.destroy();
+        await callee.destroy();
+    });
+
+    caller.start();
+    callee.start();
+    await caller.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com' },
+        video: true
+    });
+    const invite = incoming[0];
+    await callee.acceptCall(invite);
+    const remoteStream = { peer: 'bob-video' };
+    peers.connections[0].ontrack({ streams: [remoteStream] });
+
+    assert.equal(requestedConstraints.length, 2);
+    assert.deepEqual(requestedConstraints[0].video, { facingMode: 'user' });
+    assert.equal(requestedConstraints[1].video, false);
+    assert.match(invite.data.offer.sdp, /m=video/);
+    assert.equal(caller.getState().isVideo, true);
+    assert.equal(caller.getState().hasCamera, false);
+    assert.equal(caller.getState().remoteStream, remoteStream);
+    assert.equal(peers.connections[0].transceivers[0].sender.track, null);
 });
 
 test('video calls can share the screen and restore the camera when sharing stops', async t => {

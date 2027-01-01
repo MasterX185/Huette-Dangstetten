@@ -1,6 +1,7 @@
 package de.huette.dangstetten.portal;
 
 import android.net.Uri;
+import android.util.Log;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -14,6 +15,7 @@ import org.json.JSONObject;
 
 @CapacitorPlugin(name = "OfflineSync")
 public class OfflineSyncPlugin extends Plugin {
+    private static final String TAG = "PortalOfflineSync";
 
     @Override
     public void load() {
@@ -52,6 +54,7 @@ public class OfflineSyncPlugin extends Plugin {
             }
             OfflineSyncQueue.enqueue(getContext(), task);
             OfflineSyncWorker.enqueue(getContext());
+            Log.i(TAG, "Enqueued offline task for " + Uri.parse(endpoint).getPath());
             call.resolve();
         } catch (Exception error) {
             call.reject("Offline-Auftrag konnte nicht sicher gespeichert werden.", error);

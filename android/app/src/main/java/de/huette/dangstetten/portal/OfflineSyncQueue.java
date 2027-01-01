@@ -158,6 +158,18 @@ final class OfflineSyncQueue {
         writeState(context, state);
     }
 
+    static synchronized String getRefreshToken(Context context, String uid, String fallback) throws Exception {
+        JSONArray tasks = readState(context).optJSONArray("tasks");
+        if (tasks == null) return fallback;
+        for (int index = 0; index < tasks.length(); index++) {
+            JSONObject task = tasks.getJSONObject(index);
+            if (uid.equals(task.optString("uid")) && !task.optString("refreshToken").isEmpty()) {
+                return task.getString("refreshToken");
+            }
+        }
+        return fallback;
+    }
+
     static synchronized void complete(Context context, String uid, String requestId, JSONObject receipt) throws Exception {
         JSONObject state = readState(context);
         JSONArray tasks = state.optJSONArray("tasks");

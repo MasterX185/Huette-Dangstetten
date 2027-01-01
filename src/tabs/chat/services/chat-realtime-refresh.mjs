@@ -10,6 +10,9 @@ export function subscribeToChatRealtimeRefresh({ realtimeDb, realtime, uid, getC
         const event = snapshot?.val?.();
         if (!event || typeof event.roomId !== "string" || event.roomId.length > 512 ||
             /[\u0000-\u001f]/.test(event.roomId) || !MESSAGE_ID_PATTERN.test(event.messageId || "")) return;
-        if (event.roomId === getCurrentRoom()) refreshRoom(event.roomId, event.messageId);
+        if (event.roomId === getCurrentRoom()) {
+            console.info('[PortalChat] active-room refresh signal received');
+            refreshRoom(event.roomId, event.messageId);
+        }
     }, onError);
 }

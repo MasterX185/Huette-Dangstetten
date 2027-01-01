@@ -2,6 +2,7 @@ package de.huette.dangstetten.portal;
 
 import android.content.Context;
 import android.net.Uri;
+import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.work.Constraints;
 import androidx.work.ExistingWorkPolicy;
@@ -24,6 +25,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 public class OfflineSyncWorker extends Worker {
+    private static final String TAG = "PortalOfflineSync";
     private static final String UNIQUE_WORK_NAME = "huettenportal-offline-sync";
     private static final int NETWORK_TIMEOUT_MS = 20000;
     private static final int MAX_AUTOMATIC_ATTEMPTS = 8;
@@ -51,6 +53,7 @@ public class OfflineSyncWorker extends Worker {
     public Result doWork() {
         try {
             JSONArray tasks = OfflineSyncQueue.pendingTasks(getApplicationContext());
+            Log.i(TAG, "Worker started with " + tasks.length() + " queued task(s), attempt " + getRunAttemptCount());
             Set<String> blockedUsers = new HashSet<>();
             Set<String> pendingRequestIds = new HashSet<>();
             Set<String> completedRequestIds = new HashSet<>();
@@ -97,32 +100,52 @@ public class OfflineSyncWorker extends Worker {
                             receipt = new JSONObject();
                         }
                         if (!hasConfirmedOperation(endpoint, requestBody, receipt)) {
-                            if (canRetryAutomatically()) return Result.retry();
+                            if (canRetryAutomatically()) {
+                                Log.w(TAG, "Worker receipt was incomplete for " + Uri.parse(endpoint).getPath() +
+                                    "; scheduling retry " + (getRunAttemptCount() + 1));
+                                return Result.retry();
+                            }
                             OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), 502);
+                            Log.e(TAG, "Task blocked after an unconfirmed response from " + Uri.parse(endpoint).getPath());
                             blockedUsers.add(uid);
                             continue;
                         }
                         OfflineSyncQueue.complete(getApplicationContext(), uid, task.getString("requestId"), receipt);
                         completedRequestIds.add(uid + ":" + task.getString("requestId"));
+                        Log.i(TAG, "Synced task through " + Uri.parse(endpoint).getPath());
                     } else if (responseCode == 408 || responseCode == 429 || responseCode >= 500) {
-                        if (canRetryAutomatically()) return Result.retry();
+                        if (canRetryAutomatically()) {
+                            Log.w(TAG, "Temporary HTTP " + responseCode + " from " +
+                                Uri.parse(endpoint).getPath() + "; scheduling retry " + (getRunAttemptCount() + 1));
+                            return Result.retry();
+                        }
                         OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);
+                        Log.e(TAG, "Task blocked after HTTP " + responseCode + " from " + Uri.parse(endpoint).getPath());
                         blockedUsers.add(uid);
                     } else {
                         OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);
+                        Log.e(TAG, "Task blocked after HTTP " + responseCode + " from " + Uri.parse(endpoint).getPath());
                         blockedUsers.add(uid);
                     }
                 } catch (PermanentSyncException error) {
                     OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), error.statusCode);
+                    Log.e(TAG, "Task blocked by a permanent HTTP " + error.statusCode + " response");
                     blockedUsers.add(uid);
                 } catch (IOException error) {
-                    if (canRetryAutomatically()) return Result.retry();
+                    if (canRetryAutomatically()) {
+                        Log.w(TAG, "Temporary " + error.getClass().getSimpleName() +
+                            "; scheduling retry " + (getRunAttemptCount() + 1));
+                        return Result.retry();
+                    }
                     OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), 503);
+                    Log.e(TAG, "Task blocked after repeated network failures");
                     blockedUsers.add(uid);
                 }
             }
+            Log.i(TAG, "Worker finished; completed " + completedRequestIds.size() + " task(s)");
             return Result.success();
         } catch (Exception error) {
+            Log.e(TAG, "Worker failed with " + error.getClass().getSimpleName());
             return canRetryAutomatically() ? Result.retry() : Result.failure();
         }
     }
@@ -168,7 +191,16 @@ public class OfflineSyncWorker extends Worker {
 
     private String refreshAccessToken(JSONObject task) throws IOException, PermanentSyncException {
         String apiKey = task.optString("apiKey");
-        String refreshToken = task.optString("refreshToken");
+        String refreshToken;
+        try {
+            refreshToken = OfflineSyncQueue.getRefreshToken(
+                getApplicationContext(),
+                task.optString("uid"),
+                task.optString("refreshToken")
+            );
+        } catch (Exception error) {
+            throw new IOException("Firebase-Refresh-Token konnte nicht aus der Android-Queue gelesen werden.", error);
+        }
         if (apiKey.isEmpty() || refreshToken.isEmpty()) throw new PermanentSyncException(401);
         String requestUrl = "https://securetoken.googleapis.com/v1/token?key=" + Uri.encode(apiKey);
         String body = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(refreshToken, StandardCharsets.UTF_8);

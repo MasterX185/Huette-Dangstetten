@@ -713,7 +713,10 @@ export function createChatController(dependencies) {
 
     function subscribeToRoom(roomId) {
         activeMessageUnsubscribe?.();
-        activeMessageUnsubscribe = repository.subscribeMessages(roomId, snapshot => applyMessageSnapshot(roomId, snapshot), error => {
+        activeMessageUnsubscribe = repository.subscribeMessages(roomId, snapshot => {
+            console.info('[PortalChat] message snapshot received', { count: snapshot?.size ?? snapshot?.docs?.length ?? 0 });
+            applyMessageSnapshot(roomId, snapshot);
+        }, error => {
             if (!isCurrentRoom(roomId)) return;
             console.error(`Nachrichten aus ${roomId} konnten nicht geladen werden:`, error);
             state.hasLoadedMessages = true;

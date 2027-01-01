@@ -4,6 +4,7 @@ import { BRAND_DESIGNS } from '../brand-designs.mjs';
 import {
     getAppBackAction,
     ensureNativePushPermission,
+    getFirebaseRefreshTokenForBackgroundSync,
     getNativeSpeechTranscript,
     getSafeNotificationUrl,
     isNativePushDisabledForBuild,
@@ -16,6 +17,14 @@ import {
     shouldRegisterNativePushForUser,
     writeTextToClipboard
 } from '../native-app-features.mjs';
+
+test('reads Firebase refresh tokens from the serialized SDK user for Android sync', () => {
+    assert.equal(getFirebaseRefreshTokenForBackgroundSync({
+        toJSON: () => ({ stsTokenManager: { refreshToken: 'serialized-refresh-token' } })
+    }), 'serialized-refresh-token');
+    assert.equal(getFirebaseRefreshTokenForBackgroundSync({ refreshToken: 'legacy-refresh-token' }), 'legacy-refresh-token');
+    assert.equal(getFirebaseRefreshTokenForBackgroundSync({ toJSON: () => ({}) }), '');
+});
 
 test('uses browser history when Android back is pressed from a non-home tab', () => {
     assert.equal(getAppBackAction({

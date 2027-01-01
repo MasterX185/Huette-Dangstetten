@@ -1,3 +1,17 @@
+function nativeFirebaseOptions(auth) {
+    const options = auth?.app?.options || {};
+    const firebaseOptions = {
+        apiKey: options.apiKey,
+        appId: options.appId,
+        projectId: options.projectId,
+        messagingSenderId: options.messagingSenderId,
+        storageBucket: options.storageBucket
+    };
+    return firebaseOptions.apiKey && firebaseOptions.appId && firebaseOptions.projectId
+        ? { firebaseOptions }
+        : {};
+}
+
 export async function completeNativeGithubAuth({
     plugin,
     auth,
@@ -8,9 +22,10 @@ export async function completeNativeGithubAuth({
     signOut,
     reauthentication = false
 }) {
+    const nativeOptions = nativeFirebaseOptions(auth);
     const startAuthentication = reauthentication
-        ? () => plugin?.reauthenticate?.({ expectedUid })
-        : () => plugin?.signIn?.();
+        ? () => plugin?.reauthenticate?.({ expectedUid, ...nativeOptions })
+        : () => plugin?.signIn?.(nativeOptions);
     if (typeof (reauthentication ? plugin?.reauthenticate : plugin?.signIn) !== "function" || typeof exchangeIdToken !== "function" ||
         typeof signInWithCustomToken !== "function") {
         throw new TypeError(reauthentication
