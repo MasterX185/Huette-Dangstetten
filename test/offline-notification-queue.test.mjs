@@ -251,3 +251,41 @@ test('does not treat a 2xx notification response without a delivery receipt as c
         Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
     }
 });
+
+test('keeps offline notification pushes retryable after repeated temporary server failures', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'notification-retry-user', getIdToken: async () => 'token' };
+    let requestCount = 0;
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+    globalThis.fetch = async (_url, options) => {
+        requestCount += 1;
+        const body = JSON.parse(options.body);
+        if (requestCount <= 9) {
+            return new Response(JSON.stringify({ error: 'Worker vorübergehend nicht erreichbar' }), { status: 503 });
+        }
+        return new Response(JSON.stringify({
+            committed: true,
+            operationId: body.requestId,
+            status: 'committed',
+            committedAt: '2026-12-27T20:00:00.000Z'
+        }), { status: 200 });
+    };
+
+    try {
+        const queued = await dispatchNotifications(user, 'chat', ['recipient-1'], 'Chat', 'Offline', { roomId: 'global' });
+        assert.equal(queued.queued, true);
+
+        const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+        let synced = 0;
+        for (let attempt = 0; attempt < 9; attempt += 1) {
+            synced += await syncPendingWrites(database);
+        }
+
+        assert.equal(requestCount, 10);
+        assert.equal(synced, 1);
+        assert.deepEqual(await getPendingMutations(user.uid), []);
+    } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: { onLine: false } });
+    }
+});

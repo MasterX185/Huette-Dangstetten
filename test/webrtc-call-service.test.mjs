@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWebRtcCallService, WEBRTC_STUN_SERVERS } from '../src/tabs/chat/services/webrtc-call-service.mjs';
+import { createWebRtcCallService, hasVideoTrackInSdp, WEBRTC_STUN_SERVERS } from '../src/tabs/chat/services/webrtc-call-service.mjs';
 
 function createRealtimeMock({ beforeSet, beforeUpdate } = {}) {
     const root = {};
@@ -64,10 +64,23 @@ function createMediaDevices(tracks, constraints = []) {
             return {
                 getTracks: () => streamTracks,
                 getAudioTracks: () => [audioTrack],
-                getVideoTracks: () => videoTracks
+                getVideoTracks: () => streamTracks.filter(track => track.kind === 'video'),
+                addTrack: track => streamTracks.push(track),
+                removeTrack: track => {
+                    const index = streamTracks.indexOf(track);
+                    if (index >= 0) streamTracks.splice(index, 1);
+                }
             };
         }
     };
+}
+
+class FakeMediaStream {
+    constructor(tracks = []) { this.tracks = [...tracks]; }
+    addTrack(track) { this.tracks.push(track); }
+    getTracks() { return this.tracks; }
+    getAudioTracks() { return this.tracks.filter(track => track.kind === 'audio'); }
+    getVideoTracks() { return this.tracks.filter(track => track.kind === 'video'); }
 }
 
 function createPeerConnectionFactory() {
@@ -92,13 +105,14 @@ function createPeerConnectionFactory() {
         }
         addTransceiver(kind, options) {
             const sender = { track: null, replaceTrack: async nextTrack => { sender.track = nextTrack; } };
-            const transceiver = { kind, direction: options?.direction, sender };
+            const transceiver = { kind, direction: options?.direction, sender, receiver: { track: { kind } } };
             this.senders ||= [];
             this.senders.push(sender);
             this.transceivers ||= [];
             this.transceivers.push(transceiver);
             return transceiver;
         }
+        getTransceivers() { return this.transceivers || []; }
         createDataChannel(label) {
             this.controlChannel = {
                 label,
@@ -110,9 +124,11 @@ function createPeerConnectionFactory() {
         }
         getSenders() { return this.senders || []; }
         async createOffer() {
-            const videoMediaLine = this.addedTracks.some(track => track.kind === 'video') ||
-                this.transceivers?.some(transceiver => transceiver.kind === 'video')
-                ? '\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'
+            const videoTransceiver = this.transceivers?.find(transceiver => transceiver.kind === 'video');
+            const hasVideoTrack = this.addedTracks.some(track => track.kind === 'video') ||
+                videoTransceiver?.sender.track?.kind === 'video';
+            const videoMediaLine = videoTransceiver
+                ? `\r\nm=video 9 UDP/TLS/RTP/SAVPF 96${hasVideoTrack ? '\r\na=msid:stream video-track' : ''}`
                 : '';
             return { type: 'offer', sdp: `m=audio 9 UDP/TLS/RTP/SAVPF 111${videoMediaLine}` };
         }
@@ -133,7 +149,7 @@ function createPeerConnectionFactory() {
     return { PeerConnectionCtor: FakePeerConnection, connections };
 }
 
-function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, tracks, constraints = [], mediaDevices = createMediaDevices(tracks, constraints), iceServers, getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, statusWriteTimeoutMs, setTimer, clearTimer }) {
+function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, MediaStreamCtor = FakeMediaStream, tracks, constraints = [], mediaDevices = createMediaDevices(tracks, constraints), iceServers, getIceServers, onIncomingCalls = () => {}, onStateChange = () => {}, notifyIncomingCall = () => {}, statusWriteTimeoutMs, setTimer, clearTimer }) {
     return createWebRtcCallService({
         auth: { currentUser: { uid, email } },
         realtimeDb,
@@ -141,6 +157,7 @@ function createService({ uid, email, realtimeDb, realtime, PeerConnectionCtor, t
         getIceServers,
         mediaDevices,
         PeerConnectionCtor,
+        MediaStreamCtor,
         iceServers,
         onIncomingCalls,
         onStateChange,
@@ -181,7 +198,10 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
     assert.equal(database.root.callInvites.bob[callId].status, 'ended');
     assert.equal(alice.getState().phase, 'ended');
     assert.equal(bob.getState().phase, 'ended');
-    assert.deepEqual(peers.connections[0].controlChannel.sent, ['hangup']);
+    assert.deepEqual(peers.connections[0].controlChannel.sent, [
+        '{"type":"video-mode","enabled":false}',
+        'hangup'
+    ]);
     assert.match(bob.getState().message, /gegenüber hat den Anruf beendet/i);
     assert.equal(peers.connections[0].closed, true);
     assert.equal(peers.connections[1].closed, true);
@@ -240,7 +260,10 @@ test('a callee hangup reaches the caller over WebRTC and releases media', async 
     assert.equal(peers.connections[0].closed, true);
     assert.equal(peers.connections[1].closed, true);
     assert.ok([...callerTracks, ...calleeTracks].every(track => track.stopped));
-    assert.deepEqual(remoteChannel.sent, ['hangup']);
+    assert.deepEqual(remoteChannel.sent, [
+        '{"type":"video-mode","enabled":true}',
+        'hangup'
+    ]);
 });
 
 test('hangup ends locally and reports RTDB permission failures without retaining the call screen', async t => {
@@ -721,6 +744,131 @@ test('active calls can mute the microphone and turn video on and off', async t =
     assert.equal(caller.toggleCamera(), true);
     assert.equal(tracks.find(track => track.kind === 'audio').enabled, true);
     assert.equal(tracks.find(track => track.kind === 'video').enabled, true);
+});
+
+test('active voice calls can switch to video and back, synchronizing both peers', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const aliceTracks = [];
+    const bobTracks = [];
+    let incoming = [];
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: aliceTracks
+    });
+    const bob = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: bobTracks,
+        onIncomingCalls: calls => { incoming = calls; }
+    });
+    t.after(async () => {
+        await alice.destroy();
+        await bob.destroy();
+    });
+
+    alice.start();
+    bob.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com' }
+    });
+    const invite = incoming[0];
+    assert.match(invite.data.offer.sdp, /m=video/);
+    assert.equal(hasVideoTrackInSdp(invite.data.offer.sdp), false);
+    await bob.acceptCall(invite);
+
+    const outgoingChannel = peers.connections[0].controlChannel;
+    const incomingChannel = {
+        readyState: 'open',
+        sent: [],
+        send(message) {
+            this.sent.push(message);
+            outgoingChannel.onmessage({ data: message });
+        }
+    };
+    peers.connections[1].ondatachannel({ channel: incomingChannel });
+    assert.equal(alice.getState().canToggleVideo, true);
+    assert.equal(bob.getState().canToggleVideo, true);
+
+    await alice.setVideoMode(true);
+    const callerVideoTrack = aliceTracks.find(track => track.kind === 'video');
+    assert.equal(alice.getState().isLocalVideoMode, true);
+    assert.equal(alice.getState().hasCamera, true);
+    assert.equal(peers.connections[0].transceivers[0].sender.track, callerVideoTrack);
+    incomingChannel.onmessage({ data: outgoingChannel.sent.at(-1) });
+    assert.equal(bob.getState().isRemoteVideoMode, true);
+
+    await bob.setVideoMode(true);
+    const calleeVideoTrack = bobTracks.find(track => track.kind === 'video');
+    const calleeVideoMode = incomingChannel.sent.at(-1);
+    assert.equal(bob.getState().isLocalVideoMode, true);
+    assert.equal(peers.connections[1].transceivers[0].sender.track, calleeVideoTrack);
+    outgoingChannel.onmessage({ data: calleeVideoMode });
+    assert.equal(alice.getState().isRemoteVideoMode, true);
+
+    await alice.setVideoMode(false);
+    assert.equal(alice.getState().isLocalVideoMode, false);
+    assert.equal(callerVideoTrack.stopped, true);
+    incomingChannel.onmessage({ data: outgoingChannel.sent.at(-1) });
+    assert.equal(bob.getState().isRemoteVideoMode, false);
+});
+
+test('voice calls can enable receive-only video mode when a camera is unavailable', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const tracks = [];
+    const cameraUnavailableDevices = {
+        getUserMedia: async constraints => {
+            if (constraints.video) throw Object.assign(new Error('Camera not found'), { name: 'NotFoundError' });
+            return createMediaDevices(tracks).getUserMedia(constraints);
+        }
+    };
+    const caller = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks, mediaDevices: cameraUnavailableDevices
+    });
+    t.after(async () => { await caller.destroy(); });
+
+    caller.start();
+    await caller.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com' }
+    });
+    await caller.setVideoMode(true);
+
+    assert.equal(caller.getState().isLocalVideoMode, true);
+    assert.equal(caller.getState().hasCamera, false);
+    assert.match(caller.getState().message, /Kamera ist nicht verfügbar/);
+    assert.equal(peers.connections[0].transceivers[0].sender.track, null);
+});
+
+test('SDP video detection distinguishes a negotiated video slot from a live video track', () => {
+    assert.equal(hasVideoTrackInSdp('m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'), false);
+    assert.equal(hasVideoTrackInSdp('m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=msid:stream camera'), true);
+});
+
+test('remote video tracks without an SDP stream are attached to a renderable stream', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const tracks = [];
+    const caller = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks
+    });
+    t.after(async () => { await caller.destroy(); });
+
+    caller.start();
+    await caller.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com' }
+    });
+    const remoteVideoTrack = { kind: 'video', readyState: 'live' };
+    peers.connections[0].ontrack({ track: remoteVideoTrack, streams: [] });
+    remoteVideoTrack.onunmute();
+
+    assert.ok(caller.getState().remoteStream instanceof FakeMediaStream);
+    assert.deepEqual(caller.getState().remoteStream.getVideoTracks(), [remoteVideoTrack]);
+    assert.equal(caller.getState().isVideo, true);
 });
 
 test('outgoing calls notify only the verified peer and continue if push delivery fails', async t => {

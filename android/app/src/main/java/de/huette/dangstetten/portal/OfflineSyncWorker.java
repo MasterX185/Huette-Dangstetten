@@ -100,28 +100,17 @@ public class OfflineSyncWorker extends Worker {
                             receipt = new JSONObject();
                         }
                         if (!hasConfirmedOperation(endpoint, requestBody, receipt)) {
-                            if (canRetryAutomatically()) {
-                                Log.w(TAG, "Worker receipt was incomplete for " + Uri.parse(endpoint).getPath() +
-                                    "; scheduling retry " + (getRunAttemptCount() + 1));
-                                return Result.retry();
-                            }
-                            OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), 502);
-                            Log.e(TAG, "Task blocked after an unconfirmed response from " + Uri.parse(endpoint).getPath());
-                            blockedUsers.add(uid);
-                            continue;
+                            Log.w(TAG, "Worker receipt was incomplete for " + Uri.parse(endpoint).getPath() +
+                                "; scheduling retry " + (getRunAttemptCount() + 1));
+                            return Result.retry();
                         }
                         OfflineSyncQueue.complete(getApplicationContext(), uid, task.getString("requestId"), receipt);
                         completedRequestIds.add(uid + ":" + task.getString("requestId"));
                         Log.i(TAG, "Synced task through " + Uri.parse(endpoint).getPath());
                     } else if (responseCode == 408 || responseCode == 429 || responseCode >= 500) {
-                        if (canRetryAutomatically()) {
-                            Log.w(TAG, "Temporary HTTP " + responseCode + " from " +
-                                Uri.parse(endpoint).getPath() + "; scheduling retry " + (getRunAttemptCount() + 1));
-                            return Result.retry();
-                        }
-                        OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);
-                        Log.e(TAG, "Task blocked after HTTP " + responseCode + " from " + Uri.parse(endpoint).getPath());
-                        blockedUsers.add(uid);
+                        Log.w(TAG, "Temporary HTTP " + responseCode + " from " +
+                            Uri.parse(endpoint).getPath() + "; scheduling retry " + (getRunAttemptCount() + 1));
+                        return Result.retry();
                     } else {
                         OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);
                         Log.e(TAG, "Task blocked after HTTP " + responseCode + " from " + Uri.parse(endpoint).getPath());
@@ -132,14 +121,9 @@ public class OfflineSyncWorker extends Worker {
                     Log.e(TAG, "Task blocked by a permanent HTTP " + error.statusCode + " response");
                     blockedUsers.add(uid);
                 } catch (IOException error) {
-                    if (canRetryAutomatically()) {
-                        Log.w(TAG, "Temporary " + error.getClass().getSimpleName() +
-                            "; scheduling retry " + (getRunAttemptCount() + 1));
-                        return Result.retry();
-                    }
-                    OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), 503);
-                    Log.e(TAG, "Task blocked after repeated network failures");
-                    blockedUsers.add(uid);
+                    Log.w(TAG, "Temporary " + error.getClass().getSimpleName() +
+                        "; scheduling retry " + (getRunAttemptCount() + 1));
+                    return Result.retry();
                 }
             }
             Log.i(TAG, "Worker finished; completed " + completedRequestIds.size() + " task(s)");

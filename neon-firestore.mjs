@@ -233,6 +233,12 @@ function isRetryableMutationFailure(error) {
         error?.status === 408 || error?.status === 429 || error?.status >= 500;
 }
 
+function isRetryableStoredMutation(mutation) {
+    return mutation?.lastStatus === 408 || mutation?.lastStatus === 429 || mutation?.lastStatus >= 500 ||
+        mutation?.lastError === "Datenbankanfrage fehlgeschlagen" ||
+        /\b(?:offline|network|fetch|timeout|temporär|temporar|verbindung)\b/i.test(mutation?.lastError || "");
+}
+
 async function queueMutation(uid, payload, error) {
     await enqueuePendingMutation(uid, payload);
     const firestore = knownFirestoreByUid.get(uid);
@@ -418,10 +424,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 : null;
             const dependency = dependsOnRequestId ? pendingByRequestId.get(dependsOnRequestId) : null;
             if (dependency && !completedRequestIds.has(dependsOnRequestId)) {
-                const dependencyFailed = dependency.status === "blocked" && (
-                    dependency.retryExhausted === true ||
-                    dependency.lastStatus >= 400 && ![408, 429].includes(dependency.lastStatus)
-                );
+                const dependencyFailed = dependency.status === "blocked" && !isRetryableStoredMutation(dependency);
                 if (dependencyFailed) {
                     await updatePendingMutation(uid, mutation.requestId, {
                         status: "blocked",
@@ -433,12 +436,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 }
                 continue;
             }
-            const retryableBlocked = mutation.status === "blocked" && mutation.retryExhausted !== true && (
-                mutation.lastStatus >= 500 ||
-                [408, 429].includes(mutation.lastStatus) ||
-                mutation.lastError === "Datenbankanfrage fehlgeschlagen" ||
-                /\(HTTP 5\d\d\)/.test(mutation.lastError || "")
-            );
+            const retryableBlocked = mutation.status === "blocked" && isRetryableStoredMutation(mutation);
             if (!["pending", "sending"].includes(mutation.status) && !retryableBlocked) continue;
             const attempts = (mutation.attempts || 0) + 1;
             await updatePendingMutation(uid, mutation.requestId, {
@@ -484,7 +482,8 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                     break;
                 }
                 const blocked = error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
-                const retryExhausted = !blocked && attempts >= MAX_AUTOMATIC_MUTATION_ATTEMPTS;
+                const retryExhausted = !blocked && !isRetryableMutationFailure(error) &&
+                    attempts >= MAX_AUTOMATIC_MUTATION_ATTEMPTS;
                 await updatePendingMutation(uid, mutation.requestId, {
                     status: blocked || retryExhausted ? "blocked" : "pending",
                     lastError: error.message || "Synchronisierung fehlgeschlagen",

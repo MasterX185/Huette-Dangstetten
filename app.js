@@ -111,7 +111,7 @@ import {
 import { getProviderAuthErrorMessage } from './src/core/provider-auth-errors.mjs';
 import { completeNativeGithubAuth, completeNativeGithubReauthentication } from './src/core/native-github-auth.mjs';
 import { clearTotpQrCode, renderTotpQrCode } from './src/core/totp-qr.mjs';
-import { createWebRtcCallService } from './src/tabs/chat/services/webrtc-call-service.mjs';
+import { createWebRtcCallService, hasVideoTrackInSdp } from './src/tabs/chat/services/webrtc-call-service.mjs';
 import { createTurnIceServerProvider } from './src/tabs/chat/services/turn-credentials.mjs';
 
 initializeCustomSelectMenus();
@@ -191,7 +191,7 @@ function renderApplicationCallOverlay() {
         const title = document.getElementById('portal-incoming-call-title');
         const subtitle = document.getElementById('portal-incoming-call-subtitle');
         if (title) title.textContent = `${applicationCallPeerProfile?.name || incoming.data.callerEmail || 'Ein Mitglied'} ruft an`;
-        if (subtitle) subtitle.textContent = /(?:^|\r?\n)m=video\s/i.test(String(incoming.data.offer?.sdp || ''))
+        if (subtitle) subtitle.textContent = hasVideoTrackInSdp(incoming.data.offer?.sdp)
             ? 'Privater Videoanruf'
             : 'Privater Sprachanruf';
     }
@@ -234,6 +234,7 @@ function renderApplicationCallOverlay() {
         applicationCallDurationTimer = null;
     }
     const microphoneButton = document.getElementById('portal-call-mute-btn');
+    const videoModeButton = document.getElementById('portal-call-video-mode-btn');
     const cameraButton = document.getElementById('portal-call-camera-btn');
     const switchCameraButton = document.getElementById('portal-call-switch-camera-btn');
     const screenShareButton = document.getElementById('portal-call-screen-share-btn');
@@ -241,6 +242,7 @@ function renderApplicationCallOverlay() {
     const controls = activePanel?.querySelector('.portal-call-controls');
     const volumeControl = document.getElementById('portal-call-volume-control');
     const isMuted = applicationCallState.isMuted === true;
+    const isLocalVideoMode = applicationCallState.isLocalVideoMode === true;
     const isCameraEnabled = applicationCallState.isCameraEnabled !== false;
     const hasCamera = applicationCallState.hasCamera === true;
     const isScreenSharing = applicationCallState.isScreenSharing === true;
@@ -259,7 +261,15 @@ function renderApplicationCallOverlay() {
         microphoneButton.setAttribute('aria-pressed', String(isMuted));
     }
     microphoneButton?.classList.toggle('hidden', preConnect);
-    cameraButton?.classList.toggle('hidden', preConnect || !isVideo || !hasCamera);
+    videoModeButton?.classList.toggle('hidden', preConnect || applicationCallState.canToggleVideo !== true);
+    if (videoModeButton) {
+        const label = isLocalVideoMode ? 'Zum Sprachanruf wechseln' : 'Videoanruf starten';
+        const labelElement = videoModeButton.querySelector('[data-call-control-label]');
+        if (labelElement) labelElement.textContent = label;
+        videoModeButton.setAttribute('aria-label', label);
+        videoModeButton.setAttribute('aria-pressed', String(isLocalVideoMode));
+    }
+    cameraButton?.classList.toggle('hidden', preConnect || !isLocalVideoMode || !hasCamera);
     if (cameraButton) {
         const label = isCameraEnabled ? 'Kamera ausschalten' : 'Kamera einschalten';
         const labelElement = cameraButton.querySelector('[data-call-control-label]');
@@ -268,8 +278,8 @@ function renderApplicationCallOverlay() {
         cameraButton.setAttribute('aria-label', label);
         cameraButton.setAttribute('aria-pressed', String(!isCameraEnabled));
     }
-    switchCameraButton?.classList.toggle('hidden', preConnect || !isVideo || !hasCamera || isScreenSharing);
-    screenShareButton?.classList.toggle('hidden', preConnect || !isVideo);
+    switchCameraButton?.classList.toggle('hidden', preConnect || !isLocalVideoMode || !hasCamera || isScreenSharing);
+    screenShareButton?.classList.toggle('hidden', preConnect || !isLocalVideoMode);
     if (screenShareButton) {
         const label = isScreenSharing ? 'Bildschirmfreigabe beenden' : 'Bildschirm teilen';
         const labelElement = screenShareButton.querySelector('[data-call-control-label]');
@@ -283,8 +293,8 @@ function renderApplicationCallOverlay() {
         .find(track => track.readyState !== 'ended');
     const localVideoTrack = applicationCallState.localStream?.getVideoTracks?.()
         .find(track => track.readyState !== 'ended');
-    const remoteHasVideo = Boolean(remoteVideoTrack);
-    const localHasVideo = Boolean(localVideoTrack && (isScreenSharing || (hasCamera && isCameraEnabled)));
+    const remoteHasVideo = Boolean(remoteVideoTrack && remoteVideoTrack.muted !== true);
+    const localHasVideo = Boolean(isLocalVideoMode && localVideoTrack && (isScreenSharing || (hasCamera && isCameraEnabled)));
     const remoteVideo = document.getElementById('portal-call-remote-video');
     const localVideo = document.getElementById('portal-call-local-video');
     const remotePlaceholder = document.getElementById('portal-call-remote-placeholder');
@@ -303,6 +313,8 @@ function renderApplicationCallOverlay() {
     if (localPlaceholderStatus) {
         localPlaceholderStatus.textContent = isScreenSharing
             ? 'Dein Bildschirm wird geteilt'
+            : !isLocalVideoMode
+                ? 'Du nimmst ohne eigenes Videobild teil'
             : !hasCamera
                 ? 'Keine Kamera verfügbar'
                 : !isCameraEnabled
@@ -530,6 +542,19 @@ document.getElementById('portal-call-mute-btn')?.addEventListener('click', () =>
         applicationCallService?.toggleMicrophone();
     } catch (error) {
         showRsvpToast(error.message || 'Mikrofon konnte nicht umgeschaltet werden.', 'warning');
+    }
+});
+
+document.getElementById('portal-call-video-mode-btn')?.addEventListener('click', async () => {
+    const button = document.getElementById('portal-call-video-mode-btn');
+    if (button) button.disabled = true;
+    try {
+        await applicationCallService?.setVideoMode(applicationCallState.isLocalVideoMode !== true);
+    } catch (error) {
+        showRsvpToast(error.message || 'Anrufmodus konnte nicht gewechselt werden.', 'warning');
+    } finally {
+        if (button) button.disabled = false;
+        renderApplicationCallOverlay();
     }
 });
 

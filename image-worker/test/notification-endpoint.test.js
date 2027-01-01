@@ -38,7 +38,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
         calleeUid: "call-subscriber",
         calleeEmail: "bob@example.com",
         roomId: callRoomId,
-        offer: { type: "offer", sdp: "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96" },
+        offer: { type: "offer", sdp: "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=msid:stream camera" },
         status: "ringing",
         expiresAt: Date.now() + 45_000,
         video: true
@@ -360,6 +360,21 @@ test("calendar event notifications are admin-only and archive mail only for opte
             scopes.includes("https://www.googleapis.com/auth/userinfo.email")
         ));
 
+        callInvitation.offer.sdp = "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96";
+        const voiceCallResponse = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                requestId: "12121212-1212-4121-8121-121212121212",
+                type: "calls",
+                recipientUids: ["call-subscriber"],
+                data: { callId: "call-test-1", roomId: callRoomId }
+            })
+        }), env);
+        assert.equal(voiceCallResponse.status, 200);
+        assert.equal(fcmMessages.at(-1).data.title, "Eingehender Sprachanruf");
+        assert.equal(fcmMessages.at(-1).data.video, "false");
+
         const unverifiedCall = await worker.fetch(new Request(endpoint, {
             method: "POST",
             headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
@@ -371,7 +386,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
         }), env);
         assert.equal(unverifiedCall.status, 403);
         assert.equal(fcmRequests.at(-1), "call-fcm-token");
-        assert.equal(fcmRequests.filter(token => token === "call-fcm-token").length, 1);
+        assert.equal(fcmRequests.filter(token => token === "call-fcm-token").length, 2);
 
         failCallInviteReadStatus = 403;
         const inaccessibleCallInvite = await worker.fetch(new Request(endpoint, {
