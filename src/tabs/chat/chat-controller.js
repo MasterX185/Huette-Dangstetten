@@ -875,32 +875,30 @@ export function createChatController(dependencies) {
             }
             updateTypingState();
             if (result.pendingOffline) {
-                const notificationResult = await result.notificationPromise;
-                if (notificationResult?.notificationError) {
-                    console.error('Push für vorgemerkte Chatnachricht konnte nicht vorgemerkt werden:', notificationResult.notificationError);
-                    setStatus(`Nachricht lokal vorgemerkt; Push konnte nicht vorgemerkt werden: ${notificationResult.notificationError.message}`);
-                    return true;
-                }
                 setStatus('Nachricht lokal vorgemerkt. Bei der nächsten Verbindung werden Nachricht und Push synchronisiert.');
-                return true;
+            } else {
+                setStatus('Nachricht gesendet.');
             }
-            const notificationResult = await result.notificationPromise;
-            if (notificationResult?.notificationError) {
-                console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', notificationResult.notificationError);
-                setStatus(`Nachricht gesendet, Benachrichtigung fehlgeschlagen: ${notificationResult.notificationError.message}`);
-                return true;
-            }
-            const notification = notificationResult?.notification;
-            if (notification?.pushErrors?.length) {
-                const firstError = notification.pushErrors[0];
-                setStatus(`Nachricht gesendet, FCM-Push fehlgeschlagen (${firstError.code}): ${firstError.message}`);
-            } else if (notification?.pushEnabledRecipients && !notification?.pushTargets) {
-                setStatus('Nachricht gesendet; bei Push-aktivierten Empfängern ist kein Geräte-Token registriert.');
-            } else if (service.getRecipients(roomId).length && !notification?.pushEnabledRecipients) {
-                setStatus('Nachricht gesendet; Push ist bei den Empfängern deaktiviert.');
-            } else if (notification?.emailEnabled === false) {
-                setStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
-            }
+            void Promise.resolve(result.notificationPromise).then(notificationResult => {
+                if (!notificationResult || !isCurrentRoom(roomId)) return;
+                if (notificationResult.notificationError) {
+                    console.error('Benachrichtigung für Chatnachricht fehlgeschlagen:', notificationResult.notificationError);
+                    setStatus(`Nachricht ${result.pendingOffline ? 'lokal vorgemerkt' : 'gesendet'}, Benachrichtigung fehlgeschlagen: ${notificationResult.notificationError.message}`);
+                    return;
+                }
+                if (result.pendingOffline) return;
+                const notification = notificationResult.notification;
+                if (notification?.pushErrors?.length) {
+                    const firstError = notification.pushErrors[0];
+                    setStatus(`Nachricht gesendet, FCM-Push fehlgeschlagen (${firstError.code}): ${firstError.message}`);
+                } else if (notification?.pushEnabledRecipients && !notification?.pushTargets) {
+                    setStatus('Nachricht gesendet; bei Push-aktivierten Empfängern ist kein Geräte-Token registriert.');
+                } else if (service.getRecipients(roomId).length && !notification?.pushEnabledRecipients) {
+                    setStatus('Nachricht gesendet; Push ist bei den Empfängern deaktiviert.');
+                } else if (notification?.emailEnabled === false) {
+                    setStatus('Nachricht gesendet. Der globale E-Mail-Versand ist pausiert.');
+                }
+            });
             return true;
         } catch (error) {
             if (optimisticMessage && isCurrentRoom(roomId)) {
@@ -1840,7 +1838,10 @@ export function createChatController(dependencies) {
                 uid: currentUser().uid,
                 getCurrentRoom: () => state.roomSelected ? state.currentRoom : '',
                 refreshRoom: roomId => {
-                    if (state.roomSelected && isCurrentRoom(roomId)) subscribeToRoom(roomId);
+                    if (state.roomSelected && isCurrentRoom(roomId)) {
+                        subscribeToRoom(roomId);
+                        subscribeToReadReceipts(roomId);
+                    }
                 },
                 onError: error => console.warn('Chat-RTDB-Aktualisierung ist nicht verfügbar; Polling bleibt aktiv:', error)
             });
@@ -1915,6 +1916,13 @@ export function createChatController(dependencies) {
         destroy,
         getAssistantChatContext: () => service.getAssistantContext(state.messages),
         getCurrentRoom: () => state.currentRoom,
+        markRoomRead: roomId => {
+            if (!service.canAccessRoom(roomId)) throw new Error('Du hast keinen Zugriff auf diesen Chat.');
+            if ((!state.roomSelected || state.currentRoom !== roomId) && !switchRoom(roomId)) return false;
+            markVisibleRoomRead();
+            markActiveMessagesAsRead(roomId);
+            return true;
+        },
         sendQuickReply: async (roomId, text) => {
             if (typeof roomId !== 'string' || typeof text !== 'string' || !text.trim() || text.length > 4000) return false;
             if (!service.canAccessRoom(roomId)) throw new Error('Du hast keinen Zugriff auf diesen Chat.');

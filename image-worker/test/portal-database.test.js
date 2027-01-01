@@ -204,6 +204,7 @@ test("database endpoint hides private fields on other users' profiles", async ()
             role: "user",
             tags: ["volunteers"],
             photoURL: "https://example.com/avatar.png",
+            socialLinks: { github: "https://github.com/member" },
             avatarConfig: {
                 skinTone: "warm",
                 hairColor: "brown",
@@ -241,6 +242,7 @@ test("database endpoint hides private fields on other users' profiles", async ()
         role: "user",
         tags: ["volunteers"],
         photoURL: "https://example.com/avatar.png",
+        socialLinks: { github: "https://github.com/member" },
         avatarConfig: {
             skinTone: "warm",
             hairColor: "brown",

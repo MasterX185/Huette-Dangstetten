@@ -1,7 +1,7 @@
 import { decodeChatRoomPathSegment } from "./chat-room-path.js";
 
 const USER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const CHAT_MESSAGE_PATH_PATTERN = /^chats\/([^/]+)\/messages\/([A-Za-z0-9_-]{1,128})$/;
+const CHAT_CHANGE_PATH_PATTERN = /^chats\/([^/]+)\/(?:messages|readReceipts)\/([A-Za-z0-9_-]{1,128})$/;
 const MEMBER_ROLES = new Set(["user", "member", "admin"]);
 const DEFAULT_FIREBASE_DATABASE_URL = "https://huette-dangstetten-3a737-default-rtdb.europe-west1.firebasedatabase.app";
 
@@ -32,7 +32,7 @@ export async function publishChatRealtimeEvents({
     if (!Array.isArray(writes)) return 0;
     const changedRooms = new Map();
     for (const write of writes) {
-        const match = typeof write?.path === "string" ? write.path.match(CHAT_MESSAGE_PATH_PATTERN) : null;
+        const match = typeof write?.path === "string" ? write.path.match(CHAT_CHANGE_PATH_PATTERN) : null;
         if (!match || !["set", "update", "delete"].includes(write.type)) continue;
         const roomId = decodeChatRoomPathSegment(match[1]);
         if (roomId !== null) changedRooms.set(roomId, match[2]);

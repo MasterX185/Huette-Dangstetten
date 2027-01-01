@@ -52,6 +52,25 @@ public class OfflineSyncWorker extends Worker {
         try {
             JSONArray tasks = OfflineSyncQueue.pendingTasks(getApplicationContext());
             Set<String> blockedUsers = new HashSet<>();
+            Set<String> pendingRequestIds = new HashSet<>();
+            Set<String> completedRequestIds = new HashSet<>();
+            for (int index = 0; index < tasks.length(); index++) {
+                JSONObject task = tasks.getJSONObject(index);
+                pendingRequestIds.add(task.optString("uid") + ":" + task.optString("requestId"));
+            }
+            Set<String> loadedCompletedUsers = new HashSet<>();
+            for (int index = 0; index < tasks.length(); index++) {
+                JSONObject task = tasks.getJSONObject(index);
+                String uid = task.optString("uid");
+                if (!loadedCompletedUsers.add(uid)) continue;
+                JSONArray completed = OfflineSyncQueue.completedRequests(getApplicationContext(), uid);
+                for (int completedIndex = 0; completedIndex < completed.length(); completedIndex++) {
+                    JSONObject completedRequest = completed.optJSONObject(completedIndex);
+                    if (completedRequest != null) {
+                        completedRequestIds.add(uid + ":" + completedRequest.optString("requestId"));
+                    }
+                }
+            }
             for (int index = 0; index < tasks.length(); index++) {
                 JSONObject task = tasks.getJSONObject(index);
                 if ("blocked".equals(task.optString("status"))) blockedUsers.add(task.optString("uid"));
@@ -60,6 +79,10 @@ public class OfflineSyncWorker extends Worker {
                 JSONObject task = tasks.getJSONObject(index);
                 String uid = task.optString("uid");
                 if ("blocked".equals(task.optString("status")) || blockedUsers.contains(uid)) continue;
+                String dependsOnRequestId = task.optString("dependsOnRequestId");
+                String dependencyKey = uid + ":" + dependsOnRequestId;
+                if (!dependsOnRequestId.isEmpty() && !completedRequestIds.contains(dependencyKey) &&
+                    pendingRequestIds.contains(dependencyKey)) continue;
                 try {
                     String accessToken = refreshAccessToken(task);
                     JSONObject requestBody = new JSONObject(task.getString("body"));
@@ -80,6 +103,7 @@ public class OfflineSyncWorker extends Worker {
                             continue;
                         }
                         OfflineSyncQueue.complete(getApplicationContext(), uid, task.getString("requestId"), receipt);
+                        completedRequestIds.add(uid + ":" + task.getString("requestId"));
                     } else if (responseCode == 408 || responseCode == 429 || responseCode >= 500) {
                         if (canRetryAutomatically()) return Result.retry();
                         OfflineSyncQueue.markBlocked(getApplicationContext(), uid, task.getString("requestId"), responseCode);

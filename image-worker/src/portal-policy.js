@@ -687,6 +687,7 @@ function validProfileUpdate(userId, before, after, user, admin) {
     const changed = changedKeys(before, after);
     if (admin) return !changed.includes("onboardingCompleted");
     if (userId !== user.uid || changed.some(key => !USER_UPDATE_FIELDS.has(key))) return false;
+    if (changed.includes("name") && (!validString(after.name, 1, 120) || !after.name.trim())) return false;
     if (changed.includes("onboardingCompleted") && !(before?.onboardingCompleted === false && after.onboardingCompleted === true)) return false;
     if (changed.includes("assistantChatContextEnabled") && typeof after.assistantChatContextEnabled !== "boolean") return false;
     if (changed.includes("assistantPortalContextEnabled") && typeof after.assistantPortalContextEnabled !== "boolean") return false;

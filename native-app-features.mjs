@@ -141,6 +141,7 @@ export async function getNativeSpeechTranscript(plugin) {
 }
 
 let offlineSyncPlugin;
+const nativeRequestEnqueues = new Map();
 
 async function getOfflineSyncPlugin() {
     const { Capacitor, registerPlugin } = await import('@capacitor/core');
@@ -149,7 +150,25 @@ async function getOfflineSyncPlugin() {
     return offlineSyncPlugin;
 }
 
-export async function enqueueNativeBackgroundRequest({ user, auth, endpoint, body }) {
+export function enqueueNativeBackgroundRequest({ user, auth, endpoint, body, dependsOnRequestId = null }) {
+    const requestKey = `${user?.uid || ""}:${body?.requestId || ""}`;
+    const dependencyKey = dependsOnRequestId ? `${user?.uid || ""}:${dependsOnRequestId}` : "";
+    const dependencyEnqueue = dependencyKey ? nativeRequestEnqueues.get(dependencyKey) : null;
+    const enqueue = (async () => {
+        if (dependencyEnqueue) await dependencyEnqueue;
+        const queued = await enqueueNativeBackgroundRequestNow({ user, auth, endpoint, body, dependsOnRequestId });
+        return queued;
+    })();
+    if (requestKey !== ":") {
+        nativeRequestEnqueues.set(requestKey, enqueue);
+        void enqueue.finally(() => {
+            if (nativeRequestEnqueues.get(requestKey) === enqueue) nativeRequestEnqueues.delete(requestKey);
+        }).catch(() => {});
+    }
+    return enqueue;
+}
+
+async function enqueueNativeBackgroundRequestNow({ user, auth, endpoint, body, dependsOnRequestId }) {
     const plugin = await getOfflineSyncPlugin();
     if (!plugin || !user?.uid || !body?.requestId) return false;
     const refreshToken = user.refreshToken;
@@ -161,6 +180,7 @@ export async function enqueueNativeBackgroundRequest({ user, auth, endpoint, bod
         requestId: body.requestId,
         endpoint,
         body,
+        ...(dependsOnRequestId ? { dependsOnRequestId } : {}),
         refreshToken,
         apiKey
     });

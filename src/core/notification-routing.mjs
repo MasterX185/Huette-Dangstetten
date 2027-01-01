@@ -26,12 +26,16 @@ export function getNotificationActionUrl(targetUrl, data = {}) {
             url.searchParams.set('callAction', callAction);
             url.searchParams.set('callId', data.callId);
         }
-    } else if (data.type === 'chat' && action === 'reply' &&
+    } else if (data.type === 'chat' && ['open', 'reply', 'read'].includes(action) &&
         typeof data.roomId === 'string' && data.roomId.length > 0 && data.roomId.length <= 520 &&
-        !/[\/\u0000-\u001f]/.test(data.roomId) && typeof data.replyText === 'string' && data.replyText.trim()) {
+        !/[\/\u0000-\u001f]/.test(data.roomId)) {
         url.searchParams.set('tab', 'chat');
         url.searchParams.set('roomId', data.roomId);
-        url.searchParams.set('notificationReply', data.replyText.slice(0, 4000));
+        if (action === 'reply' && typeof data.replyText === 'string' && data.replyText.trim()) {
+            url.searchParams.set('notificationReply', data.replyText.slice(0, 4000));
+        } else if (action === 'read') {
+            url.searchParams.set('notificationAction', 'read');
+        }
     } else if (data.type === 'invitations' && ['rsvp_yes', 'rsvp_no'].includes(action) &&
         /^[A-Za-z0-9_-]{1,128}$/.test(String(data.invitationId || ''))) {
         url.searchParams.set('tab', 'invite');

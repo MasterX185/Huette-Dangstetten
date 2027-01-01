@@ -36,6 +36,8 @@ final class OfflineSyncQueue {
             existing.put("refreshToken", task.getString("refreshToken"));
             existing.put("apiKey", task.getString("apiKey"));
             existing.put("status", "pending");
+            if (task.has("dependsOnRequestId")) existing.put("dependsOnRequestId", task.getString("dependsOnRequestId"));
+            else existing.remove("dependsOnRequestId");
             existing.remove("lastStatus");
             tasks.put(index, existing);
             replaced = true;

@@ -4,10 +4,31 @@ function getTimestampParts(timestamp) {
     if (typeof timestamp?.seconds === 'number' && typeof timestamp?.nanoseconds === 'number') {
         return [timestamp.seconds, timestamp.nanoseconds];
     }
-    const date = timestamp?.toDate ? timestamp.toDate() : timestamp instanceof Date ? timestamp : null;
+    const date = timestamp?.toDate
+        ? timestamp.toDate()
+        : timestamp instanceof Date
+            ? timestamp
+            : typeof timestamp === 'string' || typeof timestamp === 'number'
+                ? new Date(timestamp)
+                : null;
     if (!date || Number.isNaN(date.getTime())) return null;
     const milliseconds = date.getTime();
     return [Math.floor(milliseconds / 1000), (milliseconds % 1000) * 1_000_000];
+}
+
+function toDate(timestamp) {
+    if (timestamp?.toDate) return timestamp.toDate();
+    if (timestamp instanceof Date) return timestamp;
+    if (typeof timestamp === 'string' || typeof timestamp === 'number') {
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime()) ? null : date;
+    }
+    return null;
+}
+
+function normalizeTimestamp(timestamp) {
+    if (timestamp?.toDate) return timestamp;
+    return toDate(timestamp);
 }
 
 function isTimestampAfter(value, reference) {
@@ -53,10 +74,11 @@ export function createChatUnreadService({
             const readSnapshot = hasCachedReadAt ? null : await firestore.getDoc(readRef);
             if (getCurrentUser()?.uid !== uid || requestGeneration !== generation) return;
 
-            const savedReadAt = hasCachedReadAt
+            const savedReadAtValue = hasCachedReadAt
                 ? readAtByRoom.get(room.id)
                 : readSnapshot.exists() ? readSnapshot.data().readAt : null;
-            const pendingReadAt = readAtByRoom.get(room.id);
+            const savedReadAt = normalizeTimestamp(savedReadAtValue);
+            const pendingReadAt = normalizeTimestamp(readAtByRoom.get(room.id));
             let readAt = savedReadAt || pendingReadAt || new Date(now());
             if (pendingReadAt && isTimestampAfter(pendingReadAt, readAt)) readAt = pendingReadAt;
             if (!getRooms().some(item => item.id === room.id)) return;
@@ -125,8 +147,8 @@ export function createChatUnreadService({
     function markRead(roomId, readAt) {
         const user = getCurrentUser();
         if (!user || !getRooms().some(room => room.id === roomId)) return;
-        const timestamp = readAt instanceof Date ? readAt : readAt?.toDate?.();
-        if (!timestamp || Number.isNaN(timestamp.getTime())) return;
+        const timestamp = toDate(readAt);
+        if (!timestamp) return;
         const previousReadAt = readAtByRoom.get(roomId);
         if (previousReadAt && !isTimestampAfter(readAt, previousReadAt)) return;
 

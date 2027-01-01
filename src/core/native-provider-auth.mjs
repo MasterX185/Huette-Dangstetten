@@ -20,7 +20,7 @@ export function getNativeProviderConfigurationMessage(error, providerName) {
     if (/plugin.{0,80}not implemented on android/i.test(message)) {
         return `${providerName}-Anmeldung ist in dieser Android-APK nicht verfügbar. Synchronisiere das Android-Projekt mit Capacitor und installiere eine neu gebaute APK (npm run android:debug).`;
     }
-    if (/default firebaseapp.*not initialized|firebaseapp.*not initialized|no firebase app.*default/i.test(message)) {
+    if (/default firebaseapp.*not initialized|firebaseapp.*not initialized|no firebase app.*default|firebase ist für diese android-app nicht initialisiert/i.test(message)) {
         return `${providerName}-Anmeldung kann den Browser nicht öffnen, weil Firebase für diese Android-App-Variante nicht initialisiert ist. Registriere die Paket-ID (Release: de.huette.dangstetten.portal, Debug: de.huette.dangstetten.portal.debug) in Firebase, hinterlege den passenden SHA-1/SHA-256-Fingerabdruck und baue mit der zugehörigen google-services.json erneut.`;
     }
     if (/\[?16\]?\s*account reauth failed|package certificate hash|invalid_cert_hash/i.test(message)) {

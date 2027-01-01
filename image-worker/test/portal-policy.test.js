@@ -170,6 +170,16 @@ test("allows members to change safe fields on their own profiles only", async ()
     await authorizePortalWrite(store, member, {
         type: "update",
         path: "users/member-1",
+        data: { role: "user", name: "Neuer Anzeigename" }
+    }, { data: { role: "user" } });
+    await assert.rejects(() => authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
+        data: { role: "user", name: " ".repeat(121) }
+    }, { data: { role: "user" } }), /Berechtigung/);
+    await authorizePortalWrite(store, member, {
+        type: "update",
+        path: "users/member-1",
         data: { role: "user", notificationPreferences: { email: true } }
     }, { data: { role: "user", notificationPreferences: {} } });
     await assert.rejects(() => authorizePortalWrite(store, member, {

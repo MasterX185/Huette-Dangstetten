@@ -12645,63 +12645,69 @@ select:not([multiple]):focus-visible {
 
 .portal-call-overlay .chat-call-actions {
     display: grid;
-    width: min(100%, 440px);
+    width: min(100%, 360px);
     flex: 0 0 auto;
-    grid-template-columns: minmax(0, 1fr) 82px;
+    grid-template-columns: repeat(2, 88px);
+    justify-content: center;
     align-items: center;
-    gap: 16px;
+    gap: clamp(40px, 14vw, 76px);
     padding-bottom: 12px;
 }
 
-.portal-call-overlay .portal-call-swipe-answer {
-    min-height: 68px !important;
-    border: 1px solid #82d89c;
-    border-radius: 999px;
-    background: #226b3c;
-    color: #fff;
-    box-shadow: 0 8px 26px rgb(0 0 0 / 20%);
+.portal-call-overlay .portal-call-incoming-action {
+    display: flex;
+    width: 88px;
+    min-width: 88px !important;
+    min-height: 0 !important;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #f1f3f6;
+    font-size: .78rem;
+    font-weight: 500;
+    box-shadow: none;
 }
 
-.portal-call-overlay .portal-call-swipe-handle {
-    top: 5px;
-    left: 5px;
-    width: 56px;
-    height: 56px;
-    background: #b7f2c7;
-    color: #123d22;
-}
-
-.portal-call-overlay .portal-call-swipe-label {
-    padding-inline: 64px 14px;
-    font-size: .92rem;
-}
-
-.portal-call-overlay .portal-call-decline {
+.portal-call-overlay .portal-call-incoming-action .icon {
     display: grid;
     width: 72px;
-    min-width: 72px !important;
     height: 72px;
-    min-height: 72px !important;
-    place-items: center;
-    gap: 3px;
-    padding: 8px 4px;
+    padding: 23px;
     border: 0;
     border-radius: 50%;
-    background: #b3261e;
     color: #fff;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 24%);
 }
 
-.portal-call-overlay .portal-call-decline .icon { width: 28px; height: 28px; }
-.portal-call-overlay .portal-call-decline span { color: inherit; font-size: .68rem; }
+.portal-call-overlay .portal-call-answer .icon {
+    background: #1b7a3d;
+}
+
+.portal-call-overlay .portal-call-decline .icon,
+.portal-call-overlay .portal-call-controls .portal-call-end-btn .icon {
+    background: #b3261e;
+}
+
+.portal-call-overlay .portal-call-incoming-action:focus-visible .icon,
+.portal-call-overlay .portal-call-controls button:focus-visible .icon {
+    outline: 3px solid #dce8f8;
+    outline-offset: 3px;
+}
 
 .portal-call-overlay .portal-call-controls {
     position: relative;
     z-index: 2;
+    display: grid;
+    width: min(100%, 300px);
     flex: 0 0 auto;
+    grid-template-columns: repeat(3, minmax(64px, 72px));
     justify-content: center;
-    align-items: flex-start;
-    flex-wrap: nowrap;
-    gap: clamp(12px, 5vw, 28px);
+    align-items: center;
+    gap: 22px 28px;
     padding: 4px 0 12px;
 }
 
@@ -12709,7 +12715,7 @@ select:not([multiple]):focus-visible {
     display: flex;
     min-width: 64px;
     min-height: 0;
-    flex: 0 1 72px;
+    width: 72px;
     flex-direction: column;
     align-items: center;
     gap: 9px;
@@ -12721,6 +12727,10 @@ select:not([multiple]):focus-visible {
     font-size: .72rem;
     font-weight: 500;
     text-align: center;
+}
+
+.portal-call-overlay .portal-call-controls .portal-call-end-btn {
+    grid-column: 2;
 }
 
 .portal-call-overlay .portal-call-controls button .icon {
@@ -12741,7 +12751,6 @@ select:not([multiple]):focus-visible {
 
 .portal-call-overlay .portal-call-controls .portal-call-end-btn .icon {
     border-color: #b3261e;
-    background: #b3261e;
     color: #fff;
     transform: rotate(135deg);
 }
@@ -12772,27 +12781,33 @@ select:not([multiple]):focus-visible {
     }
 
     .portal-call-overlay .chat-call-actions {
-        width: min(100%, 440px);
-        grid-template-columns: minmax(0, 1fr) 76px;
-        gap: 12px;
+        width: min(100%, 320px);
+        grid-template-columns: repeat(2, 80px);
+        gap: clamp(36px, 14vw, 60px);
         padding-bottom: 8px;
     }
 
-    .portal-call-overlay .portal-call-decline {
+    .portal-call-overlay .portal-call-incoming-action {
+        width: 80px;
+        min-width: 80px !important;
+    }
+
+    .portal-call-overlay .portal-call-incoming-action .icon {
         width: 68px;
-        min-width: 68px !important;
         height: 68px;
-        min-height: 68px !important;
+        padding: 21px;
     }
 
     .portal-call-overlay .portal-call-controls {
-        gap: clamp(8px, 3.5vw, 20px);
+        width: min(100%, 280px);
+        grid-template-columns: repeat(3, minmax(54px, 68px));
+        gap: 16px 18px;
         padding-bottom: 8px;
     }
 
     .portal-call-overlay .portal-call-controls button {
         min-width: 54px;
-        flex-basis: 68px;
+        width: 68px;
         font-size: .65rem;
     }
 
@@ -12800,6 +12815,10 @@ select:not([multiple]):focus-visible {
         width: 54px;
         height: 54px;
         padding: 15px;
+    }
+
+    .portal-call-overlay .portal-call-controls .portal-call-end-btn {
+        grid-column: 2;
     }
 }
 

@@ -11,22 +11,30 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "PortalCallActions")
 public class PortalCallActionsPlugin extends Plugin {
     @PluginMethod
-    public void consumePendingCallAction(PluginCall call) {
+    public void consumePendingNotificationAction(PluginCall call) {
         JSObject result = new JSObject();
         Intent intent = getActivity().getIntent();
-        if (intent != null && "calls".equals(intent.getStringExtra("type"))) {
-            String action = intent.getStringExtra("callAction");
-            result.put("type", "calls");
-            result.put("callAction", "answer".equals(action) || "decline".equals(action) ? action : "open");
-            putIfPresent(result, "callId", intent.getStringExtra("callId"));
-            putIfPresent(result, "roomId", intent.getStringExtra("roomId"));
-            putIfPresent(result, "url", intent.getStringExtra("url"));
-            intent.removeExtra("type");
-            intent.removeExtra("callId");
-            intent.removeExtra("roomId");
-            intent.removeExtra("url");
-            intent.removeExtra("callAction");
-            intent.removeExtra("google.message_id");
+        if (intent != null) {
+            String type = intent.getStringExtra("type");
+            if (type != null && !type.isEmpty()) {
+                String action = intent.getStringExtra("notificationAction");
+                if (action == null || action.isEmpty()) action = intent.getStringExtra("callAction");
+                result.put("type", type);
+                putIfPresent(result, "notificationAction", action);
+                putIfPresent(result, "callAction", intent.getStringExtra("callAction"));
+                for (String key : new String[] {
+                    "callId", "roomId", "invitationId", "calendarEventId", "ticketId", "replyText", "url"
+                }) {
+                    putIfPresent(result, key, intent.getStringExtra(key));
+                }
+                for (String key : new String[] {
+                    "type", "notificationAction", "callAction", "callId", "roomId", "invitationId",
+                    "calendarEventId", "ticketId", "replyText", "url", "google.message_id"
+                }) {
+                    intent.removeExtra(key);
+                }
+                getActivity().setIntent(intent);
+            }
         }
         call.resolve(result);
     }

@@ -237,16 +237,14 @@ async function queueMutation(uid, payload, error) {
     await enqueuePendingMutation(uid, payload);
     const firestore = knownFirestoreByUid.get(uid);
     if (firestore?.auth?.currentUser?.uid === uid) {
-        try {
-            await enqueueNativeBackgroundRequest({
-                user: firestore.auth.currentUser,
-                auth: firestore.auth,
-                endpoint: firestore.endpoint,
-                body: payload
-            });
-        } catch (nativeError) {
+        void enqueueNativeBackgroundRequest({
+            user: firestore.auth.currentUser,
+            auth: firestore.auth,
+            endpoint: firestore.endpoint,
+            body: payload
+        }).catch(nativeError => {
             console.warn("Offlineänderung konnte nicht für die native Hintergrundsynchronisierung vorgemerkt werden:", nativeError);
-        }
+        });
     }
     const count = await getPendingMutationCount(uid);
     const paths = mutationPaths(payload);
