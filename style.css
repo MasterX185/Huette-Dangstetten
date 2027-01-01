@@ -157,6 +157,9 @@
 
         /* Auth */
         .auth-container { max-width: 420px; margin: 60px auto 0 auto; padding: 0 16px; }
+        .auth-feedback { color: var(--danger); font-size: 0.85rem; font-weight: 500; text-align: center; line-height: 1.45; }
+        .auth-feedback:empty { display: none; }
+        .auth-feedback:not(:empty) { margin: 0 0 14px; padding: 10px 12px; border: 1px solid currentColor; border-radius: 10px; background: var(--surface-container); }
         .form-group { margin-bottom: 14px; }
         .form-group label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
         input, select, textarea { width: 100%; padding: 12px 14px; background: var(--background); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: 1rem; color: var(--text); outline: none; transition: border-color 0.2s; }
@@ -10927,6 +10930,8 @@ select:not([multiple]):focus-visible {
 .portal-select-chevron { flex: 0 0 auto; color: var(--primary); font-size: 1.15rem; line-height: 1; }
 
 .portal-select-dialog {
+    position: fixed;
+    inset: 0;
     width: min(520px, calc(100vw - 24px));
     max-width: none;
     max-height: min(82dvh, 760px);

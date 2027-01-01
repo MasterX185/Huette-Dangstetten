@@ -39,7 +39,7 @@ function ensureSelectMenuDialog() {
         activeSelect = null;
         activeTrigger = null;
         trigger?.setAttribute('aria-expanded', 'false');
-        trigger?.focus();
+        trigger?.focus({ preventScroll: true });
     });
     selectMenuSearch.addEventListener('input', filterSelectMenuOptions);
     selectMenuList.addEventListener('click', event => {
@@ -141,8 +141,8 @@ function openSelectMenu(select, trigger) {
     trigger.setAttribute('aria-expanded', 'true');
     renderSelectOptions(select);
     selectMenuDialog.showModal();
-    if (!selectMenuSearch.hidden) selectMenuSearch.focus();
-    else selectMenuList.querySelector('[aria-selected="true"]:not(:disabled)')?.focus();
+    if (!selectMenuSearch.hidden) selectMenuSearch.focus({ preventScroll: true });
+    else selectMenuList.querySelector('[aria-selected="true"]:not(:disabled)')?.focus({ preventScroll: true });
 }
 
 function getSelectLabel(select) {

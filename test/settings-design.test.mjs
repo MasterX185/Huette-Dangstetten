@@ -25,6 +25,13 @@ test('does not let the generic select enhancer create a second design picker', (
     assert.ok(customSelects.includes('[data-custom-select="false"]'));
 });
 
+test('keeps custom dropdown dialogs fixed and prevents focus from scrolling the page', () => {
+    const dialogStyles = styles.match(/\.portal-select-dialog\s*\{([^}]*)\}/)?.[1] || '';
+    assert.match(dialogStyles, /position:\s*fixed;/);
+    assert.match(dialogStyles, /inset:\s*0;/);
+    assert.match(customSelects, /\.focus\(\{ preventScroll: true \}\)/);
+});
+
 test('hides design choices excluded by the search filter', () => {
     assert.match(styles, /\.design-picker-choice\[hidden\]\s*\{\s*display:\s*none\s*;/);
 });

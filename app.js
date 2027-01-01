@@ -5557,8 +5557,10 @@ authForm?.addEventListener('submit', async event => {
 
 
 if (forgotPasswordBtn) {
+    let passwordResetInProgress = false;
     forgotPasswordBtn.addEventListener('click', async (e) => {
         e.preventDefault();
+        if (passwordResetInProgress) return;
         const email = authEmail.value.trim();
         authMessage.innerText = '';
 
@@ -5568,13 +5570,28 @@ if (forgotPasswordBtn) {
             return;
         }
 
+        passwordResetInProgress = true;
+        forgotPasswordBtn.setAttribute('aria-disabled', 'true');
+        forgotPasswordBtn.setAttribute('aria-busy', 'true');
+        authMessage.style.color = 'var(--text-muted)';
+        authMessage.innerText = 'Anfrage wird gesendet …';
         try {
             await sendPasswordResetEmail(auth, email);
             authMessage.style.color = 'var(--success)';
-            authMessage.innerText = 'E-Mail zum Zurücksetzen des Passworts wurde versendet! Bitte prüfe deinen Posteingang.';
+            authMessage.innerText = 'Anfrage abgeschlossen. Falls ein Konto zu dieser Adresse gehört, erhältst du eine E-Mail zum Zurücksetzen des Passworts.';
         } catch (error) {
             authMessage.style.color = 'var(--danger)';
-            authMessage.innerText = 'Fehler beim Senden: ' + error.message;
+            const resetErrors = {
+                'auth/invalid-email': 'Bitte prüfe die eingegebene E-Mail-Adresse.',
+                'auth/operation-not-allowed': 'Das Zurücksetzen per E-Mail ist derzeit nicht verfügbar. Bitte wende dich an den Support.',
+                'auth/too-many-requests': 'Zu viele Anfragen in kurzer Zeit. Bitte warte einige Minuten und versuche es erneut.',
+                'auth/network-request-failed': 'Verbindung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.'
+            };
+            authMessage.innerText = resetErrors[error.code] || 'Die Anfrage konnte nicht gesendet werden. Bitte versuche es später erneut.';
+        } finally {
+            passwordResetInProgress = false;
+            forgotPasswordBtn.removeAttribute('aria-disabled');
+            forgotPasswordBtn.removeAttribute('aria-busy');
         }
     });
 }
