@@ -256,7 +256,9 @@ async function queueMutation(uid, payload, error) {
         dispatchPortalEvent("portal:write-queued", { uid, requestId: payload.requestId, paths, error: error?.message || "" });
     }
     if (firestore?.auth?.currentUser?.uid === uid && globalThis.navigator?.onLine === true && !pendingWriteRetryTimers.has(uid)) {
-        const delay = getRateLimitRetryDelayMs(error?.retryAfterMs, pendingWriteRetryCounts.get(uid) || 0);
+        const delay = Number.isFinite(error?.retryAfterMs)
+            ? getRateLimitRetryDelayMs(error.retryAfterMs, pendingWriteRetryCounts.get(uid) || 0)
+            : 0;
         const timer = setTimeout(() => {
             pendingWriteRetryTimers.delete(uid);
             void syncPendingWrites(firestore).catch(syncError => {
@@ -412,7 +414,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 accountChanged = true;
                 break;
             }
-            if (backgroundRequestIds.has(mutation.requestId)) continue;
+            if (backgroundRequestIds.has(mutation.requestId) && globalThis.navigator?.onLine !== true) continue;
             const dependsOnRequestId = mutation.payload?.action === "notify"
                 ? mutation.payload.dependsOnRequestId
                 : null;
