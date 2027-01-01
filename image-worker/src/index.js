@@ -1162,6 +1162,13 @@ async function getGoogleAccessToken(env, additionalScopes = []) {
         throw Object.assign(new Error("FIREBASE_SERVICE_ACCOUNT_JSON fehlt"), { statusCode: 503 });
     }
     const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (serviceAccount.project_id && env.FIREBASE_PROJECT_ID &&
+        serviceAccount.project_id !== env.FIREBASE_PROJECT_ID) {
+        throw Object.assign(new Error(
+            `FIREBASE_SERVICE_ACCOUNT_JSON gehört zum Firebase-Projekt ${serviceAccount.project_id}, ` +
+            `FIREBASE_PROJECT_ID ist aber ${env.FIREBASE_PROJECT_ID}.`
+        ), { statusCode: 503 });
+    }
     const privateKey = await importPKCS8(serviceAccount.private_key, "RS256");
     const assertion = await new SignJWT({
         scope: [
@@ -2010,14 +2017,15 @@ async function getFirebaseCallInvite(env, accessToken, calleeUid, callId) {
         const accessHint = response.status === 403
             ? " Dem Worker-Service-Account fehlt vermutlich die Leseberechtigung für die Realtime Database."
             : response.status === 401
-                ? " Das Firebase-Zugriffstoken wurde abgelehnt; Service-Account und Datenbankprojekt prüfen."
+                    ? " Das Firebase-Zugriffstoken wurde abgelehnt; für den RTDB-Zugriff müssen die Scopes firebase.database und userinfo.email gesetzt sein."
                 : "";
         console.warn("Firebase-Anrufeinladung konnte nicht verifiziert werden.", {
             status: response.status,
             error: firebaseError
         });
+        const detail = firebaseError ? ` Firebase meldet: ${firebaseError}.` : "";
         throw Object.assign(new Error(
-            `Firebase-Anrufeinladung konnte nicht verifiziert werden (Realtime Database HTTP ${response.status}).${accessHint}`
+            `Firebase-Anrufeinladung konnte nicht verifiziert werden (Realtime Database HTTP ${response.status}).${accessHint}${detail}`
         ), { statusCode: 502 });
     }
     return response.json().catch(() => null);
@@ -2339,7 +2347,10 @@ async function sendNotifications(request, env, user) {
         }
     }
     const { token: accessToken } = await getGoogleAccessToken(env, payload.type === "calls"
-        ? ["https://www.googleapis.com/auth/firebase.database"]
+        ? [
+            "https://www.googleapis.com/auth/firebase.database",
+            "https://www.googleapis.com/auth/userinfo.email"
+        ]
         : []);
     const senderUser = await getUserDocument(user.payload.sub, accessToken, env);
     const senderName = senderUser?.name || senderUser?.email || "Dein Hütten-Team";
@@ -3245,7 +3256,7 @@ export async function handlePortalDatabase(request, env, authenticatedUser, crea
     const adminCache = new Map();
     const policyReadVersions = new Map();
     const policyCollectionVersions = new Map();
-    const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "avatarConfig", "tags"]);
+    const publicUserProfileFields = new Set(["name", "displayName", "email", "role", "photoURL", "avatarConfig", "tags", "socialLinks"]);
     const visibleDocument = document => {
         if (!document || !document.path.startsWith("users/") || document.path.split("/").length !== 2 ||
             document.path.slice("users/".length) === uid || adminCache.get(uid)?.isAdmin) return document;

@@ -90,6 +90,15 @@ function createPeerConnectionFactory() {
             this.senders.push(sender);
             return sender;
         }
+        createDataChannel(label) {
+            this.controlChannel = {
+                label,
+                readyState: 'open',
+                sent: [],
+                send: message => this.controlChannel.sent.push(message)
+            };
+            return this.controlChannel;
+        }
         getSenders() { return this.senders || []; }
         async createOffer() {
             const videoMediaLine = this.addedTracks.some(track => track.kind === 'video') ? '\r\nm=video 9 UDP/TLS/RTP/SAVPF 96' : '';
@@ -160,6 +169,8 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
     assert.equal(database.root.callInvites.bob[callId].status, 'ended');
     assert.equal(alice.getState().phase, 'ended');
     assert.equal(bob.getState().phase, 'ended');
+    assert.deepEqual(peers.connections[0].controlChannel.sent, ['hangup']);
+    assert.match(bob.getState().message, /gegenüber hat den Anruf beendet/i);
     assert.equal(peers.connections[0].closed, true);
     assert.equal(peers.connections[1].closed, true);
     assert.equal(aliceTracks[0].stopped, true);
@@ -167,6 +178,56 @@ test('direct call exchanges offer, answer and ICE candidates, then ends and rele
 
     await alice.destroy();
     await bob.destroy();
+});
+
+test('a callee hangup reaches the caller over WebRTC and releases media', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const callerTracks = [];
+    const calleeTracks = [];
+    let incoming = [];
+    const caller = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: callerTracks
+    });
+    const callee = createService({
+        uid: 'bob', email: 'bob@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: calleeTracks,
+        onIncomingCalls: calls => { incoming = calls; }
+    });
+    t.after(async () => {
+        await caller.destroy();
+        await callee.destroy();
+    });
+
+    caller.start();
+    callee.start();
+    await caller.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+        video: true
+    });
+    await callee.acceptCall(incoming[0]);
+
+    const remoteChannel = {
+        readyState: 'open',
+        sent: [],
+        send(message) {
+            this.sent.push(message);
+            peers.connections[0].controlChannel.onmessage({ data: message });
+        }
+    };
+    peers.connections[1].ondatachannel({ channel: remoteChannel });
+    await callee.hangup();
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(caller.getState().phase, 'ended');
+    assert.match(caller.getState().message, /gegenüber hat den Anruf beendet/i);
+    assert.equal(callee.getState().phase, 'ended');
+    assert.equal(peers.connections[0].closed, true);
+    assert.equal(peers.connections[1].closed, true);
+    assert.ok([...callerTracks, ...calleeTracks].every(track => track.stopped));
+    assert.deepEqual(remoteChannel.sent, ['hangup']);
 });
 
 test('hangup ends locally and reports RTDB permission failures without retaining the call screen', async t => {
@@ -500,6 +561,67 @@ test('video calls negotiate camera tracks for both users and expose video stream
     assert.ok(aliceTracks.some(track => track.kind === 'video'));
     assert.ok(bobTracks.some(track => track.kind === 'video'));
 
+});
+
+test('video calls can share the screen and restore the camera when sharing stops', async t => {
+    const database = createRealtimeMock();
+    const peers = createPeerConnectionFactory();
+    const tracks = [];
+    const cameraDevices = createMediaDevices(tracks);
+    const screenTracks = [];
+    const mediaDevices = {
+        ...cameraDevices,
+        getDisplayMedia: async constraints => {
+            assert.deepEqual(constraints, { video: true, audio: false });
+            const screenTrack = {
+                kind: 'video',
+                readyState: 'live',
+                stopped: false,
+                stop() { this.stopped = true; this.readyState = 'ended'; }
+            };
+            screenTracks.push(screenTrack);
+            return {
+                getTracks: () => [screenTrack],
+                getVideoTracks: () => [screenTrack]
+            };
+        }
+    };
+    const caller = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks, mediaDevices
+    });
+    t.after(async () => { await caller.destroy(); });
+
+    caller.start();
+    await caller.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' },
+        video: true
+    });
+
+    const cameraTrack = tracks.find(track => track.kind === 'video');
+    const cameraPreview = caller.getState().localStream;
+    const videoSender = peers.connections[0].getSenders().find(sender => sender.track.kind === 'video');
+    assert.equal(await caller.toggleScreenShare(), true);
+    const screenTrack = screenTracks[0];
+    assert.equal(videoSender.track, screenTrack);
+    assert.equal(caller.getState().isScreenSharing, true);
+    assert.equal(caller.getState().localStream.getVideoTracks()[0], screenTrack);
+
+    assert.equal(await caller.toggleScreenShare(), false);
+    assert.equal(videoSender.track, cameraTrack);
+    assert.equal(caller.getState().isScreenSharing, false);
+    assert.equal(caller.getState().localStream, cameraPreview);
+    assert.equal(screenTrack.stopped, true);
+
+    assert.equal(await caller.toggleScreenShare(), true);
+    const endedByBrowserTrack = screenTracks[1];
+    endedByBrowserTrack.readyState = 'ended';
+    endedByBrowserTrack.onended();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(videoSender.track, cameraTrack);
+    assert.equal(caller.getState().isScreenSharing, false);
+    assert.equal(caller.getState().localStream, cameraPreview);
 });
 
 test('active calls can mute the microphone and turn video on and off', async t => {

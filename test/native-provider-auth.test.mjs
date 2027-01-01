@@ -121,6 +121,16 @@ test("native Firebase initialization errors explain how to register the debug ap
     assert.match(message, /google-services\.json/);
 });
 
+test("the Android plugin's localized Firebase initialization error points to the exact package", () => {
+    const message = getNativeProviderConfigurationMessage(
+        new Error("Firebase ist für diese Android-App nicht initialisiert. Lege eine google-services.json ab."),
+        "GitHub"
+    );
+
+    assert.match(message, /de\.huette\.dangstetten\.portal\.debug/);
+    assert.match(message, /google-services\.json/);
+});
+
 test("Google developer errors explain that the debug signing fingerprints must be registered", () => {
     const message = getNativeProviderConfigurationMessage(
         new Error("com.google.android.gms.common.api.ApiException: 10: DEVELOPER_ERROR"),

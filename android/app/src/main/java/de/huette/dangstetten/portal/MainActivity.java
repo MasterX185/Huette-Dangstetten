@@ -13,6 +13,13 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         setIntent(intent);
         super.onNewIntent(intent);
+        if (intent != null && intent.hasExtra("type") && getBridge() != null && getBridge().getWebView() != null) {
+            WebView webView = getBridge().getWebView();
+            webView.post(() -> webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('portal:notification-action-pending'))",
+                null
+            ));
+        }
     }
 
     @Override

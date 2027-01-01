@@ -129,6 +129,27 @@ function dismissAndroidCallNotification(callId) {
     void PortalCallActions.dismissCallNotification({ callId }).catch(() => {});
 }
 
+async function consumeAndroidNotificationAction() {
+    if (Capacitor.getPlatform() !== 'android' || !auth.currentUser) return false;
+    const notification = await PortalCallActions.consumePendingNotificationAction();
+    if (!notification?.type) return false;
+    if (notification.type === 'calls') dismissAndroidCallNotification(notification.callId);
+    const baseUrl = getSafeNotificationUrl(notification.url || '/', window.location.href);
+    if (!baseUrl) throw new Error('Der Benachrichtigungslink ist nicht zulässig.');
+    const actionUrl = getNotificationActionUrl(baseUrl, notification);
+    const safeActionUrl = getSafeNotificationUrl(actionUrl, window.location.href);
+    if (!safeActionUrl) throw new Error('Die Benachrichtigungsaktion konnte nicht sicher geöffnet werden.');
+    window.location.assign(safeActionUrl);
+    return true;
+}
+
+window.addEventListener('portal:notification-action-pending', () => {
+    void consumeAndroidNotificationAction().catch(error => {
+        console.error('Benachrichtigungsaktion konnte nicht verarbeitet werden:', error);
+        showRsvpToast(`Benachrichtigungsaktion fehlgeschlagen: ${error.message}`, 'error');
+    });
+});
+
 function updateApplicationCallDuration() {
     const duration = document.getElementById('portal-call-duration');
     if (!duration) return;
@@ -192,8 +213,10 @@ function renderApplicationCallOverlay() {
     const microphoneButton = document.getElementById('portal-call-mute-btn');
     const cameraButton = document.getElementById('portal-call-camera-btn');
     const switchCameraButton = document.getElementById('portal-call-switch-camera-btn');
+    const screenShareButton = document.getElementById('portal-call-screen-share-btn');
     const isMuted = applicationCallState.isMuted === true;
     const isCameraEnabled = applicationCallState.isCameraEnabled !== false;
+    const isScreenSharing = applicationCallState.isScreenSharing === true;
     activePanel?.classList.toggle('is-video-call', isVideo);
     if (microphoneButton) {
         const label = isMuted ? 'Mikrofon einschalten' : 'Stummschalten';
@@ -212,7 +235,17 @@ function renderApplicationCallOverlay() {
         cameraButton.setAttribute('aria-label', label);
         cameraButton.setAttribute('aria-pressed', String(!isCameraEnabled));
     }
-    switchCameraButton?.classList.toggle('hidden', !isVideo);
+    switchCameraButton?.classList.toggle('hidden', !isVideo || isScreenSharing);
+    screenShareButton?.classList.toggle('hidden', !isVideo);
+    if (screenShareButton) {
+        const label = isScreenSharing ? 'Bildschirmfreigabe beenden' : 'Bildschirm teilen';
+        const labelElement = screenShareButton.querySelector('[data-call-control-label]');
+        if (labelElement) labelElement.textContent = label;
+        else screenShareButton.textContent = label;
+        screenShareButton.setAttribute('aria-label', label);
+        screenShareButton.setAttribute('aria-pressed', String(isScreenSharing));
+        screenShareButton.disabled = !isScreenSharing && applicationCallState.phase !== 'connected';
+    }
     const audio = document.getElementById('portal-call-remote-audio');
     const videoWrap = activePanel?.querySelector('.chat-call-video-wrap');
     const remoteVideo = document.getElementById('portal-call-remote-video');
@@ -333,53 +366,7 @@ async function acceptApplicationIncomingCall() {
     }
 }
 
-const callSwipeButton = document.getElementById('portal-call-accept-btn');
-let callSwipeStartX = null;
-let callSwipeDistance = 0;
-let callSwipeConsumedClick = false;
-
-callSwipeButton?.addEventListener('pointerdown', event => {
-    if (event.button !== undefined && event.button !== 0) return;
-    callSwipeStartX = event.clientX;
-    callSwipeDistance = 0;
-    callSwipeButton.setPointerCapture?.(event.pointerId);
-});
-
-callSwipeButton?.addEventListener('pointermove', event => {
-    if (callSwipeStartX === null) return;
-    const maxDistance = Math.max(0, callSwipeButton.clientWidth - 56);
-    callSwipeDistance = Math.max(0, Math.min(maxDistance, event.clientX - callSwipeStartX));
-    callSwipeButton.style.setProperty('--swipe-distance', `${callSwipeDistance}px`);
-    callSwipeButton.classList.toggle('is-swiping', callSwipeDistance > 0);
-});
-
-callSwipeButton?.addEventListener('pointerup', event => {
-    if (callSwipeStartX === null) return;
-    const maxDistance = Math.max(0, callSwipeButton.clientWidth - 56);
-    callSwipeStartX = null;
-    callSwipeButton.classList.remove('is-swiping');
-    callSwipeButton.style.removeProperty('--swipe-distance');
-    if (maxDistance > 0 && callSwipeDistance >= maxDistance * 0.62) {
-        callSwipeConsumedClick = true;
-        window.setTimeout(() => { callSwipeConsumedClick = false; }, 0);
-        void acceptApplicationIncomingCall();
-    }
-    callSwipeDistance = 0;
-    if (callSwipeButton.hasPointerCapture?.(event.pointerId)) callSwipeButton.releasePointerCapture(event.pointerId);
-});
-
-callSwipeButton?.addEventListener('pointercancel', () => {
-    callSwipeStartX = null;
-    callSwipeDistance = 0;
-    callSwipeButton.classList.remove('is-swiping');
-    callSwipeButton.style.removeProperty('--swipe-distance');
-});
-
-callSwipeButton?.addEventListener('click', () => {
-    if (callSwipeConsumedClick) {
-        callSwipeConsumedClick = false;
-        return;
-    }
+document.getElementById('portal-call-accept-btn')?.addEventListener('click', () => {
     void acceptApplicationIncomingCall();
 });
 
@@ -425,6 +412,16 @@ document.getElementById('portal-call-switch-camera-btn')?.addEventListener('clic
         showRsvpToast(error.message || 'Kamera konnte nicht gewechselt werden.', 'warning');
     } finally {
         if (button) button.disabled = false;
+    }
+});
+
+document.getElementById('portal-call-screen-share-btn')?.addEventListener('click', async () => {
+    try {
+        await applicationCallService?.toggleScreenShare();
+    } catch (error) {
+        showRsvpToast(error.message || 'Bildschirmfreigabe konnte nicht gestartet werden.', 'warning');
+    } finally {
+        renderApplicationCallOverlay();
     }
 });
 
@@ -728,6 +725,8 @@ const initialPortalNavigation = getInitialPortalNavigation(globalThis.location?.
 const initialNotificationTab = initialPortalNavigation.tab;
 const initialNotificationRoomId = initialPortalNavigation.roomId;
 let pendingNotificationReply = initialNotificationParams.get('notificationReply') || '';
+let pendingNotificationRead = initialNotificationParams.get('notificationAction') === 'read';
+let pendingNotificationRoomId = initialNotificationRoomId;
 let activeUnsubscribes = [];
 let invitationsCache = {};
 let calendarEventsCache = {};
@@ -740,20 +739,43 @@ let currentAppTab = supportedInitialTabs.has(initialNotificationTab) ? initialNo
 let pendingNotificationCalendarEventId = initialNotificationParams.get('calendarEventId') || '';
 let pendingNotificationInvitationId = initialNotificationParams.get('invitationId') || '';
 window.addEventListener('portal:chat-ready', () => {
-    if (!pendingNotificationReply || !initialNotificationRoomId) return;
-    const reply = pendingNotificationReply;
-    pendingNotificationReply = '';
-    const cleanUrl = new URL(window.location.href);
-    cleanUrl.searchParams.delete('notificationReply');
-    history.replaceState(history.state, '', cleanUrl);
-    void Promise.resolve(window.portalChat?.sendQuickReply(initialNotificationRoomId, reply))
-        .then(sent => {
-            if (sent === false) throw new Error('Der Chat oder das Antwortfeld ist nicht verfügbar.');
-        })
-        .catch(error => {
-            console.error('Antwort aus der Chat-Benachrichtigung konnte nicht gesendet werden:', error);
-            showRsvpToast(`Antwort konnte nicht gesendet werden: ${error.message}`, 'error');
-        });
+    const roomId = pendingNotificationRoomId;
+    if (!roomId) return;
+    if (pendingNotificationReply) {
+        const reply = pendingNotificationReply;
+        pendingNotificationReply = '';
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('notificationReply');
+        history.replaceState(history.state, '', cleanUrl);
+        const sendQuickReply = window.portalChat?.sendQuickReply;
+        if (typeof sendQuickReply !== 'function') {
+            showRsvpToast('Antwort konnte nicht gesendet werden: Der Chat ist nicht verfügbar.', 'error');
+            return;
+        }
+        void Promise.resolve(sendQuickReply(roomId, reply))
+            .then(sent => {
+                if (sent === false) throw new Error('Der Chat oder das Antwortfeld ist nicht verfügbar.');
+            })
+            .catch(error => {
+                console.error('Antwort aus der Chat-Benachrichtigung konnte nicht gesendet werden:', error);
+                showRsvpToast(`Antwort konnte nicht gesendet werden: ${error.message}`, 'error');
+            });
+    }
+    if (pendingNotificationRead) {
+        pendingNotificationRead = false;
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('notificationAction');
+        history.replaceState(history.state, '', cleanUrl);
+        try {
+            const markRoomRead = window.portalChat?.markRoomRead;
+            if (typeof markRoomRead !== 'function' || markRoomRead(roomId) === false) {
+                throw new Error('Der Chatraum konnte nicht geöffnet werden.');
+            }
+        } catch (error) {
+            console.error('Chat konnte nicht aus der Benachrichtigung als gelesen markiert werden:', error);
+            showRsvpToast(`Nachricht konnte nicht als gelesen markiert werden: ${error.message}`, 'error');
+        }
+    }
 });
 let guestRequestSession = null;
 let adminEventRequests = [];
@@ -1186,6 +1208,52 @@ const profileSettingsOverview = document.getElementById('profile-settings-overvi
 const profileAvatarSubmenu = document.getElementById('profile-avatar-submenu');
 const profileAvatarOpenButton = document.getElementById('profile-avatar-open-btn');
 const profileAvatarBackButton = document.getElementById('profile-avatar-back-btn');
+const profileNameInput = document.getElementById('profile-name-input');
+const profileNameStatus = document.getElementById('profile-name-status');
+const saveProfileNameButton = document.getElementById('save-profile-name-btn');
+
+saveProfileNameButton?.addEventListener('click', async () => {
+    const user = auth.currentUser;
+    const name = profileNameInput?.value.trim().replace(/\s+/g, ' ') || '';
+    if (!user || !currentUserData) {
+        if (profileNameStatus) profileNameStatus.textContent = 'Bitte melde dich erneut an.';
+        return;
+    }
+    if (!name || name.length > 120) {
+        if (profileNameStatus) profileNameStatus.textContent = 'Gib einen Namen mit höchstens 120 Zeichen ein.';
+        profileNameInput?.focus();
+        return;
+    }
+
+    saveProfileNameButton.disabled = true;
+    if (profileNameStatus) profileNameStatus.textContent = 'Name wird gespeichert …';
+    try {
+        const result = await updateDoc(doc(db, 'users', user.uid), { name });
+        if (auth.currentUser?.uid !== user.uid || !currentUserData) return;
+        currentUserData = { ...currentUserData, name };
+        usersList = usersList.map(profile => profile.id === user.uid ? { ...profile, name } : profile);
+        updateState({ profile: currentUserData, members: usersList });
+        updateUIForCurrentUser();
+        renderUserDirectory();
+        if (profileNameStatus) {
+            profileNameStatus.textContent = result?.queued
+                ? 'Name lokal gespeichert und wird synchronisiert, sobald du wieder online bist.'
+                : 'Name gespeichert.';
+        }
+    } catch (error) {
+        console.error('Profilname konnte nicht gespeichert werden:', error);
+        if (profileNameStatus) profileNameStatus.textContent = `Name konnte nicht gespeichert werden: ${error.message}`;
+    } finally {
+        saveProfileNameButton.disabled = false;
+    }
+});
+
+profileNameInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        saveProfileNameButton?.click();
+    }
+});
 
 function setProfileAvatarSubmenuOpen(isOpen, moveFocus = true) {
     profileSettingsOverview?.classList.toggle('hidden', isOpen);
@@ -6239,21 +6307,10 @@ onAuthStateChanged(auth, async (user) => {
             portalPresence.start(user);
             if (Capacitor.isNativePlatform()) {
                 try {
-                    const pendingCallAction = await PortalCallActions.consumePendingCallAction();
-                    if (pendingCallAction?.type === 'calls') {
-                        dismissAndroidCallNotification(pendingCallAction.callId);
-                        const safeUrl = getSafeNotificationUrl(pendingCallAction.url || '/', window.location.href);
-                        if (safeUrl) {
-                            const callUrl = new URL(safeUrl);
-                            if (['answer', 'decline'].includes(pendingCallAction.callAction) && pendingCallAction.callId) {
-                                callUrl.searchParams.set('callAction', pendingCallAction.callAction);
-                                callUrl.searchParams.set('callId', pendingCallAction.callId);
-                            }
-                            history.replaceState(history.state, '', callUrl.href);
-                        }
-                    }
+                    if (await consumeAndroidNotificationAction()) return;
                 } catch (error) {
-                    console.warn('Anrufaktion aus der Android-Mitteilung konnte nicht gelesen werden:', error);
+                    console.error('Aktion aus der Android-Mitteilung konnte nicht gelesen werden:', error);
+                    showRsvpToast(`Benachrichtigungsaktion konnte nicht verarbeitet werden: ${error.message}`, 'error');
                 }
             }
             if (auth.currentUser?.uid !== user.uid) return;
@@ -6398,6 +6455,9 @@ function updateUIForCurrentUser() {
 
     const profileName = document.getElementById('profile-name-display');
     const profileAvatar = document.getElementById('user-profile-avatar');
+    if (profileNameInput && document.activeElement !== profileNameInput) {
+        profileNameInput.value = currentUserData.name || '';
+    }
     if (profileName) profileName.innerText = currentUserData.name || 'Profilbild';
     if (profileAvatar) profileAvatar.innerHTML = getAvatarMarkup(currentUserData);
     syncProfileAvatarControls(currentUserData.avatarConfig);

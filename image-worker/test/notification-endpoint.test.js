@@ -4,7 +4,7 @@ import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
 import test from "node:test";
 import { Readable } from "node:stream";
-import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
+import { decodeJwt, exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
 import { createTestRateLimitStore, TEST_RATE_LIMIT_HASH_SECRET } from "../rate-limit-test-helper.js";
 
 const endpoint = "https://worker.example/notify";
@@ -29,6 +29,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
     const notificationReceipts = new Map();
     const fcmRequests = [];
     const fcmMessages = [];
+    const googleTokenScopes = [];
     const updatedPushTokens = [];
     const callRoomId = "dm_alice@example.com_bob@example.com";
     const callInvitation = {
@@ -127,6 +128,8 @@ test("calendar event notifications are admin-only and archive mail only for opte
     globalThis.fetch = async (url, options = {}) => {
         const requestUrl = String(url);
         if (requestUrl === "https://oauth2.googleapis.com/token") {
+            const assertion = new URLSearchParams(options.body).get("assertion");
+            googleTokenScopes.push(String(decodeJwt(assertion).scope || "").split(" "));
             return new Response(JSON.stringify({ access_token: "google-access-token" }), { status: 200 });
         }
         if (requestUrl.startsWith(`${env.FIREBASE_DATABASE_URL}/callInvites/call-subscriber/call-test-1.json`)) {
@@ -352,6 +355,10 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.equal(callMessage.data.roomId, callRoomId);
         assert.equal(callMessage.data.video, "true");
         assert.match(callMessage.data.url, /\?tab=chat&roomId=dm_alice%40example.com_bob%40example.com$/);
+        assert.ok(googleTokenScopes.some(scopes =>
+            scopes.includes("https://www.googleapis.com/auth/firebase.database") &&
+            scopes.includes("https://www.googleapis.com/auth/userinfo.email")
+        ));
 
         const unverifiedCall = await worker.fetch(new Request(endpoint, {
             method: "POST",
@@ -378,6 +385,20 @@ test("calendar event notifications are admin-only and archive mail only for opte
         }), env);
         assert.equal(inaccessibleCallInvite.status, 502);
         assert.match((await inaccessibleCallInvite.json()).error, /Realtime Database HTTP 403.*Leseberechtigung/);
+        failCallInviteReadStatus = null;
+
+        failCallInviteReadStatus = 401;
+        const rejectedCallInviteToken = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                type: "calls",
+                recipientUids: ["call-subscriber"],
+                data: { callId: "call-test-rejected-database-token", roomId: callRoomId }
+            })
+        }), env);
+        assert.equal(rejectedCallInviteToken.status, 502);
+        assert.match((await rejectedCallInviteToken.json()).error, /Realtime Database HTTP 401.*Zugriffstoken wurde abgelehnt.*Firebase meldet: Permission denied/);
         failCallInviteReadStatus = null;
 
         const eventSummary = await worker.fetch(new Request(endpoint, {

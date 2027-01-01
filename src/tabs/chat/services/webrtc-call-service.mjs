@@ -9,7 +9,7 @@ const TERMINAL_STATUSES = new Set(['rejected', 'cancelled', 'ended', 'expired'])
 
 export function describeWebRtcCallError(error) {
     if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
-        return 'Der Mikrofonzugriff oder Kamerazugriff wurde verweigert. Erlaube den Zugriff für HüttenPortal in den Android-App-Berechtigungen oder Browser-Einstellungen und versuche es erneut.';
+        return 'Der Mikrofonzugriff, Kamerazugriff oder Bildschirmzugriff wurde verweigert. Erlaube den Zugriff für HüttenPortal in den App-Berechtigungen oder Browser-Einstellungen und versuche es erneut.';
     }
     const code = String(error?.code || '');
     const message = String(error?.message || '');
@@ -64,6 +64,7 @@ export function createWebRtcCallService({
         isVideo: false,
         isMuted: false,
         isCameraEnabled: false,
+        isScreenSharing: false,
         peerName: '',
         connectedAt: null,
         localStream: null,
@@ -81,15 +82,17 @@ export function createWebRtcCallService({
                 isVideo: activeCall.video === true,
                 isMuted: activeCall.muted === true,
                 isCameraEnabled: activeCall.cameraEnabled === true,
+                isScreenSharing: Boolean(activeCall.screenStream),
                 peerName: activeCall.peerName || '',
                 peerUid: activeCall.role === 'caller' ? activeCall.calleeUid : activeCall.callerUid,
                 connectedAt: activeCall.connectedAt || null,
-                localStream: activeCall.localStream || null,
+                localStream: activeCall.previewStream || activeCall.localStream || null,
                 remoteStream: activeCall.remoteStream || null
             } : {
                 isVideo: false,
                 isMuted: false,
                 isCameraEnabled: false,
+                isScreenSharing: false,
                 peerName: '',
                 peerUid: lastCallState.peerUid || '',
                 connectedAt: null,
@@ -147,6 +150,12 @@ export function createWebRtcCallService({
             try { unsubscribe(); } catch { /* Listener cleanup is best effort. */ }
         }
         for (const track of call.localStream?.getTracks?.() || []) track.stop();
+        for (const track of call.screenStream?.getTracks?.() || []) {
+            track.onended = null;
+            if (track.readyState !== 'ended') track.stop();
+        }
+        call.screenStream = null;
+        call.previewStream = null;
         call.localStream = null;
         call.peerConnection?.close?.();
         call.peerConnection = null;
@@ -211,6 +220,13 @@ export function createWebRtcCallService({
     async function finishCall(call, status, message = '') {
         if (activeCall !== call || call.finishing) return;
         call.finishing = true;
+        if (status === 'ended' && !call.remoteHangupReceived && call.controlChannel?.readyState === 'open') {
+            try {
+                call.controlChannel.send('hangup');
+            } catch (error) {
+                console.warn('Direkter Auflegehinweis konnte nicht gesendet werden:', error);
+            }
+        }
         const statusWrite = endCallRecord(call, status);
         await closePeer(call);
         report({ phase: 'ended', status, message });
@@ -254,6 +270,18 @@ export function createWebRtcCallService({
         );
         const peerConnection = new PeerConnectionCtor({ iceServers });
         call.peerConnection = peerConnection;
+        const handleControlChannel = channel => {
+            call.controlChannel = channel;
+            channel.onmessage = event => {
+                if (activeCall !== call || event.data !== 'hangup') return;
+                call.remoteHangupReceived = true;
+                void finishCall(call, 'ended', 'Dein Gegenüber hat den Anruf beendet.');
+            };
+        };
+        if (call.role === 'caller' && typeof peerConnection.createDataChannel === 'function') {
+            handleControlChannel(peerConnection.createDataChannel('portal-call-control'));
+        }
+        peerConnection.ondatachannel = event => handleControlChannel(event.channel);
         peerConnection.onicecandidate = event => {
             if (!event.candidate || activeCall !== call) return;
             if (call.signalWritesEnabled) {
@@ -365,7 +393,8 @@ export function createWebRtcCallService({
             }
             if (TERMINAL_STATUSES.has(data.status)) {
                 const message = data.status === 'rejected' ? 'Der Anruf wurde abgelehnt.' :
-                    data.status === 'expired' ? 'Der Anruf wurde nicht angenommen.' : 'Der Anruf wurde beendet.';
+                    data.status === 'expired' ? 'Der Anruf wurde nicht angenommen.' :
+                        data.status === 'ended' ? 'Dein Gegenüber hat den Anruf beendet.' : 'Der Anruf wurde beendet.';
                 void closePeer(call).then(() => report({ phase: 'ended', status: data.status, message }));
             }
         }, error => {
@@ -379,7 +408,8 @@ export function createWebRtcCallService({
             const data = snapshotValue(snapshot);
             if (!data || activeCall !== call || !TERMINAL_STATUSES.has(data.status)) return;
             const message = data.status === 'rejected' ? 'Der Anruf wurde abgelehnt.' :
-                data.status === 'expired' ? 'Der Anruf wurde nicht angenommen.' : 'Der Anruf wurde beendet.';
+                data.status === 'expired' ? 'Der Anruf wurde nicht angenommen.' :
+                    data.status === 'ended' ? 'Dein Gegenüber hat den Anruf beendet.' : 'Der Anruf wurde beendet.';
             void closePeer(call).then(() => report({ phase: 'ended', status: data.status, message }));
         }, error => {
             report({ phase: 'error', message: `Anrufstatus konnte nicht gelesen werden: ${describeWebRtcCallError(error)}` });
@@ -416,6 +446,8 @@ export function createWebRtcCallService({
             unsubscribers: [],
             signalWritesEnabled: false,
             remoteCandidatesUid: '',
+            screenStream: null,
+            previewStream: null,
             state: { phase: 'starting', isMuted: false, isCameraEnabled: video === true }
         };
         activeCall = call;
@@ -490,6 +522,8 @@ export function createWebRtcCallService({
             unsubscribers: [],
             signalWritesEnabled: false,
             remoteCandidatesUid: '',
+            screenStream: null,
+            previewStream: null,
             state: {
                 phase: 'answering',
                 isMuted: false,
@@ -555,9 +589,73 @@ export function createWebRtcCallService({
         return activeCall.cameraEnabled;
     }
 
+    async function stopScreenShare(call) {
+        if (activeCall !== call || !call.screenStream) return false;
+        const cameraTrack = call.localStream?.getVideoTracks?.()[0];
+        const sender = call.peerConnection?.getSenders?.().find(item => item.track?.kind === 'video');
+        if (!cameraTrack || !sender?.replaceTrack) {
+            throw new Error('Die Kameraspur kann nach der Bildschirmfreigabe nicht wiederhergestellt werden.');
+        }
+        await sender.replaceTrack(cameraTrack);
+        const screenStream = call.screenStream;
+        call.screenStream = null;
+        call.previewStream = null;
+        for (const track of screenStream.getTracks?.() || []) {
+            track.onended = null;
+            if (track.readyState !== 'ended') track.stop();
+        }
+        report({ isScreenSharing: false, localStream: call.localStream });
+        return false;
+    }
+
+    async function toggleScreenShare() {
+        const call = activeCall;
+        if (!call?.video) throw new Error('Bildschirmfreigabe ist nur in einem Videoanruf verfügbar.');
+        if (call.screenStream) return stopScreenShare(call);
+        if (typeof mediaDevices?.getDisplayMedia !== 'function') {
+            throw new Error('Bildschirmfreigabe wird von diesem Gerät oder Browser nicht unterstützt.');
+        }
+        const screenStream = await mediaDevices.getDisplayMedia({ video: true, audio: false });
+        const screenTrack = screenStream.getVideoTracks?.()[0];
+        if (!screenTrack) {
+            for (const track of screenStream.getTracks?.() || []) track.stop();
+            throw new Error('Das Gerät hat keine Bildschirmspur bereitgestellt.');
+        }
+        if (activeCall !== call) {
+            for (const track of screenStream.getTracks?.() || []) track.stop();
+            throw new Error('Der Anruf wurde während der Bildschirmfreigabe beendet.');
+        }
+        const sender = call.peerConnection?.getSenders?.().find(item => item.track?.kind === 'video');
+        if (!sender?.replaceTrack) {
+            for (const track of screenStream.getTracks?.() || []) track.stop();
+            throw new Error('Der Bildschirm kann in diesem Anruf nicht geteilt werden.');
+        }
+        try {
+            await sender.replaceTrack(screenTrack);
+        } catch (error) {
+            for (const track of screenStream.getTracks?.() || []) track.stop();
+            throw error;
+        }
+        if (activeCall !== call) {
+            for (const track of screenStream.getTracks?.() || []) track.stop();
+            throw new Error('Der Anruf wurde während der Bildschirmfreigabe beendet.');
+        }
+        call.screenStream = screenStream;
+        call.previewStream = screenStream;
+        screenTrack.onended = () => {
+            if (activeCall !== call || !call.screenStream) return;
+            void stopScreenShare(call).catch(error => {
+                report({ message: `Bildschirmfreigabe konnte nicht beendet werden: ${error.message}` });
+            });
+        };
+        report({ isScreenSharing: true, localStream: screenStream, message: 'Bildschirm wird geteilt.' });
+        return true;
+    }
+
     async function switchCamera() {
         const call = activeCall;
         if (!call?.video) throw new Error('Dieser Anruf verwendet keine Kamera.');
+        if (call.screenStream) throw new Error('Beende zuerst die Bildschirmfreigabe, bevor du die Kamera wechselst.');
         const currentTrack = call.localStream?.getVideoTracks?.()[0];
         if (!currentTrack) throw new Error('Die Kamera ist in diesem Anruf nicht verfügbar.');
 
@@ -700,15 +798,17 @@ export function createWebRtcCallService({
             isVideo: activeCall.video === true,
             isMuted: activeCall.muted === true,
             isCameraEnabled: activeCall.cameraEnabled === true,
+            isScreenSharing: Boolean(activeCall.screenStream),
             peerName: activeCall.peerName || '',
             peerUid: activeCall.role === 'caller' ? activeCall.calleeUid : activeCall.callerUid,
             connectedAt: activeCall.connectedAt || null,
-            localStream: activeCall.localStream || null,
+            localStream: activeCall.previewStream || activeCall.localStream || null,
             remoteStream: activeCall.remoteStream || null
         } : lastCallState,
         hangup,
         start,
         startCall,
+        toggleScreenShare,
         switchCamera,
         toggleCamera,
         toggleMicrophone

@@ -41,17 +41,16 @@ async function queueNotification(user, payload, error, { dependsOnRequestId = nu
     };
     await enqueuePendingMutation(user.uid, { requestId: payload.requestId, ...queuedPayload });
 
-    if (!dependsOnRequestId) {
-        try {
-            await enqueueNativeBackgroundRequest({
-                user,
-                auth: user.auth,
-                endpoint: NOTIFICATION_WORKER_URL,
-                body: payload
-            });
-        } catch (nativeError) {
-            console.warn("Native Benachrichtigung konnte nicht für die Hintergrundzustellung vorgemerkt werden:", nativeError);
-        }
+    try {
+        await enqueueNativeBackgroundRequest({
+            user,
+            auth: user.auth,
+            endpoint: NOTIFICATION_WORKER_URL,
+            body: payload,
+            dependsOnRequestId
+        });
+    } catch (nativeError) {
+        console.warn("Native Benachrichtigung konnte nicht für die Hintergrundzustellung vorgemerkt werden:", nativeError);
     }
 
     return { queued: true, requestId: payload.requestId, offline: true, reason: error?.message || "Netzwerk nicht verfügbar" };

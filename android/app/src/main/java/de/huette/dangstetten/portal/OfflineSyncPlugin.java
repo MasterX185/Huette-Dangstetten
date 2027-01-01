@@ -26,6 +26,7 @@ public class OfflineSyncPlugin extends Plugin {
             String uid = call.getString("uid", "");
             String requestId = call.getString("requestId", "");
             String endpoint = call.getString("endpoint", "");
+            String dependsOnRequestId = call.getString("dependsOnRequestId", "");
             String refreshToken = call.getString("refreshToken", "");
             String apiKey = call.getString("apiKey", "");
             JSObject body = call.getObject("body");
@@ -42,6 +43,13 @@ public class OfflineSyncPlugin extends Plugin {
                 .put("refreshToken", refreshToken)
                 .put("apiKey", apiKey)
                 .put("status", "pending");
+            if (!dependsOnRequestId.isEmpty()) {
+                if (!dependsOnRequestId.matches("[0-9a-fA-F-]{36}")) {
+                    call.reject("Ungültige Abhängigkeit für den Android-Hintergrundauftrag.");
+                    return;
+                }
+                task.put("dependsOnRequestId", dependsOnRequestId);
+            }
             OfflineSyncQueue.enqueue(getContext(), task);
             OfflineSyncWorker.enqueue(getContext());
             call.resolve();

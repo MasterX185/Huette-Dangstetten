@@ -45,6 +45,32 @@ test('notification actions preserve the target chat and carry a bounded quick re
     );
 });
 
+test('mark-read notification actions open their target room and preserve the action', () => {
+    const target = getNotificationActionUrl('capacitor://localhost/', {
+        type: 'chat',
+        notificationAction: 'read',
+        roomId: 'dm_alice@example.com_bob@example.com'
+    });
+
+    assert.equal(
+        target,
+        'capacitor://localhost/?tab=chat&roomId=dm_alice%40example.com_bob%40example.com&notificationAction=read'
+    );
+});
+
+test('opening a chat notification routes directly to its room', () => {
+    const target = getNotificationActionUrl('capacitor://localhost/', {
+        type: 'chat',
+        notificationAction: 'open',
+        roomId: 'dm_alice@example.com_bob@example.com'
+    });
+
+    assert.equal(
+        target,
+        'capacitor://localhost/?tab=chat&roomId=dm_alice%40example.com_bob%40example.com'
+    );
+});
+
 test('notification actions route invitation responses and call controls explicitly', () => {
     assert.match(
         getNotificationActionUrl('capacitor://localhost/', {

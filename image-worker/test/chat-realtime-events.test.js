@@ -68,6 +68,25 @@ test("does not contact Firebase for non-message writes", async () => {
     assert.equal(tokenRequests, 0);
 });
 
+test("publishes refresh signals for read receipt writes", async () => {
+    let publishedBody;
+    const count = await publishChatRealtimeEvents({
+        store: { list: async () => [{ id: "alice", data: { role: "user" } }] },
+        writes: [{ type: "set", path: "chats/global/readReceipts/alice", data: { lastReadAt: "now" } }],
+        env: {},
+        getAccessToken: async () => "token",
+        canAccessRoom: async () => true,
+        fetchImpl: async (_url, options) => {
+            publishedBody = JSON.parse(options.body);
+            return new Response("null", { status: 200 });
+        }
+    });
+
+    assert.equal(count, 1);
+    assert.equal(publishedBody["alice/latest"].roomId, "global");
+    assert.equal(publishedBody["alice/latest"].messageId, "alice");
+});
+
 test("decodes escaped room IDs before checking RTDB refresh recipients", async () => {
     let accessedRoom;
     let publishedBody;

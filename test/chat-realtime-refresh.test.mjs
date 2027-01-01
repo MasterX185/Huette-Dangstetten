@@ -27,11 +27,13 @@ test("refreshes the currently open chat from initial and subsequent RTDB events"
     });
 
     listener({ val: () => ({ roomId: "dm_alice@example.com_bob@example.com", messageId: "old-message" }) });
+    listener({ val: () => ({ roomId: "dm_alice@example.com_bob@example.com", messageId: "alice" }) });
     listener({ val: () => ({ roomId: "global", messageId: "new-message" }) });
     listener({ val: () => ({ roomId: "dm_alice@example.com_bob@example.com", messageId: "new-message" }) });
 
     assert.deepEqual(refreshes, [
         ["dm_alice@example.com_bob@example.com", "old-message"],
+        ["dm_alice@example.com_bob@example.com", "alice"],
         ["dm_alice@example.com_bob@example.com", "new-message"]
     ]);
     assert.equal(result, unsubscribe);

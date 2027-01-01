@@ -105,3 +105,27 @@ test('a late unread-count response cannot overwrite a newer read receipt', async
 
     assert.equal(counts.get('global'), 0);
 });
+
+test('markRead accepts the ISO timestamp format returned by the offline database adapter', async () => {
+    const counts = new Map([['global', 3]]);
+    const writes = [];
+    const service = createChatUnreadService({
+        db: {},
+        firestore: {
+            doc: (_db, path) => ({ path }),
+            setDoc: async (ref, data) => writes.push({ path: ref.path, data }),
+            collection: (_db, path) => ({ path })
+        },
+        getCurrentUser: () => ({ uid: 'member-1' }),
+        getRooms: () => [{ id: 'global' }],
+        counts
+    });
+
+    service.markRead('global', '2027-01-01T10:15:30.000Z');
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(counts.get('global'), 0);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].path, 'users/member-1/chatReads/global');
+    assert.equal(writes[0].data.readAt.toISOString(), '2027-01-01T10:15:30.000Z');
+});
