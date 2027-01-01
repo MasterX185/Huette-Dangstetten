@@ -255,10 +255,15 @@ async function queueMutation(uid, payload, error) {
         dispatchPortalEvent("portal:sync-diagnostics", { uid, state: "queued", ...(await getOfflineSyncDiagnostics(uid)) });
         dispatchPortalEvent("portal:write-queued", { uid, requestId: payload.requestId, paths, error: error?.message || "" });
     }
-    if (firestore?.auth?.currentUser?.uid === uid && globalThis.navigator?.onLine !== false) {
-        void syncPendingWrites(firestore).catch(syncError => {
-            console.warn("Erneuter Synchronisierungsversuch nach dem Einreihen fehlgeschlagen:", syncError);
-        });
+    if (firestore?.auth?.currentUser?.uid === uid && globalThis.navigator?.onLine === true && !pendingWriteRetryTimers.has(uid)) {
+        const delay = getRateLimitRetryDelayMs(error?.retryAfterMs, pendingWriteRetryCounts.get(uid) || 0);
+        const timer = setTimeout(() => {
+            pendingWriteRetryTimers.delete(uid);
+            void syncPendingWrites(firestore).catch(syncError => {
+                console.warn("Erneuter Synchronisierungsversuch nach dem Einreihen fehlgeschlagen:", syncError);
+            });
+        }, delay);
+        pendingWriteRetryTimers.set(uid, timer);
     }
     return { queued: true, requestId: payload.requestId };
 }
@@ -407,6 +412,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 accountChanged = true;
                 break;
             }
+            if (backgroundRequestIds.has(mutation.requestId)) continue;
             const dependsOnRequestId = mutation.payload?.action === "notify"
                 ? mutation.payload.dependsOnRequestId
                 : null;
