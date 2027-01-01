@@ -1,7 +1,9 @@
 package de.huette.dangstetten.portal;
 
 import android.content.Intent;
+import android.os.Bundle;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.RemoteInput;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -27,9 +29,20 @@ public class PortalCallActionsPlugin extends Plugin {
                 }) {
                     putIfPresent(result, key, intent.getStringExtra(key));
                 }
+                Bundle remoteInputResults = RemoteInput.getResultsFromIntent(intent);
+                CharSequence replyText = remoteInputResults == null
+                    ? null
+                    : remoteInputResults.getCharSequence("notificationReplyText");
+                if (replyText != null && replyText.length() > 0) {
+                    result.put("replyText", replyText.toString().trim());
+                }
+                int notificationId = intent.getIntExtra("notificationId", 0);
+                if (notificationId != 0) {
+                    NotificationManagerCompat.from(getContext()).cancel(notificationId);
+                }
                 for (String key : new String[] {
                     "type", "notificationAction", "callAction", "callId", "roomId", "invitationId",
-                    "calendarEventId", "ticketId", "replyText", "url", "google.message_id"
+                    "calendarEventId", "ticketId", "replyText", "url", "notificationId", "google.message_id"
                 }) {
                     intent.removeExtra(key);
                 }

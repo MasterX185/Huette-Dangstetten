@@ -26,7 +26,8 @@ test("Android Firebase GitHub auth resumes pending sign-in and reauthentication 
     assert.match(reauthenticationMethod, /handleReauthenticationTask\(call, pendingResultTask, expectedUid\)/);
     assert.match(source, /result\.getUser\(\) == null \|\| !expectedUid\.equals\(result\.getUser\(\)\.getUid\(\)\)/);
     assert.match(source, /FirebaseApp\.getApps\(getContext\(\)\)\.isEmpty\(\)/);
-    assert.match(source, /google-services\.json/);
+    assert.match(source, /call\.getObject\("firebaseOptions"\)/);
+    assert.match(source, /FirebaseApp\.initializeApp\(getContext\(\), builder\.build\(\)\)/);
     assert.match(signInMethod, /getFirebaseAuth\(call\)/);
     assert.match(signInMethod, /catch \(RuntimeException error\)/);
 });
@@ -39,13 +40,31 @@ test("Android GitHub login reports when the native sign-in flow is opening", asy
 test("native GitHub login exchanges only the Firebase ID token for the same UID", async () => {
     const calls = [];
     const result = await completeNativeGithubAuth(dependencies({
-        signIn: async () => ({ uid: "member-uid", idToken: "short-lived-firebase-id-token", isNewUser: true })
+        signIn: async options => {
+            calls.push(options);
+            return { uid: "member-uid", idToken: "short-lived-firebase-id-token", isNewUser: true };
+        }
     }, {
+        auth: { app: { options: {
+            apiKey: "web-api-key",
+            appId: "1:700971650309:web:portal",
+            projectId: "huette-dangstetten-3a737",
+            messagingSenderId: "700971650309",
+            storageBucket: "huette-dangstetten-3a737.firebasestorage.app"
+        } } },
         exchangeIdToken: async token => { calls.push(token); return "custom:member-uid"; },
         signInWithCustomToken: async (_auth, token) => ({ user: { uid: token.slice("custom:".length) }, operationType: "signIn" })
     }));
 
-    assert.deepEqual(calls, ["short-lived-firebase-id-token"]);
+    assert.deepEqual(calls, [{
+        firebaseOptions: {
+            apiKey: "web-api-key",
+            appId: "1:700971650309:web:portal",
+            projectId: "huette-dangstetten-3a737",
+            messagingSenderId: "700971650309",
+            storageBucket: "huette-dangstetten-3a737.firebasestorage.app"
+        }
+    }, "short-lived-firebase-id-token"]);
     assert.equal(result.user.uid, "member-uid");
     assert.equal(result.nativeIsNewUser, true);
 });
