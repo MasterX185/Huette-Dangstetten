@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Changelog
 
 Alle wichtigen Änderungen am HüttenPortal werden hier dokumentiert[cite: 7].

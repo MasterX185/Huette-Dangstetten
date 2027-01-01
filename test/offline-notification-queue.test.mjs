@@ -157,6 +157,56 @@ test('does not send an offline chat notification when its message write is rejec
     }
 });
 
+test('continues syncing independent offline notifications after a permanent write failure', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'blocked-write-with-independent-push', getIdToken: async () => 'cached-token' };
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+        const endpoint = String(url).endsWith('/database') ? 'database' : 'notification';
+        requests.push(endpoint);
+        const body = JSON.parse(options.body);
+        if (endpoint === 'database') {
+            return new Response(JSON.stringify({ error: 'Berechtigung fehlt' }), { status: 403 });
+        }
+        return new Response(JSON.stringify({
+            committed: true,
+            operationId: body.requestId,
+            status: 'committed',
+            committedAt: '2026-12-27T20:00:00.000Z'
+        }), { status: 200 });
+    };
+
+    try {
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+        await enqueuePendingMutation(user.uid, {
+            requestId: crypto.randomUUID(),
+            action: 'write',
+            write: { type: 'update', path: 'users/another-owner', data: { displayName: 'Rejected' } }
+        });
+        await dispatchNotifications(
+            user,
+            'chat',
+            ['independent-push-recipient'],
+            'Neue Chatnachricht',
+            'Eine andere Änderung ist fehlgeschlagen.',
+            { roomId: 'global' }
+        );
+
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+        const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+        assert.equal(await syncPendingWrites(database), 1);
+        assert.deepEqual(requests, ['database', 'notification']);
+
+        const pending = await getPendingMutations(user.uid);
+        assert.equal(pending.length, 1);
+        assert.equal(pending[0].status, 'blocked');
+        assert.equal(pending[0].lastStatus, 403);
+    } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+    }
+});
+
 test('does not execute one account\'s queued write after the active account changes', async () => {
     const originalFetch = globalThis.fetch;
     const requestId = crypto.randomUUID();
@@ -249,5 +299,43 @@ test('does not treat a 2xx notification response without a delivery receipt as c
     } finally {
         globalThis.fetch = originalFetch;
         Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+    }
+});
+
+test('keeps offline notification pushes retryable after repeated temporary server failures', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'notification-retry-user', getIdToken: async () => 'token' };
+    let requestCount = 0;
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+    globalThis.fetch = async (_url, options) => {
+        requestCount += 1;
+        const body = JSON.parse(options.body);
+        if (requestCount <= 9) {
+            return new Response(JSON.stringify({ error: 'Worker vorübergehend nicht erreichbar' }), { status: 503 });
+        }
+        return new Response(JSON.stringify({
+            committed: true,
+            operationId: body.requestId,
+            status: 'committed',
+            committedAt: '2026-12-27T20:00:00.000Z'
+        }), { status: 200 });
+    };
+
+    try {
+        const queued = await dispatchNotifications(user, 'chat', ['recipient-1'], 'Chat', 'Offline', { roomId: 'global' });
+        assert.equal(queued.queued, true);
+
+        const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+        let synced = 0;
+        for (let attempt = 0; attempt < 9; attempt += 1) {
+            synced += await syncPendingWrites(database);
+        }
+
+        assert.equal(requestCount, 10);
+        assert.equal(synced, 1);
+        assert.deepEqual(await getPendingMutations(user.uid), []);
+    } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: { onLine: false } });
     }
 });

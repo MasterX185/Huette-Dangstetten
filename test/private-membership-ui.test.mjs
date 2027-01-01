@@ -22,6 +22,16 @@ test("the sign-in screen offers email registration and submits a pending admin a
     assert.doesNotMatch(app, /verifyRegistrationRecaptcha/);
 });
 
+test("sign-in and password-reset feedback appears before the authentication form", () => {
+    const feedbackIndex = html.indexOf('<div id="auth-message"');
+    const formIndex = html.indexOf('<form id="auth-form"');
+    assert.ok(feedbackIndex >= 0 && feedbackIndex < formIndex);
+    assert.match(html.slice(feedbackIndex, formIndex), /role="status" aria-live="polite" aria-atomic="true"/);
+    assert.match(app, /authMessage\.innerText = 'Anfrage wird gesendet …'/);
+    assert.match(app, /Falls ein Konto zu dieser Adresse gehört, erhältst du eine E-Mail zum Zurücksetzen des Passworts/);
+    assert.match(app, /authMessage\.innerText = resetErrors\[error\.code\] \|\| 'Die Anfrage konnte nicht gesendet werden/);
+});
+
 test("membership denial is handled separately from offline cached access", () => {
     assert.match(app, /workerCode === 'PORTAL_MEMBERSHIP_REQUIRED'/);
     assert.match(app, /if \(isPortalMembershipError\(error\)\)[\s\S]*clearOfflineUserCache\(user\.uid\)[\s\S]*signOut\(auth\)/);

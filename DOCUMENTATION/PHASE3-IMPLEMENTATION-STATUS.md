@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Phase 3 – Implementierungs- und Deployment-Status
 
 Stand: 27.12.2026. Änderungen wurden lokal auf `develop` vorbereitet; es erfolgte kein Deployment und keine Datenmigration.

@@ -2041,6 +2041,14 @@ function isValidCallInviteForPush(invite, { callerUid, callerEmail, calleeUid, c
         typeof invite.offer?.sdp === "string" && invite.offer.sdp.length > 0 && invite.offer.sdp.length <= 20_000);
 }
 
+function hasVideoTrackInSdp(sdp) {
+    const videoSection = String(sdp || "").split(/(?=^m=)/m)
+        .find(section => /^m=video(?:\s|$)/.test(section));
+    if (!videoSection) return false;
+    return /(?:^|\r?\n)a=msid:[^\s]+\s+[^\s]+(?:\r?\n|$)/.test(videoSection) ||
+        /(?:^|\r?\n)a=ssrc:\d+ msid:[^\s]+\s+[^\s]+(?:\s|$)/.test(videoSection);
+}
+
 async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env, expiresAt = null) {
     if (!tokens.length) return { sent: 0, sentTokens: [], invalidTokens: [], errors: [] };
     if (!env.FIREBASE_PROJECT_ID) {
@@ -2390,7 +2398,7 @@ async function sendNotifications(request, env, user) {
         }) || !callerCanAccess || !calleeCanAccess) {
             throw Object.assign(new Error("Der aktive Anruf oder der Zugriff auf diesen Direktchat konnte nicht verifiziert werden."), { statusCode: 403 });
         }
-        callVideo = /(?:^|\r?\n)m=video\s/i.test(callInvite.offer.sdp);
+        callVideo = hasVideoTrackInSdp(callInvite.offer.sdp);
     }
 
     const supportEvent = payload.type === "supportTickets" ? payload.data?.eventType : "";

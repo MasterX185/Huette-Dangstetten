@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Architektur und Migrations-Roadmap
 
 ## Zweck und Ist-Zustand

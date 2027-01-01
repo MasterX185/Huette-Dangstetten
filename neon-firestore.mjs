@@ -233,6 +233,12 @@ function isRetryableMutationFailure(error) {
         error?.status === 408 || error?.status === 429 || error?.status >= 500;
 }
 
+function isRetryableStoredMutation(mutation) {
+    return mutation?.lastStatus === 408 || mutation?.lastStatus === 429 || mutation?.lastStatus >= 500 ||
+        mutation?.lastError === "Datenbankanfrage fehlgeschlagen" ||
+        /\b(?:offline|network|fetch|timeout|temporär|temporar|verbindung)\b/i.test(mutation?.lastError || "");
+}
+
 async function queueMutation(uid, payload, error) {
     await enqueuePendingMutation(uid, payload);
     const firestore = knownFirestoreByUid.get(uid);
@@ -406,6 +412,9 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
         hasNativePendingRequests = backgroundRequestIds.size > 0;
         const pending = await getPendingMutations(uid);
         const pendingByRequestId = new Map(pending.map(mutation => [mutation.requestId, mutation]));
+        const blockedRequestIds = new Set(pending
+            .filter(mutation => mutation.status === "blocked" && !isRetryableStoredMutation(mutation))
+            .map(mutation => mutation.requestId));
         const completedRequestIds = new Set(serverConfirmedRequestIds);
         for (const mutation of pending) {
             if (config.auth?.currentUser?.uid !== uid) {
@@ -418,27 +427,21 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 : null;
             const dependency = dependsOnRequestId ? pendingByRequestId.get(dependsOnRequestId) : null;
             if (dependency && !completedRequestIds.has(dependsOnRequestId)) {
-                const dependencyFailed = dependency.status === "blocked" && (
-                    dependency.retryExhausted === true ||
-                    dependency.lastStatus >= 400 && ![408, 429].includes(dependency.lastStatus)
-                );
+                const dependencyFailed = blockedRequestIds.has(dependsOnRequestId) ||
+                    (dependency.status === "blocked" && !isRetryableStoredMutation(dependency));
                 if (dependencyFailed) {
                     await updatePendingMutation(uid, mutation.requestId, {
                         status: "blocked",
                         lastError: "Die zugehörige Chatnachricht konnte nicht synchronisiert werden.",
                         lastStatus: dependency.lastStatus ?? null
                     });
+                    blockedRequestIds.add(mutation.requestId);
                 } else {
                     pendingSyncRequestedUids.add(uid);
                 }
                 continue;
             }
-            const retryableBlocked = mutation.status === "blocked" && mutation.retryExhausted !== true && (
-                mutation.lastStatus >= 500 ||
-                [408, 429].includes(mutation.lastStatus) ||
-                mutation.lastError === "Datenbankanfrage fehlgeschlagen" ||
-                /\(HTTP 5\d\d\)/.test(mutation.lastError || "")
-            );
+            const retryableBlocked = mutation.status === "blocked" && isRetryableStoredMutation(mutation);
             if (!["pending", "sending"].includes(mutation.status) && !retryableBlocked) continue;
             const attempts = (mutation.attempts || 0) + 1;
             await updatePendingMutation(uid, mutation.requestId, {
@@ -484,7 +487,8 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                     break;
                 }
                 const blocked = error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
-                const retryExhausted = !blocked && attempts >= MAX_AUTOMATIC_MUTATION_ATTEMPTS;
+                const retryExhausted = !blocked && !isRetryableMutationFailure(error) &&
+                    attempts >= MAX_AUTOMATIC_MUTATION_ATTEMPTS;
                 await updatePendingMutation(uid, mutation.requestId, {
                     status: blocked || retryExhausted ? "blocked" : "pending",
                     lastError: error.message || "Synchronisierung fehlgeschlagen",
@@ -492,25 +496,28 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                     retryExhausted
                 });
                 if (blocked) {
+                    blockedRequestIds.add(mutation.requestId);
                     for (const dependent of pending.filter(item => item.payload?.dependsOnRequestId === mutation.requestId)) {
                         await updatePendingMutation(uid, dependent.requestId, {
                             status: "blocked",
                             lastError: "Die zugehörige Chatnachricht konnte nicht synchronisiert werden.",
                             lastStatus: Number.isInteger(error?.status) ? error.status : null
                         });
+                        blockedRequestIds.add(dependent.requestId);
                     }
                 }
-                if (blocked || retryExhausted) dispatchPortalEvent("portal:write-blocked", {
-                    uid,
-                    requestId: mutation.requestId,
-                    error: error.message,
-                    status: Number.isInteger(error?.status) ? error.status : null,
-                    retryExhausted
-                });
-                else {
-                    shouldRetry = true;
-                    retryAfterMs = Number(error?.retryAfterMs) || 0;
+                if (blocked || retryExhausted) {
+                    dispatchPortalEvent("portal:write-blocked", {
+                        uid,
+                        requestId: mutation.requestId,
+                        error: error.message,
+                        status: Number.isInteger(error?.status) ? error.status : null,
+                        retryExhausted
+                    });
+                    continue;
                 }
+                shouldRetry = true;
+                retryAfterMs = Number(error?.retryAfterMs) || 0;
                 break;
             }
         }

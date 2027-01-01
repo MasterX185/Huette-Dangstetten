@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Sprachnachrichten, Sprach- und Videoanrufe
 
 ## Lokale Implementierung
@@ -6,12 +10,13 @@
 - Uploads laufen über den bestehenden privaten Worker-Medienpfad. `audio/webm` verwendet die eindeutige Dateiendung `.weba`, damit Worker und Metadaten Audio nicht mit `video/webm` verwechseln. Wiedergabe bezieht nach Berechtigungsprüfung eine signierte Medien-URL; Audio wird nicht öffentlich gespeichert.
 - Der Chat-Worker validiert `messageType: "voice"`, Audio-MIME-Typ und eine Dauer von 1 bis 120 Sekunden. Message-Mutationen verwenden weiterhin den bestehenden Offline-Write-Pfad, wenn der Datei-Upload bereits abgeschlossen ist.
 - Sprach- und Videoanrufe verwenden Firebase Realtime Database für Einladungen und ICE-Signalisierung. Videoanrufe handeln Audio- und Kameratracks Ende-zu-Ende über WebRTC aus; lokale und entfernte Streams werden nach Gesprächsende gestoppt. Gespräche werden nicht aufgezeichnet.
+- Während eines Videoanrufs kann die lokale Kamera durch eine Bildschirmfreigabe ersetzt werden. Browser verwenden `getDisplayMedia`, sofern der Browser und das Gerät dies anbieten; Android verwendet den nativen MediaProjection-Dialog und überträgt Bildschirmbilder über einen lokalen Canvas-WebRTC-Track. Android fragt vor der Erfassung systemseitig nach Zustimmung. Beim Beenden oder Wechseln des Anrufs werden Bildschirmtrack und Capture-Listener gestoppt.
 - Der Anrufdialog zeigt das Profil der anderen Person in einem randlosen Vollbild im Android-/Pixel-Stil und bietet Swipe- und Tipp-Gesten zum Annehmen sowie Ablehnen, Stummschalten und lokales Auflegen. Das lokale Audio wird sofort beendet; bei langsamer RTDB-Bestätigung wird der Auflege-Status nachträglich sichtbar aktualisiert.
 - Android erhält Anrufe als hoch priorisierte FCM-Datennachrichten und zeigt sie über eine `NotificationCompat.CallStyle`-Mitteilung mit Annehmen-/Ablehnen-Aktionen an. Dafür müssen Push beim Konto und für das Gerät aktiviert sein, ein Push-Token registriert sein und Android-Mitteilungen zulassen. Der CallStyle kennzeichnet die Mitteilung für Android als Anruf, ersetzt aber keine eigenständige Telecom-/Dialer-Integration.
 - Der Angerufene und der Anrufer dürfen einen angenommenen Anruf auf `ended` setzen; die RTDB-Regel verlangt dabei unveränderte Anrufdaten und Antwort-SDP. Android zeigt Chat-Pushes mit „Antworten“ (Inline-Antwort) und „Gelesen“ sowie Einladungen mit „Zusagen“/„Absagen“. Das Öffnen einer Mitteilung führt über den typisierten Deep-Link in den passenden Chat, Termin, Einladungs-, Blog-, Hilfe- oder Profilbereich.
 - Android-Pushes außer CallStyle werden als Datennachrichten verarbeitet und vom nativen Dienst angezeigt. Dadurch können Inline-Aktionen und App-Deep-Links genutzt werden; die Web-Push-Darstellung bleibt davon getrennt.
 - Androids Capacitor-WebView verarbeitet `getUserMedia`-Berechtigungen über `BridgeWebChromeClient`; das Manifest deklariert `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS` und `CAMERA`. Geräte ohne Kamera bleiben installierbar; ein Videoanruf wird bei fehlender Kamera nicht stillschweigend in einen Sprachanruf umgewandelt.
-- Chat-Sticker sind lokale, kategorisierte Emoji-Auswahlen und benötigen weder externe Medien noch API-Schlüssel. GIF-Dateien bis 10 MB können aus dem Gerät ausgewählt und als private Chat-Medien über den bestehenden Worker hochgeladen werden; eine externe GIF-Suche ist nicht integriert.
+- Chat-Sticker umfassen lokale Emoji-Auswahlen sowie die optionale GIPHY-Suche. Für GIFs und Sticker bleiben API-Schlüssel und Suchanfragen serverseitig über den authentifizierten Cloudflare Worker geschützt; GIPHY-Medien werden direkt vom Anbieter geladen. Details zu Limits, Kennzeichnung und Datenschutz stehen in [`CHAT-GIFS-AND-STICKERS.md`](CHAT-GIFS-AND-STICKERS.md). Lokale GIF-Dateien bis 10 MB können ebenfalls ausgewählt und als private Chat-Medien über den bestehenden Worker hochgeladen werden.
 
 ## Externe Voraussetzungen vor produktivem Einsatz
 

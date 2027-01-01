@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Kasse, Finanzen und Lager
 
 Diese Anleitung richtet sich an Administratoren, die Produkte pflegen, Buchungen erfassen oder Bestände kontrollieren.

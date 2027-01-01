@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Sicherheits- und Datenschutz-Readiness (Deutschland)
 
 Die Website stellt jetzt unter `impressum.html` und `datenschutz.html` öffentlich erreichbare **Arbeitsfassungen** bereit. Sie sind klar als unvollständig markiert und keine freigegebenen Rechtstexte; Betreiberidentität, ladungsfähige Anschrift, Verantwortlichkeit, tatsächliche Provider-Verträge/Speicherorte/Aufbewahrungsfristen und fachliche Prüfung fehlen weiterhin.

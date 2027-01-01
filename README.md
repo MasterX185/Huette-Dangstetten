@@ -1,9 +1,39 @@
-# HüttenPortal
+# HüttenPortal Dangstetten
 
-Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladungen, Absprachen und der Organisation von Hüttenfesten. Es umfasst eine Web-App mit Chat, Blog-Reaktionen und Kommentaren, Fotoalbum, Benachrichtigungen, Getränkerangliste, Mitgliederstatistiken sowie Feedback- und Supportkontakt.
+<div align="center">
+  <img src="favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+  <p>
+    <a href="https://github.com/MasterX185/huette-dangstetten"><img src="https://img.shields.io/github/last-commit/MasterX185/huette-dangstetten?style=for-the-badge&color=426655" alt="Letzte Änderung"></a>
+    <a href="https://github.com/MasterX185/huette-dangstetten/releases"><img src="https://img.shields.io/github/v/release/MasterX185/huette-dangstetten?display_name=tag&style=for-the-badge&color=b77b35" alt="Neueste Version"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/MasterX185/huette-dangstetten?style=for-the-badge&color=17382f" alt="MIT-Lizenz"></a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Web-PWA-426655?style=flat-square&logo=pwa&logoColor=white" alt="Web-App und PWA">
+    <img src="https://img.shields.io/badge/Android-Capacitor-2f6f7e?style=flat-square&logo=android&logoColor=white" alt="Android-App mit Capacitor">
+    <img src="https://img.shields.io/badge/Database-Neon_PostgreSQL-00a87a?style=flat-square" alt="Neon PostgreSQL">
+    <img src="https://img.shields.io/badge/Backend-Cloudflare_Workers-f38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Cloudflare Workers">
+    <img src="https://img.shields.io/badge/Auth%20%26%20Push-Firebase-ffca28?style=flat-square&logo=firebase&logoColor=333333" alt="Firebase Authentication und Push">
+  </p>
+  <p><strong>Ein gemeinsamer digitaler Treffpunkt für Mitglieder und Team der Hütte Dangstetten.</strong></p>
+  <p><a href="https://huette-dangstetten.vercel.app">Portal öffnen</a> · <a href="DOCUMENTATION/HELP.md">Benutzerhilfe</a> · <a href="DOCUMENTATION/CHANGELOG.md">Änderungsverlauf</a> · <a href="#projekt-credits">Credits</a></p>
+</div>
+
+Das HüttenPortal bündelt Einladungen, Absprachen und die Organisation von Hüttenfesten in einer responsiven Web-App und nativen Android-App. Mitglieder finden Chat, Kalender, Blog, Fotoalbum, Benachrichtigungen und persönliche Einstellungen an einem Ort; berechtigte Teammitglieder verwalten zusätzlich Aufgaben, Kasse und Veranstaltungen.
+
+## App-Einblicke
+
+| Wald & Hütte · Hell | Wald & Hütte · Dunkel |
+| --- | --- |
+| ![Anmeldeseite im hellen Wald-und-Hütte-Design](DOCUMENTATION/assets/screenshots/login-forest-light.png) | ![Anmeldeseite im dunklen Wald-und-Hütte-Design](DOCUMENTATION/assets/screenshots/login-forest-dark.png) |
+| **Material 3 · Hell** | **Nordisch · Dunkel** |
+| ![Anmeldeseite im hellen Material-3-Design](DOCUMENTATION/assets/screenshots/login-material3-light.png) | ![Anmeldeseite im dunklen nordischen Design](DOCUMENTATION/assets/screenshots/login-nordic-dark.png) |
+
+Die Aufnahmen zeigen ausschließlich die öffentliche Anmeldeseite und enthalten keine Mitgliederdaten.
 
 ## Inhaltsverzeichnis
 
+- [App-Einblicke](#app-einblicke)
+- [Dokumentationsübersicht](#dokumentationsübersicht)
 - [Für Mitglieder](#für-mitglieder)
 - [Darstellung, Designs und Layouts](#darstellung-designs-und-layouts)
 - [Für Administratoren](#für-administratoren)
@@ -15,6 +45,20 @@ Das HüttenPortal unterstützt die Mitglieder der Hütte Dangstetten bei Einladu
 - [Einkaufsliste](#einkaufsliste)
 - [Sicherheit und Datenschutz](#sicherheit-und-datenschutz)
 - [Projektdateien](#projektdateien)
+- [Projekt-Credits](#projekt-credits)
+
+## Dokumentationsübersicht
+
+| Thema | Dokumentation |
+| --- | --- |
+| Einstieg und Bedienung | [Benutzerhilfe](DOCUMENTATION/HELP.md) |
+| Funktionen und Migrationsstatus | [Feature-Katalog](DOCUMENTATION/FEATURES.md) |
+| Architektur und technische Grenzen | [Architektur](DOCUMENTATION/ARCHITECTURE.md) |
+| Entwicklung und Tests | [Entwicklungsleitfaden](DOCUMENTATION/DEVELOPMENT-GUIDE.md) |
+| Offline-Synchronisierung | [Offline-Sync-Audit](DOCUMENTATION/OFFLINE-SYNC-AUDIT.md) |
+| Anrufe und Medien | [Sprach- und Videoanrufe](DOCUMENTATION/VOICE-AND-CALLS.md) |
+| Deployment und Betrieb | [Cloudflare Worker](image-worker/README.md) · [Android-Builds](#offline-und-android) |
+| Änderungen | [Changelog](DOCUMENTATION/CHANGELOG.md) |
 
 ## Für Mitglieder
 
@@ -45,7 +89,7 @@ Die [ausführliche Design- und Layoutdokumentation](DOCUMENTATION/WIKI/Designs-u
 
 ### Chat und Blog
 
-Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Auf einzelne Nachrichten kann mit einem Antwort-Zitat geantwortet werden; ein Klick auf das Zitat springt zur ursprünglichen Nachricht. Je nach Browser sind außerdem Bilder, Spracheingabe, Lesebestätigungen und Abstimmungen verfügbar. Administratoren können Chatnachrichten und Abstimmungen löschen.
+Der Chat umfasst den Hauptchat, zugriffsbeschränkte Gruppenchats und private Direktnachrichten. Auf einzelne Nachrichten kann mit einem Antwort-Zitat geantwortet werden; ein Klick auf das Zitat springt zur ursprünglichen Nachricht. Je nach Plattform stehen Bilder, Sprachnachrichten, Lesebestätigungen, Abstimmungen sowie Sprach- und Videoanrufe mit Bildschirmfreigabe zur Verfügung. GIFs und Sticker können über die GIPHY-Integration gesucht werden; Details und Datenschutzgrenzen stehen in der [GIPHY-Dokumentation](DOCUMENTATION/CHAT-GIFS-AND-STICKERS.md). Administratoren können Chatnachrichten und Abstimmungen löschen.
 
 Im Blog veröffentlicht das Team Neuigkeiten. Mitglieder können Beiträge mit Reaktionen versehen und kommentieren; eigene Kommentare lassen sich löschen. E-Mail- und Push-Mitteilungen lassen sich, soweit verfügbar, im Profil einstellen. Den separat versendeten Newsletter des Hütten-Teams musst du dort freiwillig abonnieren; dafür müssen E-Mail-Mitteilungen und der Newsletter-Schalter eingeschaltet sein. Im Admin-Panel können Admins eine Nachricht verfassen und einzelne aktive Abonnenten auswählen. Vor der Übergabe an den Versand werden Opt-in und E-Mail-Einstellung erneut geprüft.
 
@@ -120,7 +164,7 @@ Die Web-App wird statisch über Vercel bereitgestellt und ist aktuell unter `htt
 
 ### Offline und Android
 
-Die Android-App wird mit Capacitor als native Android-Hülle gebaut; die App-Oberfläche und benötigte Bibliotheken sind im APK enthalten. Für Entwickler werden Node.js/npm, JDK 21 und ein installiertes Android SDK benötigt. Lege eine Firebase-Android-Konfiguration mit den registrierten Paket-IDs `de.huette.dangstetten.portal` und `de.huette.dangstetten.portal.debug` als `android/app/google-services.json` ab; die passenden SHA-1/SHA-256-Zertifikate müssen im Firebase-Projekt hinterlegt sein. Diese lokale Datei ist gitignored und darf nicht eingecheckt werden. Ohne passende Android-Konfiguration kann die native GitHub-Anmeldung nicht starten; die App zeigt dafür einen Hinweis. Aktiviere außerdem GitHub unter Firebase Authentication und prüfe den OAuth-Callback. Nach jeder Konfigurationsänderung die Android-App synchronisieren, neu bauen und installieren. Der Build übernimmt die App-Version aus `package.json` (`6.2.1` im aktuellen Quellstand). Erzeuge ein lokal installierbares Debug-APK mit:
+Die Android-App wird mit Capacitor als native Android-Hülle gebaut; die App-Oberfläche und benötigte Bibliotheken sind im APK enthalten. Für Entwickler werden Node.js/npm, JDK 21 und ein installiertes Android SDK benötigt. Die Release-App verwendet `de.huette.dangstetten.portal`; das Debug-APK erhält die separate Paket-ID `de.huette.dangstetten.portal.debug`, damit beide Varianten parallel installiert werden können. Die aktuell vorhandene Firebase-Konfiguration ist nur für die Release-ID registriert. Deshalb überspringt ein Debug-Build ohne separate Debug-Appregistrierung das Google-Services-Plugin und deaktiviert native Firebase-Push-Funktionen; der restliche Debug-Build bleibt möglich. Für native Firebase-Funktionen im Debug-Build ist eine eigene Firebase-Android-App mit der `.debug`-Paket-ID samt passenden SHA-1/SHA-256-Zertifikaten erforderlich. Die lokale `google-services.json` ist gitignored und darf nicht eingecheckt werden. Für native GitHub-Anmeldung müssen außerdem der Firebase-GitHub-Anbieter und der OAuth-Callback eingerichtet sein. Der Build übernimmt die App-Version aus `package.json` (`6.2.1` im aktuellen Quellstand). Erzeuge ein lokal installierbares Debug-APK mit:
 
 ```sh
 npm ci
@@ -251,7 +295,7 @@ Web und native Android-App verwenden getrennte Registrierungen. **Web-Push** ver
 Für natives Android-FCM:
 
 1. Öffne in der [Firebase Console](https://console.firebase.google.com/) das bestehende Projekt `huette-dangstetten-3a737` und prüfe unter **Projekteinstellungen → Allgemein → Deine Apps**, dass eine Android-App mit der Paket-ID `de.huette.dangstetten.portal` existiert.
-2. Lade für genau diese Android-App die `google-services.json` herunter und lege sie lokal unter `android/app/google-services.json` ab. In deinem Checkout ist der erwartete Pfad `/home/jakob/Documents/website/huette-dangstetten/huette-dangstetten/android/app/google-services.json`. Benenne die Datei nicht um und committe sie nicht; sie wird absichtlich von Git ignoriert.
+2. Lade für genau diese Release-Android-App die `google-services.json` herunter und lege sie lokal unter `android/app/google-services.json` ab. Diese Konfiguration deckt die Release-Paket-ID ab. Für natives Firebase im Debug-Build brauchst du zusätzlich eine separate Firebase-Appregistrierung für `de.huette.dangstetten.portal.debug`; ohne sie deaktiviert das Debug-Build native Firebase-Push-Funktionen und überspringt das Google-Services-Plugin. Benenne die lokale Datei nicht um und committe sie nicht; sie wird absichtlich von Git ignoriert.
 3. Der Release-Workflow baut die APK in GitHub Actions und benötigt zusätzlich das Actions-Secret `ANDROID_GOOGLE_SERVICES_JSON_BASE64`. Erzeuge den Wert im Projekt-Hauptordner mit `base64 -w 0 android/app/google-services.json` und hinterlege die vollständige Ausgabe unter **GitHub → Settings → Secrets and variables → Actions → New repository secret** mit genau diesem Namen. Die Ausgabe nicht in Git committen oder öffentlich teilen.
 4. Für signierte Releases müssen außerdem `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` und `ANDROID_KEY_PASSWORD` als GitHub-Actions-Secrets gesetzt sein. `ANDROID_KEYSTORE_BASE64` ist die Base64-Ausgabe des dauerhaft aufzubewahrenden Release-Keystores; ohne dieselbe Signatur kann Android spätere APKs nicht als Update installieren.
 5. Für `FIREBASE_SERVICE_ACCOUNT_JSON` öffne **Firebase Console → Projekteinstellungen → Dienstkonten → Firebase Admin SDK → Neuen privaten Schlüssel generieren**. Die heruntergeladene JSON-Datei enthält einen privaten Schlüssel. Stelle in der Google Cloud Console unter **IAM & Verwaltung** sicher, dass das Servicekonto die Rolle **Firebase Cloud Messaging API Admin** (oder eine gleichwertige Berechtigung zum Senden von FCM-Nachrichten) besitzt. Dann im Ordner `image-worker/` `npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON` ausführen und den kompletten JSON-Inhalt nur in die Wrangler-Eingabe einfügen. Wrangler speichert den Wert als Cloudflare-Secret; er wird nicht in `wrangler.toml` eingetragen und kann später nicht als Klartext aus Cloudflare zurückgelesen werden. Eine lokal vorhandene Datei namens `huette-dangstetten-3a737-firebase-adminsdk-…json` könnte bereits ein solcher Schlüssel sein: prüfe lokal, dass sie zum richtigen Firebase-Projekt gehört, und poste oder committe ihren Inhalt niemals.
@@ -297,4 +341,19 @@ Administratoren können ein Budget festlegen und Artikel mit Namen, manuell eing
 - `DOCUMENTATION/CHANGELOG.md` – Änderungsverlauf
 - `image-worker/README.md` – Worker-Einrichtung
 
-Das Projekt steht unter der MIT-Lizenz; siehe [LICENSE](LICENSE).
+## Projekt-Credits
+
+Das HüttenPortal wird von [MasterX185](https://github.com/MasterX185) entwickelt. Danke an die Projekte und Anbieter, deren Werkzeuge und Dienste die App ermöglichen:
+
+| Credit | Verwendung |
+| --- | --- |
+| [kurdanfell auf Flaticon](https://www.flaticon.com/de/kostenlose-icons/hutte) | Hütten-Icon |
+| [Capacitor](https://capacitorjs.com/) von Ionic | Native Android-App |
+| [Firebase](https://firebase.google.com/) | Authentifizierung, Realtime Database und Cloud Messaging |
+| [Neon](https://neon.tech/) | PostgreSQL-Datenbank |
+| [Cloudflare Workers](https://developers.cloudflare.com/workers/) | Authentifizierte Backend-API |
+| [Backblaze B2](https://www.backblaze.com/cloud-storage) | Speicher für neue Medien-Uploads |
+| [GIPHY](https://giphy.com/) | GIF- und Sticker-Suche im Chat; Nutzung gemäß [GIPHY-Bedingungen](https://developers.giphy.com/terms/) |
+| [Leaflet](https://leafletjs.com/) und [OpenStreetMap](https://www.openstreetmap.org/copyright) | Kartenoberfläche und Kartendaten |
+
+Der Quellcode steht unter der MIT-Lizenz; siehe [LICENSE](LICENSE). Die Credits der jeweils eingebundenen Drittanbieter und Ressourcen gelten zusätzlich zu dieser Projektlizenz.

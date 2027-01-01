@@ -15,8 +15,8 @@
     "url": "git+https://github.com/MasterX185/huette-dangstetten.git"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "MasterX185",
+  "license": "MIT",
   "type": "commonjs",
   "bugs": {
     "url": "https://github.com/MasterX185/huette-dangstetten/issues"

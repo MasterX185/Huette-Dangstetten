@@ -7,6 +7,18 @@ const DISCONNECT_GRACE_MS = 15_000;
 const CALL_STATUS_WRITE_TIMEOUT_MS = 4_000;
 const TERMINAL_STATUSES = new Set(['rejected', 'cancelled', 'ended', 'expired']);
 
+function hasVideoMediaSection(sdp) {
+    return String(sdp || '').split(/(?=^m=)/m).some(section => /^m=video(?:\s|$)/.test(section));
+}
+
+export function hasVideoTrackInSdp(sdp) {
+    const videoSection = String(sdp || '').split(/(?=^m=)/m)
+        .find(section => /^m=video(?:\s|$)/.test(section));
+    if (!videoSection) return false;
+    return /(?:^|\r?\n)a=msid:[^\s]+\s+[^\s]+(?:\r?\n|$)/.test(videoSection) ||
+        /(?:^|\r?\n)a=ssrc:\d+ msid:[^\s]+\s+[^\s]+(?:\s|$)/.test(videoSection);
+}
+
 export function describeWebRtcCallError(error) {
     if (error?.name === 'NotAllowedError' || error?.name === 'SecurityError') {
         return 'Der Mikrofonzugriff, Kamerazugriff oder Bildschirmzugriff wurde verweigert. Erlaube den Zugriff für HüttenPortal in den App-Berechtigungen oder Browser-Einstellungen und versuche es erneut.';
@@ -38,6 +50,7 @@ export function createWebRtcCallService({
     getIceServers = null,
     mediaDevices = globalThis.navigator?.mediaDevices,
     PeerConnectionCtor = globalThis.RTCPeerConnection,
+    MediaStreamCtor = globalThis.MediaStream,
     iceServers = WEBRTC_STUN_SERVERS,
     now = () => Date.now(),
     statusWriteTimeoutMs = CALL_STATUS_WRITE_TIMEOUT_MS,
@@ -62,6 +75,9 @@ export function createWebRtcCallService({
     let lastCallState = {
         phase: 'idle',
         isVideo: false,
+        isLocalVideoMode: false,
+        isRemoteVideoMode: false,
+        canToggleVideo: false,
         isMuted: false,
         isCameraEnabled: false,
         hasCamera: false,
@@ -80,7 +96,10 @@ export function createWebRtcCallService({
         const state = {
             ...(activeCall?.state || lastCallState),
             ...(activeCall ? {
-                isVideo: activeCall.video === true,
+                isVideo: activeCall.video === true || activeCall.remoteVideoModeEnabled === true || activeCall.remoteVideoActive === true,
+                isLocalVideoMode: activeCall.video === true,
+                isRemoteVideoMode: activeCall.remoteVideoModeEnabled === true,
+                canToggleVideo: activeCall.videoSectionAvailable === true,
                 isMuted: activeCall.muted === true,
                 isCameraEnabled: activeCall.cameraEnabled === true,
                 hasCamera: activeCall.hasCamera === true,
@@ -92,6 +111,9 @@ export function createWebRtcCallService({
                 remoteStream: activeCall.remoteStream || null
             } : {
                 isVideo: false,
+                isLocalVideoMode: false,
+                isRemoteVideoMode: false,
+                canToggleVideo: false,
                 isMuted: false,
                 isCameraEnabled: false,
                 hasCamera: false,
@@ -107,6 +129,12 @@ export function createWebRtcCallService({
         if (activeCall) activeCall.state = state;
         lastCallState = state;
         onStateChange(state);
+    }
+
+    function sendVideoMode(call) {
+        const channel = call.controlChannel;
+        if (activeCall !== call || channel?.readyState !== 'open') return;
+        channel.send(JSON.stringify({ type: 'video-mode', enabled: call.video }));
     }
 
     function ensureAuthenticated() {
@@ -276,10 +304,27 @@ export function createWebRtcCallService({
         const handleControlChannel = channel => {
             call.controlChannel = channel;
             channel.onmessage = event => {
-                if (activeCall !== call || event.data !== 'hangup') return;
-                call.remoteHangupReceived = true;
-                void finishCall(call, 'ended', 'Dein Gegenüber hat den Anruf beendet.');
+                if (activeCall !== call) return;
+                if (event.data === 'hangup') {
+                    call.remoteHangupReceived = true;
+                    void finishCall(call, 'ended', 'Dein Gegenüber hat den Anruf beendet.');
+                    return;
+                }
+                let message;
+                try {
+                    message = JSON.parse(String(event.data));
+                } catch {
+                    return;
+                }
+                if (message?.type !== 'video-mode' || typeof message.enabled !== 'boolean') return;
+                call.remoteVideoModeEnabled = message.enabled;
+                report({
+                    isVideo: call.video || call.remoteVideoModeEnabled,
+                    isRemoteVideoMode: call.remoteVideoModeEnabled
+                });
             };
+            channel.onopen = () => sendVideoMode(call);
+            sendVideoMode(call);
         };
         if (call.role === 'caller' && typeof peerConnection.createDataChannel === 'function') {
             handleControlChannel(peerConnection.createDataChannel('portal-call-control'));
@@ -298,6 +343,31 @@ export function createWebRtcCallService({
         peerConnection.ontrack = event => {
             if (activeCall !== call) return;
             call.remoteStream = event.streams?.[0] || call.remoteStream;
+            if (!call.remoteStream && event.track && typeof MediaStreamCtor === 'function') {
+                call.remoteStream = new MediaStreamCtor();
+            }
+            if (event.track && call.remoteStream?.addTrack &&
+                !call.remoteStream.getTracks?.().includes(event.track)) {
+                call.remoteStream.addTrack(event.track);
+            }
+            if (event.track?.kind === 'video') {
+                event.track.onunmute = () => {
+                    if (activeCall !== call) return;
+                    call.remoteVideoActive = true;
+                    report({
+                        isVideo: call.video || call.remoteVideoModeEnabled || call.remoteVideoActive,
+                        remoteStream: call.remoteStream || null
+                    });
+                };
+                event.track.onmute = () => {
+                    if (activeCall !== call) return;
+                    call.remoteVideoActive = false;
+                    report({
+                        isVideo: call.video || call.remoteVideoModeEnabled,
+                        remoteStream: call.remoteStream || null
+                    });
+                };
+            }
             const remoteTracks = call.remoteStream?.getTracks?.() || [event.track].filter(Boolean);
             console.info('[PortalCall] remote track received', {
                 kind: event.track?.kind || '',
@@ -354,16 +424,30 @@ export function createWebRtcCallService({
         return peerConnection;
     }
 
+    function ensureVideoTransceiver(call) {
+        const peerConnection = call.peerConnection;
+        const transceiver = peerConnection?.getTransceivers?.().find(item =>
+            item.receiver?.track?.kind === 'video' || item.kind === 'video'
+        );
+        if (transceiver) {
+            call.videoTransceiver = transceiver;
+            call.videoSender = transceiver.sender || null;
+            return transceiver;
+        }
+        if (call.role === 'callee' && !call.videoSectionAvailable) return null;
+        if (typeof peerConnection?.addTransceiver !== 'function') return null;
+        call.videoTransceiver = peerConnection.addTransceiver('video', { direction: 'sendrecv' });
+        call.videoSender = call.videoTransceiver?.sender || null;
+        return call.videoTransceiver;
+    }
+
     async function acquireCallMedia(call) {
         if (!mediaDevices?.getUserMedia) {
             if (!call.video) throw new Error('Mikrofonzugriff wird von diesem Gerät nicht unterstützt.');
             call.localStream = null;
             call.hasCamera = false;
             call.cameraEnabled = false;
-            if (call.role === 'caller' && typeof call.peerConnection?.addTransceiver === 'function') {
-                call.videoTransceiver = call.peerConnection.addTransceiver('video', { direction: 'sendrecv' });
-                call.videoSender = call.videoTransceiver?.sender || null;
-            }
+            ensureVideoTransceiver(call);
             report({
                 hasCamera: false,
                 isCameraEnabled: false,
@@ -399,11 +483,13 @@ export function createWebRtcCallService({
         const videoTrack = call.localStream.getVideoTracks?.()[0] || null;
         call.hasCamera = Boolean(videoTrack);
         call.cameraEnabled = Boolean(videoTrack);
+        ensureVideoTransceiver(call);
         if (videoTrack) {
-            call.videoSender = call.peerConnection.addTrack(videoTrack, call.localStream);
-        } else if (call.video && call.role === 'caller' && typeof call.peerConnection?.addTransceiver === 'function') {
-            call.videoTransceiver = call.peerConnection.addTransceiver('video', { direction: 'sendrecv' });
-            call.videoSender = call.videoTransceiver?.sender || null;
+            if (call.videoSender?.replaceTrack) {
+                await call.videoSender.replaceTrack(videoTrack);
+            } else {
+                call.videoSender = call.peerConnection.addTrack(videoTrack, call.localStream);
+            }
         }
         report({
             localStream: call.localStream,
@@ -489,6 +575,9 @@ export function createWebRtcCallService({
             role: 'caller',
             roomId,
             video: video === true,
+            videoSectionAvailable: true,
+            remoteVideoModeEnabled: false,
+            remoteVideoActive: false,
             peerName: peer.name || peer.email,
             muted: false,
             cameraEnabled: video === true,
@@ -566,10 +655,13 @@ export function createWebRtcCallService({
             reference: callReference(user.uid, invite.id),
             role: 'callee',
             roomId: invite.data.roomId,
-            video: /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || '')),
+            video: hasVideoTrackInSdp(invite.data.offer?.sdp),
+            videoSectionAvailable: hasVideoMediaSection(invite.data.offer?.sdp),
+            remoteVideoModeEnabled: false,
+            remoteVideoActive: false,
             peerName: invite.data.callerEmail || 'Mitglied',
             muted: false,
-            cameraEnabled: /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || '')),
+            cameraEnabled: hasVideoTrackInSdp(invite.data.offer?.sdp),
             hasCamera: false,
             videoTransceiver: null,
             localCandidates: [],
@@ -582,7 +674,7 @@ export function createWebRtcCallService({
             state: {
                 phase: 'answering',
                 isMuted: false,
-                isCameraEnabled: /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || ''))
+                isCameraEnabled: hasVideoTrackInSdp(invite.data.offer?.sdp)
             }
         };
         activeCall = call;
@@ -591,9 +683,9 @@ export function createWebRtcCallService({
             await createPeerConnection(call);
             await acquireCallMedia(call);
             await call.peerConnection.setRemoteDescription(invite.data.offer);
-            if (call.video && !call.videoSender) {
+            if (call.videoSectionAvailable && !call.videoSender) {
                 call.videoTransceiver = call.peerConnection.getTransceivers?.()
-                    .find(transceiver => transceiver.receiver?.track?.kind === 'video') || null;
+                    .find(transceiver => transceiver.receiver?.track?.kind === 'video' || transceiver.kind === 'video') || null;
                 call.videoSender = call.videoTransceiver?.sender || null;
             }
             const answer = await call.peerConnection.createAnswer();
@@ -639,8 +731,94 @@ export function createWebRtcCallService({
         return activeCall.muted;
     }
 
+    async function setVideoMode(enabled) {
+        const call = activeCall;
+        if (!call) throw new Error('Es läuft kein Anruf.');
+        if (call.video === enabled) return enabled;
+        if (!call.videoSectionAvailable || !call.videoSender?.replaceTrack) {
+            throw new Error('Für diesen Anruf wurde keine Videospur ausgehandelt. Beende den Anruf und starte ihn als Videoanruf neu.');
+        }
+
+        if (enabled) {
+            let cameraStream = null;
+            let cameraTrack = null;
+            if (mediaDevices?.getUserMedia) {
+                try {
+                    cameraStream = await mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user' } });
+                    cameraTrack = cameraStream.getVideoTracks?.()[0] || null;
+                    if (!cameraTrack) {
+                        for (const track of cameraStream.getTracks?.() || []) track.stop();
+                        cameraStream = null;
+                    }
+                } catch (error) {
+                    console.warn('[PortalCall] video mode enabled without a local camera', error);
+                }
+            }
+            if (activeCall !== call) {
+                for (const track of cameraStream?.getTracks?.() || []) track.stop();
+                throw new Error('Der Anruf wurde während des Kamerawechsels beendet.');
+            }
+            try {
+                await call.videoSender.replaceTrack(cameraTrack);
+            } catch (error) {
+                for (const track of cameraStream?.getTracks?.() || []) track.stop();
+                throw error;
+            }
+            if (cameraTrack) {
+                if (!call.localStream?.addTrack) {
+                    for (const track of cameraStream?.getTracks?.() || []) track.stop();
+                    throw new Error('Das lokale Audiomedium ist nicht verfügbar; Video kann nicht hinzugefügt werden.');
+                }
+                call.localStream.addTrack(cameraTrack);
+                call.hasCamera = true;
+                call.cameraEnabled = true;
+            } else {
+                call.hasCamera = false;
+                call.cameraEnabled = false;
+            }
+            call.video = true;
+            call.videoCameraStream = cameraStream;
+            sendVideoMode(call);
+            report({
+                isVideo: true,
+                isLocalVideoMode: true,
+                hasCamera: call.hasCamera,
+                isCameraEnabled: call.cameraEnabled,
+                localStream: call.localStream,
+                message: call.hasCamera
+                    ? 'Videoanruf gestartet.'
+                    : 'Videoanruf gestartet. Deine Kamera ist nicht verfügbar; du kannst dein Gegenüber trotzdem sehen.'
+            });
+            return true;
+        }
+
+        if (call.screenStream) await stopScreenShare(call);
+        await call.videoSender.replaceTrack(null);
+        for (const track of call.localStream?.getVideoTracks?.() || []) {
+            if (track.readyState !== 'ended') track.stop();
+            call.localStream?.removeTrack?.(track);
+        }
+        for (const track of call.videoCameraStream?.getTracks?.() || []) {
+            if (track.readyState !== 'ended') track.stop();
+        }
+        call.videoCameraStream = null;
+        call.hasCamera = false;
+        call.cameraEnabled = false;
+        call.video = false;
+        sendVideoMode(call);
+        report({
+            isVideo: call.remoteVideoModeEnabled || call.remoteVideoActive,
+            isLocalVideoMode: false,
+            hasCamera: false,
+            isCameraEnabled: false,
+            localStream: call.localStream,
+            message: 'Sprachanruf fortgesetzt.'
+        });
+        return false;
+    }
+
     function toggleCamera() {
-        if (!activeCall?.video) throw new Error('Dieser Anruf verwendet keine Kamera.');
+        if (!activeCall?.video) throw new Error('Aktiviere zuerst den Videoanruf.');
         if (!activeCall.hasCamera) throw new Error('Für diesen Anruf ist keine Kamera verfügbar.');
         const tracks = activeCall.localStream?.getVideoTracks?.() || [];
         if (!tracks.length) throw new Error('Die Kamera ist in diesem Anruf nicht verfügbar.');
@@ -678,7 +856,7 @@ export function createWebRtcCallService({
 
     async function toggleScreenShare() {
         const call = activeCall;
-        if (!call?.video) throw new Error('Bildschirmfreigabe ist nur in einem Videoanruf verfügbar.');
+        if (!call?.video) throw new Error('Aktiviere zuerst den Videoanruf, um den Bildschirm zu teilen.');
         if (call.screenStream) return stopScreenShare(call);
         if (typeof mediaDevices?.getDisplayMedia !== 'function') {
             throw new Error('Bildschirmfreigabe wird von diesem Gerät oder Browser nicht unterstützt.');
@@ -723,7 +901,7 @@ export function createWebRtcCallService({
 
     async function switchCamera() {
         const call = activeCall;
-        if (!call?.video) throw new Error('Dieser Anruf verwendet keine Kamera.');
+        if (!call?.video) throw new Error('Aktiviere zuerst den Videoanruf.');
         if (call.screenStream) throw new Error('Beende zuerst die Bildschirmfreigabe, bevor du die Kamera wechselst.');
         if (!call.hasCamera) throw new Error('Für diesen Anruf ist keine Kamera verfügbar.');
         const currentTrack = call.localStream?.getVideoTracks?.()[0];
@@ -866,7 +1044,10 @@ export function createWebRtcCallService({
         getIncomingCalls: () => incomingCalls,
         getState: () => activeCall ? {
             ...(activeCall.state || lastCallState),
-            isVideo: activeCall.video === true,
+            isVideo: activeCall.video === true || activeCall.remoteVideoModeEnabled === true || activeCall.remoteVideoActive === true,
+            isLocalVideoMode: activeCall.video === true,
+            isRemoteVideoMode: activeCall.remoteVideoModeEnabled === true,
+            canToggleVideo: activeCall.videoSectionAvailable === true,
             isMuted: activeCall.muted === true,
             isCameraEnabled: activeCall.cameraEnabled === true,
             hasCamera: activeCall.hasCamera === true,
@@ -880,6 +1061,7 @@ export function createWebRtcCallService({
         hangup,
         start,
         startCall,
+        setVideoMode,
         toggleScreenShare,
         switchCamera,
         toggleCamera,

@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Feature-Katalog und Migrationsstatus
 
 Die folgende Tabelle ordnet vorhandene Benutzerbereiche ihren tatsächlichen Implementierungen zu. Die Einträge in `src/tabs/` sind überwiegend Router-Adapter; Help, Blog, Gallery und Chat besitzen wesentliche feature-eigene Module, nutzen aber teilweise weiterhin die Legacy-Bridge zur Providerkomposition. `events`, `event-requests` und `leaderboard` delegieren ihre Route noch an `app.js`; `profile` bindet zusätzlich einen feature-eigenen Social-Link-Editor mit Repository an, während Profilansicht, Provider und Navigation noch legacygebunden sind.

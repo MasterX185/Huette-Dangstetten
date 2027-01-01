@@ -160,11 +160,12 @@ export function getSafeNotificationUrl(path, baseHref) {
             targetUrl.port === baseUrl.port;
         if (!supportedProtocol || targetUrl.username || targetUrl.password) return null;
         if (sameOrigin) return targetUrl.href;
-        const trustedNativeLink = baseUrl.protocol === 'capacitor:' &&
-            targetUrl.protocol === 'https:' &&
-            ['huette-dangstetten.vercel.app', 'masterx185.github.io'].includes(targetUrl.hostname) &&
-            !targetUrl.port;
-        return trustedNativeLink
+        const trustedAppHost = ['huette-dangstetten.vercel.app', 'masterx185.github.io'].includes(targetUrl.hostname);
+        const trustedAppOrigin = baseUrl.protocol === 'capacitor:' && baseUrl.hostname === 'localhost' ||
+            ['http:', 'https:'].includes(baseUrl.protocol) &&
+            ['localhost', '127.0.0.1', '[::1]', 'huette-dangstetten.vercel.app', 'masterx185.github.io'].includes(baseUrl.hostname) &&
+            (!['huette-dangstetten.vercel.app', 'masterx185.github.io'].includes(baseUrl.hostname) || !baseUrl.port);
+        return trustedAppOrigin && targetUrl.protocol === 'https:' && trustedAppHost && !targetUrl.port
             ? new URL(`${targetUrl.pathname}${targetUrl.search}${targetUrl.hash}`, baseUrl).href
             : null;
     } catch {

@@ -9,7 +9,7 @@ import { createVoiceMessageRecorder } from './services/voice-message-recorder.mj
 import { createVoiceMessageSendGuard } from './services/voice-message-sender.mjs';
 import { createSharedChatMessageSendGuard } from './services/chat-message-sender.mjs';
 import { createChatGifSearchService, reportChatGifAnalytics } from './services/chat-gif-search.mjs';
-import { createWebRtcCallService, describeWebRtcCallError } from './services/webrtc-call-service.mjs';
+import { createWebRtcCallService, describeWebRtcCallError, hasVideoTrackInSdp } from './services/webrtc-call-service.mjs';
 import { createTurnIceServerProvider } from './services/turn-credentials.mjs';
 import { subscribeToChatRealtimeRefresh } from './services/chat-realtime-refresh.mjs';
 import { createCallPushNotifier } from '../../core/call-push-notifier.mjs';
@@ -265,7 +265,7 @@ export function createChatController(dependencies) {
         const title = root.querySelector('#chat-incoming-call-title');
         const subtitle = root.querySelector('#chat-incoming-call-subtitle');
         if (title) title.textContent = `${name} ruft an`;
-        if (subtitle) subtitle.textContent = /(?:^|\r?\n)m=video\s/i.test(String(invite.data.offer?.sdp || ''))
+        if (subtitle) subtitle.textContent = hasVideoTrackInSdp(invite.data.offer?.sdp)
             ? 'Privater Videoanruf'
             : 'Privater Sprachanruf';
     }

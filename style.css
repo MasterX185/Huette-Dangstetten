@@ -157,6 +157,9 @@
 
         /* Auth */
         .auth-container { max-width: 420px; margin: 60px auto 0 auto; padding: 0 16px; }
+        .auth-feedback { color: var(--danger); font-size: 0.85rem; font-weight: 500; text-align: center; line-height: 1.45; }
+        .auth-feedback:empty { display: none; }
+        .auth-feedback:not(:empty) { margin: 0 0 14px; padding: 10px 12px; border: 1px solid currentColor; border-radius: 10px; background: var(--surface-container); }
         .form-group { margin-bottom: 14px; }
         .form-group label { display: block; font-size: 0.8rem; font-weight: 600; margin-bottom: 6px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
         input, select, textarea { width: 100%; padding: 12px 14px; background: var(--background); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: 1rem; color: var(--text); outline: none; transition: border-color 0.2s; }
@@ -10927,6 +10930,8 @@ select:not([multiple]):focus-visible {
 .portal-select-chevron { flex: 0 0 auto; color: var(--primary); font-size: 1.15rem; line-height: 1; }
 
 .portal-select-dialog {
+    position: fixed;
+    inset: 0;
     width: min(520px, calc(100vw - 24px));
     max-width: none;
     max-height: min(82dvh, 760px);
@@ -13241,6 +13246,81 @@ audio.chat-voice-message {
     outline-offset: 3px;
 }
 
+.portal-call-overlay .portal-call-controls {
+    width: min(100%, 408px);
+    grid-template-columns: repeat(4, minmax(64px, 72px));
+    gap: 14px 18px;
+    padding: 8px 0 12px;
+}
+
+.portal-call-overlay .portal-call-controls.is-preconnect {
+    width: auto;
+    grid-template-columns: minmax(72px, 100px);
+}
+
+.portal-call-overlay .portal-call-controls.is-preconnect .portal-call-end-btn {
+    grid-column: 1;
+}
+
+.portal-call-overlay .portal-call-controls button {
+    min-height: 82px;
+    width: 72px;
+    gap: 8px;
+    border-radius: 16px;
+    transition: transform 160ms ease, color 160ms ease;
+}
+
+.portal-call-overlay .portal-call-controls button:hover {
+    color: #fff;
+    transform: translateY(-2px);
+}
+
+.portal-call-overlay .portal-call-controls button .icon {
+    width: 56px;
+    height: 56px;
+    padding: 16px;
+    background: #303741;
+    transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.portal-call-overlay .portal-call-controls button[aria-pressed="true"] .icon {
+    background: #c9f3dc;
+    color: #123b27;
+    box-shadow: 0 0 0 3px rgb(65 190 120 / 20%);
+}
+
+.portal-call-overlay .portal-call-controls .portal-call-video-mode-btn:not([aria-pressed="true"]) .icon {
+    background: #175c45;
+}
+
+.portal-call-overlay .portal-call-controls .portal-call-end-btn {
+    grid-column: 2 / span 2;
+    justify-self: center;
+}
+
+@media (max-width: 600px) {
+    .portal-call-overlay .portal-call-controls:not(.is-preconnect) {
+        width: min(100%, 350px);
+        grid-template-columns: repeat(3, minmax(56px, 72px));
+        gap: 12px 14px;
+    }
+
+    .portal-call-overlay .portal-call-controls:not(.is-preconnect) .portal-call-end-btn {
+        grid-column: 2;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .portal-call-overlay .portal-call-controls button,
+    .portal-call-overlay .portal-call-controls button .icon {
+        transition: none;
+    }
+}
+
+:root[data-navigation="bottom"] .portal-call-mini {
+    bottom: calc(84px + var(--bottom-nav-safe-offset, 24px));
+}
+
 @media (max-width: 600px) {
     .portal-call-overlay .portal-call-heading {
         padding: 18px 44px 8px;
@@ -13268,6 +13348,10 @@ audio.chat-voice-message {
         right: 12px;
         bottom: max(12px, env(safe-area-inset-bottom));
         width: calc(100vw - 24px);
+    }
+
+    :root[data-navigation="bottom"] .portal-call-mini {
+        bottom: calc(84px + var(--bottom-nav-safe-offset, 24px));
     }
 }
 

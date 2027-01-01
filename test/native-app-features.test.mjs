@@ -93,6 +93,21 @@ test('allows same-origin notification targets and rejects external destinations'
     assert.equal(getSafeNotificationUrl('javascript:alert(1)', baseHref), null);
 });
 
+test('maps trusted push links to the Android WebView origin', () => {
+    assert.equal(
+        getSafeNotificationUrl('https://huette-dangstetten.vercel.app/?tab=chat&roomId=global', 'https://localhost/'),
+        'https://localhost/?tab=chat&roomId=global'
+    );
+    assert.equal(
+        getSafeNotificationUrl('https://masterx185.github.io/huette-dangstetten/?tab=invite', 'http://localhost:5173/'),
+        'http://localhost:5173/huette-dangstetten/?tab=invite'
+    );
+    assert.equal(
+        getSafeNotificationUrl('https://huette-dangstetten.vercel.app/', 'https://example.com/'),
+        null
+    );
+});
+
 test('requests native push permission and installs listeners before registering', async () => {
     const registeredEvents = [];
     const registeredHandlers = new Map();
