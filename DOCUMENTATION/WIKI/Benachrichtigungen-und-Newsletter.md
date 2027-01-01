@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Benachrichtigungen und Newsletter
 
 Das Portal bietet In-App-, E-Mail- und Push-Mitteilungen. Die verfügbaren Kanäle und Kategorien hängen von deinem Konto, deinen Einstellungen und teilweise von den globalen Admin-Einstellungen ab.

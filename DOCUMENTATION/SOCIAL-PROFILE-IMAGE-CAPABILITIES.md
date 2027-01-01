@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Social-Link-Icons und Profilbild-Verfügbarkeit
 
 Stand: 27.12.2026. **Ein normaler Social-Link ist kein OAuth-Konto.** Ein Link allein erlaubt weder Zugriff auf private Profildaten noch die Behauptung, dass ein Benutzer beim Anbieter angemeldet ist.

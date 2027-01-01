@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Kalender und Termine
 
 Diese Anleitung erklärt den Unterschied zwischen Einladungen und allgemeinen Terminen, wer welche Einträge sieht und wie du den persönlichen Kalender in einer Kalender-App abonnierst.

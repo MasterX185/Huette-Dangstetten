@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Benutzerhandbuch & Hilfe – HüttenPortal Dangstetten
 
 Willkommen beim **HüttenPortal Dangstetten**! Dieses Handbuch erklärt dir alle Funktionen der Plattform – egal ob du spontan ein Event anfragen möchtest, Mitglied einer Gruppe bist oder die Hütte als Admin verwaltest.

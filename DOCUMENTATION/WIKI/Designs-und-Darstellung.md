@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Designs, Layouts und Darstellung
 
 Diese Seite beschreibt, wie Mitglieder das Portal gestalten können und wie die Designbibliothek technisch aufgebaut ist.

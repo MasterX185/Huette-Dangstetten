@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Backblaze B2 für den Medien-Worker einrichten
 
 Diese Anleitung richtet einen privaten Backblaze-B2-Bucket für den bestehenden HüttenPortal-Medien-Worker ein. Sie verändert weder produktive Zugangsdaten noch führt sie ein Deployment aus. Arbeite nach Möglichkeit zuerst in einer getrennten Testumgebung.

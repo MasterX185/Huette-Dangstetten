@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Mitgliederprofile und Statistiken
 
 Im Bereich **Nutzer** kannst du Mitglieder finden und die im Portal verfügbaren Aktivitäts- und Fortschrittsinformationen ansehen. Welche Daten sichtbar sind, richtet sich nach den Portalberechtigungen.

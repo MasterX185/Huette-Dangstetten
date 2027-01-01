@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # Offline synchronization audit
 
 This inventory documents the current `develop` implementation. A local optimistic update or an HTTP `2xx` alone is not proof of persistence. Database mutations are complete only after the Worker returns a matching, committed operation receipt.

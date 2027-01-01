@@ -1,3 +1,7 @@
+<div align="center">
+  <img src="../../favicon_io/huettenportal-splash-landscape.svg" alt="HüttenPortal Dangstetten – Dein Platz im Grünen" width="100%">
+</div>
+
 # HüttenPortal Dangstetten – Wiki
 
 Willkommen im ausführlichen Handbuch des HüttenPortals. Hier findest du Anleitungen für Mitglieder und Administratoren. Die kurze Hilfe ist außerdem im Portal unter **Hilfe & Support** eingebunden.
