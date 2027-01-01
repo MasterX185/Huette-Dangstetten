@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     selectNewsletterRecipients,
+    validateMemberEmailPayload,
     validateNewsletterPayload,
     validateNewsletterRecipientUids
 } from "../src/newsletter-validation.js";
@@ -42,4 +43,30 @@ test("validates and deduplicates selected newsletter user IDs", () => {
     assert.throws(() => validateNewsletterRecipientUids([]));
     assert.throws(() => validateNewsletterRecipientUids(["invalid/id"]));
     assert.throws(() => validateNewsletterRecipientUids(Array(5001).fill("member-one")));
+});
+
+test("validates direct member email fields and idempotency IDs", () => {
+    assert.deepEqual(validateMemberEmailPayload({
+        recipientUid: "member-one",
+        title: "  Konto-Hinweis ",
+        body: "  Bitte melde dich beim Hüttenteam.  ",
+        requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    }), {
+        recipientUid: "member-one",
+        title: "Konto-Hinweis",
+        body: "Bitte melde dich beim Hüttenteam.",
+        requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    });
+    assert.throws(() => validateMemberEmailPayload({
+        recipientUid: "users/member-one",
+        title: "Betreff",
+        body: "Text",
+        requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    }));
+    assert.throws(() => validateMemberEmailPayload({
+        recipientUid: "member-one",
+        title: "Betreff",
+        body: "Text",
+        requestId: "not-a-uuid"
+    }));
 });

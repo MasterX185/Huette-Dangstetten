@@ -27,6 +27,10 @@ test('call invites and ICE signals are scoped to their authenticated participant
     assert.match(invites.$calleeUid.$callId['.read'], /auth\.uid === \$calleeUid \|\| data\.child\('callerUid'\)\.val\(\) === auth\.uid/);
     assert.match(invites.$calleeUid.$callId['.write'], /auth\.uid === newData\.child\('callerUid'\)\.val\(\)/);
     assert.match(invites.$calleeUid.$callId['.write'], /newData\.child\('status'\)\.val\(\) === 'ringing'/);
+    assert.match(
+        invites.$calleeUid.$callId['.write'],
+        /auth\.uid === \$calleeUid && data\.child\('status'\)\.val\(\) === 'accepted' && newData\.child\('status'\)\.val\(\) === 'ended'/
+    );
     assert.equal(invites.$calleeUid.$callId.$other['.validate'], false);
     assert.match(signals.$calleeUid.$callId['.read'], /status'\)\.val\(\) === 'accepted'/);
     assert.match(signals.$calleeUid.$callId.$senderUid.$candidateId['.write'], /auth\.uid === \$senderUid/);

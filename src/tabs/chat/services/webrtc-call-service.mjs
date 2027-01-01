@@ -82,6 +82,7 @@ export function createWebRtcCallService({
                 isMuted: activeCall.muted === true,
                 isCameraEnabled: activeCall.cameraEnabled === true,
                 peerName: activeCall.peerName || '',
+                peerUid: activeCall.role === 'caller' ? activeCall.calleeUid : activeCall.callerUid,
                 connectedAt: activeCall.connectedAt || null,
                 localStream: activeCall.localStream || null,
                 remoteStream: activeCall.remoteStream || null
@@ -90,6 +91,7 @@ export function createWebRtcCallService({
                 isMuted: false,
                 isCameraEnabled: false,
                 peerName: '',
+                peerUid: lastCallState.peerUid || '',
                 connectedAt: null,
                 localStream: null,
                 remoteStream: null
@@ -211,6 +213,7 @@ export function createWebRtcCallService({
         call.finishing = true;
         const statusWrite = endCallRecord(call, status);
         await closePeer(call);
+        report({ phase: 'ended', status, message });
         let statusWriteTimedOut = false;
         let timeoutId;
         const statusWriteResult = await Promise.race([
@@ -698,6 +701,7 @@ export function createWebRtcCallService({
             isMuted: activeCall.muted === true,
             isCameraEnabled: activeCall.cameraEnabled === true,
             peerName: activeCall.peerName || '',
+            peerUid: activeCall.role === 'caller' ? activeCall.calleeUid : activeCall.callerUid,
             connectedAt: activeCall.connectedAt || null,
             localStream: activeCall.localStream || null,
             remoteStream: activeCall.remoteStream || null

@@ -43,6 +43,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
         video: true
     };
     let failRetryablePush = true;
+    let failCallInviteReadStatus = null;
     const env = {
         ALLOWED_ORIGIN: origin,
         FIREBASE_PROJECT_ID: firebaseProjectId,
@@ -110,6 +111,7 @@ test("calendar event notifications are admin-only and archive mail only for opte
     const originalFetch = globalThis.fetch;
     const originalHttpsGet = https.get;
     const archivedRequests = [];
+    const archivedFiles = new Map();
     https.get = url => {
         assert.equal(String(url), "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
         const request = new EventEmitter();
@@ -131,6 +133,9 @@ test("calendar event notifications are admin-only and archive mail only for opte
             return new Response(JSON.stringify(callInvitation), { status: 200 });
         }
         if (requestUrl.startsWith(`${env.FIREBASE_DATABASE_URL}/callInvites/`)) {
+            if (failCallInviteReadStatus) {
+                return new Response(JSON.stringify({ error: "Permission denied" }), { status: failCallInviteReadStatus });
+            }
             return new Response("null", { status: 200 });
         }
         if (requestUrl.startsWith(`https://fcm.googleapis.com/v1/projects/${firebaseProjectId}/messages:send`)) {
@@ -150,8 +155,14 @@ test("calendar event notifications are admin-only and archive mail only for opte
         if (requestUrl.endsWith("/actions/variables/EMAIL_ENABLED")) {
             return new Response(JSON.stringify({ value: "true" }), { status: 200 });
         }
+        if (requestUrl.includes("/contents/issues/") && options.method === "GET") {
+            return archivedFiles.has(requestUrl)
+                ? new Response(JSON.stringify({ content: { path: "issues/member-email.md" } }), { status: 200 })
+                : new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+        }
         if (requestUrl.includes("/contents/issues/") && options.method === "PUT") {
             archivedRequests.push(JSON.parse(options.body));
+            archivedFiles.set(requestUrl, true);
             return new Response(JSON.stringify({ content: { path: "issues/calendar-notification.md" } }), { status: 201 });
         }
         throw new Error(`Unexpected fetch: ${requestUrl}`);
@@ -205,8 +216,9 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.equal(notificationReceipt.status, "committed");
         assert.equal(Number.isFinite(Date.parse(notificationReceipt.committedAt)), true);
         assert.deepEqual(fcmRequests, ["valid-fcm-token", "expired-fcm-token"]);
-        assert.equal(fcmMessages[0].notification.title, "Neuer Termin: Helfertreffen");
-        assert.match(fcmMessages[0].notification.body, /Treffpunkt an der Hütte/);
+        assert.equal(fcmMessages[0].notification, undefined);
+        assert.equal(fcmMessages[0].data.title, "Neuer Termin: Helfertreffen");
+        assert.match(fcmMessages[0].data.body, /Treffpunkt an der Hütte/);
         assert.match(fcmMessages[0].data.url, /\?tab=home&calendarEventId=event-1$/);
         assert.deepEqual(updatedPushTokens, [["valid-fcm-token"]]);
         assert.equal(archivedRequests.length, 1);
@@ -247,9 +259,10 @@ test("calendar event notifications are admin-only and archive mail only for opte
             })
         }), env);
         assert.equal(chatResponse.status, 200);
-        assert.equal(fcmMessages[2].notification.title, "HüttenPortal");
-        assert.equal(fcmMessages[2].notification.body, "Du hast eine neue Chatnachricht.");
-        assert.equal(fcmMessages[3].notification.body, "Du hast eine neue Chatnachricht.");
+        assert.equal(fcmMessages[2].notification, undefined);
+        assert.equal(fcmMessages[2].data.title, "HüttenPortal");
+        assert.equal(fcmMessages[2].data.body, "Du hast eine neue Chatnachricht.");
+        assert.equal(fcmMessages[3].data.body, "Du hast eine neue Chatnachricht.");
         assert.doesNotMatch(JSON.stringify(fcmMessages.slice(2)), /Geheimer Text der privaten Nachricht/);
         assert.doesNotMatch(JSON.stringify(fcmMessages.slice(2)), /Private body/);
 
@@ -352,6 +365,70 @@ test("calendar event notifications are admin-only and archive mail only for opte
         assert.equal(unverifiedCall.status, 403);
         assert.equal(fcmRequests.at(-1), "call-fcm-token");
         assert.equal(fcmRequests.filter(token => token === "call-fcm-token").length, 1);
+
+        failCallInviteReadStatus = 403;
+        const inaccessibleCallInvite = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                type: "calls",
+                recipientUids: ["call-subscriber"],
+                data: { callId: "call-test-no-database-access", roomId: callRoomId }
+            })
+        }), env);
+        assert.equal(inaccessibleCallInvite.status, 502);
+        assert.match((await inaccessibleCallInvite.json()).error, /Realtime Database HTTP 403.*Leseberechtigung/);
+        failCallInviteReadStatus = null;
+
+        const eventSummary = await worker.fetch(new Request(endpoint, {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+                requestId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+                type: "eventSummary",
+                recipientUids: ["calendar-subscriber"],
+                title: "Deine Event-Zusammenfassung",
+                body: "Danke fürs Helfen.",
+                data: { invitationId: "event-summary-1" }
+            })
+        }), env);
+        assert.equal(eventSummary.status, 200);
+        assert.match(fcmMessages.at(-1).data.url, /\?tab=invite&invitationId=event-summary-1$/);
+
+        const memberEmailPayload = {
+            recipientUid: "call-subscriber",
+            title: "Hinweis zu deinem Konto",
+            body: "Bitte melde dich beim Hüttenteam.",
+            requestId: "ffffffff-ffff-4fff-8fff-ffffffffffff"
+        };
+        const deniedMemberEmail = await worker.fetch(new Request("https://worker.example/member-email", {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${memberToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify(memberEmailPayload)
+        }), env);
+        assert.equal(deniedMemberEmail.status, 403);
+
+        const archivedBeforeMemberEmail = archivedRequests.length;
+        const memberEmailResponse = await worker.fetch(new Request("https://worker.example/member-email", {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify(memberEmailPayload)
+        }), env);
+        assert.equal(memberEmailResponse.status, 200);
+        assert.deepEqual(await memberEmailResponse.json(), { success: true, recipientCount: 1 });
+        assert.equal(archivedRequests.length, archivedBeforeMemberEmail + 1);
+        const memberEmailContent = Buffer.from(archivedRequests.at(-1).content, "base64").toString("utf8");
+        assert.match(memberEmailContent, /category: Direktnachricht/);
+        assert.match(memberEmailContent, /bob@example\.com/);
+        assert.doesNotMatch(memberEmailContent, /member@example\.com/);
+
+        const duplicateMemberEmail = await worker.fetch(new Request("https://worker.example/member-email", {
+            method: "POST",
+            headers: { Origin: origin, Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify(memberEmailPayload)
+        }), env);
+        assert.equal(duplicateMemberEmail.status, 200);
+        assert.equal(archivedRequests.length, archivedBeforeMemberEmail + 1);
     } finally {
         globalThis.fetch = originalFetch;
         https.get = originalHttpsGet;

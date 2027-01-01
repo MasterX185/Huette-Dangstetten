@@ -77,3 +77,31 @@ test('Chat unread service ignores stale results after account state is cleared',
     assert.equal(counts.size, 0);
     assert.equal(service.hasLoaded, false);
 });
+
+test('a late unread-count response cannot overwrite a newer read receipt', async () => {
+    let finishCount;
+    const counts = new Map();
+    const service = createChatUnreadService({
+        db: {},
+        firestore: {
+            doc: (_db, path) => ({ path }),
+            getDoc: async () => ({ exists: () => true, data: () => ({ readAt: new Date(1_000) }) }),
+            setDoc: async () => {},
+            collection: (_db, path) => ({ path }),
+            query: (...args) => args,
+            where: (...args) => args,
+            getCountFromServer: () => new Promise(resolve => { finishCount = resolve; })
+        },
+        getCurrentUser: () => ({ uid: 'member-1' }),
+        getRooms: () => [{ id: 'global' }],
+        counts
+    });
+
+    const refresh = service.refresh();
+    await new Promise(resolve => setImmediate(resolve));
+    service.markRead('global', new Date(20_000));
+    finishCount({ data: () => ({ count: 7 }) });
+    await refresh;
+
+    assert.equal(counts.get('global'), 0);
+});

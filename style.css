@@ -18,6 +18,9 @@
             --radius-sm: 8px;
             --radius-md: 14px;
             --radius-lg: 20px;
+            --page-gutter: clamp(14px, 3vw, 30px);
+            --card-padding: clamp(16px, 2.4vw, 26px);
+            --section-gap: clamp(14px, 2vw, 22px);
             --shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
             --focus-ring: rgba(79, 70, 229, 0.24);
         }
@@ -102,8 +105,8 @@
         .nav-btn.active .icon { stroke: var(--primary); }
 
         /* Container & Cards */
-        .container { max-width: 650px; margin: 0 auto; padding: 16px; }
-        .card { background: var(--surface); border-radius: var(--radius-md); padding: 20px; margin-bottom: 16px; border: 1px solid var(--border-strong, var(--border)); box-shadow: var(--shadow); }
+        .container { width: min(100%, 1180px); max-width: 1180px; margin: 0 auto; padding: 20px var(--page-gutter); }
+        .card { background: var(--surface); border-radius: var(--radius-md); padding: var(--card-padding); margin-bottom: var(--section-gap); border: 1px solid var(--border-strong, var(--border)); box-shadow: var(--shadow); }
         .hidden { display: none !important; }
 
         .glass-card { background: var(--surface); border-color: var(--border); }
@@ -3760,11 +3763,14 @@
             font-weight: 800;
             line-height: 1.2;
         }
+        :root[data-navigation="bottom"] {
+            --bottom-nav-safe-offset: max(24px, env(safe-area-inset-bottom, 0px));
+        }
         :root[data-navigation="bottom"] #bottom-nav {
             position: fixed;
             z-index: 1250;
             right: auto;
-            bottom: 0;
+            bottom: var(--bottom-nav-safe-offset);
             left: 50%;
             display: flex;
             align-items: center;
@@ -3773,7 +3779,7 @@
             max-width: calc(100vw - 24px);
             transform: translateX(-50%);
             gap: 2px;
-            padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+            padding: 6px;
             border-radius: 999px;
             overflow-x: auto;
             overflow-y: hidden;
@@ -3820,7 +3826,7 @@
         :root[data-navigation="bottom"] .bottom-nav-more-menu:not(.hidden) {
             position: fixed;
             z-index: 1260;
-            bottom: calc(86px + env(safe-area-inset-bottom));
+            bottom: calc(86px + var(--bottom-nav-safe-offset));
             left: 50%;
             display: grid;
             width: min(320px, calc(100vw - 24px));
@@ -3903,7 +3909,7 @@
             #tab-event-requests-content, #tab-help-content { transition: none; transform: none; }
         }
         :root[data-navigation="bottom"] #app-section > .container:not(.hidden) {
-            padding-bottom: calc(96px + env(safe-area-inset-bottom));
+            padding-bottom: calc(96px + var(--bottom-nav-safe-offset));
         }
         :root[data-navigation="bottom"] #app-section:not(.hidden) {
             display: block;
@@ -8125,7 +8131,7 @@ input[type="file"]:focus-visible {
 }
 
 :root[data-navigation="bottom"] .ai-assistant-launcher {
-    bottom: calc(86px + env(safe-area-inset-bottom));
+    bottom: calc(86px + var(--bottom-nav-safe-offset));
 }
 
 .ai-assistant-modal {
@@ -11775,7 +11781,7 @@ select:not([multiple]):focus-visible {
     :root[data-design="ios"] .app-bar-link { padding: 8px 10px; }
     :root[data-design="oneui"] #bottom-nav,
     :root[data-design="ios"] #bottom-nav {
-        padding-bottom: calc(6px + env(safe-area-inset-bottom));
+        padding-bottom: 6px;
     }
 }
 
@@ -12301,7 +12307,7 @@ select:not([multiple]):focus-visible {
 }
 
 .portal-call-heading,
-.portal-call-overlay .chat-incoming-call > div:nth-child(2) {
+.portal-call-overlay .chat-incoming-call > .portal-call-person {
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -12310,7 +12316,7 @@ select:not([multiple]):focus-visible {
 }
 
 .portal-call-heading > div:nth-child(2),
-.portal-call-overlay .chat-incoming-call > div:nth-child(2) {
+.portal-call-overlay .chat-incoming-call > .portal-call-person {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -12341,6 +12347,28 @@ select:not([multiple]):focus-visible {
     background: var(--surface-container, var(--background));
     color: var(--primary-dark);
     box-shadow: none;
+}
+
+.portal-call-avatar-large {
+    width: clamp(88px, 20vw, 132px);
+    flex-basis: clamp(88px, 20vw, 132px);
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--surface-container-high, var(--surface-container));
+    color: var(--primary);
+    font-size: clamp(2rem, 6vw, 3.2rem);
+    font-weight: 750;
+}
+
+.portal-call-avatar-large img,
+.portal-call-avatar-large video,
+.portal-call-avatar-large .profile-avatar-art {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 50%;
+    object-fit: cover;
 }
 
 .portal-call-avatar .icon {
@@ -12398,7 +12426,7 @@ select:not([multiple]):focus-visible {
     box-shadow: 0 4px 14px rgb(0 0 0 / 28%);
 }
 
-.portal-call-panel.is-video-call .portal-call-avatar {
+.portal-call-overlay .chat-call-panel.is-video-call .portal-call-avatar-large {
     display: none;
 }
 
@@ -12432,13 +12460,62 @@ select:not([multiple]):focus-visible {
 }
 
 #portal-incoming-call .chat-call-actions {
+    display: grid;
+    width: min(100%, 360px);
     justify-content: center;
-    gap: 14px;
+    gap: 12px;
+}
+
+.portal-call-swipe-answer {
+    position: relative;
+    display: flex;
+    min-height: 58px !important;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    touch-action: pan-y;
+    user-select: none;
+    background: var(--success);
+    border-color: var(--success);
+}
+
+.portal-call-swipe-handle {
+    position: absolute;
+    left: 5px;
+    top: 5px;
+    display: grid;
+    width: 48px;
+    height: 48px;
+    place-items: center;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 24%);
+    font-size: 2rem;
+    line-height: 1;
+    transform: translateX(var(--swipe-distance, 0));
+    transition: transform 160ms ease;
+}
+
+.portal-call-swipe-answer.is-swiping .portal-call-swipe-handle {
+    transition: none;
+}
+
+.portal-call-swipe-label {
+    padding-inline: 56px;
+    font-weight: 700;
+    pointer-events: none;
 }
 
 #portal-call-status {
     max-width: 42rem;
     line-height: 1.5;
+}
+
+.portal-call-push-status {
+    max-width: 42rem;
+    color: var(--text-muted);
+    font-size: .82rem;
+    line-height: 1.45;
 }
 
 @media (max-width: 600px) {
@@ -12457,6 +12534,8 @@ select:not([multiple]):focus-visible {
         max-height: none;
     }
 
+    #portal-incoming-call .chat-call-actions { width: 100%; }
+
     .portal-call-controls {
         display: flex;
         flex-wrap: wrap;
@@ -12473,6 +12552,255 @@ select:not([multiple]):focus-visible {
 
     .portal-call-overlay .chat-call-video-wrap { flex-basis: 42dvh; }
     .portal-call-overlay .chat-call-local-video { width: clamp(76px, 25vw, 120px); }
+}
+
+.portal-call-overlay {
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: 100dvh;
+    padding: max(28px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+    overflow: hidden;
+    color: #f7f8fa;
+    background:
+        radial-gradient(ellipse at 50% 34%, rgb(77 91 113 / 42%), transparent 48%),
+        linear-gradient(180deg, #1b2028 0%, #11151b 58%, #0c0f13 100%);
+}
+
+.portal-call-overlay .chat-call-panel,
+.portal-call-overlay .chat-incoming-call {
+    height: 100%;
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+    min-height: 100%;
+    max-height: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    background: transparent;
+    box-shadow: none;
+    text-align: center;
+}
+
+.portal-call-overlay .portal-call-heading,
+.portal-call-overlay .chat-incoming-call > .portal-call-person {
+    width: 100%;
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 12px;
+    text-align: center;
+}
+
+.portal-call-overlay .portal-call-heading > div:nth-child(2) {
+    align-items: center;
+    gap: 8px;
+}
+
+.portal-call-overlay .portal-call-person > div:nth-child(2) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.portal-call-overlay .chat-incoming-call > .portal-call-person {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 28px;
+}
+
+.portal-call-overlay .portal-call-heading strong,
+.portal-call-overlay .chat-incoming-call strong {
+    color: #f7f8fa;
+    font-size: clamp(1.55rem, 5vw, 2rem);
+    font-weight: 600;
+    letter-spacing: -.025em;
+}
+
+.portal-call-overlay .portal-call-heading span,
+.portal-call-overlay .chat-incoming-call span,
+.portal-call-overlay #portal-call-duration {
+    color: #c3c8d0;
+    font-size: .96rem;
+}
+
+.portal-call-avatar-large {
+    width: clamp(168px, 43vw, 224px);
+    height: clamp(168px, 43vw, 224px);
+    flex: 0 0 clamp(168px, 43vw, 224px);
+    border: 1px solid rgb(255 255 255 / 14%);
+    color: #fff;
+    background: #39434f;
+    box-shadow: 0 18px 56px rgb(0 0 0 / 28%);
+    font-size: 4rem;
+}
+
+.portal-call-overlay .chat-call-actions {
+    display: grid;
+    width: min(100%, 440px);
+    flex: 0 0 auto;
+    grid-template-columns: minmax(0, 1fr) 82px;
+    align-items: center;
+    gap: 16px;
+    padding-bottom: 12px;
+}
+
+.portal-call-overlay .portal-call-swipe-answer {
+    min-height: 68px !important;
+    border: 1px solid #82d89c;
+    border-radius: 999px;
+    background: #226b3c;
+    color: #fff;
+    box-shadow: 0 8px 26px rgb(0 0 0 / 20%);
+}
+
+.portal-call-overlay .portal-call-swipe-handle {
+    top: 5px;
+    left: 5px;
+    width: 56px;
+    height: 56px;
+    background: #b7f2c7;
+    color: #123d22;
+}
+
+.portal-call-overlay .portal-call-swipe-label {
+    padding-inline: 64px 14px;
+    font-size: .92rem;
+}
+
+.portal-call-overlay .portal-call-decline {
+    display: grid;
+    width: 72px;
+    min-width: 72px !important;
+    height: 72px;
+    min-height: 72px !important;
+    place-items: center;
+    gap: 3px;
+    padding: 8px 4px;
+    border: 0;
+    border-radius: 50%;
+    background: #b3261e;
+    color: #fff;
+}
+
+.portal-call-overlay .portal-call-decline .icon { width: 28px; height: 28px; }
+.portal-call-overlay .portal-call-decline span { color: inherit; font-size: .68rem; }
+
+.portal-call-overlay .portal-call-controls {
+    position: relative;
+    z-index: 2;
+    flex: 0 0 auto;
+    justify-content: center;
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    gap: clamp(12px, 5vw, 28px);
+    padding: 4px 0 12px;
+}
+
+.portal-call-overlay .portal-call-controls button {
+    display: flex;
+    min-width: 64px;
+    min-height: 0;
+    flex: 0 1 72px;
+    flex-direction: column;
+    align-items: center;
+    gap: 9px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #f1f3f6;
+    font-size: .72rem;
+    font-weight: 500;
+    text-align: center;
+}
+
+.portal-call-overlay .portal-call-controls button .icon {
+    display: grid;
+    width: 60px;
+    height: 60px;
+    padding: 17px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 50%;
+    background: #303741;
+    color: #f5f6f8;
+}
+
+.portal-call-overlay .portal-call-controls button[aria-pressed="true"] .icon {
+    background: #dce8f8;
+    color: #18212c;
+}
+
+.portal-call-overlay .portal-call-controls .portal-call-end-btn .icon {
+    border-color: #b3261e;
+    background: #b3261e;
+    color: #fff;
+    transform: rotate(135deg);
+}
+
+.portal-call-overlay #portal-call-status {
+    color: #d8dce2;
+}
+
+.portal-call-overlay .portal-call-push-status {
+    color: #aeb5bf;
+}
+
+.portal-call-overlay .chat-call-video-wrap {
+    min-height: 0;
+    flex: 1 1 0;
+    border-radius: 28px;
+}
+
+@media (max-width: 600px) {
+    .portal-call-overlay .chat-call-panel,
+    .portal-call-overlay .chat-incoming-call {
+        width: 100%;
+        min-height: 100%;
+        max-height: 100%;
+        gap: 16px;
+        padding: 0;
+        border-radius: 0;
+    }
+
+    .portal-call-overlay .chat-call-actions {
+        width: min(100%, 440px);
+        grid-template-columns: minmax(0, 1fr) 76px;
+        gap: 12px;
+        padding-bottom: 8px;
+    }
+
+    .portal-call-overlay .portal-call-decline {
+        width: 68px;
+        min-width: 68px !important;
+        height: 68px;
+        min-height: 68px !important;
+    }
+
+    .portal-call-overlay .portal-call-controls {
+        gap: clamp(8px, 3.5vw, 20px);
+        padding-bottom: 8px;
+    }
+
+    .portal-call-overlay .portal-call-controls button {
+        min-width: 54px;
+        flex-basis: 68px;
+        font-size: .65rem;
+    }
+
+    .portal-call-overlay .portal-call-controls button .icon {
+        width: 54px;
+        height: 54px;
+        padding: 15px;
+    }
 }
 
 #tab-profile-content > .card {

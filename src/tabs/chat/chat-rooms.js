@@ -13,6 +13,10 @@ export function isValidChatRoomId(roomId) {
     return roomId.startsWith('dm_') && roomId.length >= 6 && roomId.length <= 503 && !roomId.includes('/');
 }
 
+export function isValidChatDocumentId(id) {
+    return typeof id === 'string' && id.length > 0 && !/[\u0000-\u001f/]/.test(id);
+}
+
 export function getChatRoomPathSegment(roomId) {
     if (!isValidChatRoomId(roomId)) throw new TypeError('Ungültige Chatraum-ID.');
     return roomId.replaceAll('%', '%25').replaceAll('/', '%2F');

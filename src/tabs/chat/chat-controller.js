@@ -1,4 +1,4 @@
-import { getDMId, getInitialChatRoom, isValidChatChannelName } from './chat-rooms.js';
+import { getDMId, getInitialChatRoom, isValidChatChannelName, isValidChatDocumentId } from './chat-rooms.js';
 import { markChatMessagesCommitted, mergeChatMessagesById } from './chat-message-state.mjs';
 import { createChatRepository } from './repositories/chat-repository.js';
 import { createChatService } from './services/chat-service.js';
@@ -154,6 +154,7 @@ export function createChatController(dependencies) {
     let activeTypingUnsubscribe = null;
     let currentTypingRef = null;
     let typingTimeout = null;
+    let warnedInvalidMessageDocumentId = false;
     let selectedPollImageFile = null;
     let selectedPollImagePreviewUrl = '';
     let activeSpeechRecognition = null;
@@ -396,6 +397,15 @@ export function createChatController(dependencies) {
         unsubscribers.clear();
     }
 
+    function validMessagesForSubcollections(messages) {
+        const validMessages = messages.filter(message => isValidChatDocumentId(message.id));
+        if (validMessages.length !== messages.length && !warnedInvalidMessageDocumentId) {
+            warnedInvalidMessageDocumentId = true;
+            console.warn('Unterkollektionen für Chatnachrichten mit ungültiger Dokument-ID wurden übersprungen.');
+        }
+        return validMessages;
+    }
+
     function clearReadByListeners() {
         cleanupMap(state.messageUnsubscribers);
         state.messageReadByReaders.clear();
@@ -403,9 +413,9 @@ export function createChatController(dependencies) {
 
     function syncPerMessageReadByListeners(roomId) {
         if (!isCurrentRoom(roomId) || !currentUser()) return;
-        const ownMessages = state.messages
+        const ownMessages = validMessagesForSubcollections(state.messages
             .filter(message => !message.hasPendingWrites && isMyMessage(message.data))
-            .slice(-30);
+            .slice(-30));
         const targetIds = new Set(ownMessages.map(message => message.id));
         state.messageUnsubscribers.forEach((unsubscribe, messageId) => {
             if (targetIds.has(messageId)) return;
@@ -429,9 +439,9 @@ export function createChatController(dependencies) {
     function markMessagesViaLegacyReadBy(roomId) {
         const user = currentUser();
         if (!user?.uid || !isCurrentRoom(roomId) || !isVisible()) return;
-        state.messages
+        validMessagesForSubcollections(state.messages
             .filter(message => !message.hasPendingWrites && !isMyMessage(message.data))
-            .slice(-25)
+            .slice(-25))
             .forEach(message => {
                 const key = `${roomId}/${message.id}/${user.uid}`;
                 if (state.acknowledgedLegacyReadByKeys.has(key) || state.pendingLegacyReadByKeys.has(key)) return;
@@ -531,7 +541,9 @@ export function createChatController(dependencies) {
 
     function syncReactionListeners(roomId) {
         if (!isCurrentRoom(roomId) || !currentUser()) return;
-        const watchedMessages = state.messages.filter(message => !message.hasPendingWrites).slice(-20);
+        const watchedMessages = validMessagesForSubcollections(
+            state.messages.filter(message => !message.hasPendingWrites).slice(-20)
+        );
         const targetIds = new Set(watchedMessages.map(message => message.id));
         state.reactionUnsubscribers.forEach((unsubscribe, messageId) => {
             if (targetIds.has(messageId)) return;
@@ -863,7 +875,13 @@ export function createChatController(dependencies) {
             }
             updateTypingState();
             if (result.pendingOffline) {
-                setStatus('Nachricht lokal vorgemerkt. Sie wird bei der nächsten Verbindung synchronisiert; Push wird dabei nicht nachgesendet.');
+                const notificationResult = await result.notificationPromise;
+                if (notificationResult?.notificationError) {
+                    console.error('Push für vorgemerkte Chatnachricht konnte nicht vorgemerkt werden:', notificationResult.notificationError);
+                    setStatus(`Nachricht lokal vorgemerkt; Push konnte nicht vorgemerkt werden: ${notificationResult.notificationError.message}`);
+                    return true;
+                }
+                setStatus('Nachricht lokal vorgemerkt. Bei der nächsten Verbindung werden Nachricht und Push synchronisiert.');
                 return true;
             }
             const notificationResult = await result.notificationPromise;
@@ -1829,6 +1847,7 @@ export function createChatController(dependencies) {
         }
         window.portalChat = api;
         window.switchChatRoom = switchRoom;
+        window.dispatchEvent(new CustomEvent('portal:chat-ready'));
     }
 
     function handlePageHide() {
@@ -1896,6 +1915,15 @@ export function createChatController(dependencies) {
         destroy,
         getAssistantChatContext: () => service.getAssistantContext(state.messages),
         getCurrentRoom: () => state.currentRoom,
+        sendQuickReply: async (roomId, text) => {
+            if (typeof roomId !== 'string' || typeof text !== 'string' || !text.trim() || text.length > 4000) return false;
+            if (!service.canAccessRoom(roomId)) throw new Error('Du hast keinen Zugriff auf diesen Chat.');
+            if ((!state.roomSelected || state.currentRoom !== roomId) && !switchRoom(roomId)) return false;
+            const input = root.querySelector('#chat-input');
+            if (!input) return false;
+            input.value = text.trim();
+            return sendMessage();
+        },
         renderChatPresence: renderPresence,
         renderGroupSettings,
         renderChatRooms: renderRooms,

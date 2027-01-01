@@ -226,6 +226,35 @@ test('hangup does not wait indefinitely for an RTDB status write', async t => {
     assert.match(alice.getState().message, /nicht rechtzeitig geantwortet/i);
 });
 
+test('hangup closes the local call UI before a pending RTDB status write finishes', async t => {
+    const database = createRealtimeMock({
+        beforeUpdate: async (reference, patch) => {
+            if (reference.path.startsWith('callInvites/') && ['cancelled', 'ended'].includes(patch.status)) {
+                await new Promise(() => {});
+            }
+        }
+    });
+    const peers = createPeerConnectionFactory();
+    const alice = createService({
+        uid: 'alice', email: 'alice@example.com', realtimeDb: {}, realtime: database.realtime,
+        PeerConnectionCtor: peers.PeerConnectionCtor, tracks: [], statusWriteTimeoutMs: 1000
+    });
+    t.after(async () => { await alice.destroy(); });
+
+    alice.start();
+    await alice.startCall({
+        roomId: 'dm_alice@example.com_bob@example.com',
+        peer: { id: 'bob', email: 'bob@example.com', name: 'Bob' }
+    });
+
+    const hangingUp = alice.hangup();
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(alice.getState().phase, 'ended');
+    assert.equal(peers.connections[0].closed, true);
+    await hangingUp;
+});
+
 test('hanging up while the invite is being written cancels it before it can ring the callee', async t => {
     let releaseInviteWrite;
     let markInviteWriteStarted;

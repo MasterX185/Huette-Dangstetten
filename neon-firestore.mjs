@@ -400,10 +400,32 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
         const backgroundRequestIds = new Set(await getPendingRequestIds(uid).catch(() => []));
         hasNativePendingRequests = backgroundRequestIds.size > 0;
         const pending = await getPendingMutations(uid);
+        const pendingByRequestId = new Map(pending.map(mutation => [mutation.requestId, mutation]));
+        const completedRequestIds = new Set(serverConfirmedRequestIds);
         for (const mutation of pending) {
             if (config.auth?.currentUser?.uid !== uid) {
                 accountChanged = true;
                 break;
+            }
+            const dependsOnRequestId = mutation.payload?.action === "notify"
+                ? mutation.payload.dependsOnRequestId
+                : null;
+            const dependency = dependsOnRequestId ? pendingByRequestId.get(dependsOnRequestId) : null;
+            if (dependency && !completedRequestIds.has(dependsOnRequestId)) {
+                const dependencyFailed = dependency.status === "blocked" && (
+                    dependency.retryExhausted === true ||
+                    dependency.lastStatus >= 400 && ![408, 429].includes(dependency.lastStatus)
+                );
+                if (dependencyFailed) {
+                    await updatePendingMutation(uid, mutation.requestId, {
+                        status: "blocked",
+                        lastError: "Die zugehörige Chatnachricht konnte nicht synchronisiert werden.",
+                        lastStatus: dependency.lastStatus ?? null
+                    });
+                } else {
+                    pendingSyncRequestedUids.add(uid);
+                }
+                continue;
             }
             const retryableBlocked = mutation.status === "blocked" && mutation.retryExhausted !== true && (
                 mutation.lastStatus >= 500 ||
@@ -437,6 +459,7 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                 }
                 recordOfflineSyncSuccess(uid, receipt?.committedAt);
                 serverConfirmedRequestIds.push(mutation.requestId);
+                completedRequestIds.add(mutation.requestId);
                 synced += 1;
                 dispatchPortalEvent("portal:write-synced", {
                     uid,
@@ -462,6 +485,15 @@ export async function syncPendingWrites(firestore, nativeSyncAdapters = {}) {
                     lastStatus: Number.isInteger(error?.status) ? error.status : null,
                     retryExhausted
                 });
+                if (blocked) {
+                    for (const dependent of pending.filter(item => item.payload?.dependsOnRequestId === mutation.requestId)) {
+                        await updatePendingMutation(uid, dependent.requestId, {
+                            status: "blocked",
+                            lastError: "Die zugehörige Chatnachricht konnte nicht synchronisiert werden.",
+                            lastStatus: Number.isInteger(error?.status) ? error.status : null
+                        });
+                    }
+                }
                 if (blocked || retryExhausted) dispatchPortalEvent("portal:write-blocked", {
                     uid,
                     requestId: mutation.requestId,

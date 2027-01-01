@@ -12,6 +12,7 @@ import { collectAiDatabaseContext } from "./ai-assistant-context.js";
 import { isValidRegistrationRecaptchaResult } from "./recaptcha-validation.js";
 import {
     selectNewsletterRecipients,
+    validateMemberEmailPayload,
     validateNewsletterPayload,
     validateNewsletterRecipientUids
 } from "./newsletter-validation.js";
@@ -1885,6 +1886,40 @@ async function sendNewsletter(request, env, user) {
     return { success: true, recipientCount: recipients.length };
 }
 
+async function sendMemberEmail(request, env, user) {
+    if (!(await isAdminFromPortal(user.payload.sub, env))) {
+        throw Object.assign(new Error("Nur Admins dürfen E-Mails an Mitglieder versenden."), { statusCode: 403 });
+    }
+    let payload;
+    try {
+        payload = await request.json();
+    } catch {
+        throw Object.assign(new Error("Ungültige Mitglieder-E-Mail-Daten."), { statusCode: 400 });
+    }
+    const email = validateMemberEmailPayload(payload);
+    if (!(await getEmailEnabled(env))) {
+        throw Object.assign(new Error("Der globale E-Mail-Versand ist derzeit pausiert."), { statusCode: 409 });
+    }
+
+    const member = await getPortalStore(env).get(`users/${email.recipientUid}`);
+    const address = typeof member?.data?.email === "string" ? member.data.email.trim() : "";
+    if (!member || !/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(address)) {
+        throw Object.assign(new Error("Für dieses Mitglied ist keine gültige E-Mail-Adresse hinterlegt."), { statusCode: 409 });
+    }
+
+    const archived = await archiveEmail(
+        "Direktnachricht",
+        [{ email: address, name: typeof member.data.name === "string" ? member.data.name.trim().slice(0, 120) : "" }],
+        email.title,
+        email.body,
+        { notificationType: "adminDirectMessage", idempotencyKey: email.requestId },
+        env,
+        true
+    );
+    if (!archived) throw Object.assign(new Error("Die E-Mail konnte nicht zur Zustellung übergeben werden."), { statusCode: 502 });
+    return { success: true, recipientCount: 1 };
+}
+
 function pushPreference(user, type) {
     const preferences = user.pushPreferences || {};
     return preferences.pushEnabled === true && preferences[type] !== false;
@@ -1906,12 +1941,27 @@ function getWebPushLink(candidate) {
 
 function getNotificationTargetUrl(type, data) {
     const url = new URL(getWebPushLink(data?.url || data?.portal_url));
-    if (type === "calendarEvents" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.calendarEventId || ""))) {
+    if (type === "blog") {
+        url.searchParams.set("tab", "blog");
+        const postId = data?.blogPostId || data?.postId;
+        if (/^[A-Za-z0-9_-]{1,128}$/.test(String(postId || ""))) url.searchParams.set("blogPostId", postId);
+    } else if (type === "calendarEvents" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.calendarEventId || ""))) {
         url.searchParams.set("tab", "home");
         url.searchParams.set("calendarEventId", data.calendarEventId);
     } else if (type === "invitations" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.invitationId || ""))) {
         url.searchParams.set("tab", "invite");
         url.searchParams.set("invitationId", data.invitationId);
+    } else if (type === "eventSummary") {
+        const eventId = data?.calendarEventId || data?.eventId;
+        if (/^[A-Za-z0-9_-]{1,128}$/.test(String(eventId || ""))) {
+            url.searchParams.set("tab", "home");
+            url.searchParams.set("calendarEventId", eventId);
+        } else if (/^[A-Za-z0-9_-]{1,128}$/.test(String(data?.invitationId || ""))) {
+            url.searchParams.set("tab", "invite");
+            url.searchParams.set("invitationId", data.invitationId);
+        } else {
+            url.searchParams.set("tab", "home");
+        }
     } else if (type === "chat" && typeof data?.roomId === "string" && data.roomId.length <= 128 &&
         data.roomId.length > 0 && !/[\/\u0000-\u001f]/.test(data.roomId)) {
         url.searchParams.set("tab", "chat");
@@ -1924,6 +1974,16 @@ function getNotificationTargetUrl(type, data) {
     } else if (type === "supportTickets" && /^[A-Za-z0-9_-]{1,128}$/.test(String(data?.ticketId || ""))) {
         url.searchParams.set("tab", "help");
         url.searchParams.set("ticketId", data.ticketId);
+    } else if (type === "achievementAwards") {
+        url.searchParams.set("tab", "leaderboard");
+    } else if (type === "test") {
+        url.searchParams.set("tab", "profile");
+    } else if (type === "eventRequests") {
+        url.searchParams.set("tab", "event-requests");
+    } else if (type === "contentReports") {
+        url.pathname = "/admin.html";
+        url.search = "";
+        url.searchParams.set("view", "chat-reports");
     }
     return url.href;
 }
@@ -1945,7 +2005,20 @@ async function getFirebaseCallInvite(env, accessToken, calleeUid, callId) {
     const response = await fetch(inviteUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (response.status === 404) return null;
     if (!response.ok) {
-        throw Object.assign(new Error("Firebase-Anrufeinladung konnte nicht verifiziert werden."), { statusCode: 502 });
+        const responseBody = await response.json().catch(() => null);
+        const firebaseError = typeof responseBody?.error === "string" ? responseBody.error.slice(0, 160) : "";
+        const accessHint = response.status === 403
+            ? " Dem Worker-Service-Account fehlt vermutlich die Leseberechtigung für die Realtime Database."
+            : response.status === 401
+                ? " Das Firebase-Zugriffstoken wurde abgelehnt; Service-Account und Datenbankprojekt prüfen."
+                : "";
+        console.warn("Firebase-Anrufeinladung konnte nicht verifiziert werden.", {
+            status: response.status,
+            error: firebaseError
+        });
+        throw Object.assign(new Error(
+            `Firebase-Anrufeinladung konnte nicht verifiziert werden (Realtime Database HTTP ${response.status}).${accessHint}`
+        ), { statusCode: 502 });
     }
     return response.json().catch(() => null);
 }
@@ -1997,7 +2070,6 @@ async function sendFcmPushToTokens(tokens, title, body, data, accessToken, env, 
                 body: JSON.stringify({
                     message: {
                         token,
-                        ...(stringData.type === "calls" ? {} : { notification: { title, body } }),
                         data: { title, body, ...stringData },
                         android: {
                             priority: "high",
@@ -4226,7 +4298,7 @@ export default {
         }
 
         if (url.pathname === "/" && request.method === "GET") {
-            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", registrationRequests: "/registration-requests", socialFavicon: "/social-favicon?hostname=example.org", nativeAuthSession: "/auth/native-session", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat", achievementArtwork: "/ai/achievement-art" }, 200, request, env);
+            return json({ status: "ok", service: "HüttenPortal Worker", upload: "/upload", photo: "/photo/{purpose}/{filename}", media: "/media/{purpose}/{uuid}", notify: "/notify", emailSettings: "/email-settings", newsletter: "/newsletter", memberEmail: "/member-email", recaptcha: "/recaptcha/verify-registration", eventRequest: "/event-request", registrationRequests: "/registration-requests", socialFavicon: "/social-favicon?hostname=example.org", nativeAuthSession: "/auth/native-session", calendarEvents: "/calendar-events", calendarFeed: "/calendar-feed", database: "/database", aiAssistant: "/ai/chat", achievementArtwork: "/ai/achievement-art" }, 200, request, env);
         }
         const photoRoute = url.pathname.startsWith("/photo/");
         const mediaRoute = url.pathname.startsWith("/media/");
@@ -4257,7 +4329,7 @@ export default {
                                     ? request.method === "GET"
                                 : url.pathname === "/auth/native-session"
                                     ? request.method === "POST"
-                                    : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
+                                    : (["/upload", "/media-upload", "/media-url", "/media-migrate", "/notify", "/email-settings", "/newsletter", "/member-email", "/recaptcha/verify-registration", "/event-request", "/calendar-events", "/calendar-feed-link", "/database", "/ai/chat", "/ai/achievement-art"].includes(url.pathname) && request.method === "POST");
         if (!allowedRoute) {
             return json({ error: "Not found" }, 404, request, env);
         }
@@ -4607,6 +4679,15 @@ export default {
             } catch (error) {
                 console.error("Newsletter konnte nicht archiviert werden:", error.message);
                 return json({ error: error.message || "Newsletter konnte nicht versendet werden" }, error.statusCode || 502, request, env);
+            }
+        }
+
+        if (url.pathname === "/member-email") {
+            try {
+                return json(await sendMemberEmail(request, env, user), 200, request, env);
+            } catch (error) {
+                console.error("Mitglieder-Direkt-E-Mail konnte nicht archiviert werden:", error.message);
+                return json({ error: error.message || "Direkt-E-Mail konnte nicht versendet werden" }, error.statusCode || 502, request, env);
             }
         }
 

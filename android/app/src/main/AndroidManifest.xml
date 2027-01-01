@@ -29,7 +29,7 @@
             </intent-filter>
         </service>
         <receiver
-            android:name=".CallNotificationActionReceiver"
+            android:name=".PortalNotificationActionReceiver"
             android:exported="false" />
 
         <activity-alias

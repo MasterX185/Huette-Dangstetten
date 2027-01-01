@@ -68,6 +68,95 @@ test('queues notifications offline and sends them after their pending writes res
     }
 });
 
+test('sends an offline chat notification only after its message write commits', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'offline-chat-notification-user', getIdToken: async () => 'cached-token' };
+    const messageRequestId = crypto.randomUUID();
+    const requests = [];
+    globalThis.fetch = async (url, options) => {
+        const body = JSON.parse(options.body);
+        const endpoint = String(url);
+        requests.push(endpoint.endsWith('/database') ? 'message' : 'notification');
+        return new Response(JSON.stringify({
+            committed: true,
+            operationId: body.requestId,
+            status: 'committed',
+            committedAt: '2026-12-27T20:00:00.000Z',
+            ...(endpoint.endsWith('/database') ? { persistedPaths: [body.write.path] } : {})
+        }), { status: 200 });
+    };
+
+    try {
+        await enqueuePendingMutation(user.uid, {
+            requestId: messageRequestId,
+            action: 'write',
+            write: { type: 'set', path: 'chats/global/messages/offline-message', data: { text: 'Offline' } }
+        });
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+        const queued = await dispatchNotifications(
+            user,
+            'chat',
+            ['offline-chat-recipient'],
+            'Neue Chatnachricht',
+            'Offline',
+            { roomId: 'global' },
+            null,
+            { dependsOnRequestId: messageRequestId }
+        );
+        assert.equal(queued.queued, true);
+
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+        const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+        assert.equal(await syncPendingWrites(database), 2);
+        assert.deepEqual(requests, ['message', 'notification']);
+        assert.deepEqual(await getPendingMutations(user.uid), []);
+    } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+    }
+});
+
+test('does not send an offline chat notification when its message write is rejected', async () => {
+    const originalFetch = globalThis.fetch;
+    const user = { uid: 'rejected-offline-chat-user', getIdToken: async () => 'cached-token' };
+    const messageRequestId = crypto.randomUUID();
+    const requests = [];
+    globalThis.fetch = async url => {
+        requests.push(String(url).endsWith('/database') ? 'message' : 'notification');
+        return new Response(JSON.stringify({ error: 'Ungültiger Dokumentpfad' }), { status: 400 });
+    };
+
+    try {
+        await enqueuePendingMutation(user.uid, {
+            requestId: messageRequestId,
+            action: 'write',
+            write: { type: 'set', path: 'chats/global/messages/rejected-message', data: { text: 'Offline' } }
+        });
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+        await dispatchNotifications(
+            user,
+            'chat',
+            ['rejected-chat-recipient'],
+            'Neue Chatnachricht',
+            'Offline',
+            { roomId: 'global' },
+            null,
+            { dependsOnRequestId: messageRequestId }
+        );
+
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: true });
+        const database = getFirestore({}, { currentUser: user }, 'https://worker.example/database');
+        assert.equal(await syncPendingWrites(database), 0);
+        assert.deepEqual(requests, ['message']);
+        const pending = await getPendingMutations(user.uid);
+        assert.deepEqual(pending.map(mutation => mutation.status), ['blocked', 'blocked']);
+        assert.match(pending[1].lastError, /zugehörige Chatnachricht/);
+    } finally {
+        globalThis.fetch = originalFetch;
+        Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+    }
+});
+
 test('does not execute one account\'s queued write after the active account changes', async () => {
     const originalFetch = globalThis.fetch;
     const requestId = crypto.randomUUID();

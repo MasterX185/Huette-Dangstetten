@@ -1,4 +1,4 @@
-import { getChatRoomPathSegment, isValidChatRoomId } from '../chat-rooms.js';
+import { getChatRoomPathSegment, isValidChatDocumentId, isValidChatRoomId } from '../chat-rooms.js';
 
 export function createChatRepository({ db, firestore }) {
     const {
@@ -25,7 +25,7 @@ export function createChatRepository({ db, firestore }) {
     }
 
     function assertDocumentId(id) {
-        if (typeof id !== 'string' || !id || /[\u0000-\u001f/]/.test(id)) {
+        if (!isValidChatDocumentId(id)) {
             throw new TypeError('Ungültiger Firestore-Dokumentpfad.');
         }
     }

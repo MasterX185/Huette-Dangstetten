@@ -32,29 +32,32 @@ async function postNotification(user, payload) {
     return result;
 }
 
-async function queueNotification(user, payload, error) {
+async function queueNotification(user, payload, error, { dependsOnRequestId = null } = {}) {
     const queuedPayload = {
         action: "notify",
         requestId: payload.requestId,
-        notification: payload
+        notification: payload,
+        ...(dependsOnRequestId ? { dependsOnRequestId } : {})
     };
     await enqueuePendingMutation(user.uid, { requestId: payload.requestId, ...queuedPayload });
 
-    try {
-        await enqueueNativeBackgroundRequest({
-            user,
-            auth: user.auth,
-            endpoint: NOTIFICATION_WORKER_URL,
-            body: payload
-        });
-    } catch (nativeError) {
-        console.warn("Native Benachrichtigung konnte nicht für die Hintergrundzustellung vorgemerkt werden:", nativeError);
+    if (!dependsOnRequestId) {
+        try {
+            await enqueueNativeBackgroundRequest({
+                user,
+                auth: user.auth,
+                endpoint: NOTIFICATION_WORKER_URL,
+                body: payload
+            });
+        } catch (nativeError) {
+            console.warn("Native Benachrichtigung konnte nicht für die Hintergrundzustellung vorgemerkt werden:", nativeError);
+        }
     }
 
     return { queued: true, requestId: payload.requestId, offline: true, reason: error?.message || "Netzwerk nicht verfügbar" };
 }
 
-export async function dispatchNotifications(user, type, recipientUids, title, body, data = {}, requestId = null) {
+export async function dispatchNotifications(user, type, recipientUids, title, body, data = {}, requestId = null, options = {}) {
     if (!user || (!recipientUids?.length && type !== "supportTickets")) return null;
     const payload = {
         type,
@@ -69,7 +72,7 @@ export async function dispatchNotifications(user, type, recipientUids, title, bo
         return await postNotification(user, payload);
     } catch (error) {
         if (type !== "test" && type !== "calls" && isRetryableNotificationFailure(error)) {
-            return queueNotification(user, payload, error);
+            return queueNotification(user, payload, error, options);
         }
         throw error;
     }
